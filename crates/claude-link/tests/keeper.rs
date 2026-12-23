@@ -280,3 +280,19 @@ fn what_was_let_go_a_moment_ago_ends_with_the_rest() {
     }
     keeper.join().unwrap();
 }
+
+#[test]
+fn a_turn_from_the_phone_counts_as_work() {
+    let ((host, keeper), dir) = (host("phone"), tempfile::tempdir().unwrap());
+    let (s, events) = host.start("one", &options(&dir), &json!({})).unwrap();
+    s.remote(Some("x"));
+    until(&events, |e| matches!(e, Event::AskCancelled { .. }));
+    drop(s);
+    sees(&host, |k| !k.taken && k.busy);
+    let (s, events, _) = host.attach("one").unwrap();
+    let all = until(&events, caught_up);
+    assert_eq!(asks(&all), 0, "answered on the phone: {all:?}");
+    assert!(format!("{all:?}").contains("bridge_state"), "a later window knows that it is on");
+    s.close(LONG);
+    keeper.join().unwrap();
+}

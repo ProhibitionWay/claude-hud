@@ -41,6 +41,8 @@ pub struct Choices {
     pub skills: BTreeMap<String, bool>,
     /// Added to those of the defaults and of Claude's own settings.
     pub rules: Rules,
+    /// Remote Control: answering from the phone.
+    pub remote: Option<bool>,
     /// Only the project's own: they are chosen beside its chat.
     pub options: Options,
 }
@@ -60,6 +62,7 @@ impl Choices {
             agents: v["get_it_done"].as_bool(),
             skills: skills.filter_map(|(name, on)| Some((name.clone(), on.as_bool()?))).collect(),
             rules: Rules::read(&v["rules"]),
+            remote: v["remote_control"].as_bool(),
             options: Options::read(&v["options"]),
         }
     }
@@ -68,7 +71,7 @@ impl Choices {
         let detail = self.detail.map(Detail::name);
         json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail,
             "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents, "skills": self.skills, "rules": self.rules.written(),
-            "options": self.options.written()})
+            "remote_control": self.remote, "options": self.options.written()})
     }
 
     /// These, and the defaults where nothing was chosen.
@@ -86,6 +89,7 @@ impl Choices {
             agents: self.agents.or(defaults.agents),
             skills,
             rules: self.rules.and(&defaults.rules),
+            remote: self.remote.or(defaults.remote),
             options: self.options.clone(),
         }
     }
@@ -464,6 +468,14 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
         };
         pick(ui, "Detail", "How much of Claude's work you see (Ctrl+O)", &mut detail, &details, &none);
         choices.detail = Detail::ALL.into_iter().find(|d| detail.as_deref() == Some(d.name()));
+        let about =
+            "Every conversation is also in the Claude app on your phone and on claude.ai/code, where you can answer";
+        let both = [true, false].map(|on| (on.to_string(), on_off(on).to_owned(), String::new()));
+        let preset = on_off(defaults.and_then(|d| d.remote).unwrap_or(true)).to_owned();
+        let none = if defaults.is_some() { open(Some(preset)) } else { preset };
+        let mut remote = choices.remote.map(|on| on.to_string());
+        pick(ui, "Remote Control", about, &mut remote, &both, &none);
+        choices.remote = remote.and_then(|on| on.parse().ok());
     });
     if now.mode.as_deref() == Some("bypassPermissions") {
         ui.label(RichText::new("In this mode Claude does everything without asking you.").color(theme::WARN));

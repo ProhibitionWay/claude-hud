@@ -3,7 +3,7 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.28.0; what came when: `docs/archive/2026-12-23.md`, "Phase line, v0.28.0". What is not native works in the `claude` tab: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.29.0 (Remote Control); before: `docs/archive/2026-12-23.md`, "Phase line, v0.28.0". What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 **The owner works on this app inside this app** (since 2026-12-23): the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace the exe it runs from; a change shows for the owner only after they update and restart the app.
@@ -37,7 +37,7 @@ keeper we did not start, nor replace the exe it runs from; a change shows for th
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.27.1`; `v0.28.0` is only in `backup` (ask before pushing).
+- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.27.1`; `v0.28.0` and `v0.29.0` are only in `backup` (ask before pushing). Tell the collaborator that Remote Control is on by default.
 - News for the collaborator's Claude: `docs/NOTE-FOR-OMICRONVEGA.md` (up to v0.27.1); write it anew when there is more to tell.
 
 ## Checked
@@ -49,6 +49,7 @@ keeper we did not start, nor replace the exe it runs from; a change shows for th
 - Closing the real app (keeper, setting, icon): `pwsh -File tools/close.ps1`; its own `--home`, so the owner's chats are safe.
 
 ## Not checked
+- Remote Control from a real phone: writing, answering a permission, the same after closing the window (`Session::remote`, `Chat::remote`).
 - More to try by hand: `docs/archive/2026-12-23.md`, "Not checked, v0.21.0"; the keeper: end of `docs/KEEPER.md`.
 
 ## Known gaps

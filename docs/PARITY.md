@@ -38,7 +38,8 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Review of all changes (`/diff`) | Native | T | since the last commit, from git; a click on a line writes about it. Changes per turn: missing |
 | Export, copy the last answer | Tab | - | |
 | Voice | Tab | - | |
-| Remote Control, teleport, desktop, mobile | Tab | - | |
+| Remote Control | Native | T L | on for every conversation at work, also without the window; a setting per project and for all. Writing from a real phone: by hand, open |
+| Teleport, desktop, mobile | Tab | - | |
 | Login, logout, plan | Tab | - | the app never touches the login |
 | Status line, themes, vim keys, own key bindings | Tab | - | our own look and keys instead |
 | Start options (`--add-dir`, `--chrome`, `--fallback-model`, `--agent`, others typed) | Native | T L | "Start options" in the command panel, per project; `claude-hud ... -- <options>` for all |

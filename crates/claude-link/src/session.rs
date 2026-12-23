@@ -80,6 +80,13 @@ pub struct Options {
     pub env: Vec<(String, String)>,
 }
 
+const REMOTE: &str = "remote";
+
+/// Whether this is the answer to [`Session::remote`].
+pub fn is_remote(request_id: &str) -> bool {
+    request_id.starts_with("hud-") && request_id.ends_with(REMOTE)
+}
+
 enum Out {
     Line(Value),
     Close,
@@ -299,6 +306,13 @@ impl Session {
 
     pub fn interrupt(&self) -> String {
         self.control("interrupt", json!({}))
+    }
+
+    /// Remote Control: the owner's phone and claude.ai see this conversation under `name` and can answer in it. `None`: off.
+    /// How it goes comes as `bridge_state`; the answer has an id for which [`is_remote`] is true.
+    pub fn remote(&self, name: Option<&str>) {
+        let id = format!("{}{REMOTE}", self.prefix);
+        self.send(request::control(&id, "remote_control", json!({"enabled": name.is_some(), "name": name})));
     }
 
     pub fn set_model(&self, model: &str) -> String {

@@ -511,7 +511,8 @@ impl Held {
             self.busy = true;
         }
         let kind = |v: &Value| v["request"]["subtype"].clone();
-        if ["set_permission_mode", "set_model", "apply_flag_settings"].iter().any(|k| kind(&v) == *k) {
+        if ["set_permission_mode", "set_model", "apply_flag_settings", "remote_control"].iter().any(|k| kind(&v) == *k)
+        {
             // The last word of each kind counts; settings can be about different things.
             self.setup.retain(|s| kind(s) != kind(&v) || kind(&v) == "apply_flag_settings");
             self.setup.push(v.clone());
@@ -530,6 +531,14 @@ impl Held {
     fn line(&mut self, me: &Shared, line: String) {
         if is(&line, "result") {
             self.busy = false;
+        } else if line.contains("\"init\"") && is(&line, "system") {
+            self.busy = true; // also when the owner wrote on the phone
+        } else if is(&line, "control_cancel_request")
+            && let Ok(v) = serde_json::from_str::<Value>(&line)
+            && let Some(id) = v["request_id"].as_str()
+        {
+            // Answered on the phone.
+            self.lines.retain(|l| !(l.contains("control_request") && l.contains(id)));
         }
         self.tell(&json!({"line": line}));
         let orders = self.alone.as_mut().map(|a| a.line(Some(&line)));

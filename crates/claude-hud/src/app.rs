@@ -20,7 +20,9 @@ use crate::{
     terminal::Terminal,
     theme, view,
 };
-use claude_link::{Event, Host, Kept, KeptConsole, Options, Session, State, Updater, dotted, parse_version, request};
+use claude_link::{
+    Event, Host, Kept, KeptConsole, Options, Session, State, Updater, dotted, is_remote, parse_version, request,
+};
 use claude_media::Attachment;
 use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, Panel, RichText, ScrollArea, Ui};
 use serde_json::{Value, json};
@@ -92,6 +94,8 @@ pub struct Start {
     /// Saves a picture of the window here once Claude is done or asks something, then quits. For checking the look.
     pub shot: Option<PathBuf>,
     pub extra_args: Vec<String>,
+    /// Remote Control, where nothing was chosen.
+    pub remote: bool,
     /// Our own tools for Claude, as `--mcp-config` takes them.
     pub tools: Option<String>,
     /// Opens the terminal section and runs this in it.
@@ -144,6 +148,7 @@ impl Start {
             say: self.say.take(),
             files: std::mem::take(&mut self.files),
             extra_args: self.extra_args.clone(),
+            remote: self.remote,
             tools: self.tools.clone(),
             terminal: self.terminal.take(),
             page: std::mem::take(&mut self.page),
@@ -1045,7 +1050,10 @@ impl App {
                 args.extend([flag, v]);
             }
         }
-        let chosen = wants.options.args();
+        let mut chosen = wants.options.args();
+        if wants.remote.unwrap_or(self.start.remote) {
+            chosen.push(format!("--remote-control={}", name_of(&self.start.cwd)));
+        }
         args.extend(chosen.iter().map(String::as_str));
         args.extend(self.start.extra_args.iter().map(String::as_str));
         if let Some(c) = command {
@@ -1151,6 +1159,7 @@ impl App {
         self.outdated = false;
         self.session_exe.clone_from(&self.start.exe);
         self.chat.tasks.clear();
+        self.chat.remote = None;
         let resume_at = self.resume_at.clone().filter(|_| resume.is_some());
         let file = resume.as_ref().and_then(|id| history::file_of(&self.start.cwd, id));
         let bytes = file.and_then(|f| f.metadata().ok()).map_or(0, |m| m.len());
@@ -1199,6 +1208,9 @@ impl App {
         let given = options.extra_args.iter().any(|a| a == "--permission-mode");
         if options.permission_mode.is_none() && !given {
             session.set_permission_mode(MODE);
+        }
+        if wants.remote.unwrap_or(self.start.remote) {
+            session.remote(Some(&name_of(&self.start.cwd)));
         }
         // Not with `--settings`: Claude would not let go of them when they are removed here.
         if !wants.rules.is_empty() {
@@ -1637,7 +1649,7 @@ impl App {
             {
                 self.files_answer(result);
             }
-            Event::Reply { request_id, result: Err(e) } if request_id.starts_with("hud-") => {
+            Event::Reply { request_id, result: Err(e) } if request_id.starts_with("hud-") && !is_remote(request_id) => {
                 self.chat.note(format!("Claude refused: {e}"), true);
             }
             _ => {}
@@ -1749,6 +1761,10 @@ impl App {
             }
             if now.mode != was.mode {
                 s.set_permission_mode(now.mode.as_deref().unwrap_or(MODE));
+            }
+            if now.remote != was.remote {
+                let on = now.remote.unwrap_or(self.start.remote);
+                s.remote(on.then(|| name_of(&self.start.cwd)).as_deref());
             }
             if let Some(skills) = &skills {
                 s.control("apply_flag_settings", json!({"settings": skills}));
@@ -2299,6 +2315,28 @@ impl App {
 
     /// Only to read: the settings are on their own page.
     fn state(&self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            self.remote(ui);
+            self.model_and_mode(ui);
+        });
+    }
+
+    /// Whether the phone can answer here.
+    fn remote(&self, ui: &mut Ui) {
+        let on = self.wants().remote.unwrap_or(self.start.remote);
+        let Some((state, why)) = self.chat.remote.as_ref().filter(|_| on) else { return };
+        let (text, color) = match state.as_str() {
+            "connected" => ("phone: on".to_owned(), theme::ACCENT),
+            "failed" | "disconnected" => (format!("phone: {state}"), theme::WARN),
+            _ => (format!("phone: {state}"), theme::DIM),
+        };
+        let about = "Remote Control: this conversation is in the Claude app on your phone, under Code. \
+                     On and off: Project settings";
+        let about = if why.is_empty() { about.to_owned() } else { format!("{about}\n{why}") };
+        ui.label(RichText::new(text).small().color(color)).on_hover_text(about);
+    }
+
+    fn model_and_mode(&self, ui: &mut Ui) {
         let model = self.chat.model.as_deref().map(|m| m.trim_start_matches("claude-").to_owned());
         let mode = self.chat.mode.as_ref().map(|m| format!("permissions: {m}"));
         let text = [model, mode].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");

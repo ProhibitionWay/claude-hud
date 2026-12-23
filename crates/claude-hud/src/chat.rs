@@ -140,6 +140,8 @@ pub struct Chat {
     pub tasks: Vec<Task>,
     /// What the owner may want to say next, as Claude guesses.
     pub suggestion: Option<String>,
+    /// Remote Control, as Claude tells: `connected`, or what else it is, and why.
+    pub remote: Option<(String, String)>,
     pub ended: bool,
     pub session_id: Option<String>,
     pub model: Option<String>,
@@ -476,6 +478,10 @@ impl Chat {
                         self.mode = Some(mode.to_owned());
                     }
                 }
+                "bridge_state" => {
+                    let text = |key: &str| raw[key].as_str().unwrap_or_default().to_owned();
+                    self.remote = Some((text("state"), text("detail")));
+                }
                 "background_tasks_changed" => self.running(&raw["tasks"]),
                 "compact_boundary" => self.note(COMPACTED, false),
                 "task_notification" => {
@@ -503,11 +509,15 @@ impl Chat {
             Event::Unknown(v) if v["type"] != "control_request" => {
                 self.note(format!("Unknown message: {}", v["type"].as_str().unwrap_or("?")), false);
             }
+            Event::Reply { request_id, result: Err(e) } if claude_link::is_remote(&request_id) => {
+                self.remote = Some(("failed".into(), e));
+            }
             Event::Broken(line) => self.note(line.chars().take(300).collect::<String>(), true),
             Event::Exited { stderr } => {
                 self.flush_live();
                 self.busy = false;
                 self.ended = true;
+                self.remote = None;
                 self.asks.clear();
                 self.tasks.clear();
                 self.note(format!("Claude ended. {stderr}"), !stderr.is_empty());
@@ -592,7 +602,12 @@ impl Chat {
             t if t.starts_with(autorun::TAG) => self.note(autorun::note(t).unwrap_or(t), false),
             t if t.starts_with("<system-reminder>") || t.starts_with("<local-command-caveat>") => {}
             "" if pictures.is_empty() => {}
-            _ => self.items.push(Item::User { text, pictures, uuid }),
+            _ => {
+                if replay {
+                    self.auto.spoken(); // written on the phone
+                }
+                self.items.push(Item::User { text, pictures, uuid });
+            }
         }
     }
 

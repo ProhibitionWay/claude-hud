@@ -35,6 +35,15 @@ fn main() {
             }
             ("control_request", "get_context_usage") => reply(json!({"percentage": 1})),
             ("control_request", "set_permission_mode") => reply(json!({"mode": v["request"]["mode"]})),
+            // Somebody writes on the phone at once, and also answers there.
+            ("control_request", "remote_control") => {
+                reply(json!({}));
+                say(json!({"type":"system","subtype":"bridge_state","state":"connected"}));
+                say(json!({"type":"system","subtype":"init","session_id":"s"}));
+                say(json!({"type":"control_request","request_id":"phone",
+                    "request":{"subtype":"can_use_tool","tool_name":"Write","input":{}}}));
+                say(json!({"type":"control_cancel_request","request_id":"phone"}));
+            }
             ("control_request", _) => reply(json!({})),
             ("control_response", _) => {
                 write();

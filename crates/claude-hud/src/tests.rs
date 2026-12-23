@@ -3669,3 +3669,57 @@ fn live_claude_suggests_the_next_message() {
     w.run_steps(3);
     assert!(!w.state().chat.items.iter().any(|i| matches!(i, Item::Note { error: true, .. })));
 }
+
+#[test]
+fn the_phone_writes_and_answers_too() {
+    let mut w = window(no_claude());
+    w.run_steps(12);
+    w.state_mut().start.remote = true;
+    w.state_mut().chat = Chat::default();
+    let feed = |w: &mut Harness<'static, Window>, v: serde_json::Value| {
+        w.state_mut().event(Event::parse(&v.to_string()));
+        w.run_steps(3);
+    };
+    feed(&mut w, json!({"type":"system","subtype":"bridge_state","state":"connected"}));
+    w.get_by_label("phone: on");
+    feed(&mut w, json!({"type":"system","subtype":"init","session_id":"s"}));
+    feed(&mut w, json!({"type":"user","uuid":"u","isReplay":true,"message":{"role":"user","content":"from the sofa"}}));
+    let chat = &w.state().chat;
+    assert!(chat.busy && matches!(&chat.items[..], [Item::User { text, .. }] if text == "from the sofa"));
+    let ask = RECORDED.lines().find(|l| matches!(Event::parse(l), Event::Ask(_))).unwrap();
+    let ask: serde_json::Value = serde_json::from_str(ask).unwrap();
+    feed(&mut w, ask.clone());
+    assert_eq!(w.state().chat.asks.len(), 1);
+    feed(&mut w, json!({"type":"control_cancel_request","request_id":ask["request_id"]}));
+    assert!(w.state().chat.asks.is_empty(), "answered there");
+    // An account without it: said beside the model, not in the conversation.
+    let before = w.state().chat.items.len();
+    feed(
+        &mut w,
+        json!({"type":"control_response","response":{"subtype":"error","request_id":"hud-remote","error":"no"}}),
+    );
+    w.get_by_label("phone: failed");
+    assert_eq!(w.state().chat.items.len(), before);
+    w.state_mut().choose(Choices { remote: Some(false), ..Choices::default() });
+    w.run_steps(3);
+    assert!(w.query_by_label("phone: failed").is_none());
+}
+
+/// It is on the owner's phone for a moment, as "claude-hud-test".
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_remote_control_goes_on_and_off() {
+    let (_dir, [cwd]) = folders(["claude-hud-test"]);
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd,
+        remote: true,
+        extra_args: ["--setting-sources", "project"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    wait(&mut w, |a| a.chat.remote.as_ref().is_some_and(|r| r.0 == "connected"));
+    w.state_mut().choose(Choices { remote: Some(false), ..Choices::default() });
+    w.state_mut().say("/context".into());
+    wait(&mut w, |a| !a.chat.busy);
+    assert_eq!(notes(&w.state().chat).iter().filter(|n| n.contains("refused")).count(), 0);
+}

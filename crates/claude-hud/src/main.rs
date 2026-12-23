@@ -95,6 +95,8 @@ fn main() -> eframe::Result {
         let look = serde_json::json!({"command": exe, "args": ["--look-server"], "alwaysLoad": true});
         serde_json::json!({"mcpServers": {"hud": look}}).to_string()
     });
+    // Not for a check: it would show up on the owner's phone.
+    start.remote = start.shot.is_none();
     let options = eframe::NativeOptions {
         persistence_path: home.as_ref().map(|d| d.join("app.ron")),
         viewport: theme::window().with_title("Claude HUD").with_inner_size([1200.0, 800.0]),

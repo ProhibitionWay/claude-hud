@@ -13,6 +13,10 @@ without breaking. For the owner's own use.
    then the `claude` tab on the same code, then the updater. Check current ConPTY and terminal-emulator crates first.
    Place it as a bottom or right panel in `crates/claude-hud/src/app.rs` (`App::ui`), new file `terminal.rs`.
 2. Phase 3b: **photo and video viewer** for the owner and Claude, made to save tokens (also asked for by the owner).
+3. **Command panel** (asked for by the owner, 2026-12-23): every command (`/clear` and all the others) and every other option
+   reachable by a click in the app, neatly grouped for quick access, each with a short tooltip saying what it does. Today
+   they only show while typing `/`. Fill it from Claude's own list (`App::info["commands"]`: name, description,
+   argumentHint) plus `terminal_slash_commands`; a command we have no group for goes under "Other", so new ones still appear.
 
 ## Where things are (`crates/claude-hud/src`)
 - `chat.rs` events to items (no drawing), `view.rs` draws items and asks, `app.rs` window, pickers, input, sessions,

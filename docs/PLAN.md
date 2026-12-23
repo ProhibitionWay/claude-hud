@@ -70,6 +70,8 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
 3. **Terminal tab + updater:** as above. Done: a faked bad version is refused and the app keeps working.
 3b. **Media viewer** (see above). Done: Claude checks a screenshot and a video with it, and the token cost is measured
    against reading the files directly.
+3c. **Command panel** (owner, 2026-12-23): all commands and options clickable, grouped, with short tooltips. Done: every
+   command Claude reports is in it, and a made-up new one appears under "Other".
 4. **Full features:** checked one by one in `docs/PARITY.md` (native / terminal tab / missing): @files, image paste, tasks,
    agents, MCP, plugins, hooks, memory, plan mode, rewind, compact, usage bars, voice, Remote Control, shortcuts, several tabs.
 5. **Finish:** startup animation (under 2 s, skippable, off switch, own artwork: a reactor ring powering up in ASCII),

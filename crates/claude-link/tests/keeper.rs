@@ -276,6 +276,11 @@ fn what_was_let_go_a_moment_ago_ends_with_the_rest() {
         let pid = s.pid();
         drop(s);
         host.end_rest().into_iter().for_each(|t| t.join().unwrap());
+        // Under load Windows lists a process for some milliseconds after its end.
+        let end = Instant::now() + Duration::from_secs(1);
+        while is_running(pid) && Instant::now() < end {
+            thread::sleep(Duration::from_millis(2));
+        }
         assert!(!is_running(pid), "round {n}: {:?}", host.list());
     }
     keeper.join().unwrap();

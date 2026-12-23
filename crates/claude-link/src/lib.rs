@@ -19,7 +19,7 @@ mod update;
 mod versions;
 
 pub use check::check;
-pub use event::{Ask, Block, Event, ToolResult, TurnEnd};
+pub use event::{Ask, Block, ELICITATION, Event, ToolResult, TurnEnd};
 pub use job::{Family, Job, allow_ctrl_c, beep, children, hide_windows, is_running};
 pub use link::{Host, Kept, KeptConsole, Screen};
 pub use session::{Options, Session, is_remote, leave_parent_session};

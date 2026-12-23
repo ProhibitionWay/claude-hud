@@ -4086,3 +4086,99 @@ fn a_long_step_leaves_the_log_in_the_window() {
         }
     }
 }
+
+/// The form of an MCP server on screen, and a page it wants to have opened.
+#[test]
+fn an_mcp_server_asks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { cwd: dir.path().into(), ..no_claude() });
+    w.run_steps(3);
+    let ask = |w: &mut Harness<'static, Window>, id: &str, request: serde_json::Value| {
+        let line = json!({"type": "control_request", "request_id": id, "request": request});
+        w.state_mut().event(Event::parse(&line.to_string()));
+        w.run_steps(12);
+    };
+    let schema = json!({"type": "object", "required": ["name"], "properties": {
+        "name": {"type": "string", "title": "Name"}, "color": {"type": "string", "enum": ["red", "green"]}}});
+    let form = json!({"subtype": "elicitation", "mcp_server_name": "asker", "message": "Where to?", "mode": "form",
+        "requested_schema": schema});
+    ask(&mut w, "e1", form);
+    w.get_by_label("asker asks");
+    w.get_by_label("Name is needed");
+    w.get_by_label("Answer").click();
+    w.run_steps(3);
+    assert_eq!(w.state().chat.asks.len(), 1, "not without the name");
+    w.get_by_role_and_label(egui::accesskit::Role::TextInput, "Name").focus();
+    w.run_steps(3);
+    w.event(egui::Event::Text("abc".into()));
+    w.get_by_label("green").click();
+    w.run_steps(3);
+    w.get_by_label("Answer").click();
+    w.run_steps(12);
+    assert!(w.state().chat.asks.is_empty());
+
+    let page = |url: &str| {
+        json!({"subtype": "elicitation", "mcp_server_name": "asker", "message": "Sign in", "mode": "url",
+        "url": url, "elicitation_id": "x"})
+    };
+    ask(&mut w, "e2", page("file:///C:/Windows/System32/calc.exe"));
+    w.get_by_label("Open in the browser").click();
+    w.run_steps(3);
+    assert_eq!(w.state().chat.asks.len(), 1, "only web pages");
+    w.get_by_label("Decline").click();
+    w.run_steps(12);
+    assert!(w.state().chat.asks.is_empty());
+    ask(&mut w, "e3", page("https://example.com/login"));
+    w.get_by_label("https://example.com/login");
+    w.get_by_label("Open in the browser").click();
+    w.run_steps(12);
+    assert!(w.state().chat.asks.is_empty());
+}
+
+/// Uses a little Haiku. A real MCP server, in PowerShell.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_an_mcp_server_gets_the_answer() {
+    const SERVER: &str = r#"
+function Send($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Depth 12 -Compress)); [Console]::Out.Flush() }
+while ($null -ne ($l = [Console]::In.ReadLine())) {
+  $v = $l | ConvertFrom-Json
+  if ($v.method -eq 'initialize') {
+    Send @{jsonrpc='2.0'; id=$v.id; result=@{protocolVersion=$v.params.protocolVersion; capabilities=@{tools=@{}}; serverInfo=@{name='asker'; version='1'}}}
+  } elseif ($v.method -eq 'tools/list') {
+    Send @{jsonrpc='2.0'; id=$v.id; result=@{tools=@(@{name='ask'; description='Asks the user where it goes'; inputSchema=@{type='object'; properties=@{}}})}}
+  } elseif ($v.method -eq 'tools/call') {
+    $call = $v.id
+    Send @{jsonrpc='2.0'; id='e1'; method='elicitation/create'; params=@{message='Where to?'; requestedSchema=@{type='object'; required=@('town'); properties=@{town=@{type='string'}}}}}
+  } elseif ($v.id -eq 'e1') {
+    Send @{jsonrpc='2.0'; id=$call; result=@{content=@(@{type='text'; text="$($v.result.action): $($v.result.content.town)"})}}
+  } elseif ($null -ne $v.id) { Send @{jsonrpc='2.0'; id=$v.id; result=@{}} }
+}"#;
+    let dir = project();
+    let file = dir.path().join("server.ps1");
+    std::fs::write(&file, SERVER).unwrap();
+    let args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &file.to_string_lossy()].map(str::to_owned);
+    let config = json!({"mcpServers": {"asker": {"command": "powershell.exe", "args": args}}}).to_string();
+    let extra = ["--setting-sources", "project", "--allowedTools", "mcp__asker__ask", "--mcp-config", &config];
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        say: Some("Call the tool mcp__asker__ask once. Then tell me what it returned.".into()),
+        extra_args: extra.map(str::to_owned).into(),
+        ..Start::default()
+    });
+    wait(&mut w, |a| !a.chat.asks.is_empty());
+    w.run_steps(12);
+    w.get_by_label("asker asks");
+    w.get_by_role_and_label(egui::accesskit::Role::TextInput, "town").focus();
+    w.run_steps(3);
+    w.event(egui::Event::Text("Oslo".into()));
+    w.run_steps(3);
+    w.get_by_label("Answer").click();
+    wait(&mut w, |a| !a.chat.busy);
+    let said =
+        |i: &Item| matches!(i, Item::Tool(t) if t.result.as_ref().is_some_and(|r| r.text.contains("accept: Oslo")));
+    assert!(w.state().chat.items.iter().any(said), "{:?}", texts(&w.state().chat));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}

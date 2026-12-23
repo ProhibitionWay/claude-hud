@@ -88,6 +88,9 @@ pub struct ToolResult {
     pub content: Value,
 }
 
+/// The `tool` of an [`Ask`] that an MCP server started, not Claude.
+pub const ELICITATION: &str = "elicitation";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ask {
     pub request_id: String,
@@ -161,6 +164,17 @@ impl Event {
                     input: r["input"].clone(),
                     description: string(r, "description"),
                     suggestions: r["permission_suggestions"].as_array().cloned().unwrap_or_default(),
+                    raw: v,
+                })
+            }
+            // A question of an MCP server. `input` is all of it.
+            "control_request" if v["request"]["subtype"] == ELICITATION && v["request_id"].is_string() => {
+                Event::Ask(Ask {
+                    request_id: string(&v, "request_id").unwrap_or_default(),
+                    tool: ELICITATION.into(),
+                    input: v["request"].clone(),
+                    description: string(&v["request"], "message"),
+                    suggestions: Vec::new(),
                     raw: v,
                 })
             }

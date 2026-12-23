@@ -54,6 +54,15 @@ pub fn answer_questions(ask: &Ask, answers: &[(String, String)]) -> Value {
     answer(ask, json!({"behavior": "allow", "updatedInput": input}))
 }
 
+/// Answers a question of an MCP server: "accept" with the filled in form, or "decline".
+pub fn elicited(ask: &Ask, action: &str, content: Option<&Value>) -> Value {
+    let mut r = json!({"action": action});
+    if let Some(content) = content {
+        r["content"] = content.clone();
+    }
+    answer(ask, r)
+}
+
 /// Refuses a request we don't support, so Claude doesn't wait for it forever.
 pub fn unsupported(request_id: &str, subtype: &str) -> Value {
     json!({"type": "control_response", "response": {"subtype": "error", "request_id": request_id,

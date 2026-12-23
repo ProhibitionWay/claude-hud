@@ -292,6 +292,8 @@ pub struct Draft {
     pub other: Vec<String>,
     /// Rules to keep for the project: always allow.
     pub keep: Vec<String>,
+    /// The form of an MCP server.
+    pub form: Option<Vec<crate::form::Field>>,
 }
 
 /// Draws a waiting ask. Gives the reply once the user has decided.
@@ -302,6 +304,10 @@ pub fn ask(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draft) 
     let mut reply = None;
     card(theme::WARN).show(ui, |ui| {
         ui.set_width(ui.available_width());
+        if ask.tool == claude_link::ELICITATION {
+            reply = crate::form::show(ui, ask, &mut draft.form);
+            return;
+        }
         reply = match ask.input["questions"].as_array().filter(|_| ask.tool == "AskUserQuestion") {
             Some(questions) => question(ui, ask, questions, draft),
             None => permission(ui, md, ask, draft),

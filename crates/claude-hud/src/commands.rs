@@ -247,7 +247,7 @@ pub fn panel(
 ) -> Option<Action> {
     let mut action = None;
     ui.add_space(6.0);
-    ui.label(RichText::new("COMMANDS").color(theme::ACCENT));
+    ui.label(RichText::new("COMMANDS").color(theme::accent()));
     let field = egui::TextEdit::singleline(search).hint_text("Search commands").desired_width(f32::INFINITY);
     ui.add(field);
     let wanted = search.trim().trim_start_matches('/').to_lowercase();
@@ -255,7 +255,7 @@ pub fn panel(
     let mut none = true;
     ScrollArea::vertical().id_salt("commands").auto_shrink(false).show(ui, |ui| {
         if info.is_null() {
-            ui.label(RichText::new("Claude's own list comes when it has started.").color(theme::DIM));
+            ui.label(RichText::new("Claude's own list comes when it has started.").color(theme::dim()));
         }
         let open = (!wanted.is_empty()).then_some(true);
         if options::fits(&wanted) {
@@ -279,7 +279,7 @@ pub fn panel(
             });
         }
         if none {
-            ui.label(RichText::new("No command fits.").color(theme::DIM));
+            ui.label(RichText::new("No command fits.").color(theme::dim()));
         }
     });
     action
@@ -298,9 +298,9 @@ fn tile(ui: &mut Ui, e: &Entry) -> Option<Action> {
         ui.label(RichText::new(&command).strong());
         ui.label(short(&e.about));
         if !e.hint.is_empty() && e.choices.is_empty() {
-            ui.label(RichText::new(format!("{command} {}", e.hint)).small().color(theme::DIM));
+            ui.label(RichText::new(format!("{command} {}", e.hint)).small().color(theme::dim()));
         }
-        ui.label(RichText::new(click).small().color(theme::ACCENT));
+        ui.label(RichText::new(click).small().color(theme::accent()));
     };
     let button = || egui::Button::new(&command).truncate().min_size(egui::vec2(0.0, 26.0));
     if e.choices.is_empty() {

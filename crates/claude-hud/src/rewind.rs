@@ -59,15 +59,15 @@ pub enum Choice {
 pub fn panel(ui: &mut Ui, r: &Rewind, tasks: usize) -> Option<Choice> {
     let mut choice = None;
     egui::Frame::new()
-        .fill(theme::CARD)
-        .stroke(egui::Stroke::new(1.0, theme::WARN))
+        .fill(theme::card())
+        .stroke(egui::Stroke::new(1.0, theme::warn()))
         .corner_radius(3)
         .inner_margin(8)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Go back to before this message?").heading().color(theme::WARN));
+            ui.label(RichText::new("Go back to before this message?").heading().color(theme::warn()));
             let first = r.text.lines().next().unwrap_or_default();
-            ui.add(egui::Label::new(RichText::new(first).color(theme::DIM)).truncate());
+            ui.add(egui::Label::new(RichText::new(first).color(theme::dim())).truncate());
             match &r.files {
                 Files::Asking => drop(ui.label("Looking which files changed…")),
                 Files::PuttingBack => drop(ui.label("Putting the files back…")),
@@ -80,12 +80,13 @@ pub fn panel(ui: &mut Ui, r: &Rewind, tasks: usize) -> Option<Choice> {
                         }
                     });
                     let about = "Changes made by commands, or by hand to other files, stay as they are.";
-                    ui.label(RichText::new(about).small().color(theme::DIM));
+                    ui.label(RichText::new(about).small().color(theme::dim()));
                 }
             }
             if tasks > 0 {
                 ui.label(
-                    RichText::new("Going back in the conversation ends the work in the background.").color(theme::WARN),
+                    RichText::new("Going back in the conversation ends the work in the background.")
+                        .color(theme::warn()),
                 );
             }
             if r.files == Files::PuttingBack {
@@ -124,7 +125,7 @@ pub fn tasks(ui: &mut Ui, tasks: &[Task]) -> Option<String> {
     if tasks.is_empty() {
         return stop;
     }
-    let title = RichText::new(format!("{} in the background", tasks.len())).color(theme::DIM);
+    let title = RichText::new(format!("{} in the background", tasks.len())).color(theme::dim());
     egui::CollapsingHeader::new(title).id_salt("tasks").default_open(true).show(ui, |ui| {
         ScrollArea::vertical().id_salt("task rows").max_height(110.0).show(ui, |ui| {
             let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
@@ -138,7 +139,7 @@ pub fn tasks(ui: &mut Ui, tasks: &[Task]) -> Option<String> {
                     }
                     if let Some(start) = t.started {
                         let s = now.saturating_sub(start) / 1000;
-                        ui.label(RichText::new(format!("{}:{:02}", s / 60, s % 60)).monospace().color(theme::DIM));
+                        ui.label(RichText::new(format!("{}:{:02}", s / 60, s % 60)).monospace().color(theme::dim()));
                     }
                     ui.add(egui::Label::new(&t.about).truncate()).on_hover_text(&t.about);
                 });

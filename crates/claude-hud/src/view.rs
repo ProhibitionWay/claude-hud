@@ -34,7 +34,7 @@ const LARGE: u32 = 640;
 const SMALL: f32 = 150.0;
 
 impl Cache {
-    fn pictures<'a>(&mut self, ui: &mut Ui, all: impl Iterator<Item = &'a str>) {
+    pub fn pictures<'a>(&mut self, ui: &mut Ui, all: impl Iterator<Item = &'a str>) {
         let all: Vec<&str> = all.collect();
         if all.is_empty() {
             return;
@@ -59,14 +59,14 @@ impl Cache {
                         let r = ui.add(small.sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::ZoomIn);
                         let r = r.on_hover_ui(|ui| {
                             ui.image(p);
-                            ui.label(RichText::new("Click to see it large").small().color(theme::DIM));
+                            ui.label(RichText::new("Click to see it large").small().color(theme::dim()));
                         });
                         if r.clicked() {
                             self.large = texture(ui.ctx(), data, WHOLE);
                             ui.ctx().request_repaint();
                         }
                     }
-                    None => drop(ui.label(RichText::new("A picture that can't be shown").small().color(theme::DIM))),
+                    None => drop(ui.label(RichText::new("A picture that can't be shown").small().color(theme::dim()))),
                 }
             }
         });
@@ -105,7 +105,7 @@ fn texture(ctx: &egui::Context, data: &str, longest: u32) -> Option<egui::Textur
 }
 
 pub fn card(line: Color32) -> Frame {
-    Frame::new().fill(theme::CARD).stroke(Stroke::new(1.0, line)).corner_radius(3).inner_margin(8)
+    Frame::new().fill(theme::card()).stroke(Stroke::new(1.0, line)).corner_radius(3).inner_margin(8)
 }
 
 pub fn markdown(ui: &mut Ui, md: &mut CommonMarkCache, text: &str) {
@@ -146,6 +146,9 @@ fn one_line(ui: &Ui, mut title: egui::text::LayoutJob) -> std::sync::Arc<egui::G
 
 /// One item, or several quiet steps folded into one line.
 pub fn unit(ui: &mut Ui, cache: &mut Cache, items: &[Item], detail: Detail) {
+    if theme::terminal() {
+        return crate::plain::unit(ui, cache, items, detail);
+    }
     let steps = items.iter().filter(|i| matches!(i, Item::Tool(_))).count();
     match items {
         _ if steps > 1 => {
@@ -161,7 +164,7 @@ pub fn unit(ui: &mut Ui, cache: &mut Cache, items: &[Item], detail: Detail) {
                 names.iter().map(|(n, count)| if *count > 1 { format!("{n} ×{count}") } else { (*n).into() }).collect();
             let font = egui::TextStyle::Body.resolve(ui.style());
             let title = format!("{steps} steps: {}", names.join(", "));
-            let title = egui::text::LayoutJob::simple_singleline(title, font, theme::DIM);
+            let title = egui::text::LayoutJob::simple_singleline(title, font, theme::dim());
             egui::CollapsingHeader::new(one_line(ui, title)).id_salt("steps").show(ui, |ui| {
                 for (n, i) in items.iter().enumerate() {
                     ui.push_id(n, |ui| item(ui, cache, i, detail));
@@ -180,7 +183,7 @@ fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
     let all = detail == Detail::Everything;
     match item {
         Item::User { text, pictures, .. } => {
-            card(theme::ACCENT.gamma_multiply(0.5)).show(ui, |ui| {
+            card(theme::accent().gamma_multiply(0.5)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if !text.is_empty() {
                     ui.label(text);
@@ -190,26 +193,26 @@ fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
         }
         Item::Text(text) => markdown(ui, &mut cache.md, text),
         Item::Thinking(text) => {
-            egui::CollapsingHeader::new(RichText::new("Thinking").color(theme::DIM))
+            egui::CollapsingHeader::new(RichText::new("Thinking").color(theme::dim()))
                 .id_salt(("thinking", all))
                 .default_open(all)
-                .show(ui, |ui| ui.label(RichText::new(text).color(theme::DIM)));
+                .show(ui, |ui| ui.label(RichText::new(text).color(theme::dim())));
         }
         Item::Tool(t) => tool(ui, cache, t, all),
         Item::Shell(s) => shell(ui, s),
         Item::Note { text, error } => {
-            ui.label(RichText::new(text).small().color(if *error { theme::BAD } else { theme::DIM }));
+            ui.label(RichText::new(text).small().color(if *error { theme::bad() } else { theme::dim() }));
         }
     }
 }
 
 fn shell(ui: &mut Ui, s: &Shell) {
     let failed = s.output.as_ref().is_some_and(|o| o.failed);
-    card(if failed { theme::BAD.gamma_multiply(0.6) } else { theme::ACCENT.gamma_multiply(0.3) }).show(ui, |ui| {
+    card(if failed { theme::bad().gamma_multiply(0.6) } else { theme::accent().gamma_multiply(0.3) }).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.label(RichText::new(format!("! {}", s.command)).monospace().color(theme::ACCENT));
+        ui.label(RichText::new(format!("! {}", s.command)).monospace().color(theme::accent()));
         let Some(o) = &s.output else {
-            ui.label(RichText::new("Running").small().color(theme::DIM));
+            ui.label(RichText::new("Running").small().color(theme::dim()));
             return;
         };
         for (n, (text, error)) in [(&o.out, false), (&o.err, true)].into_iter().enumerate() {
@@ -218,19 +221,19 @@ fn shell(ui: &mut Ui, s: &Shell) {
             }
         }
         if o.out.is_empty() && o.err.is_empty() {
-            ui.label(RichText::new("No output").small().color(theme::DIM));
+            ui.label(RichText::new("No output").small().color(theme::dim()));
         }
         if !s.sent {
-            ui.label(RichText::new("Claude gets this with your next message").small().color(theme::DIM));
+            ui.label(RichText::new("Claude gets this with your next message").small().color(theme::dim()));
         }
     });
 }
 
 fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
     let (mark, color) = match &t.result {
-        None => ("…", theme::WARN),
-        Some(r) if r.is_error => ("✖", theme::BAD),
-        Some(_) => ("✔", theme::GOOD),
+        None => ("…", theme::warn()),
+        Some(r) if r.is_error => ("✖", theme::bad()),
+        Some(_) => ("✔", theme::good()),
     };
     card(ui.visuals().widgets.noninteractive.bg_stroke.color).show(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -238,8 +241,8 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
         let font = egui::TextStyle::Body.resolve(ui.style());
         let mut add = |text: String, color| title.append(&text, 0.0, egui::TextFormat::simple(font.clone(), color));
         add(format!("{mark} "), color);
-        add(format!("{}  ", t.name), theme::ACCENT);
-        add(summary(&t.input), theme::DIM);
+        add(format!("{}  ", t.name), theme::accent());
+        add(summary(&t.input), theme::dim());
         egui::CollapsingHeader::new(one_line(ui, title))
             .id_salt((&t.id, all))
             .default_open(all || is_edit(&t.input))
@@ -247,7 +250,7 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
                 // Its boxes and those of the result need different ids, else they scroll together.
                 ui.push_id("input", |ui| input(ui, &t.name, &t.input));
                 for line in &t.inner {
-                    ui.label(RichText::new(format!("› {line}")).small().color(theme::DIM));
+                    ui.label(RichText::new(format!("› {line}")).small().color(theme::dim()));
                 }
                 if let Some(r) = &t.result
                     && !r.text.is_empty()
@@ -263,40 +266,40 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
     });
 }
 
-fn is_edit(input: &Value) -> bool {
+pub fn is_edit(input: &Value) -> bool {
     input["old_string"].is_string() && input["new_string"].is_string()
 }
 
 /// What a tool is asked to do, in the form that is easiest to check.
-fn input(ui: &mut Ui, name: &str, v: &Value) {
+pub fn input(ui: &mut Ui, name: &str, v: &Value) {
     if let Some(path) = v["file_path"].as_str() {
-        ui.label(RichText::new(path).monospace().color(theme::DIM));
+        ui.label(RichText::new(path).monospace().color(theme::dim()));
     }
     if let (Some(old), Some(new)) = (v["old_string"].as_str(), v["new_string"].as_str()) {
         if v["replace_all"] == true {
-            ui.label(RichText::new("Replaces every match").color(theme::WARN));
+            ui.label(RichText::new("Replaces every match").color(theme::warn()));
         }
         diff(ui, old, new);
     } else if let Some(content) = v["content"].as_str().filter(|_| name == "Write") {
         diff(ui, "", content);
     } else if let Some(command) = v["command"].as_str() {
         if let Some(d) = v["description"].as_str() {
-            ui.label(RichText::new(d).color(theme::DIM));
+            ui.label(RichText::new(d).color(theme::dim()));
         }
         output(ui, command, false);
     } else {
         for (key, value) in v.as_object().into_iter().flatten().filter(|(k, _)| *k != "file_path") {
             let text = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
-            ui.label(RichText::new(key).small().color(theme::DIM));
+            ui.label(RichText::new(key).small().color(theme::dim()));
             ui.push_id(key, |ui| output(ui, &text, false));
         }
     }
 }
 
-fn output(ui: &mut Ui, text: &str, error: bool) {
+pub fn output(ui: &mut Ui, text: &str, error: bool) {
     let shown: String = text.chars().take(MAX_SHOWN).collect();
     let cut = shown.len() < text.len();
-    let color = if error { theme::BAD } else { ui.visuals().text_color() };
+    let color = if error { theme::bad() } else { ui.visuals().text_color() };
     ScrollArea::vertical().id_salt("output").max_height(300.0).show(ui, |ui| {
         ui.add(Label::new(RichText::new(shown).monospace().color(color)).wrap());
     });
@@ -311,13 +314,13 @@ fn diff(ui: &mut Ui, old: &str, new: &str) {
     let diff = TextDiff::from_lines(old, new);
     for (n, change) in diff.iter_all_changes().enumerate() {
         if n == 600 {
-            job.append("… (more lines)", 0.0, egui::TextFormat::simple(font.clone(), theme::WARN));
+            job.append("… (more lines)", 0.0, egui::TextFormat::simple(font.clone(), theme::warn()));
             break;
         }
         let (sign, color) = match change.tag() {
-            ChangeTag::Delete => ('-', theme::BAD),
-            ChangeTag::Insert => ('+', theme::GOOD),
-            ChangeTag::Equal => (' ', theme::DIM),
+            ChangeTag::Delete => ('-', theme::bad()),
+            ChangeTag::Insert => ('+', theme::good()),
+            ChangeTag::Equal => (' ', theme::dim()),
         };
         let line = format!("{sign} {}\n", change.value().trim_end_matches(['\r', '\n']));
         let mut format = egui::TextFormat::simple(font.clone(), color);
@@ -348,7 +351,7 @@ pub fn ask(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draft) 
         *draft = Draft { request_id: ask.request_id.clone(), ..Draft::default() };
     }
     let mut reply = None;
-    card(theme::WARN).show(ui, |ui| {
+    card(theme::warn()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if ask.tool == claude_link::ELICITATION {
             reply = crate::form::show(ui, ask, &mut draft.form);
@@ -365,9 +368,9 @@ pub fn ask(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draft) 
 fn permission(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draft) -> Option<Value> {
     let plan = ask.input["plan"].as_str().filter(|_| ask.tool == "ExitPlanMode");
     let title = if plan.is_some() { "Start with this plan?".into() } else { format!("Allow {}?", ask.tool) };
-    ui.label(RichText::new(title).heading().color(theme::WARN));
+    ui.label(RichText::new(title).heading().color(theme::warn()));
     if let Some(d) = ask.description.as_ref().filter(|_| ask.input["description"].is_null()) {
-        ui.label(RichText::new(d).color(theme::DIM));
+        ui.label(RichText::new(d).color(theme::dim()));
     }
     let room = (ui.ctx().content_rect().height() * 0.4).max(120.0);
     ScrollArea::vertical().id_salt("ask").max_height(room).show(ui, |ui| match plan {
@@ -379,7 +382,7 @@ fn permission(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draf
         (i.consume_key(egui::Modifiers::ALT, egui::Key::Y), i.consume_key(egui::Modifiers::ALT, egui::Key::N))
     });
     ui.horizontal_wrapped(|ui| {
-        if yes | ui.button(RichText::new(if plan.is_some() { "Approve" } else { "Allow" }).color(theme::GOOD)).clicked()
+        if yes | ui.button(RichText::new(if plan.is_some() { "Approve" } else { "Allow" }).color(theme::good())).clicked()
         {
             reply = Some(request::allow(ask, &[]));
         }
@@ -400,14 +403,14 @@ fn permission(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draf
             }
         }
         if no
-            | ui.button(RichText::new(if plan.is_some() { "Keep planning" } else { "Deny" }).color(theme::BAD))
+            | ui.button(RichText::new(if plan.is_some() { "Keep planning" } else { "Deny" }).color(theme::bad()))
                 .clicked()
         {
             let reason = draft.reason.trim();
             reply = Some(request::deny(ask, if reason.is_empty() { "The user said no." } else { reason }));
         }
         ui.add(TextEdit::singleline(&mut draft.reason).hint_text("Reason or what to do instead").desired_width(280.0));
-        ui.label(RichText::new("Alt+Y yes, Alt+N no").small().color(theme::DIM));
+        ui.label(RichText::new("Alt+Y yes, Alt+N no").small().color(theme::dim()));
     });
     reply
 }
@@ -451,7 +454,7 @@ fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft) -> O
             let many = q["multiSelect"] == true;
             let (picks, other) = (&mut draft.picks[i], &mut draft.other[i]);
             picks.resize(options.len(), false);
-            ui.label(RichText::new(text).heading().color(theme::WARN));
+            ui.label(RichText::new(text).heading().color(theme::warn()));
             for (n, o) in options.iter().enumerate() {
                 let label = o["label"].as_str().unwrap_or_default();
                 let clicked = if many {
@@ -468,7 +471,7 @@ fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft) -> O
                     other.clear();
                 }
                 if let Some(d) = o["description"].as_str() {
-                    ui.indent(("about", i, n), |ui| ui.label(RichText::new(d).small().color(theme::DIM)));
+                    ui.indent(("about", i, n), |ui| ui.label(RichText::new(d).small().color(theme::dim())));
                 }
             }
             let typed = ui.add(TextEdit::singleline(other).id_salt(("other", i)).hint_text("Something else"));

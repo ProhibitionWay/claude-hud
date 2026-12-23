@@ -128,17 +128,17 @@ fn state(s: &Server, on: bool, live: bool) -> (String, Color32) {
         n => format!("{n} tools"),
     };
     let (text, color) = match (on, s.status) {
-        (_, Status::Disabled) => ("off in Claude itself", theme::DIM),
-        (false, Status::Unnamed) => ("off", theme::DIM),
-        (false, _) if live => ("off once Claude is idle", theme::DIM),
-        (false, _) => ("off", theme::DIM),
-        (true, Status::Unnamed) if live => ("starts once Claude is idle", theme::DIM),
-        (true, Status::Unnamed) => ("not found by Claude here", theme::DIM),
-        (true, Status::Pending) => ("connecting…", theme::DIM),
-        (true, Status::Connected) => return (format!("connected  ·  {tools}"), theme::GOOD),
-        (true, Status::SignIn) => ("needs you to sign in", theme::WARN),
-        (true, Status::Failed) if s.error.is_empty() => ("not connected", theme::BAD),
-        (true, Status::Failed) => return (format!("failed: {}", s.error), theme::BAD),
+        (_, Status::Disabled) => ("off in Claude itself", theme::dim()),
+        (false, Status::Unnamed) => ("off", theme::dim()),
+        (false, _) if live => ("off once Claude is idle", theme::dim()),
+        (false, _) => ("off", theme::dim()),
+        (true, Status::Unnamed) if live => ("starts once Claude is idle", theme::dim()),
+        (true, Status::Unnamed) => ("not found by Claude here", theme::dim()),
+        (true, Status::Pending) => ("connecting…", theme::dim()),
+        (true, Status::Connected) => return (format!("connected  ·  {tools}"), theme::good()),
+        (true, Status::SignIn) => ("needs you to sign in", theme::warn()),
+        (true, Status::Failed) if s.error.is_empty() => ("not connected", theme::bad()),
+        (true, Status::Failed) => return (format!("failed: {}", s.error), theme::bad()),
     };
     (text.into(), color)
 }
@@ -163,7 +163,7 @@ pub fn show(ui: &mut Ui, pane: &Pane, choices: &mut Choices, defaults: Option<&C
     let mut ask = (pane.list.is_none() && !pane.asking).then_some(Ask::Look);
     let about = "Programs and services that give Claude more tools. For a change Claude starts again \
                  as soon as it is idle, and the conversation goes on.";
-    ui.label(RichText::new(about).color(theme::DIM));
+    ui.label(RichText::new(about).color(theme::dim()));
     ui.horizontal(|ui| {
         if ui.add_enabled(!pane.asking, egui::Button::new("Check again")).clicked() {
             ask = Some(Ask::Look);
@@ -175,24 +175,24 @@ pub fn show(ui: &mut Ui, pane: &Pane, choices: &mut Choices, defaults: Option<&C
             }
         } else {
             let text = "Servers are added and signed in to on the Project settings page of a project.";
-            ui.label(RichText::new(text).small().color(theme::DIM));
+            ui.label(RichText::new(text).small().color(theme::dim()));
         }
     });
     match &pane.list {
         Some(Err(e)) => {
-            ui.label(RichText::new(format!("The servers could not be read: {e}")).color(theme::BAD));
+            ui.label(RichText::new(format!("The servers could not be read: {e}")).color(theme::bad()));
         }
         None => {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Asking Claude which there are…").color(theme::DIM));
+                ui.label(RichText::new("Asking Claude which there are…").color(theme::dim()));
             });
         }
         Some(Ok(_)) => {}
     }
     let all = pane.all(choices, defaults);
     if all.is_empty() && matches!(pane.list, Some(Ok(_))) {
-        ui.label(RichText::new("Claude has none here.").color(theme::DIM));
+        ui.label(RichText::new("Claude has none here.").color(theme::dim()));
     }
     for s in &all {
         let fallback = defaults.is_none_or(|d| d.serves(&s.name));

@@ -87,10 +87,10 @@ impl Mood {
 
     fn color(self) -> Color32 {
         match self {
-            Mood::Asking | Mood::Limit => theme::WARN,
-            Mood::Retrying => theme::BAD,
-            Mood::Offline => theme::DIM,
-            _ => theme::ACCENT,
+            Mood::Asking | Mood::Limit => theme::warn(),
+            Mood::Retrying => theme::bad(),
+            Mood::Offline => theme::dim(),
+            _ => theme::accent(),
         }
     }
 }
@@ -313,12 +313,12 @@ pub fn show(ui: &mut Ui, mood: Mood, more: &str) {
             job.append(
                 "\n",
                 0.0,
-                TextFormat { line_height: Some(line), ..TextFormat::simple(font.clone(), theme::DIM) },
+                TextFormat { line_height: Some(line), ..TextFormat::simple(font.clone(), theme::dim()) },
             );
         }
         let row: Vec<_> = row.iter().enumerate().map(|(x, c)| (c.0, step(c.1), eye(mood, t, x, n))).collect();
         for run in row.chunk_by(|a, b| (a.1, a.2) == (b.1, b.2)) {
-            let color = if run[0].2 { theme::EYE } else { mood.color() }.gamma_multiply(f32::from(run[0].1) / 10.0);
+            let color = if run[0].2 { theme::eye() } else { mood.color() }.gamma_multiply(f32::from(run[0].1) / 10.0);
             let format = TextFormat::simple(font.clone(), color);
             let format = TextFormat { line_height: Some(line), extra_letter_spacing: line / 2.0 - wide, ..format };
             job.append(&run.iter().map(|c| c.0).collect::<String>(), 0.0, format);
@@ -329,14 +329,19 @@ pub fn show(ui: &mut Ui, mood: Mood, more: &str) {
     ui.expand_to_include_rect(all);
     let place = egui::pos2(all.left(), all.center().y - picture.size().y / 2.0);
     let beside = place.x + picture.size().x + 12.0;
-    ui.painter().galley(place, picture, theme::ACCENT);
+    ui.painter().galley(place, picture, theme::accent());
     let text = egui::Rect::from_min_max(egui::pos2(beside, all.center().y - 26.0), all.max);
     ui.scope_builder(egui::UiBuilder::new().max_rect(text), |ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.set_max_width((all.right() - beside).max(20.0));
-        ui.label(RichText::new(mood.name()).color(mood.color()));
+        // Smaller where the longest word has no room: it would break inside.
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let wide = |word: &str| ui.painter().layout_no_wrap(word.into(), font.clone(), mood.color()).size().x;
+        let longest = mood.name().split(' ').map(wide).fold(1.0, f32::max);
+        let size = font.size * (ui.available_width() / longest * 0.98).clamp(0.6, 1.0);
+        ui.label(RichText::new(mood.name()).color(mood.color()).size(size));
         if !more.is_empty() {
-            ui.add(egui::Label::new(RichText::new(more).small().color(theme::DIM)).truncate()).on_hover_text(more);
+            ui.add(egui::Label::new(RichText::new(more).small().color(theme::dim())).truncate()).on_hover_text(more);
         }
     });
 }

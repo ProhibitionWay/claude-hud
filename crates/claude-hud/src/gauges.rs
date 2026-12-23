@@ -9,7 +9,6 @@ pub const WIDE: f32 = 430.0;
 const ROW: f32 = 21.0;
 const PAD: f32 = 7.0;
 const WEEK: u64 = 7 * 24 * 3600;
-const FILL: Color32 = Color32::from_rgb(38, 132, 164);
 
 #[derive(Debug, PartialEq)]
 pub struct Row {
@@ -27,9 +26,9 @@ pub struct Row {
 /// Quiet as long as nothing is near its limit.
 fn colors(share: f64) -> (Color32, Color32) {
     match share {
-        s if s >= 0.9 => (theme::BAD, theme::BAD),
-        s if s >= 0.8 => (theme::WARN, theme::WARN),
-        _ => (FILL, theme::TEXT),
+        s if s >= 0.9 => (theme::bad(), theme::bad()),
+        s if s >= 0.8 => (theme::warn(), theme::warn()),
+        _ => (theme::fill(), theme::text()),
     }
 }
 
@@ -44,8 +43,15 @@ fn span(seconds: u64) -> String {
 }
 
 fn unknown(name: String) -> Row {
-    let texts = vec![("–".to_owned(), theme::DIM)];
-    Row { name, used: 0.0, even: None, color: FILL, texts, about: "Claude tells it with its first answer".into() }
+    let texts = vec![("–".to_owned(), theme::dim())];
+    Row {
+        name,
+        used: 0.0,
+        even: None,
+        color: theme::fill(),
+        texts,
+        about: "Claude tells it with its first answer".into(),
+    }
 }
 
 /// `now`: seconds since 1970, as in the limits. `share`: how full the model is, in percent.
@@ -54,7 +60,7 @@ pub fn rows(tokens: Option<u64>, limit: u64, share: Option<f64>, limits: &[Limit
     let (color, text) = colors(used);
     let text = match tokens {
         Some(t) => (format!("{} / {} ({:.0}%)", autorun::short(t), autorun::short(limit), used * 100.0), text),
-        None => (format!("– / {}", autorun::short(limit)), theme::DIM),
+        None => (format!("– / {}", autorun::short(limit)), theme::dim()),
     };
     let mut about = "How full this conversation is, against its context limit (Project settings)".to_owned();
     if let Some(p) = share {
@@ -76,7 +82,7 @@ pub fn rows(tokens: Option<u64>, limit: u64, share: Option<f64>, limits: &[Limit
         let mut texts = vec![(format!("{:.0}% used", used * 100.0), text)];
         let mut about = "Your plan's limit".to_owned();
         if let Some(left) = l.resets.and_then(|r| r.checked_sub(now)).filter(|s| *s > 0).map(span) {
-            texts.push((format!("resets in {left}"), theme::DIM));
+            texts.push((format!("resets in {left}"), theme::dim()));
             about += &format!(". It starts again in {left}");
         }
         rows.push(Row { name, used, even: None, color, texts, about });
@@ -91,10 +97,10 @@ fn pace(week: &Limit, now: u64) -> Option<Row> {
     let gone = (WEEK - left) as f64 / WEEK as f64;
     let points = ((week.used - gone) * 100.0).round() as i64;
     let (text, color, advice) = match points {
-        10.. => (format!("Well over by {points} pts"), theme::BAD, "Slow down, or it runs out early"),
-        3.. => (format!("Over by {points} pts"), theme::WARN, "A little fast"),
-        -2.. => ("On pace".into(), theme::GOOD, "It lasts just until the reset"),
-        _ => (format!("Under by {} pts", -points), theme::ACCENT, "There is room for more"),
+        10.. => (format!("Well over by {points} pts"), theme::bad(), "Slow down, or it runs out early"),
+        3.. => (format!("Over by {points} pts"), theme::warn(), "A little fast"),
+        -2.. => ("On pace".into(), theme::good(), "It lasts just until the reset"),
+        _ => (format!("Under by {} pts", -points), theme::accent(), "There is room for more"),
     };
     let left = span(left);
     let about = format!(
@@ -102,7 +108,7 @@ fn pace(week: &Limit, now: u64) -> Option<Row> {
         week.used * 100.0,
         gone * 100.0
     );
-    let texts = vec![(text, color), (format!("{left} left"), theme::DIM)];
+    let texts = vec![(text, color), (format!("{left} left"), theme::dim())];
     Some(Row { name: "Pace".into(), used: week.used, even: Some(gone), color, texts, about })
 }
 
@@ -114,8 +120,8 @@ pub fn height(rows: &[Row]) -> f32 {
 pub fn show(ui: &mut Ui, rows: &[Row]) {
     let (card, _) = ui.allocate_exact_size(vec2(ui.available_width(), height(rows)), Sense::hover());
     let paint = ui.painter().with_clip_rect(card);
-    let line = Stroke::new(1.0, theme::LINE);
-    paint.rect(card, CornerRadius::same(3), theme::DEEP, line, StrokeKind::Inside);
+    let line = Stroke::new(1.0, theme::line());
+    paint.rect(card, CornerRadius::same(3), theme::deep(), line, StrokeKind::Inside);
     let font = TextStyle::Body.resolve(ui.style());
     let bar = if card.width() < 400.0 { 90.0 } else { 140.0 };
     for (i, row) in rows.iter().enumerate() {
@@ -131,7 +137,7 @@ pub fn show(ui: &mut Ui, rows: &[Row]) {
         };
         let start = card.min.x + 10.0;
         let name = row.name.split(' ').next_back().unwrap_or_default();
-        write(start, start + 60.0, name, theme::DIM);
+        write(start, start + 60.0, name, theme::dim());
         let track = Rect::from_min_size(pos2(start + 62.0, y - 4.0), vec2(bar, 8.0));
         draw(&paint, track, row);
         let mut x = track.max.x + 12.0;
@@ -156,16 +162,16 @@ fn draw(paint: &egui::Painter, track: Rect, row: &Row) {
             paint.with_clip_rect(area.intersect(paint.clip_rect())).rect_filled(track, round, color);
         }
     };
-    paint.rect_filled(track, round, theme::CARD);
+    paint.rect_filled(track, round, theme::card());
     match row.even {
         Some(even) => {
-            part(0.0, row.used.min(even), FILL);
+            part(0.0, row.used.min(even), theme::fill());
             part(even, row.used, row.color);
         }
         None => part(0.0, row.used, row.color),
     }
-    paint.rect_stroke(track, round, Stroke::new(1.0, theme::LINE), StrokeKind::Outside);
+    paint.rect_stroke(track, round, Stroke::new(1.0, theme::line()), StrokeKind::Outside);
     if let Some(even) = row.even {
-        paint.vline(at(even), track.y_range().expand(3.0), Stroke::new(2.0, theme::TEXT));
+        paint.vline(at(even), track.y_range().expand(3.0), Stroke::new(2.0, theme::text()));
     }
 }

@@ -1413,6 +1413,31 @@ fn jarvis_is_switched_for_each_window() {
 }
 
 #[test]
+fn the_side_panel_collapses_to_a_high_button() {
+    let (_dir, [one, two]) = folders(["one", "two"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
+    w.state_mut().open_folder(two);
+    w.run_steps(12);
+    let (orb, button) = (w.get_by_label("J.A.R.V.I.S").rect(), w.get_by_label("Collapse").rect());
+    assert!(button.top() >= orb.bottom() && (button.center().x - orb.center().x).abs() < 2.0, "{orb} {button}");
+    let field = |w: &Harness<'static, Window>| w.get_by_role(egui::accesskit::Role::MultilineTextInput).rect().left();
+    let before = field(&w);
+    w.get_by_label("Collapse").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("New chat").is_none() && field(&w) < before);
+    let r = w.get_by_label("Show the side panel").rect();
+    assert!(r.width() < 30.0 && r.height() > 600.0, "{r}");
+    w.get_by_label("one").click();
+    w.run_steps(12);
+    let mut kept = Saved::default();
+    eframe::App::save(w.state_mut(), &mut kept);
+    assert_eq!(kept.0["narrow"], "true", "in all tabs, and at the next start");
+    w.get_by_label("Show the side panel").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("New chat").is_some() && (field(&w) - before).abs() < 1.0, "as wide as before");
+}
+
+#[test]
 fn the_ring_of_the_start_is_round() {
     let mut w = window(Start { intro: true, ..no_claude() });
     for (size, scale) in [((1200.0, 800.0), 1.0), ((1083.0, 553.0), 1.75), ((2000.0, 1100.0), 1.25)] {
@@ -1961,6 +1986,70 @@ fn a_tab_tells_a_command_that_still_runs_from_an_agent() {
 }
 
 #[test]
+fn the_look_changes_at_once_and_stays() {
+    use crate::theme::{self, Look};
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), None);
+    let panel = |w: &Harness<'static, Window>| w.ctx.global_style().visuals.panel_fill;
+    let (before, accent) = (panel(&w), theme::accent());
+    w.state_mut().pane.settings = true;
+    w.run_steps(12);
+    w.get_by_label("Claude terminal").click();
+    w.run_steps(12);
+    let mut kept = Saved::default();
+    eframe::App::save(w.state_mut(), &mut kept);
+    assert_eq!(Look::read(&kept.0["look"]), Look::Terminal, "for the next start");
+    assert!(panel(&w) != before && theme::accent() != accent);
+    w.get_by_label("JARVIS").click();
+    w.run_steps(12);
+    assert!(panel(&w) == before && theme::accent() == accent);
+    for (look, ..) in Look::ALL {
+        assert_eq!(Look::read(look.written()), look);
+    }
+    assert_eq!(Look::read(""), Look::Jarvis);
+}
+
+/// The harness also fails on a character that no font has.
+#[test]
+fn a_conversation_is_drawn_as_in_a_terminal() {
+    let look = crate::theme::Look::Terminal;
+    let (_dir, [one]) = folders(["one"]);
+    let mut w = windows(Start { look, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one));
+    w.run_steps(12);
+    w.state_mut().chat = Chat::default();
+    w.state_mut().chat.said("do it", vec![], None);
+    let call = |id: &str, name: &str, input: serde_json::Value| json!({"type":"assistant","message":{"id":id,"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}});
+    let result = |id: &str, text: &str, bad: bool| json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":id,"content":text,"is_error":bad}]}});
+    for line in [
+        call("a", "Bash", json!({"command":"ls","description":"List files"})),
+        result("a", "x", false),
+        call("b", "Read", json!({"file_path":"a.txt"})),
+        result("b", "y", false),
+        call("c", "Bash", json!({"command":"cat no","description":"Read what is not there"})),
+        result("c", "No such file", true),
+        call("d", "Bash", json!({"command":"sleep 9","description":"Wait a little"})),
+        json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"t","task_type":"local_bash"}]}),
+    ] {
+        w.state_mut().event(Event::parse(&line.to_string()));
+    }
+    w.state_mut().chat.busy = true;
+    for mode in ["auto", "acceptEdits", "plan", "bypassPermissions", "default"] {
+        w.state_mut().chat.mode = Some(mode.into());
+        w.run_steps(12);
+    }
+    for text in ["Ran 1 shell command, read 1 file", "Read what is not there", "Wait a little", "$ sleep 9"] {
+        w.get_by_label(text);
+    }
+    w.get_by_label_contains("1 shell · esc to interrupt");
+    w.get_by_label("Ran 1 shell command, read 1 file").click();
+    w.run_steps(12);
+    w.get_by_label("List files");
+
+    w.state_mut().event(Event::parse(r#"{"type":"result"}"#));
+    w.run_steps(12);
+    w.get_by_label_contains("Worked for");
+}
+
+#[test]
 fn a_tab_gets_another_name() {
     let (dir, [one, two]) = folders(["one", "two"]);
     let store = Store(Some(dir.path().join("kept")));
@@ -1995,7 +2084,7 @@ fn a_tab_gets_another_name() {
     let at = w.state().active().unwrap();
     w.state_mut().pane.open[at].admin = true;
     w.run_steps(3);
-    w.get_by_role_and_label(egui::Role::Button, "Admin: Main game").click_secondary();
+    w.get_by_role_and_label(egui::Role::Button, "Main game").click_secondary();
     w.run_steps(12);
     w.get_by_label("Rename…").click();
     w.run_steps(3);
@@ -3884,8 +3973,8 @@ fn the_eye_of_the_start_is_that_of_jarvis() {
         });
         runs.filter(|r| r.0).map(|r| r.1).collect::<Vec<_>>()
     };
-    assert!(!colors('@').is_empty() && colors('@').iter().all(|c| *c == crate::theme::EYE));
-    assert!(colors('#').iter().all(|c| *c == crate::theme::ACCENT));
+    assert!(!colors('@').is_empty() && colors('@').iter().all(|c| *c == crate::theme::eye()));
+    assert!(colors('#').iter().all(|c| *c == crate::theme::accent()));
 }
 
 #[test]
@@ -4276,7 +4365,7 @@ fn the_log_wraps_to_the_window() {
         let mut themed = false;
         let mut w = Harness::builder().with_size([900.0, 700.0]).build_ui(move |ui| {
             if !std::mem::replace(&mut themed, true) {
-                crate::theme::apply(ui.ctx());
+                crate::theme::apply(ui.ctx(), Default::default());
                 return;
             }
             let left = ui.max_rect().left();
@@ -4549,7 +4638,7 @@ fn what_is_inside_wraps_too() {
         let mut themed = false;
         let mut w = Harness::builder().with_size([900.0, 900.0]).build_ui(move |ui| {
             if !std::mem::replace(&mut themed, true) {
-                crate::theme::apply(ui.ctx());
+                crate::theme::apply(ui.ctx(), Default::default());
                 return;
             }
             crate::view::unit(ui, &mut cache, std::slice::from_ref(&item), Detail::Normal);

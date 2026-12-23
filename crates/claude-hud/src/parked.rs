@@ -70,13 +70,13 @@ impl Parked {
 
     fn state(&self) -> (&'static str, Color32) {
         match &self.chat {
-            c if c.ended => ("ended", theme::BAD),
-            c if !c.asks.is_empty() => ("asks you", theme::WARN),
-            c if c.busy => ("working", theme::ACCENT),
-            c if c.auto.waits().is_some() => ("until the reset", theme::DIM),
-            c if !c.idle() => ("waiting", theme::DIM),
-            c if c.auto.reopened => ("stopped", theme::WARN),
-            _ => ("done", theme::GOOD),
+            c if c.ended => ("ended", theme::bad()),
+            c if !c.asks.is_empty() => ("asks you", theme::warn()),
+            c if c.busy => ("working", theme::accent()),
+            c if c.auto.waits().is_some() => ("until the reset", theme::dim()),
+            c if !c.idle() => ("waiting", theme::dim()),
+            c if c.auto.reopened => ("stopped", theme::warn()),
+            _ => ("done", theme::good()),
         }
     }
 }
@@ -91,7 +91,7 @@ pub fn list(ui: &mut Ui, parked: &[Parked]) -> Option<Click> {
     if parked.is_empty() {
         return click;
     }
-    ui.label(RichText::new("AT WORK").small().color(theme::ACCENT));
+    ui.label(RichText::new("AT WORK").small().color(theme::accent()));
     for (i, p) in parked.iter().enumerate() {
         let title = p.title();
         let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);

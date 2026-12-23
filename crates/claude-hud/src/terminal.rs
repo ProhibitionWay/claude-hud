@@ -540,10 +540,10 @@ impl Terminal {
                 (fg, bg, filled) = (bg, fg, true);
             }
             if content.selection.is_some_and(|s| s.contains(c.point)) {
-                (bg, filled) = (Color32::from_rgb(20, 85, 110), true);
+                (bg, filled) = (theme::marked(), true);
             }
             if block && c.point == cursor.point {
-                (fg, bg, filled) = (palette(NamedColor::Background as usize), theme::ACCENT, true);
+                (fg, bg, filled) = (palette(NamedColor::Background as usize), theme::cursor(), true);
             }
             let width = if c.flags.contains(Flags::WIDE_CHAR) { 2 } else { 1 };
             if filled {
@@ -595,17 +595,17 @@ impl Terminal {
         match cursor.shape {
             CursorShape::Hidden => {}
             _ if !focused => {
-                painter.rect_stroke(r, 0.0, Stroke::new(1.0, theme::DIM), StrokeKind::Inside);
+                painter.rect_stroke(r, 0.0, Stroke::new(1.0, theme::dim()), StrokeKind::Inside);
             }
             CursorShape::Block => {}
             CursorShape::HollowBlock => {
-                painter.rect_stroke(r, 0.0, Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside);
+                painter.rect_stroke(r, 0.0, Stroke::new(1.0, theme::accent()), StrokeKind::Inside);
             }
             CursorShape::Beam => {
-                painter.rect_filled(r.with_max_x(r.left() + 2.0), 0.0, theme::ACCENT);
+                painter.rect_filled(r.with_max_x(r.left() + 2.0), 0.0, theme::accent());
             }
             CursorShape::Underline => {
-                painter.rect_filled(r.with_min_y(r.bottom() - 2.0), 0.0, theme::ACCENT);
+                painter.rect_filled(r.with_min_y(r.bottom() - 2.0), 0.0, theme::accent());
             }
         }
     }
@@ -692,35 +692,16 @@ fn dim(c: Color32, flags: Flags) -> Color32 {
 
 /// Numbers as in `alacritty_terminal::term::color`.
 fn palette(i: usize) -> Color32 {
-    const BASE: [(u8, u8, u8); 16] = [
-        (20, 34, 44),
-        (235, 95, 95),
-        (85, 205, 145),
-        (235, 180, 80),
-        (85, 150, 245),
-        (200, 125, 235),
-        (70, 195, 230),
-        (195, 212, 222),
-        (100, 128, 145),
-        (255, 125, 125),
-        (120, 240, 180),
-        (255, 210, 115),
-        (125, 180, 255),
-        (225, 160, 255),
-        (115, 228, 255),
-        (240, 248, 252),
-    ];
-    let rgb = |(r, g, b)| Color32::from_rgb(r, g, b);
     let step = |n: usize| if n == 0 { 0 } else { 55 + 40 * n as u8 };
     match i {
-        0..16 => rgb(BASE[i]),
-        16..232 => rgb((step((i - 16) / 36), step((i - 16) / 6 % 6), step((i - 16) % 6))),
+        0..16 => theme::ansi(i),
+        16..232 => Color32::from_rgb(step((i - 16) / 36), step((i - 16) / 6 % 6), step((i - 16) % 6)),
         232..=255 => Color32::from_gray(8 + 10 * (i - 232) as u8),
-        257 | 268 => Color32::from_rgb(3, 8, 12),
-        258 => theme::ACCENT,
-        259..267 => dim(rgb(BASE[i - 259]), Flags::DIM),
-        267 => rgb(BASE[15]),
-        _ => Color32::from_rgb(208, 228, 238),
+        257 | 268 => theme::deep(),
+        258 => theme::cursor(),
+        259..267 => dim(theme::ansi(i - 259), Flags::DIM),
+        267 => theme::ansi(15),
+        _ => theme::letters(),
     }
 }
 

@@ -228,6 +228,8 @@ pub struct Pane {
     pub settings: bool,
     /// Jarvis is on in this window.
     pub jarvis: bool,
+    /// The side panel is collapsed in this window.
+    pub narrow: bool,
     /// The owner is asked whether to close this one although it is at work.
     pub asked: Option<u64>,
     /// The owner is asked whether to close the window although something is at work.
@@ -259,6 +261,7 @@ impl Pane {
             keys: false,
             settings: false,
             jarvis: false,
+            narrow: false,
             asked: None,
             leaving: false,
             creating: None,
@@ -364,7 +367,7 @@ pub struct Window {
 impl Window {
     /// `folders`: open these, whatever else is. The last one is on screen.
     pub fn new(ctx: &egui::Context, mut base: Start, restart: Restart, last: Kept, folders: Vec<PathBuf>) -> Window {
-        theme::apply(ctx);
+        theme::apply(ctx, base.look);
         let (tx, rx) = channel();
         let updater = base.updater.take();
         let mut w = Window {
@@ -381,7 +384,12 @@ impl Window {
             },
             versions: updater.as_ref().map(Updater::known).unwrap_or_default(),
             restart,
-            pane: Pane { settings: base.settings, jarvis: base.jarvis, ..Pane::new(ViewportId::ROOT) },
+            pane: Pane {
+                settings: base.settings,
+                jarvis: base.jarvis,
+                narrow: base.narrow,
+                ..Pane::new(ViewportId::ROOT)
+            },
             others: Vec::new(),
             carry: None,
             moving: Vec::new(),
@@ -960,6 +968,7 @@ impl Window {
         self.last_key += 1;
         pane.area = area;
         pane.jarvis = self.pane.jarvis;
+        pane.narrow = self.pane.narrow;
         pane.open.push(p);
         self.others.push(pane);
         self.within(self.others.len() - 1, |w| w.go(key));
@@ -1122,12 +1131,12 @@ impl Window {
                 browse = ui.button("Browse…").clicked();
             });
             let all = Path::new(new.place.trim()).join(new.name.trim());
-            ui.label(RichText::new(format!("Makes {}", all.display())).small().color(theme::DIM));
+            ui.label(RichText::new(format!("Makes {}", all.display())).small().color(theme::dim()));
             if let Some(problem) = &new.problem {
-                ui.label(RichText::new(problem).color(theme::BAD));
+                ui.label(RichText::new(problem).color(theme::bad()));
             }
             ui.horizontal(|ui| {
-                create |= ui.button(RichText::new("Create project").color(theme::ACCENT)).clicked();
+                create |= ui.button(RichText::new("Create project").color(theme::accent())).clicked();
                 cancel |= ui.button("Cancel").clicked();
             });
         });
@@ -1166,9 +1175,9 @@ impl Window {
                 out.state.store(ui.ctx(), r.id);
             }
             let about = "Also on your phone, if Remote Control is on. Empty: the name of the folder";
-            ui.label(RichText::new(about).small().color(theme::DIM));
+            ui.label(RichText::new(about).small().color(theme::dim()));
             ui.horizontal(|ui| {
-                save |= ui.button(RichText::new("Save").color(theme::ACCENT)).clicked();
+                save |= ui.button(RichText::new("Save").color(theme::accent())).clicked();
                 cancel |= ui.button("Cancel").clicked();
             });
         });
@@ -1281,9 +1290,10 @@ impl Window {
             _ if p.blank() => NEW_TAB.into(),
             _ => name.clone(),
         };
-        // Also before a name of the owner's: these rights must be seen.
-        let marked =
-            |both: (&Project, &String)| if both.0.admin { format!("Admin: {}", full(both)) } else { full(both) };
+        // A name of the owner's is all that the tab says; then its colour shows these rights.
+        let marked = |both: (&Project, &String)| {
+            if both.0.admin && both.0.called().is_none() { format!("Admin: {}", full(both)) } else { full(both) }
+        };
         self.pane.open.iter().zip(&plain).map(marked).collect()
     }
 
@@ -1345,7 +1355,8 @@ impl Window {
     }
 
     fn strip(&mut self, ui: &mut Ui) {
-        Panel::top("projects").show(ui, |ui| {
+        let frame = egui::Frame::side_top_panel(ui.style()).fill(theme::strip());
+        Panel::top("projects").frame(frame).show(ui, |ui| {
             ui.spacing_mut().interact_size.y = TAB.y;
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1360,7 +1371,7 @@ impl Window {
                         let why = self.in_the_way();
                         let about = "A new version of Claude HUD is ready. The app closes and opens again; Claude goes on meanwhile";
                         let about = why.map_or_else(|| about.to_owned(), |w| format!("A new version is ready, but {w}"));
-                        let button = egui::Button::new(RichText::new("Restart").color(theme::ACCENT));
+                        let button = egui::Button::new(RichText::new("Restart").color(theme::accent()));
                         let r = ui.add_enabled(why.is_none(), button);
                         if r.on_hover_text(&about).on_disabled_hover_text(&about).clicked() {
                             self.renew();
@@ -1514,7 +1525,7 @@ impl Window {
         let mut open = if enter && !writing { found.get(self.pane.pick).cloned() } else { None };
 
         ui.add_space((ui.available_height() * 0.08).min(60.0));
-        ui.label(RichText::new("Chat with Claude").heading().strong().color(theme::ACCENT));
+        ui.label(RichText::new("Chat with Claude").heading().strong().color(theme::accent()));
         ui.add_space(6.0);
         let rows = self.pane.words.lines().count().clamp(2, 6);
         let words = egui::TextEdit::multiline(&mut self.pane.words)
@@ -1527,13 +1538,13 @@ impl Window {
         let about = "Opens the chat tab. Earlier chats are in its list";
         chat |= free && ui.button("Start chat").on_hover_text(about).clicked();
         if let Some(why) = &self.pane.no_chat {
-            ui.label(RichText::new(why).color(theme::BAD));
+            ui.label(RichText::new(why).color(theme::bad()));
         }
         if chat {
             return self.chat();
         }
         ui.add_space(18.0);
-        ui.label(RichText::new("Open a project").heading().strong().color(theme::ACCENT));
+        ui.label(RichText::new("Open a project").heading().strong().color(theme::accent()));
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             if ui.button("Open folder…").on_hover_text("Any folder on this computer").clicked() {
@@ -1564,7 +1575,7 @@ impl Window {
         ScrollArea::vertical().id_salt("recent").auto_shrink(false).show(ui, |ui| {
             if found.is_empty() {
                 let text = if self.recent.is_empty() { "No projects yet" } else { "Nothing found" };
-                ui.label(RichText::new(text).color(theme::DIM));
+                ui.label(RichText::new(text).color(theme::dim()));
             }
             for (i, p) in found.iter().enumerate() {
                 let there = self.panes().any(|o| o.with(p).is_some());
@@ -1573,7 +1584,7 @@ impl Window {
                 text.append(&name_of(p), 0.0, egui::TextFormat::simple(font, ui.visuals().text_color()));
                 let small = TextStyle::Small.resolve(ui.style());
                 let about = format!("{}{}", p.display(), if there { "  (open)" } else { "" });
-                text.append(&about, 14.0, egui::TextFormat::simple(small, theme::DIM));
+                text.append(&about, 14.0, egui::TextFormat::simple(small, theme::dim()));
                 let row = egui::Button::selectable(i == self.pane.pick, (text, egui::Atom::grow())).truncate();
                 let r = ui.add_sized([ui.available_width(), 28.0], row);
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Open {}", p.display())));
@@ -1598,7 +1609,7 @@ impl Window {
             ui.label("Something is still going on in this project. Claude has to start again, which stops that.");
             ui.label("The conversation goes on afterwards.");
             ui.horizontal(|ui| {
-                go = ui.button(RichText::new("Stop and switch").color(theme::ADMIN)).clicked();
+                go = ui.button(RichText::new("Stop and switch").color(theme::admin())).clicked();
                 keep |= ui.button("Leave it").clicked();
             });
         });
@@ -1615,7 +1626,7 @@ impl Window {
     fn without_rights(&mut self, ui: &mut Ui) {
         let Some((key, raise)) = self.pane.shown().and_then(|p| Some((p.key, p.raise.clone()?))) else { return };
         ui.add_space((ui.available_height() * 0.2).min(160.0));
-        ui.label(RichText::new("Admin, not open").heading().strong().color(theme::ADMIN));
+        ui.label(RichText::new("Admin, not open").heading().strong().color(theme::admin()));
         ui.add_space(6.0);
         let text = match &raise {
             Raise::Wait => "Admin rights are switched on for this project. Nothing runs in it yet.",
@@ -1627,7 +1638,7 @@ impl Window {
         let (mut admin, mut plain) = (false, false);
         ui.add_enabled_ui(raise != Raise::Asking, |ui| {
             ui.horizontal(|ui| {
-                admin = ui.button(RichText::new("Open as admin").color(theme::ADMIN)).clicked();
+                admin = ui.button(RichText::new("Open as admin").color(theme::admin())).clicked();
                 plain = ui.button("Open normally").clicked();
             });
         });
@@ -1663,7 +1674,7 @@ impl Window {
             ui.label("Something is still going on in this project. Closing it stops that.");
             ui.label("The conversation stays in the project's list.");
             ui.horizontal(|ui| {
-                close = ui.button(RichText::new("Stop and close").color(theme::BAD)).clicked();
+                close = ui.button(RichText::new("Stop and close").color(theme::bad())).clicked();
                 keep |= ui.button("Keep it open").clicked();
             });
         });
@@ -1738,7 +1749,7 @@ impl Window {
                 "Conversations stay in the list. Auto-Run can go on there later with Continue."
             });
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Stop and close").color(theme::BAD)).clicked() {
+                if ui.button(RichText::new("Stop and close").color(theme::bad())).clicked() {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 }
                 keep |= ui.button("Keep it open").clicked();
@@ -1802,13 +1813,13 @@ impl Window {
                 } else {
                     "Closing a window ends the conversations and terminals of its projects. Other windows go on."
                 };
-                ui.label(RichText::new(text).color(theme::DIM));
+                ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
                 let mut suggest = !self.shared.no_suggestions;
                 ui.checkbox(&mut suggest, "Suggest the next message");
                 self.shared.no_suggestions = !suggest;
                 let text = "After each turn Claude guesses what you may write next, with a small request. Tab takes it. For all projects.";
-                ui.label(RichText::new(text).color(theme::DIM));
+                ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
                 ui.checkbox(&mut self.base.renew, "Restart by itself when a new version of the app is there");
                 let text = if self.base.renew {
@@ -1816,15 +1827,25 @@ impl Window {
                 } else {
                     "A Restart button at the top shows that a new version is ready."
                 };
-                ui.label(RichText::new(text).color(theme::DIM));
+                ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
+                ui.label("Theme");
+                let look = self.base.look;
+                ui.horizontal(|ui| {
+                    for (one, _, name) in theme::Look::ALL {
+                        ui.radio_value(&mut self.base.look, one, name);
+                    }
+                });
+                if self.base.look != look {
+                    theme::wear(ui.ctx(), self.base.look);
+                }
                 ui.checkbox(&mut self.base.intro, "Animation at the start");
                 ui.separator();
-                ui.label(RichText::new("DEFAULTS FOR PROJECTS").color(theme::ACCENT));
+                ui.label(RichText::new("DEFAULTS FOR PROJECTS").color(theme::accent()));
                 let text = "They count where a project has not chosen something else on its own Project settings page.";
-                ui.label(RichText::new(text).color(theme::DIM));
+                ui.label(RichText::new(text).color(theme::dim()));
                 if let Some(e) = &self.not_kept {
-                    ui.label(RichText::new(format!("The settings could not be saved: {e}")).color(theme::BAD));
+                    ui.label(RichText::new(format!("The settings could not be saved: {e}")).color(theme::bad()));
                 }
                 ui.add_space(4.0);
                 click = settings::show(ui, &mut self.page, &mut self.shared.defaults, None);
@@ -1879,7 +1900,7 @@ impl Window {
         window.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
             egui::Grid::new("keys").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
                 for (key, what) in KEYS {
-                    ui.label(RichText::new(*key).monospace().color(theme::ACCENT));
+                    ui.label(RichText::new(*key).monospace().color(theme::accent()));
                     ui.label(*what);
                     ui.end_row();
                 }
@@ -1935,13 +1956,15 @@ impl Window {
         self.ask_to_switch(ui);
         self.new_project(ui);
         self.rename(ui);
-        let jarvis = self.pane.jarvis;
+        let (jarvis, narrow) = (self.pane.jarvis, self.pane.narrow);
         if let Some(app) = self.app_mut() {
             app.jarvis_on = jarvis;
+            app.narrow = narrow;
             app.ui(ui);
-            let (jarvis, folder) = (app.jarvis_on, app.wants_folder.take());
+            let (jarvis, narrow, folder) = (app.jarvis_on, app.narrow, app.wants_folder.take());
             let rights = std::mem::take(&mut app.wants_rights);
             self.pane.jarvis = jarvis;
+            self.pane.narrow = narrow;
             self.sync();
             if let Some(key) = self.pane.active.filter(|_| rights) {
                 self.switch_rights(key);
@@ -2008,16 +2031,16 @@ impl Window {
         self.ctx.show_viewport_immediate(ViewportId::from_hash_of(CARRIED), builder, |ui, _| {
             let all = ui.ctx().content_rect();
             let paint = ui.painter();
-            paint.rect(all, 0.0, theme::CARD, Stroke::new(3.0, theme::ACCENT), egui::StrokeKind::Inside);
-            paint.hline(all.x_range(), all.top() + STRIP, Stroke::new(1.0, theme::LINE));
+            paint.rect(all, 0.0, theme::card(), Stroke::new(3.0, theme::accent()), egui::StrokeKind::Inside);
+            paint.hline(all.x_range(), all.top() + STRIP, Stroke::new(1.0, theme::line()));
             let tab = Rect::from_min_size(all.min + vec2(8.0, 8.0), TAB);
-            paint.rect_filled(tab, 3.0, theme::LINE);
-            paint.hline(tab.x_range(), tab.top() + 1.0, Stroke::new(2.0, theme::ACCENT));
+            paint.rect_filled(tab, 3.0, theme::line());
+            paint.hline(tab.x_range(), tab.top() + 1.0, Stroke::new(2.0, theme::accent()));
             let font = TextStyle::Button.resolve(ui.style());
             let inside = paint.with_clip_rect(tab.shrink(4.0));
-            inside.text(tab.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, &carry.name, font, theme::TEXT);
+            inside.text(tab.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, &carry.name, font, theme::text());
             let font = TextStyle::Heading.resolve(ui.style());
-            paint.text(all.center(), Align2::CENTER_CENTER, what, font, theme::ACCENT);
+            paint.text(all.center(), Align2::CENTER_CENTER, what, font, theme::accent());
         });
         if let Some(handle) = place::titled(CARRIED) {
             place::place(handle, area);
@@ -2099,8 +2122,10 @@ impl eframe::App for Window {
         let drafts = if self.renewing.is_some() { self.drafts() } else { Vec::new() };
         let drafts: Vec<Value> = drafts.iter().map(|d| json!([d.0.to_string_lossy(), d.1])).collect();
         storage.set_string("drafts", Value::from(drafts).to_string());
+        storage.set_string("look", self.base.look.written().into());
         storage.set_string("intro", self.base.intro.to_string());
         storage.set_string("jarvis", self.pane.jarvis.to_string());
+        storage.set_string("narrow", self.pane.narrow.to_string());
         storage.set_string("commands", self.shared.commands.to_string());
         storage.set_string("terminal_commands", self.base.terminal_commands.join(" "));
     }
@@ -2136,14 +2161,14 @@ pub fn drafts(text: &str) -> Vec<(PathBuf, String)> {
 fn ghost(ui: &mut Ui, name: &str, width: f32) {
     let (rect, r) = ui.allocate_exact_size(vec2(width, TAB.y), Sense::hover());
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{name} lands here")));
-    let line = Stroke::new(1.5, theme::ACCENT);
-    ui.painter().rect_filled(rect, 3.0, theme::ACCENT.gamma_multiply(0.18));
+    let line = Stroke::new(1.5, theme::accent());
+    ui.painter().rect_filled(rect, 3.0, theme::accent().gamma_multiply(0.18));
     let r = rect.shrink(1.0);
     let round = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
     ui.painter().extend(egui::Shape::dashed_line(&round, line, 5.0, 4.0));
-    let text = egui::WidgetText::from(RichText::new(name).color(theme::ACCENT.gamma_multiply(0.7)));
+    let text = egui::WidgetText::from(RichText::new(name).color(theme::accent().gamma_multiply(0.7)));
     let text = text.into_galley(ui, Some(egui::TextWrapMode::Truncate), width - 24.0, TextStyle::Button);
-    ui.painter().galley(rect.center() - text.size() / 2.0, text, theme::ACCENT);
+    ui.painter().galley(rect.center() - text.size() / 2.0, text, theme::accent());
 }
 
 /// The picture at the left of a tab. Each state has a shape of its own, not only a colour.
@@ -2197,37 +2222,42 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
 
     let hovered = r.hovered() || x.hovered();
     let style = if hovered { ui.visuals().widgets.hovered } else { ui.visuals().widgets.inactive };
-    let fill = if on || hovered { style.bg_fill } else { theme::CARD };
+    let fill = if on || hovered { style.bg_fill } else { theme::card() };
     let paint = ui.painter();
-    paint.rect_filled(rect, 3.0, fill);
-    if on {
-        paint.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(2.0, theme::ACCENT));
+    if theme::terminal() {
+        crate::plain::tab(paint, rect, on, hovered);
+    } else {
+        paint.rect_filled(rect, 3.0, fill);
+    }
+    if on && !theme::terminal() {
+        paint.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(2.0, theme::accent()));
     }
     let sign = Window::sign(p);
     let (color, state) = match sign {
-        Sign::Asks => (theme::WARN, "Asks you"),
-        Sign::Working => (theme::ACCENT, "Working"),
-        Sign::Shell => (theme::ACCENT, "Done, but a command still runs"),
-        Sign::Limit => (theme::WARN, "Goes on once the usage limit has reset"),
-        Sign::Done => (theme::GOOD, "Done"),
-        Sign::Quiet if p.blank() => (theme::DIM, "No project yet"),
-        Sign::Quiet if p.raise.is_some() => (theme::ADMIN, "Admin, not open"),
-        Sign::Quiet => (theme::DIM, if p.app.is_some() { "Open" } else { "Starts when you open it" }),
+        Sign::Asks => (theme::warn(), "Asks you"),
+        Sign::Working => (theme::accent(), "Working"),
+        Sign::Shell => (theme::accent(), "Done, but a command still runs"),
+        Sign::Limit => (theme::warn(), "Goes on once the usage limit has reset"),
+        Sign::Done => (theme::good(), "Done"),
+        Sign::Quiet if p.blank() => (theme::dim(), "No project yet"),
+        Sign::Quiet if p.raise.is_some() => (theme::admin(), "Admin, not open"),
+        Sign::Quiet => (theme::dim(), if p.app.is_some() { "Open" } else { "Starts when you open it" }),
     };
     let dot = rect.left_center() + vec2(13.0, 0.0);
     draw_sign(ui, dot, sign, color);
     let text = RichText::new(name).color(match sign {
-        Sign::Asks => theme::WARN,
+        Sign::Asks => theme::warn(),
+        _ if p.admin && p.called().is_some() => theme::admin(),
         _ if on => ui.visuals().text_color(),
-        _ => theme::DIM,
+        _ => theme::dim(),
     });
     let room = rect.width() - 24.0 - 26.0;
     let text = egui::WidgetText::from(text);
     let text = text.into_galley(ui, Some(egui::TextWrapMode::Truncate), room, TextStyle::Button);
     let place = egui::pos2(rect.left() + 24.0, rect.center().y - text.size().y / 2.0);
-    ui.painter().galley(place, text, theme::DIM);
+    ui.painter().galley(place, text, theme::dim());
     if on || hovered {
-        let color = if x.hovered() { theme::BAD } else { theme::DIM };
+        let color = if x.hovered() { theme::bad() } else { theme::dim() };
         ui.painter().text(cross.center(), Align2::CENTER_CENTER, "✖", TextStyle::Small.resolve(ui.style()), color);
     }
     let closed = x.on_hover_text("Close (Ctrl+W)").clicked();

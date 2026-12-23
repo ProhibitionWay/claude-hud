@@ -134,10 +134,10 @@ impl Field {
         if self.kind == Kind::Yes {
             ui.checkbox(&mut self.yes, &self.title);
         } else {
-            ui.label(RichText::new(&title).color(theme::ACCENT));
+            ui.label(RichText::new(&title).color(theme::accent()));
         }
         if !self.about.is_empty() {
-            ui.label(RichText::new(&self.about).small().color(theme::DIM));
+            ui.label(RichText::new(&self.about).small().color(theme::dim()));
         }
         match &self.kind {
             Kind::Yes => {}
@@ -177,7 +177,7 @@ pub fn answers(fields: &[Field]) -> Result<Value, String> {
 pub fn show(ui: &mut Ui, ask: &Ask, form: &mut Option<Vec<Field>>) -> Option<Value> {
     let asked = &ask.input;
     let server = asked["mcp_server_name"].as_str().unwrap_or("?");
-    ui.label(RichText::new(format!("{server} asks")).heading().color(theme::WARN));
+    ui.label(RichText::new(format!("{server} asks")).heading().color(theme::warn()));
     ui.label(asked["message"].as_str().unwrap_or_default());
     if let Some(url) = asked["url"].as_str().filter(|_| asked["mode"] == "url") {
         return page(ui, ask, url);
@@ -192,28 +192,28 @@ pub fn show(ui: &mut Ui, ask: &Ask, form: &mut Option<Vec<Field>>) -> Option<Val
     let ready = answers(fields);
     let mut reply = None;
     ui.horizontal_wrapped(|ui| {
-        let send = egui::Button::new(RichText::new("Answer").color(theme::GOOD));
+        let send = egui::Button::new(RichText::new("Answer").color(theme::good()));
         if ui.add_enabled(ready.is_ok(), send).on_hover_text(format!("Goes to the MCP server {server}")).clicked() {
             reply = ready.as_ref().ok().map(|a| request::elicited(ask, "accept", Some(a)));
         }
         reply = reply.take().or_else(|| decline(ui, ask));
         if let Err(e) = &ready {
-            ui.label(RichText::new(e).small().color(theme::DIM));
+            ui.label(RichText::new(e).small().color(theme::dim()));
         }
     });
     reply
 }
 
 fn page(ui: &mut Ui, ask: &Ask, url: &str) -> Option<Value> {
-    ui.label(RichText::new(url).monospace().color(theme::ACCENT));
+    ui.label(RichText::new(url).monospace().color(theme::accent()));
     // Anything else could start a program.
     let web = ["https://", "http://"].iter().any(|s| url.to_lowercase().starts_with(s));
     if !web {
-        ui.label(RichText::new("This is no web page, so the app does not open it.").color(theme::BAD));
+        ui.label(RichText::new("This is no web page, so the app does not open it.").color(theme::bad()));
     }
     let mut reply = None;
     ui.horizontal_wrapped(|ui| {
-        let open = egui::Button::new(RichText::new("Open in the browser").color(theme::GOOD));
+        let open = egui::Button::new(RichText::new("Open in the browser").color(theme::good()));
         if ui.add_enabled(web, open).clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             reply = Some(request::elicited(ask, "accept", None));
@@ -224,7 +224,7 @@ fn page(ui: &mut Ui, ask: &Ask, url: &str) -> Option<Value> {
 }
 
 fn decline(ui: &mut Ui, ask: &Ask) -> Option<Value> {
-    ui.button(RichText::new("Decline").color(theme::BAD)).clicked().then(|| request::elicited(ask, "decline", None))
+    ui.button(RichText::new("Decline").color(theme::bad())).clicked().then(|| request::elicited(ask, "decline", None))
 }
 
 #[test]

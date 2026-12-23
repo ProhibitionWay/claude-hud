@@ -4,6 +4,7 @@
 use crate::{
     app::{App, Shared, Sign, Start, name_of, save_png},
     history, intro,
+    servers::{Ask, Server},
     settings::{self, Choices, Known, Page},
     theme, view,
 };
@@ -47,6 +48,7 @@ enum Msg {
     Place(ViewportId, PathBuf),
     /// What can be chosen in the defaults.
     Known(Result<Known, String>),
+    Servers(Result<Vec<Server>, String>),
     /// News about Claude's versions.
     Update(State),
     /// The icon by the clock was clicked, or a project in its menu.
@@ -1001,6 +1003,7 @@ impl Window {
                     self.looking = false;
                     self.page.known = Some(known);
                 }
+                Msg::Servers(list) => self.page.servers.fill(list),
                 Msg::Update(now) => {
                     if let Some(good) = &now.good {
                         self.base.exe.clone_from(&good.exe);
@@ -1464,6 +1467,16 @@ impl Window {
         });
     }
 
+    fn look_servers(&mut self) {
+        self.page.servers.asking = true;
+        let (tx, ctx, exe, tools) = (self.tx.clone(), self.ctx.clone(), self.base.exe.clone(), self.base.tools.clone());
+        let home = std::env::home_dir().unwrap_or_default();
+        thread::spawn(move || {
+            let _ = tx.send(Msg::Servers(settings::look_servers(&exe, &home, tools.as_deref())));
+            ctx.request_repaint();
+        });
+    }
+
     fn settings(&mut self, ui: &mut Ui) {
         let before = self.shared.clone();
         let screen = ui.ctx().content_rect();
@@ -1518,8 +1531,10 @@ impl Window {
                 click = settings::show(ui, &mut self.page, &mut self.shared.defaults, None);
             });
         });
-        if click.is_some() {
-            self.look();
+        match click {
+            Some(settings::Click::Servers(Ask::Look)) => self.look_servers(),
+            Some(_) => self.look(),
+            None => {}
         }
         if self.shared.defaults != before.defaults {
             self.base.defaults.clone_from(&self.shared.defaults);

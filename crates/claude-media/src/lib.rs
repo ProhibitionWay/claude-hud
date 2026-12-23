@@ -6,12 +6,14 @@ mod desk;
 mod look;
 mod server;
 mod video;
+mod voice;
 
 pub use attach::{Attachment, attach_file, attach_pixels, preview};
 pub use desk::{Desk, helper as desk_helper};
 pub use look::{Look, Seen, look};
 pub use server::serve;
 pub use video::Video;
+pub use voice::{Heard, Problem, Voice};
 
 use image::{DynamicImage, ImageDecoder, ImageReader};
 use std::path::Path;

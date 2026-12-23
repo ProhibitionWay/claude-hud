@@ -20,6 +20,7 @@ mod parked;
 mod rewind;
 mod rules;
 mod saved;
+mod servers;
 mod settings;
 mod shell;
 mod table;

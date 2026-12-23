@@ -15,6 +15,7 @@ use crate::{
     rewind::{self, Choice, Files, Rewind},
     rules::{Kind, Rules},
     saved,
+    servers::{self, Ask, Server},
     settings::{self, Advice, Choices, Known, MODE, Page, Skill, Store},
     shell,
     terminal::Terminal,
@@ -23,7 +24,7 @@ use crate::{
 use claude_link::{
     Event, Host, Kept, KeptConsole, Options, Session, State, Updater, dotted, is_remote, parse_version, request,
 };
-use claude_media::Attachment;
+use claude_media::{Attachment, Heard, Problem, Voice};
 use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, Panel, RichText, ScrollArea, Ui};
 use serde_json::{Value, json};
 use std::{
@@ -68,10 +69,14 @@ enum Msg {
     /// What can be chosen in this project, and which skills a small Claude would keep.
     Known(Result<Known, String>),
     Advice(Result<BTreeMap<String, Advice>, String>),
+    /// The MCP servers in this folder, from a look of its own.
+    Servers(PathBuf, Result<Vec<Server>, String>),
     /// What is not committed, for the wrap-up of this conversation.
     Saved(u64, Vec<String>),
     /// A conversation the keeper held is ours again; what was said in it follows. Or why not.
     Attached(u64, Box<Result<Attached, String>>),
+    /// The microphone that was opened as this one.
+    Heard(u64, Heard),
     /// A `!command` has ended.
     Shell(u64, shell::Output),
 }
@@ -268,6 +273,10 @@ pub struct App {
     /// The question which rules Claude took, and the conversation it was asked in.
     pub rules_id: Option<(u64, String)>,
     pub refused_rules: Vec<String>,
+    /// The last question how the MCP servers are doing: the conversation, the request and when.
+    servers_id: Option<(u64, String, Instant)>,
+    /// Servers that are being connected again.
+    reconnects: Vec<(u64, String)>,
     context: Option<f64>,
     pub input: String,
     menu_pick: usize,
@@ -287,6 +296,11 @@ pub struct App {
     want_focus: bool,
     /// The app wrote in the message field: the cursor goes here, in characters.
     cursor_to: Option<usize>,
+    /// Somebody is speaking a message, and what Windows makes of the last words so far.
+    voice: Option<Voice>,
+    pub voice_id: u64,
+    pub guess: String,
+    pub voice_problem: Option<Problem>,
     command_search: String,
     session_search: String,
     /// Something happened that is worth a sign.
@@ -430,6 +444,8 @@ impl App {
             context_id: None,
             rules_id: None,
             refused_rules: Vec::new(),
+            servers_id: None,
+            reconnects: Vec::new(),
             context: None,
             input: String::new(),
             menu_pick: 0,
@@ -442,6 +458,10 @@ impl App {
             send_then: false,
             want_focus: true,
             cursor_to: None,
+            voice: None,
+            voice_id: 0,
+            guess: String::new(),
+            voice_problem: None,
             command_search: String::new(),
             session_search: String::new(),
             alert: false,
@@ -1265,7 +1285,7 @@ impl App {
     ) -> std::io::Result<Session> {
         let wants = self.wants();
         let tools = self.start.tools.iter().flat_map(|t| ["--mcp-config".to_owned(), t.clone()]);
-        let skills = wants.skill_settings().into_iter().flat_map(|s| ["--settings".to_owned(), s.to_string()]);
+        let skills = wants.start_settings().into_iter().flat_map(|s| ["--settings".to_owned(), s.to_string()]);
         let options = Options {
             exe: self.start.exe.clone(),
             cwd: self.start.cwd.clone(),
@@ -1678,6 +1698,13 @@ impl App {
                         page.advice = Some(advice);
                     }
                 }
+                Msg::Servers(cwd, list) => {
+                    // The conversation on screen may have answered meanwhile, and it knows better.
+                    if let Some(page) = self.page.as_mut().filter(|p| cwd == self.start.cwd && !p.servers.live) {
+                        page.servers.fill(list);
+                    }
+                }
+                Msg::Heard(id, heard) => self.heard(id, heard),
                 Msg::Shell(id, output) => {
                     self.read_changes();
                     self.shell.take_if(|s| s.0 == id);
@@ -1726,6 +1753,20 @@ impl App {
             {
                 self.rules_id = None;
                 self.rules_answer(v);
+            }
+            Event::Reply { request_id, result }
+                if self.servers_id.as_ref().is_some_and(|(g, id, _)| *g == self.generation && id == request_id) =>
+            {
+                if let Some(page) = &mut self.page {
+                    page.servers.fill(result.as_ref().map(servers::read).map_err(Clone::clone));
+                }
+            }
+            // How it went is in the next list.
+            Event::Reply { request_id, .. }
+                if self.reconnects.iter().any(|(g, id)| *g == self.generation && id == request_id) =>
+            {
+                self.reconnects.clear();
+                self.ask_servers();
             }
             Event::Reply { request_id, result }
                 if self.rewind.as_ref().is_some_and(|r| r.request.as_ref() == Some(request_id)) =>
@@ -1859,7 +1900,7 @@ impl App {
             }
             self.rules_id = self.session.as_ref().map(|s| (self.generation, give_rules(s, &now.rules)));
         }
-        if now.options != was.options {
+        if now.options != was.options || now.off() != was.off() {
             // Claude takes them only when it starts. One that has ended does so with the next message.
             self.outdated |= self.session.is_some() && !self.chat.ended;
             // As if they ran in another version: they start again once they are on screen.
@@ -1921,9 +1962,45 @@ impl App {
         self.background(move || Msg::Known(settings::look(&exe, &cwd)));
     }
 
+    /// The conversation on screen says how its servers are doing. Without one, a Claude of its own is asked.
+    fn ask_servers(&mut self) {
+        let Some(page) = self.page.as_mut().filter(|_| self.switching.is_none()) else { return };
+        page.servers.asking = true;
+        let session = self.session.as_ref().filter(|_| !self.chat.ended);
+        page.servers.live = session.is_some();
+        if let Some(s) = session {
+            self.servers_id = Some((self.generation, s.control("mcp_status", json!({})), Instant::now()));
+            return;
+        }
+        let (exe, cwd, tools) = (self.start.exe.clone(), self.start.cwd.clone(), self.start.tools.clone());
+        self.background(move || {
+            let list = settings::look_servers(&exe, &cwd, tools.as_deref());
+            Msg::Servers(cwd, list)
+        });
+    }
+
+    /// While the list is on screen: servers that are still connecting, and a Claude that has started again.
+    fn watch_servers(&mut self) {
+        const PAUSE: Duration = Duration::from_secs(1);
+        // Claude is starting again just now.
+        if self.switching.is_some() {
+            return;
+        }
+        let Some(page) = self.page.as_ref().filter(|p| p.servers.seen && p.servers.live) else { return };
+        let Some((generation, _, asked)) = &self.servers_id else { return };
+        let other = *generation != self.generation || self.session.is_none() || self.chat.ended;
+        let late = page.servers.asking && asked.elapsed() > 10 * PAUSE;
+        if other || late || page.servers.pending() && !page.servers.asking && asked.elapsed() > PAUSE {
+            self.ask_servers();
+        } else if page.servers.pending() {
+            self.ctx.request_repaint_after(PAUSE);
+        }
+    }
+
     /// `false`: they are not open.
     fn show_page(&mut self, ui: &mut Ui) -> bool {
         let Some(mut page) = self.page.take() else { return false };
+        let mut look = false;
         let mut mine = self.mine.clone();
         // An open dropdown takes Escape for itself.
         let mut close =
@@ -1963,9 +2040,25 @@ impl App {
                 self.open_tab(Some("/permissions".into()));
                 close = true;
             }
+            Some(settings::Click::Servers(Ask::Tab)) => {
+                self.open_tab(Some("/mcp".into()));
+                close = true;
+            }
+            Some(settings::Click::Servers(Ask::Reconnect(name))) => {
+                if let Some(s) = &self.session {
+                    let id = s.control("mcp_reconnect", json!({"serverName": name}));
+                    self.reconnects.push((self.generation, id));
+                    page.servers.connecting(&name);
+                }
+            }
+            Some(settings::Click::Servers(Ask::Look)) => look = true,
             None => {}
         }
         self.page = Some(page);
+        if look {
+            self.ask_servers();
+        }
+        self.watch_servers();
         if mine != self.mine {
             self.choose(mine);
         }
@@ -2610,6 +2703,57 @@ impl App {
         }
     }
 
+    fn listen(&mut self) {
+        self.voice_problem = None;
+        self.voice_id += 1;
+        let (tx, ctx, id) = (self.tx.clone(), self.ctx.clone(), self.voice_id);
+        self.voice = Some(Voice::start(move |heard| {
+            let _ = tx.send(Msg::Heard(id, heard));
+            ctx.request_repaint();
+        }));
+        self.want_focus = true;
+    }
+
+    /// Something was said, or the microphone is closed. What comes after sending belongs to no message any more.
+    pub fn heard(&mut self, id: u64, heard: Heard) {
+        if id != self.voice_id {
+            return;
+        }
+        match heard {
+            Heard::Listening => {}
+            Heard::Guess(text) => self.guess = text,
+            Heard::Text(text) => {
+                self.guess.clear();
+                self.put_spoken(&text);
+            }
+            Heard::Ended(problem) => {
+                self.voice = None;
+                self.guess.clear();
+                self.voice_problem = problem;
+            }
+        }
+    }
+
+    /// Puts it where the cursor is.
+    fn put_spoken(&mut self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let field = egui::Id::unique(("message", self.key));
+        let cursor = egui::TextEdit::load_state(&self.ctx, field).and_then(|s| s.cursor.char_range());
+        let count = self.input.chars().count();
+        let at = self.cursor_to.or(cursor.map(|c| c.primary.index.into())).unwrap_or(count).min(count);
+        let byte = self.input.char_indices().nth(at).map_or(self.input.len(), |c| c.0);
+        let (before, after) = self.input.split_at(byte);
+        let space = |need: bool| if need { " " } else { "" };
+        let first = space(before.chars().next_back().is_some_and(|c| !c.is_whitespace()));
+        let last = space(after.chars().next().is_some_and(|c| !c.is_whitespace()));
+        let start = format!("{before}{first}{text}");
+        self.cursor_to = Some(start.chars().count());
+        self.input = start + last + after;
+    }
+
     /// `tall`: the least height of the message field. Gives its place.
     fn bottom(&mut self, ui: &mut Ui, tall: f32) -> egui::Rect {
         ui.add_space(4.0);
@@ -2759,6 +2903,25 @@ impl App {
         if std::mem::take(&mut self.want_focus) {
             ui.memory_mut(|m| m.request_focus(field));
         }
+        if let Some(problem) = self.voice_problem.clone() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(problem.text()).color(theme::WARN));
+                if let Some(page) = problem.page()
+                    && ui.button("Open Windows settings").clicked()
+                {
+                    let _ = std::process::Command::new("explorer.exe").arg(page).spawn();
+                    self.voice_problem = None;
+                }
+                if ui.button("Close").clicked() {
+                    self.voice_problem = None;
+                }
+            });
+        }
+        // Before Claude hears of it.
+        if self.voice.is_some() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.voice.iter().for_each(Voice::stop);
+            self.want_focus = true;
+        }
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 send |= ui.button(RichText::new("Send").color(theme::ACCENT)).clicked();
@@ -2771,6 +2934,19 @@ impl App {
                             ctx.request_repaint();
                         }
                     });
+                }
+                let (about, color) = match self.voice {
+                    Some(_) => ("Stop listening (Esc)", theme::BAD),
+                    None => ("Speak your message. Windows writes it down with Microsoft's speech service", theme::DIM),
+                };
+                let r = ui.button(RichText::new("🎤").color(color));
+                let name = if self.voice.is_some() { "Stop listening" } else { "Speak" };
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+                if r.on_hover_text(about).clicked() {
+                    match &self.voice {
+                        Some(v) => v.stop(),
+                        None => self.listen(),
+                    }
                 }
                 if self.chat.auto.stands()
                     && !self.chat.busy
@@ -2791,8 +2967,19 @@ impl App {
                         self.want_focus = true;
                     }
                 }
+                if self.voice.is_some() {
+                    let text = if self.guess.is_empty() { "Listening…" } else { &self.guess };
+                    ui.add(egui::Label::new(RichText::new(text).color(theme::DIM)).truncate());
+                }
             });
         });
+        if send && self.voice.take().is_some() {
+            // The last words go along, as far as they were understood.
+            let guess = std::mem::take(&mut self.guess);
+            self.put_spoken(&guess);
+            self.cursor_to = None;
+            self.voice_id += 1;
+        }
         if (send || self.send_then) && self.loading > 0 {
             self.send_then = true;
         } else if send || self.send_then {

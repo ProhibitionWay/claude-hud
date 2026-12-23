@@ -3,7 +3,7 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.34.0: copy a reply, MCP servers in the settings, voice. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. What is not native works in the `claude` tab: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.34.0: copy a reply, MCP servers in the settings, voice. On `main` since then, not released: two fixes of the collaborator (temp folders, picture size). Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 **The owner works on this app inside this app** (since 2026-12-23): the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1` does it, `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).
@@ -53,6 +53,5 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - `docs/archive/2026-12-23.md`, "Handoff, v0.19.0" and "Handoff, v0.34.0".
 
 ## Open questions (for the owner)
-- Two branches of the collaborator (`origin/fix/temp-folders-in-project-list`, `origin/fix/tests-on-this-screen`): merge?
 - Which screens next: plugins, hooks, memory, export?
 - A project with only a terminal in the keeper also starts a Claude (about 250 MB): change that?

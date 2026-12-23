@@ -1,6 +1,7 @@
 //! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--commands] [--shot FILE.png] [-- options for claude]`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod alone;
 mod app;
 mod attach;
 mod autorun;
@@ -39,6 +40,13 @@ fn main() -> eframe::Result {
             }
             return Ok(());
         }
+        // Holds the conversations: `docs/KEEPER.md`.
+        Some("--keep") => {
+            if let Some(pipe) = std::env::args().nth(2) {
+                let _ = claude_link::keeper::keep(&pipe, alone::decide, std::time::Duration::from_secs(10));
+            }
+            return Ok(());
+        }
         Some("--desk-helper") => {
             claude_media::desk_helper();
             return Ok(());
@@ -63,7 +71,11 @@ fn main() -> eframe::Result {
             _ => folders.push(PathBuf::from(a)),
         }
     }
-    start.tools = std::env::current_exe().ok().map(|exe| {
+    // A picture is for a check, which must leave nothing behind. Without a keeper the conversations end with the window.
+    start.host = if start.shot.is_none() { claude_link::Host::of_this_user().ok() } else { None };
+    // From the keeper's copy: a conversation that goes on would keep our own exe from being replaced.
+    let exe = start.host.as_ref().map(|h| h.exe.clone()).or_else(|| std::env::current_exe().ok());
+    start.tools = exe.map(|exe| {
         let look = serde_json::json!({"command": exe, "args": ["--look-server"], "alwaysLoad": true});
         serde_json::json!({"mcpServers": {"hud": look}}).to_string()
     });

@@ -89,10 +89,24 @@ pub fn projects() -> Vec<PathBuf> {
 }
 
 pub fn load(file: &Path) -> std::io::Result<Chat> {
+    load_until(file, u64::MAX, None)
+}
+
+/// As it was when the file had this size. `leaf`: the owner had gone back to this line then.
+pub fn load_until(file: &Path, bytes: u64, leaf: Option<&str>) -> std::io::Result<Chat> {
     let mut chat = Chat::default();
-    let dropped = dropped(&links(file)?);
+    let (mut links, mut size) = (links(file)?, 0);
+    let mut end = usize::MAX;
     each_line(file, |n, line| {
-        if !dropped.contains(&n) {
+        size += line.len() as u64;
+        if size > bytes {
+            end = end.min(n);
+        }
+    })?;
+    links.retain(|l| l.line < end);
+    let dropped = dropped(&links, leaf);
+    each_line(file, |n, line| {
+        if n < end && !dropped.contains(&n) {
             chat.apply_saved(line);
         }
     })?;
@@ -145,11 +159,11 @@ fn links(file: &Path) -> std::io::Result<Vec<Link>> {
 
 /// Lines of branches that a rewind left behind. The live branch is the chain back from the last thing said. Many lines
 /// beside it still belong to it (results of parallel tool calls), so only what follows a message off the chain is dropped.
-fn dropped(links: &[Link]) -> HashSet<usize> {
+fn dropped(links: &[Link], leaf: Option<&str>) -> HashSet<usize> {
     let by: HashMap<&str, &Link> = links.iter().map(|l| (l.uuid.as_str(), l)).collect();
     let up = |l: &Link| l.parent.as_deref().and_then(|p| by.get(p).copied());
     let mut live = HashSet::new();
-    let mut at = links.iter().rfind(|l| l.talk);
+    let mut at = leaf.and_then(|id| by.get(id).copied()).or_else(|| links.iter().rfind(|l| l.talk));
     while let Some(l) = at
         && live.insert(l.uuid.as_str())
     {

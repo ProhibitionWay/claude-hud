@@ -2,14 +2,14 @@
 
 use crate::{
     attach::{self, Pick, Picture},
-    autorun::{self, Moment},
+    autorun::{self, Auto, Moment},
     changes::{self, Click},
     chat::{Chat, Detail, Do, Item, Shell},
     commands::{self, Action},
     gauges,
     history::{self, Saved},
     notify::Notify,
-    parked::{self, Parked},
+    parked::{self, Base, Parked},
     rewind::{self, Choice, Files, Rewind},
     rules::{Kind, Rules},
     saved,
@@ -18,7 +18,7 @@ use crate::{
     terminal::Terminal,
     theme, view,
 };
-use claude_link::{Event, Options, Session, State, Updater, dotted, parse_version, request};
+use claude_link::{Event, Host, Kept, Options, Session, State, Updater, dotted, parse_version, request};
 use claude_media::Attachment;
 use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, Panel, RichText, ScrollArea, Ui};
 use serde_json::{Value, json};
@@ -61,6 +61,8 @@ enum Msg {
     Advice(Result<BTreeMap<String, Advice>, String>),
     /// What is not committed, for the wrap-up of this conversation.
     Saved(u64, Vec<String>),
+    /// A conversation the keeper held is ours again; what was said in it follows. Or why not.
+    Attached(u64, Box<Result<Attached, String>>),
     /// A `!command` has ended.
     Shell(u64, shell::Output),
 }
@@ -104,6 +106,10 @@ pub struct Start {
     pub store: Store,
     /// Where the last new project was made.
     pub place: Option<PathBuf>,
+    /// Holds the conversations, so that they outlive the window. Without it they end with it.
+    pub host: Option<Host>,
+    /// What it holds of this project from before.
+    pub kept: Vec<Kept>,
     /// Finds, checks and installs new versions. Without it the app stays on `exe`.
     pub updater: Option<Updater>,
 }
@@ -127,9 +133,16 @@ impl Start {
             notify: self.notify,
             defaults: self.defaults.clone(),
             store: self.store.clone(),
+            host: self.host.clone(),
             ..Start::default()
         }
     }
+}
+
+struct Attached {
+    session: Session,
+    chat: Chat,
+    kept: Kept,
 }
 
 /// What counts in all projects.
@@ -170,6 +183,13 @@ pub struct App {
     rx: Receiver<Msg>,
     pub start: Start,
     pub session: Option<Session>,
+    /// The keeper is still telling what was said in it before.
+    coming_back: bool,
+    base: Base,
+    /// Bring conversations back from the keeper.
+    fetching: Vec<JoinHandle<()>>,
+    /// The project is closed: what these still bring has to end.
+    over: Arc<AtomicBool>,
     /// The conversation on screen, for messages from threads. Each number is used once.
     generation: u64,
     last_generation: u64,
@@ -256,6 +276,36 @@ pub struct App {
     resume_at: Option<String>,
 }
 
+fn end_attached(msg: Msg) {
+    if let Msg::Attached(_, a) = msg
+        && let Ok(a) = *a
+    {
+        a.session.close(Duration::from_secs(5));
+    }
+}
+
+/// What was in the conversation before its process started.
+fn before(cwd: &std::path::Path, about: &Value) -> Chat {
+    let file = about["id"].as_str().and_then(|id| history::file_of(cwd, id));
+    let bytes = about["bytes"].as_u64().unwrap_or_default();
+    let chat = file.and_then(|f| history::load_until(&f, bytes, about["resume_at"].as_str()).ok());
+    let mut chat = Chat { busy: false, ..chat.unwrap_or_default() };
+    chat.session_id = about["id"].as_str().map(str::to_owned);
+    if about["took_over"] == true {
+        chat.note("A fresh conversation took over. The old one is in the list on the left.", false);
+    }
+    chat
+}
+
+/// All that was said before is there.
+pub fn caught_up(chat: &mut Chat, busy: bool, base: &Base) {
+    chat.busy = busy;
+    let (tokens, window) = (chat.auto.tokens, chat.auto.window);
+    chat.auto = Auto::read(&base.told["auto"]);
+    chat.auto.tokens = tokens.or(chat.auto.tokens);
+    chat.auto.window = window.or(chat.auto.window);
+}
+
 /// What a conversation that took over begins with, if it does not wait for the owner.
 fn first_words(session: Option<&Session>, chat: &mut Chat) {
     if let Some(s) = session
@@ -296,6 +346,10 @@ impl App {
             tx,
             rx,
             session: None,
+            coming_back: false,
+            base: Base::default(),
+            fetching: Vec::new(),
+            over: Arc::default(),
             generation: 0,
             last_generation: 0,
             key,
@@ -356,16 +410,20 @@ impl App {
         };
         app.start.detail = app.wants().detail.unwrap_or_default();
         app.read_modes();
-        match app.start.resume.take().and_then(|id| Some((history::file_of(&app.start.cwd, &id)?, id))) {
-            Some((_, id)) if history::is_open(&id) => {
-                app.new_chat();
-                app.chat.note("The last conversation is open in another window, so this is a new one.", false);
+        if !app.start.kept.is_empty() {
+            app.come_back();
+        } else {
+            match app.start.resume.take().and_then(|id| Some((history::file_of(&app.start.cwd, &id)?, id))) {
+                Some((_, id)) if history::is_open(&id) => {
+                    app.new_chat();
+                    app.chat.note("The last conversation is open in another window, so this is a new one.", false);
+                }
+                Some((file, id)) => {
+                    app.resume(id, file);
+                    app.list_sessions();
+                }
+                None => app.new_chat(),
             }
-            Some((file, id)) => {
-                app.resume(id, file);
-                app.list_sessions();
-            }
-            None => app.new_chat(),
         }
         let files = std::mem::take(&mut app.start.files);
         if let Some(text) = app.start.say.take() {
@@ -634,10 +692,25 @@ impl App {
         }
     }
 
+    /// Closing the app now would stop something: all but the conversations the keeper has.
+    pub fn ends_with_window(&self) -> bool {
+        if self.start.host.is_none() {
+            return self.at_work();
+        }
+        let shell = self.terminal.as_ref().and_then(|t| t.pid);
+        self.shell.is_some()
+            || self.loading > 0
+            || matches!(self.tab, Tab::Moving)
+            || self.tab_busy && matches!(self.tab, Tab::Open(_))
+            || shell.is_some_and(|pid| !claude_link::children(pid).is_empty())
+    }
+
     /// Closing the project now would stop something.
     pub fn at_work(&self) -> bool {
         let shell = self.terminal.as_ref().and_then(|t| t.pid);
         self.sign() >= Sign::Working
+            || self.coming_back
+            || self.parked.iter().any(|p| p.coming_back)
             || self.shell.is_some()
             || self.loading > 0
             || matches!(self.tab, Tab::Moving)
@@ -674,6 +747,20 @@ impl App {
 
     /// Ends all that runs here. The threads end once Claude has.
     pub fn finish(mut self) -> Vec<JoinHandle<()>> {
+        self.over.store(true, Ordering::Relaxed);
+        let fetching = std::mem::take(&mut self.fetching);
+        let rx = std::mem::replace(&mut self.rx, channel().1);
+        let mut ending = self.end_all();
+        ending.push(thread::spawn(move || {
+            while !fetching.iter().all(JoinHandle::is_finished) {
+                rx.recv_timeout(Duration::from_millis(50)).into_iter().for_each(end_attached);
+            }
+            rx.try_iter().for_each(end_attached);
+        }));
+        ending
+    }
+
+    fn end_all(mut self) -> Vec<JoinHandle<()>> {
         self.stop_shell();
         for p in std::mem::take(&mut self.parked) {
             self.end(p.session);
@@ -776,7 +863,7 @@ impl App {
         true
     }
 
-    fn new_chat(&mut self) {
+    pub fn new_chat(&mut self) {
         self.show(Chat::default());
         self.launch(None);
         self.list_sessions();
@@ -794,7 +881,9 @@ impl App {
 
     /// The conversation on screen goes on in the background if it has something to do.
     fn park(&mut self) {
-        if self.chat.idle() || self.chat.ended || !matches!(self.tab, Tab::Closed) {
+        // Whether one that is coming back is at work shows only later.
+        let done = self.chat.idle() || self.chat.ended;
+        if done && !self.coming_back || !matches!(self.tab, Tab::Closed) {
             return;
         }
         let Some(session) = self.session.take() else { return };
@@ -807,6 +896,8 @@ impl App {
             context: self.context,
             resume_at: self.resume_at.take(),
             busy_since: self.busy_since.take(),
+            coming_back: std::mem::take(&mut self.coming_back),
+            base: std::mem::take(&mut self.base),
         });
     }
 
@@ -822,6 +913,8 @@ impl App {
         self.context = p.context;
         self.resume_at = p.resume_at;
         self.busy_since = p.busy_since;
+        self.coming_back = p.coming_back;
+        self.base = p.base;
         self.to_end = true;
         self.list_sessions();
     }
@@ -851,6 +944,8 @@ impl App {
         self.heights.clear();
         self.cache = view::Cache::default();
         self.context = None;
+        self.coming_back = false;
+        self.base = Base::default();
         let old = self.session.take();
         self.end(old);
     }
@@ -1017,6 +1112,9 @@ impl App {
         self.session_exe.clone_from(&self.start.exe);
         self.chat.tasks.clear();
         let resume_at = self.resume_at.clone().filter(|_| resume.is_some());
+        let file = resume.as_ref().and_then(|id| history::file_of(&self.start.cwd, id));
+        let bytes = file.and_then(|f| f.metadata().ok()).map_or(0, |m| m.len());
+        self.base = Base { id: resume.clone(), bytes, resume_at: resume_at.clone(), told: Value::Null };
         match self.start_claude(self.generation, resume, resume_at, self.chat.mode.clone()) {
             Ok(session) => self.session = Some(session),
             Err(e) => {
@@ -1048,7 +1146,10 @@ impl App {
             extra_args: tools.chain(skills).chain(self.start.extra_args.iter().cloned()).collect(),
             ..Options::default()
         };
-        let (session, events) = Session::start(&options)?;
+        let (session, events) = match &self.start.host {
+            Some(host) => host.start(&new_uuid(), &options, &Value::Null)?,
+            None => Session::start(&options)?,
+        };
         // A request, not an option: a Claude that no longer knows the mode says no, but starts.
         let given = options.extra_args.iter().any(|a| a == "--permission-mode");
         if options.permission_mode.is_none() && !given {
@@ -1069,6 +1170,119 @@ impl App {
             }
         });
         Ok(session)
+    }
+
+    /// Takes back what the keeper held of this project. Until all of it was told, nothing is decided here.
+    fn come_back(&mut self) {
+        let Some(host) = self.start.host.clone() else { return };
+        let kept = std::mem::take(&mut self.start.kept);
+        let shown = kept.iter().position(|k| k.about["shown"] == true).unwrap_or_default();
+        self.show(Chat::default());
+        self.chat.note("Loading…", false);
+        self.coming_back = true;
+        for (i, k) in kept.into_iter().enumerate() {
+            let generation = if i == shown {
+                self.generation
+            } else {
+                self.last_generation += 1;
+                self.last_generation
+            };
+            let (tx, ctx, host, cwd) = (self.tx.clone(), self.ctx.clone(), host.clone(), self.start.cwd.clone());
+            let over = self.over.clone();
+            self.fetching.push(thread::spawn(move || {
+                let told = match host.attach(&k.key) {
+                    Ok((session, events, kept)) => {
+                        let chat = before(&cwd, &kept.about);
+                        let all = Msg::Attached(generation, Box::new(Ok(Attached { session, chat, kept })));
+                        if let Err(back) = tx.send(all) {
+                            if over.load(Ordering::Relaxed) {
+                                end_attached(back.0);
+                            }
+                            return;
+                        }
+                        events
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Msg::Attached(generation, Box::new(Err(e.to_string()))));
+                        ctx.request_repaint();
+                        return;
+                    }
+                };
+                for e in told {
+                    if tx.send(Msg::Claude(generation, Box::new(e))).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+            }));
+        }
+        self.list_sessions();
+    }
+
+    fn taken_back(&mut self, generation: u64, a: Attached) {
+        let about = &a.kept.about;
+        let text = |key: &str| about[key].as_str().map(str::to_owned);
+        let base = Base {
+            id: text("id"),
+            bytes: about["bytes"].as_u64().unwrap_or_default(),
+            resume_at: text("resume_at"),
+            told: a.kept.about.clone(),
+        };
+        let exe = a.kept.options.exe;
+        if generation == self.generation {
+            self.heights.clear();
+            self.outdated = exe != self.start.exe;
+            self.session_exe = exe;
+            self.session = Some(a.session);
+            self.chat = a.chat;
+            self.base = base;
+            self.coming_back = true;
+            self.to_end = true;
+            return;
+        }
+        self.parked.push(Parked {
+            generation,
+            exe,
+            session: Some(a.session),
+            chat: a.chat,
+            context: None,
+            resume_at: None,
+            busy_since: None,
+            coming_back: true,
+            base,
+        });
+    }
+
+    /// Tells the keeper what it needs to go on alone, whenever that has changed.
+    fn tell_keeper(&mut self) {
+        if self.start.host.is_none() {
+            return;
+        }
+        let here = (!self.coming_back).then_some((&self.session, &self.chat, &mut self.base, true));
+        let parked = self.parked.iter_mut().filter(|p| !p.coming_back);
+        let parked = parked.map(|p| (&p.session, &p.chat, &mut p.base, false));
+        for (session, chat, base, shown) in here.into_iter().chain(parked) {
+            let Some(s) = session else { continue };
+            let now = json!({"auto": chat.auto.written(), "shown": shown, "id": base.id, "bytes": base.bytes,
+                "resume_at": base.resume_at});
+            if base.told != now {
+                s.about(&now);
+                base.told = now;
+            }
+        }
+    }
+
+    /// The app closes: what the keeper holds goes on without us. A conversation in which nothing was said is not worth it.
+    pub fn let_go(mut self) -> Vec<JoinHandle<()>> {
+        self.tell_keeper();
+        if self.start.host.is_some() {
+            let said = |c: &Chat| !c.ended && c.items.iter().any(|i| matches!(i, Item::User { .. }));
+            self.parked.retain(|p| !p.coming_back && !said(&p.chat));
+            if self.coming_back || said(&self.chat) {
+                self.session = None;
+            }
+        }
+        self.end_all()
     }
 
     /// Conversations that the usage limit stopped go on once it has reset.
@@ -1142,6 +1356,8 @@ impl App {
                 context: None,
                 resume_at: None,
                 busy_since: None,
+                coming_back: false,
+                base: Base::default(),
             };
             let old = std::mem::replace(&mut self.parked[i], next);
             self.end(old.session);
@@ -1181,6 +1397,14 @@ impl App {
                         self.list_sessions();
                     }
                 }
+                Msg::Attached(g, a) => match *a {
+                    Ok(a) => self.taken_back(g, a),
+                    Err(e) if g == self.generation => {
+                        self.new_chat();
+                        self.chat.note(format!("The conversation could not be taken back: {e}"), true);
+                    }
+                    Err(_) => {}
+                },
                 Msg::Loaded(g, id, chat) if g == self.generation => {
                     self.heights.clear();
                     match chat {
@@ -1266,6 +1490,9 @@ impl App {
     }
 
     pub fn event(&mut self, event: Event) {
+        if self.coming_back {
+            return self.told_before(event);
+        }
         let wanted = self.start.notify.wants(&event);
         match &event {
             Event::Reply { request_id, result: Ok(v) } if request_id == "hud-0" => {
@@ -1322,6 +1549,26 @@ impl App {
         }
         if let Some(what) = what {
             self.act(self.generation, what);
+        }
+    }
+
+    /// Said while no window was there: only to show.
+    fn told_before(&mut self, event: Event) {
+        match event {
+            Event::CaughtUp { busy } => {
+                self.coming_back = false;
+                caught_up(&mut self.chat, busy, &self.base);
+                self.wants().tune(&mut self.chat.auto);
+                self.context_id = self.session.as_ref().map(|s| s.control("get_context_usage", json!({})));
+                self.list_sessions();
+            }
+            Event::Reply { request_id, result: Ok(v) } if request_id == "hud-0" => {
+                if self.chat.mode.is_none() {
+                    self.chat.mode = v["current_permission_mode"].as_str().map(str::to_owned);
+                }
+                self.info = v;
+            }
+            event => self.chat.apply(event),
         }
     }
 
@@ -1534,6 +1781,12 @@ impl App {
     }
 
     fn tell(&mut self, text: String, pictures: Vec<Picture>) {
+        if self.coming_back {
+            // It takes a moment. The words stay where they were.
+            self.input = text;
+            self.pictures.extend(pictures);
+            return;
+        }
         if let Some(command) = text.strip_prefix('!').map(str::trim).filter(|c| !c.is_empty()) {
             self.pictures.extend(pictures);
             return self.run(command.to_owned());
@@ -2314,6 +2567,7 @@ impl App {
         self.move_over();
         self.look_at_tab();
         self.after_reset();
+        self.tell_keeper();
         if std::mem::take(&mut self.alert) {
             self.start.notify.give(ctx);
         }

@@ -41,9 +41,9 @@ enum Msg {
 /// What the app opens by itself.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum Restart {
-    #[default]
     Nothing,
     Projects,
+    #[default]
     Conversations,
 }
 
@@ -99,12 +99,14 @@ pub struct Creating {
 
 pub struct Project {
     /// Used once.
-    key: u64,
+    pub key: u64,
     pub cwd: PathBuf,
     /// The conversation it goes on with once it starts.
     resume: Option<String>,
     /// It starts after these: its last Claude is still ending.
     after: Vec<JoinHandle<()>>,
+    /// Conversations of it that went on without a window.
+    kept: Vec<claude_link::Kept>,
     /// `None`: not on screen yet since the start of the app, so nothing runs for it.
     pub app: Option<App>,
 }
@@ -131,6 +133,8 @@ pub struct Window {
     /// The owner is asked whether to close the app although something is at work.
     pub leaving: bool,
     closing: Vec<JoinHandle<()>>,
+    /// Conversations that went on without a window and have no tab yet.
+    held: Vec<claude_link::Kept>,
     /// Open when the app was last closed.
     last: Kept,
     recent: Vec<PathBuf>,
@@ -179,6 +183,7 @@ impl Window {
             asked: None,
             leaving: false,
             closing: Vec::new(),
+            held: Vec::new(),
             last,
             recent: Vec::new(),
             search: String::new(),
@@ -201,12 +206,26 @@ impl Window {
             w.watch_versions(updater);
         }
         w.find_projects();
+        w.held = w.base.host.as_ref().map(claude_link::Host::list).unwrap_or_default();
+        w.held.retain(|k| !k.taken);
         // A picture is for a check, which has nothing to do with the owner's projects.
         if w.restart != Restart::Nothing && w.base.shot.is_none() {
             w.reopen(w.restart == Restart::Conversations, folders.is_empty());
         }
+        while let Some(cwd) = w.held.first().map(|k| k.options.cwd.clone()) {
+            let key = w.add(cwd, None);
+            if w.active.is_none() && folders.is_empty() {
+                w.go(key);
+            }
+        }
         for folder in folders {
             w.open_folder(folder);
+        }
+        // They went on without a window, so all of them are at home again at once.
+        for at in 0..w.open.len() {
+            if !w.open[at].kept.is_empty() {
+                w.start(at);
+            }
         }
         w
     }
@@ -273,7 +292,9 @@ impl Window {
 
     fn add(&mut self, cwd: PathBuf, resume: Option<String>) -> u64 {
         self.last_key += 1;
-        self.open.push(Project { key: self.last_key, cwd, resume, after: Vec::new(), app: None });
+        let (kept, others) = std::mem::take(&mut self.held).into_iter().partition(|k| same(&k.options.cwd, &cwd));
+        self.held = others;
+        self.open.push(Project { key: self.last_key, cwd, resume, after: Vec::new(), kept, app: None });
         self.last_key
     }
 
@@ -327,9 +348,18 @@ impl Window {
             self.ctx.request_repaint_after(Duration::from_millis(50));
             return;
         }
+        self.start(at);
+    }
+
+    fn start(&mut self, at: usize) {
         let p = &mut self.open[at];
+        if p.app.is_some() {
+            return;
+        }
         p.after.clear();
-        let mut app = App::new(&self.ctx, p.key, self.base.project(p.cwd.clone(), p.resume.take()));
+        let kept = std::mem::take(&mut p.kept);
+        let start = Start { kept, ..self.base.project(p.cwd.clone(), p.resume.take()) };
+        let mut app = App::new(&self.ctx, p.key, start);
         app.share(&self.shared);
         app.update(self.versions.clone());
         p.app = Some(app);
@@ -355,7 +385,7 @@ impl Window {
         }
     }
 
-    fn close_now(&mut self, key: u64) {
+    pub fn close_now(&mut self, key: u64) {
         let Some(at) = self.at(key) else { return };
         let mut p = self.open.remove(at);
         if let Some(app) = p.app.take() {
@@ -765,13 +795,13 @@ impl Window {
         }
     }
 
-    /// The cross of the app: with something at work the owner is asked first.
+    /// The cross of the app: the owner is asked first if that would stop something.
     fn leave(&mut self, ctx: &egui::Context) {
         // A second click on the cross means it.
         if self.leaving || self.base.shot.is_some() || !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
-        if self.open.iter().filter_map(|p| p.app.as_ref()).any(App::at_work) {
+        if self.open.iter().filter_map(|p| p.app.as_ref()).any(App::ends_with_window) {
             self.leaving = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             // It may have been closed from the taskbar.
@@ -785,7 +815,9 @@ impl Window {
             return;
         }
         let count: usize = self.open.iter().filter_map(|p| p.app.as_ref()).map(App::working).sum();
+        let kept = self.base.host.is_some();
         let text = match count {
+            _ if kept => "A command or a terminal is still running.".to_owned(),
             0 => "Something is still going on.".to_owned(),
             1 => "1 conversation is at work.".to_owned(),
             n => format!("{n} conversations are at work."),
@@ -794,7 +826,11 @@ impl Window {
         let window = egui::Window::new("Close Claude HUD?").collapsible(false).resizable(false);
         window.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
             ui.label(format!("{text} Closing the app stops that."));
-            ui.label("Conversations stay in the list. Auto-Run can go on there later with Continue.");
+            ui.label(if kept {
+                "The conversations go on without the window. They are here again when you open the app."
+            } else {
+                "Conversations stay in the list. Auto-Run can go on there later with Continue."
+            });
             ui.horizontal(|ui| {
                 if ui.button(RichText::new("Stop and close").color(theme::BAD)).clicked() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1005,7 +1041,7 @@ impl eframe::App for Window {
         let mut ending = std::mem::take(&mut self.closing);
         for p in self.open.drain(..).chain(self.closed.drain(..)) {
             ending.extend(p.after);
-            ending.extend(p.app.map(App::finish).unwrap_or_default());
+            ending.extend(p.app.map(App::let_go).unwrap_or_default());
         }
         for t in ending {
             let _ = t.join();

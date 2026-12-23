@@ -3,6 +3,7 @@
 
 use crate::chat::{Limit, Task};
 use claude_link::{Block, Event};
+use serde_json::{Value, json};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Starts everything the app tells Claude by itself. On screen it is a note, not a message of the owner.
@@ -239,7 +240,7 @@ pub struct Auto {
     told_agents: bool,
     pub tokens: Option<u64>,
     /// Room of the model.
-    window: Option<u64>,
+    pub window: Option<u64>,
     /// No compaction below this: right after one there must be room to work, or it would never do anything else.
     floor: u64,
     /// Compacted, and no reply since.
@@ -305,6 +306,63 @@ impl Default for Auto {
 }
 
 impl Auto {
+    /// All of it, for the keeper and for the window that comes back.
+    pub fn written(&self) -> Value {
+        json!({"mode": self.mode.key(), "wanted": self.wanted, "agents": self.agents, "floor": self.floor,
+            "wrapping": self.wrapping, "empty_rounds": self.empty_rounds, "short_lives": self.short_lives,
+            "told_compacts": self.told_compacts,
+            "told_run": self.told_run,
+            "told_agents": self.told_agents,
+            "fresh": self.fresh,
+            "warned": self.warned,
+            "told_filling": self.told_filling,
+            "sent_back": self.sent_back,
+            "compacting": self.compacting,
+            "compacted": self.compacted,
+            "checking": self.checking,
+            "held": self.held,
+            "worked": self.worked,
+            "reopened": self.reopened,
+            "tokens": self.tokens,
+            "window": self.window,
+            "reset": self.reset,
+            "resume_at": self.resume_at,
+        })
+    }
+
+    /// What is missing is as in a new conversation.
+    pub fn read(v: &Value) -> Auto {
+        let on = |key: &str| v[key] == true;
+        let small = |key: &str| v[key].as_u64().map(|n| n as u8);
+        Auto {
+            mode: v["mode"].as_str().and_then(Mode::read).unwrap_or_default(),
+            wanted: v["wanted"].as_u64().unwrap_or(LIMIT),
+            agents: on("agents"),
+            floor: v["floor"].as_u64().unwrap_or_default(),
+            wrapping: small("wrapping"),
+            empty_rounds: small("empty_rounds").unwrap_or_default(),
+            short_lives: small("short_lives").unwrap_or_default(),
+            told_compacts: on("told_compacts"),
+            told_run: on("told_run"),
+            told_agents: on("told_agents"),
+            fresh: on("fresh"),
+            warned: on("warned"),
+            told_filling: on("told_filling"),
+            sent_back: on("sent_back"),
+            compacting: on("compacting"),
+            compacted: on("compacted"),
+            checking: on("checking"),
+            held: on("held"),
+            worked: on("worked"),
+            reopened: on("reopened"),
+            tokens: v["tokens"].as_u64(),
+            window: v["window"].as_u64(),
+            reset: v["reset"].as_u64(),
+            resume_at: v["resume_at"].as_u64(),
+            ..Auto::default()
+        }
+    }
+
     pub fn limit(&self) -> u64 {
         self.window.map_or(self.wanted, |w| self.wanted.min(w / 10 * 8))
     }

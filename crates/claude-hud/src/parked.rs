@@ -19,6 +19,21 @@ pub struct Parked {
     pub context: Option<f64>,
     pub resume_at: Option<String>,
     pub busy_since: Option<Instant>,
+    /// The keeper is still telling what was said before.
+    pub coming_back: bool,
+    /// What it was told of this conversation.
+    pub base: Base,
+}
+
+/// Where the lines of a process begin: what the keeper has to give back to the next window.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Base {
+    pub id: Option<String>,
+    /// Size of the saved file then.
+    pub bytes: u64,
+    pub resume_at: Option<String>,
+    /// Told last.
+    pub told: serde_json::Value,
 }
 
 impl Parked {
@@ -26,8 +41,16 @@ impl Parked {
         if matches!(event, Event::TurnEnd(_) | Event::Assistant { .. }) {
             self.resume_at = None;
         }
+        if let Event::CaughtUp { busy } = event {
+            self.coming_back = false;
+            crate::app::caught_up(&mut self.chat, busy, &self.base);
+            return None;
+        }
         let moment = Moment::of(&event);
         self.chat.apply(event);
+        if self.coming_back {
+            return None;
+        }
         self.session.as_ref()?;
         self.chat.steer(&moment)
     }

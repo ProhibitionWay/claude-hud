@@ -63,7 +63,14 @@ pub fn sessions(cwd: &Path) -> Vec<Saved> {
 }
 
 /// Not made by a program for a short time: such folders lie in the temp folder, or are called `.tmp4LCUXl` elsewhere.
+///
+/// Windows may name the temp folder in its short form (`C:\Users\OWNER~1\...`), so the real folders are compared too.
 pub fn is_project(folder: &Path, temp: &Path) -> bool {
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_owned());
+    named_as_project(folder, temp) && named_as_project(&real(folder), &real(temp))
+}
+
+fn named_as_project(folder: &Path, temp: &Path) -> bool {
     let parts = |p: &Path| p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>();
     let folder = parts(folder);
     !folder.starts_with(&parts(temp)) && !folder.iter().any(|part| part.starts_with(".tmp"))

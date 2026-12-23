@@ -31,7 +31,7 @@ use std::{
     },
 };
 
-const FONT: FontId = FontId::monospace(14.0);
+const FONT_SIZE: f32 = 14.0;
 
 #[derive(Clone, Copy, PartialEq)]
 struct Size {
@@ -194,7 +194,7 @@ impl Terminal {
         }
         let painter = ui.painter_at(rect);
         // Measured over many letters, because one advance may be rounded.
-        let sample = painter.layout_no_wrap("M".repeat(100), FONT, Color32::WHITE);
+        let sample = painter.layout_no_wrap("M".repeat(100), font(), Color32::WHITE);
         let cell = vec2(sample.size().x / 100.0, sample.size().y);
         self.resize(rect, cell);
 
@@ -455,7 +455,7 @@ impl Terminal {
                 underline: line(run.flags.intersects(Flags::ALL_UNDERLINES)),
                 strikethrough: line(run.flags.contains(Flags::STRIKEOUT)),
                 italics: run.flags.contains(Flags::ITALIC),
-                ..TextFormat::simple(FONT, run.color)
+                ..TextFormat::simple(font(), run.color)
             };
             if run.text.trim().is_empty() && !run.flags.intersects(Flags::ALL_UNDERLINES | Flags::STRIKEOUT) {
                 continue;
@@ -628,4 +628,8 @@ mod tests {
         assert_eq!(palette(255), Color32::from_gray(238));
         (0..alacritty_terminal::term::color::COUNT).for_each(|i| assert_eq!(palette(i).a(), 255));
     }
+}
+
+fn font() -> FontId {
+    FontId::new(FONT_SIZE, crate::theme::terminal_font())
 }

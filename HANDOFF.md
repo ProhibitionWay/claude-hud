@@ -3,7 +3,7 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking. For the owner's own use.
 
-**Phase:** 1 to 5 are built (v0.15.0). What is not native works in the `claude` tab: `docs/PARITY.md`. The owner still has to do a
+**Phase:** 1 to 5 are built (v0.15.1). What is not native works in the `claude` tab: `docs/PARITY.md`. The owner still has to do a
 real task in the app (end of phase 2).
 
 ## Next steps
@@ -23,6 +23,10 @@ real task in the app (end of phase 2).
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
   `failed.json`); `app.rs` `watch_versions`, `update`, `move_over`. Fake Claude for tests: `tests/fixtures/fake_claude.rs`.
 - `crates/claude-media`: `look.rs` small image from a picture or video, `video.rs` frames, `server.rs` MCP.
+
+## Git
+- `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, made on 2026-12-23 because the
+  owner asked for it; ask before pushing there again.
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.

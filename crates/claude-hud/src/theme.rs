@@ -52,6 +52,10 @@ pub fn apply(ctx: &egui::Context) {
     });
 }
 
+pub fn terminal_font() -> FontFamily {
+    FontFamily::Name("terminal".into())
+}
+
 /// Windows' own fonts where they exist; egui's fonts stay behind them for missing characters.
 fn fonts() -> FontDefinitions {
     let mut f = FontDefinitions::default();
@@ -66,5 +70,16 @@ fn fonts() -> FontDefinitions {
     add(FontFamily::Monospace, "consola.ttf", true);
     add(FontFamily::Proportional, "seguisym.ttf", false);
     add(FontFamily::Monospace, "seguisym.ttf", false);
+    // The terminal keeps the letters where the font has them: lines and blocks must meet from cell to cell.
+    let mut plain = f.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    if let Some(font) = f.font_data.get("consola.ttf").cloned() {
+        f.font_data.insert("terminal".into(), font.clone());
+        plain.iter_mut().filter(|n| *n == "consola.ttf").for_each(|n| *n = "terminal".into());
+        // Elsewhere they stand too high beside normal text.
+        let mut lower = (*font).clone();
+        lower.tweak.y_offset_factor = 0.16;
+        f.font_data.insert("consola.ttf".into(), Arc::new(lower));
+    }
+    f.families.insert(terminal_font(), plain);
     f
 }

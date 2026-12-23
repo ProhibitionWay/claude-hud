@@ -325,6 +325,12 @@ impl Session {
         self.send(request::control(&id, "remote_control", json!({"enabled": name.is_some(), "name": name})));
     }
 
+    /// Another name for this conversation, also where Remote Control shows it. An older Claude refuses it.
+    pub fn rename(&self, title: &str) {
+        let id = format!("{}{REMOTE}", self.prefix);
+        self.send(request::control(&id, "rename_session", json!({"title": title})));
+    }
+
     pub fn set_model(&self, model: &str) -> String {
         self.control("set_model", json!({"model": model}))
     }

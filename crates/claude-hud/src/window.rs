@@ -43,6 +43,10 @@ const STRIP: f32 = 44.0;
 /// So long a window is held at its new place: on a screen of another scaling Windows changes its size afterwards.
 const FRAMES: u8 = 12;
 const CARRIED: &str = "Claude HUD tab";
+/// In the title bar.
+pub const TITLE: &str = concat!("Claude HUD v", env!("CARGO_PKG_VERSION"));
+/// Pictures a second of a tab at work, as many as Jarvis has.
+const RATE: f32 = 15.0;
 const NEW_TAB: &str = "New tab";
 
 enum Msg {
@@ -137,6 +141,13 @@ pub struct Creating {
     asked: bool,
 }
 
+/// The question for the name of a tab.
+pub struct Renaming {
+    key: u64,
+    pub name: String,
+    asked: bool,
+}
+
 /// Why a project that is to have admin rights does not run.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Raise {
@@ -173,11 +184,22 @@ pub struct Project {
     pub raise: Option<Raise>,
     /// Not sent yet when the rights were switched.
     draft: Option<(String, Vec<Picture>)>,
+    /// What the owner calls it, while its app does not run.
+    called: Option<String>,
 }
 
 impl Project {
     pub fn blank(&self) -> bool {
         self.cwd.as_os_str().is_empty()
+    }
+
+    /// The name the owner gave it.
+    fn called(&self) -> Option<&String> {
+        self.app.as_ref().map_or(&self.called, |a| &a.mine.name).as_ref()
+    }
+
+    fn name(&self) -> String {
+        self.called().cloned().unwrap_or_else(|| name_of(&self.cwd))
     }
 }
 
@@ -211,6 +233,7 @@ pub struct Pane {
     /// The owner is asked whether to close the window although something is at work.
     pub leaving: bool,
     pub creating: Option<Creating>,
+    pub renaming: Option<Renaming>,
     /// The owner is asked whether to switch the admin rights of this tab although something is at work.
     pub switching: Option<u64>,
     title: String,
@@ -239,6 +262,7 @@ impl Pane {
             asked: None,
             leaving: false,
             creating: None,
+            renaming: None,
             switching: None,
             title: String::new(),
             row: (0.0, TAB.x),
@@ -274,7 +298,7 @@ impl Pane {
 
     /// What tells it from the other windows.
     fn name(&self) -> String {
-        self.shown().filter(|p| !p.blank()).map_or_else(|| NEW_TAB.into(), |p| name_of(&p.cwd))
+        self.shown().filter(|p| !p.blank()).map_or_else(|| NEW_TAB.into(), Project::name)
     }
 }
 
@@ -515,6 +539,7 @@ impl Window {
             p.asked.is_some()
                 || p.leaving
                 || p.creating.is_some()
+                || p.renaming.is_some()
                 || p.settings
                 || p.switching.is_some()
                 || p.open.iter().any(|p| p.raise == Some(Raise::Asking))
@@ -627,6 +652,7 @@ impl Window {
         let consoles = std::mem::take(&mut self.consoles).into_iter();
         let (consoles, others) = consoles.partition(|k| k.admin == admin && same(&k.cwd, &cwd));
         self.consoles = others;
+        let called = self.base.store.project(&cwd).name;
         self.pane.open.push(Project {
             key: self.last_key,
             cwd,
@@ -641,6 +667,7 @@ impl Window {
             admin,
             raise: None,
             draft: None,
+            called,
         });
         self.last_key
     }
@@ -680,6 +707,7 @@ impl Window {
             (None, Some(at)) => {
                 self.pane.open[at].cwd.clone_from(&cwd);
                 self.pane.open[at].admin = self.wants_admin(&cwd);
+                self.pane.open[at].called = self.base.store.project(&cwd).name;
                 self.pane.open[at].key
             }
             (None, None) => self.add(cwd.clone(), None),
@@ -1120,6 +1148,55 @@ impl Window {
         }
     }
 
+    fn rename(&mut self, ui: &mut Ui) {
+        let Some(new) = &mut self.pane.renaming else { return };
+        let mut cancel = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let mut save = false;
+        let window = egui::Window::new("Rename tab").collapsible(false).resizable(false);
+        window.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
+            let label = ui.label("Name");
+            let field = egui::TextEdit::singleline(&mut new.name).char_limit(60).desired_width(320.0);
+            let mut out = field.show(ui);
+            let r = out.response.response.labelled_by(label.id);
+            save |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if !std::mem::replace(&mut new.asked, true) {
+                r.request_focus();
+                let all = egui::text::CCursorRange::select_all(&out.galley);
+                out.state.cursor.set_char_range(Some(all));
+                out.state.store(ui.ctx(), r.id);
+            }
+            let about = "Also on your phone, if Remote Control is on. Empty: the name of the folder";
+            ui.label(RichText::new(about).small().color(theme::DIM));
+            ui.horizontal(|ui| {
+                save |= ui.button(RichText::new("Save").color(theme::ACCENT)).clicked();
+                cancel |= ui.button("Cancel").clicked();
+            });
+        });
+        if !save && !cancel {
+            return;
+        }
+        let Some(Renaming { key, name, .. }) = self.pane.renaming.take() else { return };
+        if save {
+            self.call(key, &name);
+        }
+        self.focus();
+    }
+
+    /// Gives a project another name; an empty one or that of its folder is none.
+    pub fn call(&mut self, key: u64, name: &str) {
+        let Some(at) = self.at(key) else { return };
+        let p = &mut self.pane.open[at];
+        let name = Some(name.trim().to_owned()).filter(|n| !n.is_empty() && *n != name_of(&p.cwd));
+        p.called.clone_from(&name);
+        if let Some(app) = &mut p.app {
+            return app.choose(Choices { name, ..app.mine.clone() });
+        }
+        let choices = Choices { name, ..self.base.store.project(&p.cwd) };
+        if let Err(e) = self.base.store.keep_project(&p.cwd, &choices) {
+            self.not_kept = Some(e.to_string());
+        }
+    }
+
     fn receive(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
@@ -1184,8 +1261,7 @@ impl Window {
 
     /// The title tells it in the taskbar, without a sound or taking the focus.
     fn set_title(&mut self) {
-        let app =
-            if self.others.is_empty() { "Claude HUD".into() } else { format!("{} - Claude HUD", self.pane.name()) };
+        let app = if self.others.is_empty() { TITLE.into() } else { format!("{} - {TITLE}", self.pane.name()) };
         let title = match self.pane.open.iter().map(Window::sign).max() {
             Some(Sign::Asks) => format!("Asks you - {app}"),
             Some(Sign::Working) => format!("Working - {app}"),
@@ -1197,10 +1273,10 @@ impl Window {
         }
     }
 
-    /// Folder names; two of the same name also get the folder they are in.
+    /// The names the owner gave them, else the folders; two of the same name also get the folder they are in.
     fn names(&self) -> Vec<String> {
-        let plain: Vec<String> = self.pane.open.iter().map(|p| name_of(&p.cwd)).collect();
-        let full = |(p, name): (&Project, &String)| match p.cwd.parent() {
+        let plain: Vec<String> = self.pane.open.iter().map(Project::name).collect();
+        let full = |(p, name): (&Project, &String)| match p.cwd.parent().filter(|_| p.called().is_none()) {
             Some(parent) if plain.iter().filter(|n| *n == name).count() > 1 => format!("{name} ({})", name_of(parent)),
             _ if p.blank() => NEW_TAB.into(),
             _ => name.clone(),
@@ -1315,7 +1391,7 @@ impl Window {
         let room = ui.available_width() - TAB.y - 2.0 * GAP;
         let width = (room / count - GAP).clamp(90.0, TAB.x).floor();
         let (mut go, mut close, mut drag, mut out, mut carried) = (None, None, None, None, None);
-        let mut to_window = None;
+        let (mut to_window, mut rename) = (None, None);
         let windows: Vec<(ViewportId, String)> = self.others.iter().map(|p| (p.id, p.name())).collect();
         let strip = ui.available_rect_before_wrap().y_range().expand(AWAY);
         ScrollArea::horizontal().id_salt("tabs").max_width(room).show(ui, |ui| {
@@ -1346,8 +1422,11 @@ impl Window {
                             carried = Some((p.key, name.clone(), at));
                         }
                     }
-                    if count > 1.0 || !windows.is_empty() {
+                    if count > 1.0 || !windows.is_empty() || !p.blank() {
                         r.context_menu(|ui| {
+                            if !p.blank() && ui.button("Rename…").clicked() {
+                                rename = Some(Renaming { key: p.key, name: p.name(), asked: false });
+                            }
                             if count > 1.0 && ui.button("Move to a new window").clicked() {
                                 to_window = Some((p.key, None));
                             }
@@ -1389,6 +1468,9 @@ impl Window {
         if let Some((key, at)) = out {
             self.dropped(key, at);
         }
+        if rename.is_some() {
+            self.pane.renaming = rename;
+        }
         match to_window {
             Some((key, Some(id))) => self.move_to(key, id, usize::MAX),
             Some((key, None)) => self.detach(key, self.landing(ui.ctx().content_rect().center())),
@@ -1405,6 +1487,7 @@ impl Window {
             && !self.pane.settings
             && self.pane.asked.is_none()
             && self.pane.creating.is_none()
+            && self.pane.renaming.is_none()
             && self.pane.switching.is_none();
         if free
             && key(Key::Escape)
@@ -1850,6 +1933,7 @@ impl Window {
         self.ask_to_leave(ui);
         self.ask_to_switch(ui);
         self.new_project(ui);
+        self.rename(ui);
         let jarvis = self.pane.jarvis;
         if let Some(app) = self.app_mut() {
             app.jarvis_on = jarvis;
@@ -1947,7 +2031,7 @@ impl eframe::App for Window {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // At the start it is the only one, with the title of `main`.
         if self.pane.handle.is_none() && self.others.is_empty() {
-            self.pane.handle = place::titled("Claude HUD");
+            self.pane.handle = place::titled(TITLE);
         }
         self.receive();
         self.wake();
@@ -2061,6 +2145,45 @@ fn ghost(ui: &mut Ui, name: &str, width: f32) {
     ui.painter().galley(rect.center() - text.size() / 2.0, text, theme::ACCENT);
 }
 
+/// The picture at the left of a tab. Each state has a shape of its own, not only a colour.
+fn draw_sign(ui: &Ui, at: Pos2, sign: Sign, color: egui::Color32) {
+    let (paint, time) = (ui.painter(), ui.input(|i| i.time));
+    match sign {
+        Sign::Working => {
+            // One turn takes 1.2 seconds, and a quarter of the ring is open.
+            let start = (time / 1.2).fract() as f32 * std::f32::consts::TAU;
+            let point = |n: i32| at + 5.0 * egui::Vec2::angled(start + n as f32 / 18.0 * 0.75 * std::f32::consts::TAU);
+            paint.line((0..=18).map(point).collect::<Vec<_>>(), Stroke::new(2.0, color));
+            ui.ctx().request_repaint_after(Duration::from_secs_f32(1.0 / RATE));
+        }
+        Sign::Asks => {
+            let bar = |from: (f32, f32), to: (f32, f32), wide: f32| {
+                let (from, to) = (at + vec2(from.0, from.1), at + vec2(to.0, to.1));
+                paint.line_segment([from, to], Stroke::new(wide, color));
+                paint.circle_filled(from, wide / 2.0, color);
+                paint.circle_filled(to, wide / 2.0, color);
+            };
+            for (x, top) in [(-2.9, -4.6), (-0.6, -6.2), (1.7, -5.6), (4.0, -3.6)] {
+                bar((x, top), (x, 2.0), 1.7);
+            }
+            // The thumb, and the palm below the fingers.
+            bar((-6.0, 0.6), (-2.6, 4.2), 1.9);
+            let palm = Rect::from_min_max(at + vec2(-3.7, 0.6), at + vec2(4.8, 7.0));
+            paint.rect_filled(palm, egui::CornerRadius { nw: 0, ne: 0, sw: 3, se: 3 }, color);
+        }
+        Sign::Shell => {
+            let stroke = Stroke::new(1.7, color);
+            paint.line(vec![at + vec2(-5.5, -4.0), at + vec2(-1.5, 0.0), at + vec2(-5.5, 4.0)], stroke);
+            if time.fract() < 0.5 {
+                paint.line_segment([at + vec2(0.5, 4.5), at + vec2(6.0, 4.5)], stroke);
+            }
+            ui.ctx().request_repaint_after(Duration::from_secs_f64((0.5 - time % 0.5).max(0.01)));
+        }
+        Sign::Done => drop(paint.circle_filled(at, 4.0, color)),
+        Sign::Limit | Sign::Quiet => drop(paint.circle_stroke(at, 3.5, Stroke::new(1.2, color))),
+    }
+}
+
 /// One tab. Returns also whether its cross was clicked.
 fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Response, bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, TAB.y), Sense::hover());
@@ -2083,6 +2206,7 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
     let (color, state) = match sign {
         Sign::Asks => (theme::WARN, "Asks you"),
         Sign::Working => (theme::ACCENT, "Working"),
+        Sign::Shell => (theme::ACCENT, "Done, but a command still runs"),
         Sign::Limit => (theme::WARN, "Goes on once the usage limit has reset"),
         Sign::Done => (theme::GOOD, "Done"),
         Sign::Quiet if p.blank() => (theme::DIM, "No project yet"),
@@ -2090,11 +2214,7 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
         Sign::Quiet => (theme::DIM, if p.app.is_some() { "Open" } else { "Starts when you open it" }),
     };
     let dot = rect.left_center() + vec2(13.0, 0.0);
-    if matches!(sign, Sign::Quiet | Sign::Limit) {
-        paint.circle_stroke(dot, 3.0, Stroke::new(1.0, color));
-    } else {
-        paint.circle_filled(dot, 4.0, color);
-    }
+    draw_sign(ui, dot, sign, color);
     let text = RichText::new(name).color(match sign {
         Sign::Asks => theme::WARN,
         _ if on => ui.visuals().text_color(),

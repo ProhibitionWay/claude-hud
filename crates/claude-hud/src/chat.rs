@@ -371,6 +371,11 @@ impl Chat {
         })
     }
 
+    /// Agents that work in the background.
+    pub fn helpers(&self) -> bool {
+        self.tasks.iter().any(|t| t.kind.contains("agent"))
+    }
+
     pub fn mood(&self) -> Mood {
         match () {
             () if self.ended => Mood::Offline,

@@ -145,6 +145,8 @@ pub struct Creating {
 pub struct Renaming {
     key: u64,
     pub name: String,
+    /// All that the tab says now.
+    was: String,
     asked: bool,
 }
 
@@ -1175,18 +1177,18 @@ impl Window {
         if !save && !cancel {
             return;
         }
-        let Some(Renaming { key, name, .. }) = self.pane.renaming.take() else { return };
-        if save {
+        let Some(Renaming { key, name, was, .. }) = self.pane.renaming.take() else { return };
+        if save && name != was {
             self.call(key, &name);
         }
         self.focus();
     }
 
-    /// Gives a project another name; an empty one or that of its folder is none.
+    /// Gives a project another name, which is then all that its tab says. An empty one is none, and so is what it says anyway.
     pub fn call(&mut self, key: u64, name: &str) {
         let Some(at) = self.at(key) else { return };
         let p = &mut self.pane.open[at];
-        let name = Some(name.trim().to_owned()).filter(|n| !n.is_empty() && *n != name_of(&p.cwd));
+        let name = Some(name.trim().to_owned()).filter(|n| !n.is_empty() && (p.admin || *n != name_of(&p.cwd)));
         p.called.clone_from(&name);
         if let Some(app) = &mut p.app {
             return app.choose(Choices { name, ..app.mine.clone() });
@@ -1281,8 +1283,9 @@ impl Window {
             _ if p.blank() => NEW_TAB.into(),
             _ => name.clone(),
         };
-        let marked =
-            |both: (&Project, &String)| if both.0.admin { format!("Admin: {}", full(both)) } else { full(both) };
+        let marked = |both: (&Project, &String)| {
+            if both.0.admin && both.0.called().is_none() { format!("Admin: {}", full(both)) } else { full(both) }
+        };
         self.pane.open.iter().zip(&plain).map(marked).collect()
     }
 
@@ -1425,7 +1428,8 @@ impl Window {
                     if count > 1.0 || !windows.is_empty() || !p.blank() {
                         r.context_menu(|ui| {
                             if !p.blank() && ui.button("Rename…").clicked() {
-                                rename = Some(Renaming { key: p.key, name: p.name(), asked: false });
+                                rename =
+                                    Some(Renaming { key: p.key, name: name.clone(), was: name.clone(), asked: false });
                             }
                             if count > 1.0 && ui.button("Move to a new window").clicked() {
                                 to_window = Some((p.key, None));
@@ -2231,7 +2235,8 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
     }
     let closed = x.on_hover_text("Close (Ctrl+W)").clicked();
     let auto = p.app.as_ref().map(|a| format!("\n{}", a.auto_state())).unwrap_or_default();
-    (r.on_hover_text(format!("{}\n{state}{auto}", p.cwd.display())), closed)
+    let admin = if p.admin { "\nHas admin rights" } else { "" };
+    (r.on_hover_text(format!("{}{admin}\n{state}{auto}", p.cwd.display())), closed)
 }
 
 /// The folder that most of these are in; the first of equals.

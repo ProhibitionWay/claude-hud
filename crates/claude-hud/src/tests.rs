@@ -1941,7 +1941,18 @@ fn a_tab_gets_another_name() {
     w.run_steps(12);
     assert_eq!(w.state().name(), "Main game", "what the phone is told");
     let key = w.state().pane.open[w.state().active().unwrap()].key;
-    w.state_mut().call(key, " ");
+    // It is all that the tab says, also with admin rights.
+    let at = w.state().active().unwrap();
+    w.state_mut().pane.open[at].admin = true;
+    w.run_steps(3);
+    w.get_by_role_and_label(egui::Role::Button, "Main game");
+    w.state_mut().call(key, "one");
+    w.run_steps(3);
+    w.get_by_role_and_label(egui::Role::Button, "one");
+    w.state_mut().call(key, "");
+    w.run_steps(3);
+    w.get_by_role_and_label(egui::Role::Button, "Admin: one");
+    w.state_mut().pane.open[at].admin = false;
     w.run_steps(3);
     w.get_by_role_and_label(egui::Role::Button, "one");
     assert_eq!(store.project(&one), Choices::default());

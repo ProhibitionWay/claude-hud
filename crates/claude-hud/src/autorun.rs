@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 /// Starts everything the app tells Claude by itself. On screen it is a note, not a message of the owner.
 pub const TAG: &str = "[Claude HUD]";
 pub const LIMITS: std::ops::RangeInclusive<u64> = 100_000..=1_000_000;
-const LIMIT: u64 = 400_000;
+/// If none is chosen, not in the settings either.
+pub const LIMIT: u64 = 400_000;
 /// At least so much is done between two compactions, in tokens.
 const ROOM: u64 = 20_000;
 /// Asked again at most this often whether more agents could work.
@@ -142,8 +143,10 @@ pub enum Step {
 #[derive(Debug)]
 pub struct Auto {
     pub mode: Mode,
-    /// In tokens. What counts is `limit()`: a small model has less room.
-    pub wanted: u64,
+    /// The limit from the settings, in tokens. What counts is `limit()`: a small model has less room.
+    pub preset: u64,
+    /// The limit chosen for this conversation only.
+    pub own: Option<u64>,
     /// "Get it done".
     pub agents: bool,
     /// What Claude knows of the two.
@@ -170,7 +173,8 @@ impl Default for Auto {
     fn default() -> Auto {
         Auto {
             mode: Mode::default(),
-            wanted: LIMIT,
+            preset: LIMIT,
+            own: None,
             agents: false,
             told_run: false,
             told_agents: false,
@@ -190,8 +194,30 @@ impl Default for Auto {
 }
 
 impl Auto {
+    /// What was chosen, here or in the settings.
+    pub fn wanted(&self) -> u64 {
+        self.own.unwrap_or(self.preset)
+    }
+
     pub fn limit(&self) -> u64 {
-        self.window.map_or(self.wanted, |w| self.wanted.min(w / 10 * 8))
+        self.window.map_or(self.wanted(), |w| self.wanted().min(w / 10 * 8))
+    }
+
+    /// The owner went back in the conversation: what Claude was told may be gone, and the size is not known.
+    pub fn went_back(&mut self) {
+        *self = self.again();
+    }
+
+    /// What was chosen stays, what happened is forgotten.
+    fn again(&self) -> Auto {
+        Auto {
+            mode: self.mode,
+            preset: self.preset,
+            own: self.own,
+            agents: self.agents,
+            window: self.window,
+            ..Auto::default()
+        }
     }
 
     fn over(&self) -> bool {
@@ -235,13 +261,7 @@ impl Auto {
                 self.told_agents &= !self.agents;
             }
             Event::Unknown(v) if v["type"] == "conversation_reset" => {
-                *self = Auto {
-                    mode: self.mode,
-                    wanted: self.wanted,
-                    agents: self.agents,
-                    window: self.window,
-                    ..Auto::default()
-                };
+                *self = self.again();
             }
             _ => {}
         }

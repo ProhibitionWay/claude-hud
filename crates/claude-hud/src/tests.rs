@@ -2113,7 +2113,7 @@ fn in_the_middle_of_a_turn_it_is_told_once_to_come_to_a_safe_point() {
 #[test]
 fn it_never_compacts_again_and_again() {
     let mut chat = auto(Mode::Run);
-    chat.auto.wanted = 100_000;
+    chat.auto.own = Some(100_000);
     chat.auto.news();
     assert!(reply(&mut chat, 100_000, true, "ok").unwrap().contains("safe point"));
     assert!(happens(&mut chat, &json!({"type":"result","result":"ok"})).unwrap().starts_with("/compact"));
@@ -2214,7 +2214,7 @@ fn the_auto_modes_are_chosen_below_the_conversation() {
     w.get_by_label("Get it done").click();
     w.run_steps(3);
     assert_eq!((w.state().chat.auto.mode, w.state().chat.auto.agents), (Mode::Run, true));
-    w.state_mut().chat.auto.wanted = 550_000;
+    w.state_mut().chat.auto.own = Some(550_000);
     // Also in the smallest window nothing lies on top of another.
     for width in [640.0, 1200.0] {
         w.set_size(egui::vec2(width, 800.0));
@@ -2229,7 +2229,63 @@ fn the_auto_modes_are_chosen_below_the_conversation() {
     w.get_by_label("Context limit").click();
     w.run_steps(3);
     assert!(w.query_by_label("Limit of this conversation, in thousand tokens").is_some());
-    assert_eq!(w.state().chat.auto.wanted, 550_000, "opening it changes nothing");
+    assert_eq!(w.state().chat.auto.own, Some(550_000), "opening it changes nothing");
+}
+
+#[test]
+fn the_context_limit_comes_from_the_conversation_the_project_or_the_defaults() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let limit = |n| Choices { limit: Some(n), ..Choices::default() };
+    store.keep_defaults(&limit(300_000)).unwrap();
+    store.keep_project(&two, &limit(200_000)).unwrap();
+    assert_eq!((store.defaults(), store.project(&two)), (Some(limit(300_000)), limit(200_000)));
+    // By hand, or from another version: never outside what the app can do, and nonsense is no choice.
+    for (kept, read) in [("5", Some(100_000)), ("9000000", Some(1_000_000)), ("\"much\"", None), ("null", None)] {
+        std::fs::write(dir.path().join("kept/defaults.json"), format!("{{\"context_limit\": {kept}}}")).unwrap();
+        assert_eq!(store.defaults().unwrap().limit, read, "{kept}");
+    }
+
+    let mut w = window(Start { cwd: one.clone(), store: store.clone(), defaults: limit(300_000), ..no_claude() });
+    w.run_steps(3);
+    assert_eq!(w.state().chat.auto.limit(), 300_000, "the app's default");
+    w.get_by_label("Project settings").click();
+    w.run_steps(12);
+    w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Context limit").click();
+    w.run_steps(12);
+    w.get_by_label("App default: 300k");
+    w.get_by_label("150k").click();
+    w.run_steps(12);
+    assert_eq!(store.project(&one), limit(150_000), "saved at once");
+    assert_eq!(w.state().chat.auto.limit(), 150_000, "also in the open conversation");
+
+    // One conversation of its own; a new one follows the project again.
+    w.state_mut().chat.auto.own = Some(700_000);
+    w.state_mut().choose(limit(250_000));
+    assert_eq!(w.state().chat.auto.limit(), 700_000);
+    w.state_mut().toggle_page();
+    w.run_steps(12);
+    w.get_by_label("Context limit").click();
+    w.run_steps(3);
+    w.get_by_label("Use the project's limit (250k)").click();
+    w.run_steps(3);
+    assert_eq!(w.state().chat.auto.limit(), 250_000);
+    w.state_mut().choose(Choices::default());
+    assert_eq!(w.state().chat.auto.limit(), 300_000);
+
+    w.state_mut().open_folder(two);
+    w.run_steps(12);
+    assert_eq!(w.state().chat.auto.limit(), 200_000, "the other project has its own");
+}
+
+#[test]
+fn after_going_back_claude_is_told_again() {
+    let mut a = Auto::at(Mode::Run, 500_000);
+    a.own = Some(200_000);
+    assert!(a.news().is_some() && a.news().is_none());
+    a.went_back();
+    assert_eq!((a.mode, a.limit(), a.tokens), (Mode::Run, 200_000, None));
+    assert!(a.news().unwrap().contains("Auto-Run is ON"));
 }
 
 fn haiku(cwd: &Path, tools: &str) -> Harness<'static, Window> {
@@ -2256,7 +2312,7 @@ fn notes(chat: &Chat) -> Vec<&str> {
 fn live_the_limit_compacts_and_claude_still_knows() {
     let dir = project();
     let mut w = haiku(dir.path(), "");
-    w.state_mut().chat.auto.wanted = 3_000;
+    w.state_mut().chat.auto.own = Some(3_000);
     w.state_mut().say("The code word is WALRUS and the port is 7778. Reply only with: ok".into());
     // The end of the turn, the compaction and the catching up follow each other without a gap.
     wait(&mut w, |a| !a.chat.busy);

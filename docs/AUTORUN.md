@@ -6,8 +6,9 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 
 ## Decided (OmicronVega69420, 2026-12-23)
 
-- New conversations start in **Auto-Compact-Restart**, for everyone. The limit starts at 400k tokens and belongs to the conversation; a
-  click on "212k of 400k" changes it. A model with less room lowers it to 80% of what it has.
+- New conversations start in **Auto-Compact-Restart**, for everyone. The limit is 400k tokens unless the settings say
+  otherwise (owner, 2026-12-23): the app's defaults, then the project (`Choices::limit`), then the conversation; a click on
+  "212k of 400k" changes it for that one (`Auto::own`). A model with less room lowers it to 80% of what it has.
 - "Get it done" (many helper agents) is a box per conversation, off at the start, on until unticked.
 - Auto-Run works from the handoff notes, else it asks. It asks for help when the same test fails twice or something major blocks it;
   otherwise it keeps working. Signs: phone, taskbar, sound.
@@ -18,10 +19,10 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 
 ## Steps
 
-1. **Built, on `feature/auto-compact`:** the limit, Auto-Compact-Restart, Auto-Compact-AutoRun, "Get it done".
+1. **Built, in `main` since v0.21.0:** the limit, Auto-Compact-Restart, Auto-Compact-AutoRun, "Get it done".
 2. Open: Auto-Run and Auto-Restart (a fresh conversation takes over), with the check for work that is not committed.
-3. Open: starting again after the reset, the state on the tabs, the question at X, Continue. Until then the mode and the limit are
-   forgotten when a conversation is closed and opened again.
+3. Open: starting again after the reset, the state on the tabs, the question at X, Continue. Until then the mode and a limit of
+   its own are forgotten when a conversation is closed and opened again.
 
 ## Seen on 2.1.357
 

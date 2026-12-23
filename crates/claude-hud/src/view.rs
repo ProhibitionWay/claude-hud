@@ -181,7 +181,8 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
         egui::CollapsingHeader::new(title).id_salt((&t.id, all)).default_open(all || is_edit(&t.input)).show(
             ui,
             |ui| {
-                input(ui, &t.name, &t.input);
+                // Its boxes and those of the result need different ids, else they scroll together.
+                ui.push_id("input", |ui| input(ui, &t.name, &t.input));
                 for line in &t.inner {
                     ui.label(RichText::new(format!("› {line}")).small().color(theme::DIM));
                 }

@@ -13,7 +13,7 @@ mod versions;
 
 pub use check::check;
 pub use event::{Ask, Block, Event, ToolResult, TurnEnd};
-pub use job::{Family, allow_ctrl_c, beep, children, is_running};
+pub use job::{Family, Job, allow_ctrl_c, beep, children, is_running};
 pub use session::{Options, Session, leave_parent_session};
 pub use update::{State, Updater, dotted};
 pub use versions::{Installed, installed, newest, parse_version, permission_modes};

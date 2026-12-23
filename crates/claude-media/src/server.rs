@@ -1,6 +1,6 @@
-//! The MCP server behind Claude's `look` tool: JSON lines on stdin and stdout.
+//! The MCP server behind Claude's `look` and `window_` tools: JSON lines on stdin and stdout.
 
-use crate::{Look, look};
+use crate::{Desk, Look, look};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
 use std::{
@@ -11,8 +11,9 @@ use std::{
 const USE: &str = "To see a picture or video file, use `look` in place of Read: it returns a small image and costs far \
     fewer tokens. Start small, then ask for a region or a time if you need detail.";
 
-/// Answers until the input ends.
-pub fn serve(from: impl BufRead, mut to: impl Write) -> io::Result<()> {
+/// Answers until the input ends. `helper` is a program that runs [`crate::desk_helper`] when started with `--desk-helper`.
+pub fn serve(from: impl BufRead, mut to: impl Write, helper: &Path) -> io::Result<()> {
+    let mut desk = None;
     for line in from.split(b'\n') {
         let Ok(v) = serde_json::from_slice::<Value>(&line?) else { continue };
         // Without an id it is a note that wants no answer.
@@ -28,12 +29,18 @@ pub fn serve(from: impl BufRead, mut to: impl Write) -> io::Result<()> {
                 });
             }
             Some("ping") => reply["result"] = json!({}),
-            Some("tools/list") => reply["result"] = json!({"tools": [tool()]}),
-            Some("tools/call") if v["params"]["name"] == "look" => {
-                reply["result"] = call(&v["params"]["arguments"])
-                    .unwrap_or_else(|e| json!({"isError": true, "content": [{"type": "text", "text": e}]}));
+            Some("tools/list") => reply["result"] = json!({"tools": tools()}),
+            Some("tools/call") => {
+                let args = &v["params"]["arguments"];
+                let done = match v["params"]["name"].as_str() {
+                    Some("look") => call(args),
+                    Some(name) if name.starts_with("window_") => on_desk(&mut desk, helper, name, args),
+                    _ => Err("unknown tool".into()),
+                };
+                reply["result"] =
+                    done.unwrap_or_else(|e| json!({"isError": true, "content": [{"type": "text", "text": e}]}));
             }
-            Some(_) => reply["error"] = json!({"code": -32601, "message": "unknown method or tool"}),
+            Some(_) => reply["error"] = json!({"code": -32601, "message": "unknown method"}),
             None => continue,
         }
         writeln!(to, "{reply}")?;
@@ -42,7 +49,83 @@ pub fn serve(from: impl BufRead, mut to: impl Write) -> io::Result<()> {
     Ok(())
 }
 
-fn tool() -> Value {
+/// The desk lives from the first `window_open` to `window_close`, or until it stops answering.
+fn on_desk(desk: &mut Option<Desk>, helper: &Path, name: &str, args: &Value) -> Result<Value, String> {
+    if name == "window_close" {
+        let was_open = desk.take().is_some();
+        let text = if was_open { "all programs ended" } else { "nothing was open" };
+        return Ok(json!({"content": [{"type": "text", "text": text}]}));
+    }
+    if desk.is_none() {
+        if name != "window_open" {
+            return Err("no program is open: use window_open first".into());
+        }
+        *desk = Some(Desk::open(helper)?);
+    }
+    let reply = desk.as_mut().expect("just opened").call(name, args);
+    if reply.is_err() {
+        *desk = None;
+    }
+    reply
+}
+
+fn tools() -> Value {
+    json!([
+        look_tool(),
+        {
+            "name": "window_open",
+            "description": "Start a Windows program (GUI) on a hidden desktop, to test or use it without disturbing the \
+                user. Returns its controls, numbered. Browsers need their own --user-data-dir. No Store apps.",
+            "inputSchema": {"type": "object", "required": ["program"], "properties": {
+                "program": {"type": "string"},
+                "args": {"type": "array", "items": {"type": "string"}},
+                "folder": {"type": "string"}
+            }}
+        },
+        {
+            "name": "window_read",
+            "description": "List the controls of the opened programs. Numbers stay the same.",
+            "annotations": {"readOnlyHint": true},
+            "inputSchema": {"type": "object", "properties": {
+                "filter": {"type": "string", "description": "Only lines with this text, also those scrolled out of view"},
+                "limit": {"type": "integer", "description": "Lines. Default 80"}
+            }}
+        },
+        {
+            "name": "window_do",
+            "description": "Use controls, several steps in one call. Returns what changed. press; text (replaces it by \
+                `value`); choose (the entry `value` of a list or box); scroll (`value`: up, down, left, right); key (`value`: \
+                \"ctrl+s\", \"tab enter\"); click (the mouse, only if press fails).",
+            "inputSchema": {"type": "object", "required": ["steps"], "properties": {
+                "steps": {"type": "array", "items": {"type": "object", "required": ["do", "number"], "properties": {
+                    "do": {"enum": ["press", "text", "choose", "scroll", "key", "click"]},
+                    "number": {"type": "integer", "description": "The control or window"},
+                    "value": {"type": "string"},
+                    "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+                        "description": "click: [left, top] in it, each 0 to 1. Default the middle"}
+                }}}
+            }}
+        },
+        {
+            "name": "window_look",
+            "description": "Picture of a window or control, when the text is not enough.",
+            "annotations": {"readOnlyHint": true},
+            "inputSchema": {"type": "object", "required": ["number"], "properties": {
+                "number": {"type": "integer"},
+                "region": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4,
+                    "description": "As in look"},
+                "size": {"type": "integer", "description": "Longest side in pixels. Default 768"}
+            }}
+        },
+        {
+            "name": "window_close",
+            "description": "End all programs opened with window_open.",
+            "inputSchema": {"type": "object", "properties": {}}
+        }
+    ])
+}
+
+fn look_tool() -> Value {
     json!({
         "name": "look",
         "description": "See a picture or video file as one small image. A video without `at` gives a sheet of frames \
@@ -63,13 +146,7 @@ fn tool() -> Value {
 
 fn call(a: &Value) -> Result<Value, String> {
     let path = a["path"].as_str().ok_or("path is missing")?;
-    let region = match &a["region"] {
-        Value::Null => None,
-        r => {
-            let r: Option<Vec<f64>> = r.as_array().and_then(|r| r.iter().map(Value::as_f64).collect());
-            Some(r.and_then(|r| r.try_into().ok()).ok_or("region needs four numbers")?)
-        }
-    };
+    let region = region(a)?;
     let count = |key: &str| a[key].as_f64().map(|n| n as u32);
     let l = Look {
         region,
@@ -80,8 +157,20 @@ fn call(a: &Value) -> Result<Value, String> {
         to: a["to"].as_f64(),
     };
     let seen = look(Path::new(path), &l)?;
-    Ok(json!({"content": [
-        {"type": "image", "data": BASE64_STANDARD.encode(&seen.bytes), "mimeType": seen.media_type},
-        {"type": "text", "text": seen.about}
-    ]}))
+    Ok(with_picture(&seen.bytes, seen.media_type, &seen.about))
+}
+
+pub(crate) fn region(a: &Value) -> Result<Option<[f64; 4]>, String> {
+    if a["region"].is_null() {
+        return Ok(None);
+    }
+    let r: Option<Vec<f64>> = a["region"].as_array().and_then(|r| r.iter().map(Value::as_f64).collect());
+    Ok(Some(r.and_then(|r| r.try_into().ok()).ok_or("region needs four numbers")?))
+}
+
+pub(crate) fn with_picture(bytes: &[u8], media_type: &str, about: &str) -> Value {
+    json!({"content": [
+        {"type": "image", "data": BASE64_STANDARD.encode(bytes), "mimeType": media_type},
+        {"type": "text", "text": about}
+    ]})
 }

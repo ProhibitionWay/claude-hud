@@ -112,6 +112,38 @@ impl std::ops::DerefMut for Window {
     }
 }
 
+/// Two widgets with one id share their state (scrolling one moved the other). egui draws a warning then.
+#[test]
+fn an_open_command_and_its_result_have_ids_of_their_own() {
+    fn texts(s: &egui::Shape, to: &mut Vec<String>) {
+        match s {
+            egui::Shape::Text(t) => to.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(all) => all.iter().for_each(|s| texts(s, to)),
+            _ => {}
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let detail = Detail::ALL.into_iter().next_back().unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), detail, ..Start::default() });
+    w.run_steps(3);
+    w.state_mut().chat = Chat::default();
+    let long = "line\n".repeat(60);
+    for line in [
+        json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","id":"b1","name":"Bash","input":{"command": long, "description": "Try it"}}]}}),
+        json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b1","content": long}]}}),
+    ] {
+        w.state_mut().event(Event::parse(&line.to_string()));
+    }
+    w.ctx.options_mut(|o| o.warn_on_id_clash = true);
+    w.run_steps(12);
+    let mut all = Vec::new();
+    w.output().shapes.iter().for_each(|s| texts(&s.shape, &mut all));
+    assert!(all.iter().filter(|t| t.starts_with("line\nline")).count() >= 2, "both boxes are open: {all:?}");
+    let clash: Vec<_> = all.iter().filter(|t| t.contains("use of")).collect();
+    assert!(clash.is_empty(), "{clash:?}");
+}
+
 /// No Claude, but every recorded item, ask and the command menu on screen.
 #[test]
 fn draws_everything_and_answers() {
@@ -469,6 +501,47 @@ fn live_claude_looks_at_a_picture_with_our_tool() {
     w.run_steps(3);
     wait(&mut w, |a| !a.chat.busy);
     assert!(matches!(w.state().chat.items.last(), Some(Item::Text(t)) if t.to_lowercase().contains("blue")));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Claude uses a real program that nobody sees. Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_claude_uses_a_hidden_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let ask = "Open charmap with window_open, put the text Zq7 into its edit field with window_do, then tell me in one \
+        line which button became usable by that. End with window_close.";
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        say: Some(ask.into()),
+        tools: Some(look_tool()),
+        extra_args: [
+            "--setting-sources",
+            "project",
+            "--permission-mode",
+            "default",
+            "--disallowedTools",
+            "Bash,PowerShell",
+        ]
+        .map(str::to_owned)
+        .into(),
+        ..Start::default()
+    });
+    let mut asked = Vec::new();
+    for _ in 0..12 {
+        wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
+        let Some(ask) = w.state().chat.asks.first() else { break };
+        asked.push(ask.tool.clone());
+        w.run_steps(12);
+        w.get_by_label("Allow").click();
+        w.run_steps(3);
+    }
+    assert!(["open", "do"].iter().all(|t| asked.contains(&format!("mcp__hud__window_{t}"))), "asked for {asked:?}");
+    let last =
+        w.state().chat.items.iter().rev().find_map(|i| if let Item::Text(t) = i { Some(t.clone()) } else { None });
+    assert!(last.as_ref().is_some_and(|t| t.contains("Copy")), "{last:?}, asked for {asked:?}");
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 

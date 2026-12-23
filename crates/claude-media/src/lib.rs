@@ -1,11 +1,14 @@
-//! Pictures and videos. `look` makes the small images Claude asks for, `server` offers it to Claude over MCP.
+//! Pictures and videos. `look` makes the small images Claude asks for, `desk` runs programs where nobody sees them,
+//! `server` offers both to Claude over MCP.
 
 mod attach;
+mod desk;
 mod look;
 mod server;
 mod video;
 
 pub use attach::{Attachment, attach_file, attach_pixels, preview};
+pub use desk::{Desk, helper as desk_helper};
 pub use look::{Look, Seen, look};
 pub use server::serve;
 pub use video::Video;

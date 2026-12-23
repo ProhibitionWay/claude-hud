@@ -5,7 +5,7 @@
 //! outside the job (2026-12-23). So a normal end also kills the [`Family`]. Only if our own process is killed
 //! hard can such a command survive.
 
-use std::{io, mem::size_of, os::windows::io::AsRawHandle, process::Child, ptr::null};
+use std::{io, mem::size_of, os::windows::io::AsRawHandle, ptr::null};
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -15,7 +15,7 @@ use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+    GetProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
 };
 
 pub struct Job(HANDLE);
@@ -25,8 +25,8 @@ unsafe impl Send for Job {}
 unsafe impl Sync for Job {}
 
 impl Job {
-    /// Puts `child` and all it starts from now on into a new job.
-    pub fn around(child: &Child) -> io::Result<Job> {
+    /// Puts `child` (a process) and all it starts from now on into a new job.
+    pub fn around(child: &impl AsRawHandle) -> io::Result<Job> {
         // SAFETY: plain Win32 calls; `info` outlives the call and its size is passed; the handle is owned by `Job`.
         unsafe {
             let handle = CreateJobObjectW(null(), null());
@@ -137,12 +137,14 @@ pub struct Family(Vec<(u32, u64, Process)>);
 impl Family {
     /// Adds what is running now. Windows never clears a parent id, so an old process can name a parent whose id was
     /// used again since: only a process that is younger than its parent counts as its child.
-    pub fn update(&mut self, root: &Child) {
+    pub fn update(&mut self, root: &impl AsRawHandle) {
         let Some(root_created) = created(root.as_raw_handle()) else {
             return;
         };
+        // SAFETY: only asks; the handle was good a moment ago.
+        let root_id = unsafe { GetProcessId(root.as_raw_handle()) };
         let all = all_processes();
-        let mut parents = vec![(root.id(), root_created)];
+        let mut parents = vec![(root_id, root_created)];
         parents.extend(self.0.iter().map(|(pid, born, _)| (*pid, *born)));
         let mut i = 0;
         while let Some(&(parent, parent_born)) = parents.get(i) {
@@ -162,7 +164,7 @@ impl Family {
     }
 
     /// Kills all members. `root` must have ended, so that it can't start more.
-    pub fn kill(&mut self, root: &Child) {
+    pub fn kill(&mut self, root: &impl AsRawHandle) {
         // Again until nothing new turns up: a member can start something between the look and the kill.
         for _ in 0..5 {
             let before = self.0.len();

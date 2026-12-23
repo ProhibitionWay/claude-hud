@@ -87,7 +87,7 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
 3. **Terminal tab + updater:** as above. The tab (v0.4.0) and the updater (v0.5.0) are built, 2026-12-23. Done: a faked bad version is refused and the app keeps working.
 3b. **`look` for Claude:** built (v0.6.0, 2026-12-23). MCP server inside `claude-hud.exe` (`--look-server`), given to the app's own
    sessions; video through Media Foundation. Measured on Opus, 2560x1440 picture: Read 4877 tokens, `look` 570, a zoomed region 278;
-   having the tool costs about 440 per session. Next: 3e. Ideas for more tools, not chosen by the owner yet: picture compare, OCR (built into Windows), short build/test output, code lookup.
+   having the tool costs about 440 per session. Ideas for more tools, not chosen by the owner yet: picture compare, OCR (built into Windows), short build/test output, code lookup.
 3c. **Command panel** (owner, 2026-12-23): all commands and options clickable, grouped, with short tooltips. Done: every
    command Claude reports is in it, and a made-up new one appears under "Other".
    Built (v0.7.0, 2026-12-23). Start options of `claude` (`--worktree`, `--add-dir`, ...) are not in it.
@@ -97,7 +97,12 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
    conversations at work at once: v0.14.0 (`parked.rs`). Project tabs (owner, 2026-12-23: one tab per project, below the
    normal title bar, what opens at the start is a setting, by default nothing): v0.17.0 (`window.rs`). Left: movable panes.
 3e. **Hidden window control for Claude** (owner's choice, 2026-12-23): Claude starts a program on an invisible desktop, reads, presses,
-   types and looks, while the owner keeps the focus. Not built yet.
+   types and looks, while the owner keeps the focus. **Built (v0.18.0, 2026-12-23):** `claude-media/src/desk.rs` (desktop, job) and
+   `desk/` (`helper.rs` reads and does, `input.rs` keys and mouse, `shot.rs` pictures). Tried on charmap, Edge with a web page and our own
+   app; Haiku used charmap with it. The list of all tools is 3 KB of JSON, about 750 tokens (estimate, not measured).
+   Typing works, by posted keys. Left: a picture of OpenGL windows (ours): the answer says that there is none. Refused, because their window
+   would open at the owner's desktop: Store apps, explorer, a browser without its own profile. A program that starts one of these
+   itself is not caught. What follows is the state before it was built.
    **Tried 2026-12-23** (PowerShell probes; UI Automation from a process that itself runs on the hidden desktop):
    - Reading all controls by name and pressing them (`InvokePattern`) works in our own app and in Edge, web page included.
    - `PrintWindow` with flag 2 gives a right picture of a classic program (charmap); of Edge it had content (136 colours, not looked at).

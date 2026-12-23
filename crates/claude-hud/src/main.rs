@@ -26,10 +26,19 @@ use std::path::PathBuf;
 use window::{Kept, Restart, Window};
 
 fn main() -> eframe::Result {
-    // Claude starts us again this way, for its `look` tool.
-    if std::env::args().nth(1).as_deref() == Some("--look-server") {
-        let _ = claude_media::serve(std::io::stdin().lock(), std::io::stdout().lock());
-        return Ok(());
+    // Claude starts us again this way, for its `look` and `window_` tools; the second is that server's helper.
+    match std::env::args().nth(1).as_deref() {
+        Some("--look-server") => {
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = claude_media::serve(std::io::stdin().lock(), std::io::stdout().lock(), &exe);
+            }
+            return Ok(());
+        }
+        Some("--desk-helper") => {
+            claude_media::desk_helper();
+            return Ok(());
+        }
+        _ => {}
     }
     // SAFETY: nothing else runs yet.
     unsafe { claude_link::leave_parent_session() };
@@ -91,6 +100,8 @@ fn main() -> eframe::Result {
             let notify = cc.storage.and_then(|s| s.get_string("notify"));
             start.notify = notify.map(|n| notify::Notify::read(&n)).unwrap_or_default();
             start.commands |= cc.storage.and_then(|s| s.get_string("commands")).as_deref() == Some("true");
+            // Saved with the settings: a debug run would leave its red boxes to the release build.
+            cc.egui_ctx.options_mut(|o| o.warn_on_id_clash = cfg!(debug_assertions));
             Ok(Box::new(Window::new(&cc.egui_ctx, start, restart, last, folders)))
         }),
     )

@@ -3,13 +3,12 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking. For the owner's own use.
 
-**Phase:** 1 to 5 are built (v0.17.0). What is not native works in the `claude` tab: `docs/PARITY.md`. The owner still has to do a
-real task in the app (end of phase 2).
+**Phase:** 1 to 5 and hidden window control (3e) are built (v0.18.0). What is not native works in the `claude` tab: `docs/PARITY.md`. The owner did real work in the app.
 
 ## Next steps
-0. The owner tries the project tabs (v0.17.0); their comments come first.
-1. **Build hidden window control** (owner's choice): design, results of the probes and order in `docs/PLAN.md` 3e. Files:
-   `crates/claude-media/src/server.rs`, `look.rs`, `claude-link/src/job.rs`, `claude-hud/src/main.rs`, `tools/hidden.ps1`.
+0. The owner works from a terminal now. First, with the app closed: `cargo build --release -p claude-hud`
+   (the owner's app, still v0.17.0; brings the fix for the red "ScrollArea ID" boxes).
+1. **Work on the app itself** with the owner: what they saw while using it comes first (files: `view.rs`, `app.rs`, `window.rs`).
 2. Movable panes (3d in the plan), more native screens (the "Tab" lines in `docs/PARITY.md`: MCP, permissions, memory).
 
 ## Where things are (`crates/claude-hud/src`)
@@ -25,12 +24,13 @@ real task in the app (end of phase 2).
 - `Tab`, `open_tab`, `close_tab` in `app.rs`: the `claude` tab (the real one in a terminal, not a project tab). `history.rs` saved sessions, `theme.rs` look, `intro.rs`, `icon.rs`.
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
   `failed.json`); `window.rs` `watch_versions`; `app.rs` `update`, `move_over`. Fake Claude for tests: `tests/fixtures/fake_claude.rs`.
-- `crates/claude-media`: `look.rs` small image from a picture or video, `video.rs` frames, `server.rs` MCP.
+- `crates/claude-media`: `look.rs` small image from a picture or video, `video.rs` frames, `server.rs` MCP,
+  `desk.rs` + `desk/` hidden programs (`window_open`, `_read`, `_do`, `_look`, `_close`; `--desk-helper`).
 
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- Pushed up to `f877858` with the tags up to `v0.17.0` (2026-12-23, owner's OK). Not on GitHub yet: the plan for 3e and this handoff.
+- Pushed up to `f877858` with the tags up to `v0.17.0` (2026-12-23, owner's OK). Not on GitHub yet: all after it (v0.18.0).
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.

@@ -38,7 +38,7 @@ pub fn look(path: &Path, l: &Look) -> Result<Seen, String> {
     Ok(Seen { bytes, media_type, about, size: (image.width(), image.height()) })
 }
 
-fn still(image: DynamicImage, l: &Look, size: u32) -> Result<(DynamicImage, String), String> {
+pub(crate) fn still(image: DynamicImage, l: &Look, size: u32) -> Result<(DynamicImage, String), String> {
     let whole = (image.width(), image.height());
     let part = crop(image, l.region)?;
     let cut = (part.width(), part.height());

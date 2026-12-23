@@ -3,13 +3,17 @@
 //! Rule for everything that reads: a line we don't know is never an error. It becomes [`Event::Unknown`] or
 //! [`Event::Broken`], so a Claude update can add messages without breaking the app.
 
+mod check;
 mod event;
 mod job;
 pub mod request;
 mod session;
+mod update;
 mod versions;
 
+pub use check::check;
 pub use event::{Ask, Block, Event, ToolResult, TurnEnd};
 pub use job::{allow_ctrl_c, children, is_running};
 pub use session::{Options, Session, leave_parent_session};
+pub use update::{State, Updater, dotted};
 pub use versions::{Installed, installed, newest, parse_version, permission_modes};

@@ -3,24 +3,24 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking. For the owner's own use.
 
-**Phase:** 3: terminal section (v0.3.0) and `claude` tab (v0.4.0) are in, 2026-12-23; the updater is left. Phase 2 (usable chat) is built; the owner still has to
-do a real task in it. Phase 1 (core) done.
+**Phase:** 3 is built: terminal section (v0.3.0), `claude` tab (v0.4.0), updater (v0.5.0), 2026-12-23. Next is 3b. Phase 2 (usable
+chat) is built; the owner still has to do a real task in it. Phase 1 (core) done.
 
 ## In progress
 - Nothing.
 
 ## Next steps
-1. The **updater**, last part of phase 3: "Updates that can't break the app" in `docs/PLAN.md`. Start in
-   `crates/claude-link/src/versions.rs` (finds installed versions) and `main.rs` (picks `newest()`, unchecked today).
-   Done when a faked bad version is refused and the app keeps working.
-2. Phase 3b: **photo and video viewer** for the owner and Claude, made to save tokens (also asked for by the owner).
-3. **Command panel** (asked for by the owner, 2026-12-23): every command (`/clear` and all the others) and every other option
+1. Phase 3b: **photo and video viewer** for the owner and Claude, made to save tokens (asked for by the owner). See 3b in
+   `docs/PLAN.md`; first decide how Claude calls it (small CLI or MCP server) and the video decoder. Images in a chat: `view.rs`.
+2. **Command panel** (asked for by the owner, 2026-12-23): every command (`/clear` and all the others) and every other option
    reachable by a click in the app, neatly grouped for quick access, each with a short tooltip saying what it does. Today
    they only show while typing `/`. Fill it from Claude's own list (`App::info["commands"]`: name, description,
    argumentHint) plus `terminal_slash_commands`; a command we have no group for goes under "Other", so new ones still appear.
 
 ## Where things are (`crates/claude-hud/src`)
 - `app.rs` `Tab`, `open_tab`, `close_tab`: the `claude` tab; `history::running(pid)` tells its session id and if it is busy.
+- Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
+  `failed.json`); `app.rs` `watch_versions`, `update`, `move_over`. Fake Claude for tests: `tests/fixtures/fake_claude.rs`.
 - `chat.rs` events to items (no drawing), `view.rs` draws items and asks, `app.rs` window, pickers, input, sessions,
   `terminal.rs` terminal (alacritty_terminal: ConPTY and screen; we draw it and turn keys into bytes),
   `history.rs` saved sessions, `theme.rs` look, `tests.rs` UI tests without a real window (egui_kittest).
@@ -34,12 +34,16 @@ do a real task in it. Phase 1 (core) done.
 - `claude` tab: a conversation moves there and back with the same id, `/color` opens it, `/exit` returns, never open twice.
 - Allow, questions, plan, resume, command menu, keyboard, owner's hooks on, no process left. Biggest saved session loads in 0.2 s.
 
+- Updater: faked bad versions are refused and the good one stays; the real 2.1.357 passes (12 s), an open conversation moves to our copy.
+
 ## Not checked
+- Updater: a real new version arriving while the app is open; "Open it in the terminal" with a refused version.
 - By hand: folder dialog, model/effort/mode pickers, Stop button (the requests behind them passed in phase 1).
 - Terminal by hand: mouse selection, clicks passed to programs (new, no test), wheel, copy and paste, dragging its border, full-screen programs.
 - `--add-dir`, "always allow" replies, images from Rust.
 
 ## Known gaps
+- The version check does not try `--resume`. A chat with a timer or background work stays on its old version until it ends.
 - One PowerShell at a time. On a first run, terminal-only commands (`/color`...) are known only after the first message.
 - If `claude` fails at once in its tab, the tab closes without showing why. Images in a chat show as a note until phase 3b.
 - After a rewind, a resumed session also shows the dropped branch (the file is read in order).

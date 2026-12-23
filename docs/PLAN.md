@@ -67,7 +67,7 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
    - **Photo and video viewer** for the owner, that Claude can use too and that saves tokens: Claude asks for a small
      image, a crop, or one contact sheet of video frames instead of whole files. Its own phase, 3b. Not decided: how
      Claude calls it (small CLI or MCP server) and the video decoder (no ffmpeg on this PC; Media Foundation is built in).
-3. **Terminal tab + updater:** as above. The tab is built (v0.4.0, 2026-12-23). Done: a faked bad version is refused and the app keeps working.
+3. **Terminal tab + updater:** as above. The tab (v0.4.0) and the updater (v0.5.0) are built, 2026-12-23. Done: a faked bad version is refused and the app keeps working.
 3b. **Media viewer** (see above). Done: Claude checks a screenshot and a video with it, and the token cost is measured
    against reading the files directly.
 3c. **Command panel** (owner, 2026-12-23): all commands and options clickable, grouped, with short tooltips. Done: every

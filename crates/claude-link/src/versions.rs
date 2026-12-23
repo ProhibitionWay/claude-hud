@@ -43,7 +43,7 @@ pub fn permission_modes(exe: &Path) -> Vec<String> {
     out.map(|o| modes_in(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
 }
 
-fn modes_in(help: &str) -> Vec<String> {
+pub(crate) fn modes_in(help: &str) -> Vec<String> {
     let choices = help
         .split_once("--permission-mode")
         .and_then(|(_, rest)| rest.split_once("(choices:"))

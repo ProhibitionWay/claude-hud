@@ -3,7 +3,7 @@ use crate::{
     chat::{Chat, Item, summary},
     history,
 };
-use claude_link::Event;
+use claude_link::{Event, State, Updater};
 use eframe::egui;
 use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::json;
@@ -315,6 +315,75 @@ fn live_conversation_moves_to_the_terminal_and_back() {
     w.key_press(egui::Key::Enter);
     wait(&mut w, |a| matches!(a.tab, Tab::Closed) && a.session.is_some());
     assert_eq!(w.state().chat.session_id, id);
+}
+
+/// A new version failed the check: the app says so, goes on with the old one, and the owner can still choose the new one.
+#[test]
+fn a_refused_version_is_shown_and_not_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = |v: u32| claude_link::Installed { version: [9, 0, v], exe: dir.path().join(format!("9.0.{v}")) };
+    let mut w = window(Start { exe: made(0).exe, cwd: dir.path().into(), ..Start::default() });
+    let refused = Some((made(1), "its list of models can't be read".into()));
+    w.state_mut().update(State { good: Some(made(0)), refused, unclear: None });
+    w.run_steps(12);
+    assert_eq!(w.state().start.exe, made(0).exe);
+    w.get_by_label_contains("Claude 9.0.1 failed the check: its list of models");
+    w.get_by_label("The app stays on 9.0.0.");
+    w.get_by_label("Try anyway").click();
+    w.run_steps(3);
+    assert_eq!(w.state().start.exe, made(1).exe);
+    assert!(w.query_by_label("Try anyway").is_none());
+    // Later news does not take the choice back.
+    w.state_mut().update(State { good: Some(made(2)), ..State::default() });
+    assert_eq!(w.state().start.exe, made(1).exe);
+}
+
+#[test]
+fn background_work_and_timers_keep_the_old_version() {
+    let mut chat = Chat::default();
+    let mut feed = |v: serde_json::Value| {
+        chat.apply(Event::parse(&v.to_string()));
+        chat.idle()
+    };
+    assert!(!feed(json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b"}]})));
+    assert!(feed(json!({"type":"system","subtype":"background_tasks_changed","tasks":[]})));
+    let timer = json!({"type":"tool_use","id":"t","name":"ScheduleWakeup","input":{}});
+    feed(json!({"type":"assistant","message":{"id":"m","content":[timer]}}));
+    assert!(!feed(json!({"type":"result"})));
+}
+
+/// Checks the installed versions for real, then moves an open conversation to our copy. Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_checked_version_takes_over_the_open_conversation() {
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        say: Some("Remember the word pineapple. Reply ok.".into()),
+        extra_args: ["--setting-sources", "project"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    wait(&mut w, |a| !a.chat.busy && a.chat.session_id.is_some());
+    let id = w.state().chat.session_id.clone();
+    let updater = Updater { home: home.path().into(), ..Updater::of_this_user().unwrap() };
+    let t = Instant::now();
+    let found = updater.look();
+    println!("checked in {:?}: {found:?}", t.elapsed());
+    let good = found.good.clone().unwrap();
+    assert!(good.exe.starts_with(home.path()) && found.refused.is_none());
+
+    w.state_mut().update(found);
+    assert!(w.state().outdated);
+    w.step(); // idle, so it starts to move
+    assert!(w.state().session.is_none());
+    w.state_mut().say("Which word did I ask you to remember? Only the word.".into()); // waits for the new process
+    wait(&mut w, |a| a.session.is_some() && !a.chat.busy);
+    assert!(matches!(w.state().chat.items.last(), Some(Item::Text(t)) if t.to_lowercase().contains("pineapple")));
+    assert_eq!(w.state().chat.session_id, id);
+    assert!(!w.state().outdated && w.state().start.exe == good.exe);
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 
 #[track_caller]

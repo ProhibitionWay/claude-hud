@@ -6,7 +6,7 @@ use crate::{
     terminal::Terminal,
     theme, view,
 };
-use claude_link::{Event, Options, Session};
+use claude_link::{Event, Options, Session, State, Updater, dotted, parse_version};
 use eframe::egui::{self, Align, ComboBox, Key, KeyboardShortcut, Layout, Modifiers, Panel, RichText, ScrollArea, Ui};
 use egui_commonmark::CommonMarkCache;
 use serde_json::{Value, json};
@@ -29,7 +29,17 @@ enum Msg {
     Moved(u64, Option<String>),
     /// The terminal Claude has ended (`false`: it would not): go on with this session here.
     Back(u64, Option<String>, bool),
+    /// The old process has ended: go on with this conversation in the new version.
+    Switched(u64),
+    /// News about Claude's versions.
+    Update(State),
 }
+
+/// How often the app lets Claude update itself, and looks for a version that another window installed.
+const UPDATE: Duration = Duration::from_secs(6 * 3600);
+const LOOK: Duration = Duration::from_secs(60);
+/// After a check that could not decide or an update that failed.
+const RETRY: Duration = Duration::from_secs(3600);
 
 #[derive(Default)]
 pub struct Start {
@@ -45,6 +55,8 @@ pub struct Start {
     pub terminal: Option<String>,
     /// Commands that work only in the terminal, from the last run: Claude names them only after the first message.
     pub terminal_commands: Vec<String>,
+    /// Finds, checks and installs new versions. Without it the app stays on `exe`.
+    pub updater: Option<Updater>,
 }
 
 /// The same conversation in the real `claude`. A session is never open in both: one process ends before the other starts.
@@ -89,6 +101,16 @@ pub struct App {
     pub tab: Tab,
     tab_checked: Option<Instant>,
     tab_busy: bool,
+    /// Another version than `start.exe`, for the terminal tab only.
+    tab_exe: Option<PathBuf>,
+    pub versions: State,
+    hide_refused: bool,
+    /// The owner chose a refused version; it stays until the app closes.
+    trying: bool,
+    /// The open conversation still runs in the old version.
+    pub outdated: bool,
+    /// The old process is ending; messages wait here for the new one.
+    switching: Option<Vec<String>>,
 }
 
 impl App {
@@ -123,10 +145,19 @@ impl App {
             tab: Tab::Closed,
             tab_checked: None,
             tab_busy: false,
+            tab_exe: None,
+            versions: State::default(),
+            hide_refused: false,
+            trying: false,
+            outdated: false,
+            switching: None,
             start,
         };
-        let exe = app.start.exe.clone();
-        app.background(move || Msg::Modes(claude_link::permission_modes(&exe)));
+        if let Some(updater) = app.start.updater.take() {
+            app.versions = updater.known();
+            app.watch_versions(updater);
+        }
+        app.read_modes();
         app.background(|| Msg::Projects(history::projects()));
         app.open_folder(app.start.cwd.clone());
         if let Some(text) = app.start.say.take() {
@@ -147,6 +178,122 @@ impl App {
             let _ = tx.send(work());
             ctx.request_repaint();
         });
+    }
+
+    fn read_modes(&self) {
+        let exe = self.start.exe.clone();
+        self.background(move || Msg::Modes(claude_link::permission_modes(&exe)));
+    }
+
+    fn watch_versions(&self, updater: Updater) {
+        let (tx, ctx, mut last) = (self.tx.clone(), self.ctx.clone(), self.versions.clone());
+        thread::spawn(move || {
+            let mut update_at = Instant::now();
+            loop {
+                let now = updater.look();
+                let wait = if now.unclear.is_some() { RETRY } else { LOOK };
+                if now != last {
+                    last = now.clone();
+                    if tx.send(Msg::Update(now)).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+                if Instant::now() >= update_at {
+                    // Without a network it fails; that is no news for the owner.
+                    let done = updater.update().is_ok();
+                    update_at = Instant::now() + if done { UPDATE } else { RETRY };
+                    if done && wait == LOOK {
+                        continue;
+                    }
+                }
+                thread::sleep(wait);
+            }
+        });
+    }
+
+    /// New sessions use the good version at once, the open one moves over when it is idle.
+    pub fn update(&mut self, now: State) {
+        if now.refused != self.versions.refused {
+            self.hide_refused = false;
+        }
+        if let Some(good) = &now.good
+            && good.exe != self.start.exe
+            && !self.trying
+        {
+            self.use_version(good.exe.clone());
+        }
+        self.versions = now;
+    }
+
+    fn use_version(&mut self, exe: PathBuf) {
+        self.start.exe = exe;
+        self.outdated = self.session.is_some() || matches!(self.tab, Tab::Moving);
+        self.read_modes();
+    }
+
+    /// Ends the old version's process once nothing would be lost by it.
+    fn move_over(&mut self) {
+        if !self.outdated || self.switching.is_some() || !matches!(self.tab, Tab::Closed) || !self.chat.idle() {
+            return;
+        }
+        let Some(old) = self.session.take() else { return };
+        self.generation += 1; // the old process has nothing more to say
+        self.context_id = None;
+        self.switching = Some(Vec::new());
+        let generation = self.generation;
+        self.background(move || {
+            old.close(Duration::from_secs(5));
+            Msg::Switched(generation)
+        });
+    }
+
+    fn switched(&mut self) {
+        self.launch(self.saved());
+        for text in self.switching.take().unwrap_or_default() {
+            if let Some(s) = &self.session {
+                s.say(&text);
+            }
+        }
+    }
+
+    /// Id of the open conversation, if it has been saved: only then it can be resumed.
+    fn saved(&self) -> Option<String> {
+        self.chat.session_id.clone().filter(|id| history::file_of(&self.start.cwd, id).is_some())
+    }
+
+    /// A new version failed the check: say so and let the owner choose.
+    fn refused(&mut self, ui: &mut Ui) {
+        let Some((bad, why)) = self.versions.refused.clone().filter(|_| !self.hide_refused && !self.trying) else {
+            return;
+        };
+        Panel::top("refused").show(ui, |ui| {
+            let new = dotted(bad.version);
+            ui.label(RichText::new(format!("Claude {new} failed the check: {why}")).color(theme::WARN));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("The app stays on {}.", self.version())).color(theme::DIM));
+                let open = ui.add_enabled(matches!(self.tab, Tab::Closed), egui::Button::new("Open it in the terminal"));
+                if open.on_hover_text("This conversation in the new version's own screen").clicked() {
+                    self.open_tab(None);
+                    if matches!(self.tab, Tab::Moving) {
+                        self.tab_exe = Some(bad.exe.clone());
+                    }
+                }
+                let hover = "Uses the new version until you close the app. Something may not work";
+                if ui.button("Try anyway").on_hover_text(hover).clicked() {
+                    self.trying = true;
+                    self.use_version(bad.exe.clone());
+                }
+                if ui.button("Hide").on_hover_text("Shows again at the next start").clicked() {
+                    self.hide_refused = true;
+                }
+            });
+        });
+    }
+
+    fn version(&self) -> String {
+        let name = self.start.exe.file_name().and_then(|n| n.to_str());
+        name.and_then(parse_version).map_or_else(|| "the installed version".into(), dotted)
     }
 
     /// Shows the terminal section, with a new shell in the open folder if none is running, or hides it.
@@ -223,6 +370,7 @@ impl App {
         self.generation += 1;
         self.want_focus = true;
         self.tab = Tab::Closed;
+        self.switching = None;
         self.keep_commands();
         self.chat = chat;
         self.heights.clear();
@@ -247,6 +395,10 @@ impl App {
         if !matches!(self.tab, Tab::Closed) {
             return;
         }
+        if self.switching.is_some() {
+            self.chat.note("Claude is moving to its new version. Try again in a moment.", true);
+            return;
+        }
         if self.chat.busy || !self.chat.asks.is_empty() {
             self.chat.note("Claude is still working. Wait or press Stop, then open the terminal.", true);
             return;
@@ -264,7 +416,9 @@ impl App {
     }
 
     fn start_tab(&mut self, command: Option<&str>) {
-        let saved = self.chat.session_id.clone().filter(|id| history::file_of(&self.start.cwd, id).is_some());
+        let saved = self.saved();
+        let exe = self.tab_exe.take().unwrap_or_else(|| self.start.exe.clone());
+        self.outdated = false;
         let mut args = Vec::new();
         for (flag, value) in [
             ("--resume", &saved),
@@ -279,7 +433,7 @@ impl App {
         args.extend(self.start.extra_args.iter().map(String::as_str));
         args.extend(command);
         let env = [("DISABLE_AUTOUPDATER", "1")];
-        match Terminal::start(&self.ctx, &self.start.exe, &args, &self.start.cwd, &env) {
+        match Terminal::start(&self.ctx, &exe, &args, &self.start.cwd, &env) {
             Ok(t) => self.tab = Tab::Open(t),
             Err(e) => {
                 self.tab = Tab::Closed;
@@ -366,11 +520,13 @@ impl App {
     }
 
     fn launch(&mut self, resume: Option<String>) {
+        self.outdated = false;
         let options = Options {
             exe: self.start.exe.clone(),
             cwd: self.start.cwd.clone(),
             resume,
             model: self.start.model.clone(),
+            permission_mode: self.chat.mode.clone(),
             effort: self.effort.clone(),
             extra_args: self.start.extra_args.clone(),
             ..Options::default()
@@ -409,7 +565,9 @@ impl App {
                 }
                 Msg::Moved(g, command) if g == self.generation => self.start_tab(command.as_deref()),
                 Msg::Back(g, id, ended) if g == self.generation => self.back(id, ended),
-                Msg::Claude(..) | Msg::Loaded(..) | Msg::Moved(..) | Msg::Back(..) => {}
+                Msg::Switched(g) if g == self.generation => self.switched(),
+                Msg::Claude(..) | Msg::Loaded(..) | Msg::Moved(..) | Msg::Back(..) | Msg::Switched(..) => {}
+                Msg::Update(now) => self.update(now),
                 Msg::Sessions(cwd, list) if cwd == self.start.cwd => self.sessions = list,
                 Msg::Sessions(..) => {}
                 Msg::Projects(mut list) => {
@@ -457,6 +615,11 @@ impl App {
             self.open_tab(Some(text));
             return;
         }
+        if let Some(waiting) = &mut self.switching {
+            self.chat.said(&text);
+            waiting.push(text);
+            return;
+        }
         if self.chat.ended || self.session.is_none() {
             // Claude has ended: go on in a new process.
             self.chat.ended = false;
@@ -471,6 +634,12 @@ impl App {
     fn side(&mut self, ui: &mut Ui) {
         ui.add_space(6.0);
         ui.label(RichText::new("CLAUDE HUD").heading().strong().color(theme::ACCENT));
+        let about = match &self.versions {
+            State { unclear: Some(why), .. } => format!("A newer version could not be checked yet: {why}"),
+            State { good: None, .. } => "Not checked yet".into(),
+            _ => "New versions are checked before the app uses them".into(),
+        };
+        ui.label(RichText::new(format!("Claude {}", self.version())).small().color(theme::DIM)).on_hover_text(about);
         let mut folder = None;
         let name = |p: &PathBuf| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned();
         let r = ComboBox::from_id_salt("folder")
@@ -746,6 +915,7 @@ impl App {
 impl eframe::App for App {
     fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive();
+        self.move_over();
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -753,6 +923,7 @@ impl eframe::App for App {
         if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Backtick)) {
             self.toggle_terminal();
         }
+        self.refused(ui);
         // Before the message field, which would take Escape to stop Claude.
         self.terminal(ui);
         if !self.tab(ui) {

@@ -13,3 +13,9 @@ windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Securi
 
 [dev-dependencies]
 tempfile = "3.27"
+
+# Only for the tests of the version check.
+[[bin]]
+name = "fake-claude"
+path = "tests/fixtures/fake_claude.rs"
+test = false

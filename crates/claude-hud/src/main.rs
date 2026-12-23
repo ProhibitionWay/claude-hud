@@ -43,7 +43,10 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             // Without an installed Claude the start fails, and the window says so.
-            start.exe = claude_link::newest().map_or_else(|| "claude.exe".into(), |c| c.exe);
+            // The last version that passed the check; on the very first run the newest, while it is being checked.
+            start.updater = claude_link::Updater::of_this_user();
+            let good = claude_link::Updater::of_this_user().and_then(|u| u.known().good);
+            start.exe = good.or_else(claude_link::newest).map_or_else(|| "claude.exe".into(), |c| c.exe);
             let last = || cc.storage?.get_string("folder").map(PathBuf::from);
             start.cwd = folder
                 .or_else(last)

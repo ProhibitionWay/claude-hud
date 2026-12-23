@@ -35,6 +35,8 @@ pub struct Chat {
     pub live_thinking: String,
     pub asks: Vec<Ask>,
     pub busy: bool,
+    /// Commands and agents that still run in the background.
+    pub tasks: usize,
     pub ended: bool,
     pub session_id: Option<String>,
     pub model: Option<String>,
@@ -48,6 +50,13 @@ pub struct Chat {
 impl Chat {
     pub fn note(&mut self, text: impl Into<String>, error: bool) {
         self.items.push(Item::Note { text: text.into(), error });
+    }
+
+    /// Nothing would be lost if this Claude process ended now and another one went on.
+    pub fn idle(&self) -> bool {
+        // Its timers live in the process.
+        let timer = |i: &Item| matches!(i, Item::Tool(t) if ["CronCreate", "ScheduleWakeup"].contains(&t.name.as_str()));
+        !self.busy && self.asks.is_empty() && self.tasks == 0 && !self.items.iter().any(timer)
     }
 
     pub fn said(&mut self, text: &str) {
@@ -124,6 +133,7 @@ impl Chat {
                         self.mode = Some(mode.to_owned());
                     }
                 }
+                "background_tasks_changed" => self.tasks = raw["tasks"].as_array().map_or(0, Vec::len),
                 "compact_boundary" => self.note("Conversation compacted", false),
                 "task_notification" => {
                     if let Some(s) = raw["summary"].as_str() {

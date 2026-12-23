@@ -2,7 +2,9 @@
 
 use crate::{
     chat::{Detail, Item, Shell, Tool, images, summary},
-    rules, theme,
+    rules,
+    table::{self, Part},
+    theme,
 };
 use claude_link::{Ask, request};
 use eframe::egui::{self, Color32, Frame, Label, RichText, ScrollArea, Stroke, TextEdit, Ui};
@@ -68,7 +70,12 @@ pub fn card(line: Color32) -> Frame {
 }
 
 pub fn markdown(ui: &mut Ui, md: &mut CommonMarkCache, text: &str) {
-    CommonMarkViewer::new().show(ui, md, text);
+    for (n, part) in table::split(text).into_iter().enumerate() {
+        match part {
+            Part::Text(text) => drop(ui.push_id(n, |ui| CommonMarkViewer::new().show(ui, md, text))),
+            Part::Table(rows) => table::show(ui, n, &rows, |ui, cell| drop(CommonMarkViewer::new().show(ui, md, cell))),
+        }
+    }
 }
 
 /// The widest line that is still easy to read; code and tables need more than plain text would.
@@ -280,7 +287,7 @@ fn diff(ui: &mut Ui, old: &str, new: &str) {
         }
         job.append(&line, 0.0, format);
     }
-    ScrollArea::both().id_salt("diff").max_height(360.0).show(ui, |ui| ui.add(Label::new(job).extend()));
+    ScrollArea::vertical().id_salt("diff").max_height(360.0).show(ui, |ui| ui.add(Label::new(job).wrap()));
 }
 
 /// What the user has filled in for the ask on screen.

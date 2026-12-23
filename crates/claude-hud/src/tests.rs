@@ -4208,3 +4208,42 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
     assert!(w.state().chat.items.iter().any(said), "{:?}", texts(&w.state().chat));
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
+
+/// Also inside tables, code and changed files nothing runs off to the side.
+#[test]
+fn what_is_inside_wraps_too() {
+    use egui_kittest::kittest::NodeT as _;
+    let words = "Several words that have to wrap ".repeat(6);
+    let row = format!("| {} |", ["some words in a cell"; 5].join(" | "));
+    let edit = json!({"file_path": "a.rs", "old_string": words, "new_string": format!("{words} more")});
+    let call = json!({"type": "tool_use", "id": "t", "name": "Edit", "input": edit});
+    let mut chat = Chat::default();
+    chat.apply(Event::parse(&json!({"type": "assistant", "message": {"content": [call]}}).to_string()));
+    let diff = chat.items.remove(0);
+    let items = [
+        ("table", Item::Text(format!("{row}\n|{}\n{row}", "---|".repeat(5)))),
+        ("code", Item::Text(format!("```rust\nlet a = \"{words}\";\n```"))),
+        ("quote", Item::Text(format!("> {words}\n\n- {words}\n  - {words}"))),
+        ("edit", diff),
+    ];
+    for (name, item) in items {
+        let mut cache = crate::view::Cache::default();
+        let mut themed = false;
+        let mut w = Harness::builder().with_size([900.0, 900.0]).build_ui(move |ui| {
+            if !std::mem::replace(&mut themed, true) {
+                crate::theme::apply(ui.ctx());
+                return;
+            }
+            crate::view::unit(ui, &mut cache, std::slice::from_ref(&item), Detail::Normal);
+        });
+        w.run_steps(4);
+        w.set_size([450.0, 900.0].into());
+        w.run_steps(20);
+        for n in w.query_all(egui_kittest::kittest::By::new()) {
+            let n = n.accesskit_node();
+            let Some(r) = n.bounding_box() else { continue };
+            let text = n.label().or(n.value()).unwrap_or_default();
+            assert!(r.x1 <= 451.0, "{name}: {:?} ends at {:.0}: {text}", n.role(), r.x1);
+        }
+    }
+}

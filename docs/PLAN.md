@@ -95,7 +95,7 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
    levels of detail, status line, start page, key list and shortcuts, ages and search in the conversation list. Review of
    all changed files with a click on a line: v0.13.0. Several
    conversations at work at once: v0.14.0 (`parked.rs`). Project tabs (owner, 2026-12-23: one tab per project, below the
-   normal title bar, what opens at the start is a setting, by default nothing): v0.17.0 (`window.rs`). Left: movable panes.
+   normal title bar, what opens at the start is a setting, by default nothing): v0.17.0 (`window.rs`). Movable panes: not wanted (owner, 2026-12-23: every element stays where it is).
 3e. **Hidden window control for Claude** (owner's choice, 2026-12-23): Claude starts a program on an invisible desktop, reads, presses,
    types and looks, while the owner keeps the focus. **Built (v0.18.0, 2026-12-23):** `claude-media/src/desk.rs` (desktop, job) and
    `desk/` (`helper.rs` reads and does, `input.rs` keys and mouse, `shot.rs` pictures). Tried on charmap, Edge with a web page and our own

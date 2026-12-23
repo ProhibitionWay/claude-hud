@@ -3,14 +3,14 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.33.0: suggestions can be turned off; v0.32.0: questions of MCP servers (`form.rs`); v0.31.0: chat without a project on a new tab (`Window::chat`, `App::begin`), going over into a new version (`docs/RESTART.md`). What is not native works in the `claude` tab: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.33.1: tables (`table.rs`) and diffs wrap too; v0.33.0: suggestions can be turned off; v0.32.0: questions of MCP servers (`form.rs`); v0.31.0: chat without a project on a new tab (`Window::chat`, `App::begin`), going over into a new version (`docs/RESTART.md`). What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 **The owner works on this app inside this app** (since 2026-12-23): the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1` does it, `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).
 
 ## Next steps
 1. **What the owner saw** while using the app comes first; the rest of the phone test is under "Not checked".
-2. Movable panes (3d in the plan), more native screens ("Tab" in `docs/PARITY.md`).
+2. More native screens ("Tab" in `docs/PARITY.md`), if the owner names one. Nothing is to be moved around (owner).
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of
@@ -50,9 +50,10 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - More to try by hand: `docs/archive/2026-12-23.md`, "Not checked, v0.21.0"; the keeper: end of `docs/KEEPER.md`.
 
 ## Known gaps
+- A program that starts in the very moment its terminal is closed can go on running (seen once: `ping` in `terminal_runs_commands_and_leaves_nothing`).
 - After a restart all projects are tabs of the main window again.
 - Smaller gaps: `docs/archive/2026-12-23.md`, "Handoff, v0.19.0".
 
 ## Open questions (for the owner)
-- Which parts should be movable (side panel, terminal and changes, two chats side by side)? Which screens next: MCP, plugins, hooks, memory?
+- Which screens next: MCP, plugins, hooks, memory?
 - A project with only a terminal in the keeper also starts a Claude (about 250 MB): change that?

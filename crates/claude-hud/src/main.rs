@@ -22,6 +22,7 @@ mod rules;
 mod saved;
 mod settings;
 mod shell;
+mod table;
 mod terminal;
 #[cfg(test)]
 mod tests;

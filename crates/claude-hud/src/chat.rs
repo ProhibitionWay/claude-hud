@@ -197,6 +197,10 @@ impl Chat {
         }
     }
 
+    pub fn doing_or(&self, idle: &str) -> String {
+        if self.busy { self.doing() } else { idle.to_owned() }
+    }
+
     /// Items that are drawn as one, as ranges. Anything that failed, changed a file or still runs stays on its own.
     pub fn units(&self, detail: Detail) -> Vec<std::ops::Range<usize>> {
         let quiet = |i: &Item| match i {

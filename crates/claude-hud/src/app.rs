@@ -6,6 +6,7 @@ use crate::{
     chat::{Chat, Detail, Item, Shell},
     commands::{self, Action},
     history::{self, Saved},
+    parked::{self, Parked},
     rewind::{self, Choice, Files, Rewind},
     shell,
     terminal::Terminal,
@@ -105,7 +106,11 @@ pub struct App {
     rx: Receiver<Msg>,
     pub start: Start,
     pub session: Option<Session>,
+    /// The conversation on screen, for messages from threads. Each number is used once.
     generation: u64,
+    last_generation: u64,
+    /// Still at work, but not on screen.
+    pub parked: Vec<Parked>,
     closing: Vec<JoinHandle<()>>,
     pub chat: Chat,
     /// Claude's answer to `initialize`: commands, models, ...
@@ -154,13 +159,15 @@ pub struct App {
     terminal_open: bool,
     pub tab: Tab,
     tab_checked: Option<Instant>,
-    tab_busy: bool,
+    pub tab_busy: bool,
     /// Another version than `start.exe`, for the terminal tab only.
     tab_exe: Option<PathBuf>,
     pub versions: State,
     hide_refused: bool,
     /// The owner chose a refused version; it stays until the app closes.
     trying: bool,
+    /// The version the open conversation runs in.
+    session_exe: PathBuf,
     /// The open conversation still runs in the old version.
     pub outdated: bool,
     /// The old process is ending; messages wait here for the new one.
@@ -185,6 +192,8 @@ impl App {
             rx,
             session: None,
             generation: 0,
+            last_generation: 0,
+            parked: Vec::new(),
             closing: Vec::new(),
             chat: Chat::default(),
             info: Value::Null,
@@ -225,6 +234,7 @@ impl App {
             versions: State::default(),
             hide_refused: false,
             trying: false,
+            session_exe: PathBuf::new(),
             outdated: false,
             switching: None,
             rewind: None,
@@ -328,7 +338,7 @@ impl App {
             return;
         }
         let Some(old) = self.session.take() else { return };
-        self.generation += 1; // the old process has nothing more to say
+        self.renumber(); // the old process has nothing more to say
         self.context_id = None;
         self.switching = Some(Vec::new());
         let generation = self.generation;
@@ -405,7 +415,7 @@ impl App {
     fn rewind_talk(&mut self) {
         let Some(r) = self.rewind.take() else { return };
         let Some(id) = self.chat.session_id.clone() else { return };
-        self.generation += 1; // the old process has nothing more to say
+        self.renumber(); // the old process has nothing more to say
         self.context_id = None;
         self.switching = Some(Vec::new());
         let (generation, session, cwd) = (self.generation, self.session.take(), self.start.cwd.clone());
@@ -553,6 +563,18 @@ impl App {
     }
 
     fn open_folder(&mut self, cwd: PathBuf) {
+        self.enter(cwd);
+        self.new_chat();
+    }
+
+    #[cfg(test)]
+    pub fn enter_for_test(&mut self, cwd: PathBuf) {
+        self.open_folder(cwd);
+    }
+
+    /// Leaves the conversation on screen and goes to this folder.
+    fn enter(&mut self, cwd: PathBuf) {
+        self.show(Chat::default());
         self.projects.retain(|p| *p != cwd);
         self.projects.insert(0, cwd.clone());
         self.start.cwd = cwd;
@@ -561,7 +583,6 @@ impl App {
         self.files_read = None;
         self.found = None;
         self.changes = None;
-        self.new_chat();
     }
 
     /// Shows or hides the changes in the project.
@@ -602,9 +623,67 @@ impl App {
         self.list_sessions();
     }
 
-    /// Puts another conversation on screen and ends the process of the last one.
+    fn renumber(&mut self) {
+        self.last_generation += 1;
+        self.generation = self.last_generation;
+    }
+
+    /// The conversation on screen goes on in the background if it has something to do.
+    fn park(&mut self) {
+        if self.chat.idle() || self.chat.ended || !matches!(self.tab, Tab::Closed) {
+            return;
+        }
+        let Some(session) = self.session.take() else { return };
+        self.keep_commands();
+        self.parked.push(Parked {
+            generation: self.generation,
+            cwd: self.start.cwd.clone(),
+            exe: self.session_exe.clone(),
+            model: self.start.model.clone(),
+            effort: self.effort.clone(),
+            session: Some(session),
+            chat: std::mem::take(&mut self.chat),
+            context: self.context,
+            resume_at: self.resume_at.take(),
+            busy_since: self.busy_since.take(),
+        });
+    }
+
+    /// Brings one back on screen, as it is now.
+    pub fn unpark(&mut self, index: usize) {
+        let p = self.parked.remove(index);
+        if p.cwd != self.start.cwd {
+            self.enter(p.cwd);
+        } else {
+            self.show(Chat::default());
+        }
+        self.generation = p.generation;
+        self.outdated = p.exe != self.start.exe;
+        self.session_exe = p.exe;
+        self.start.model = p.model;
+        self.effort = p.effort;
+        self.session = p.session;
+        self.chat = p.chat;
+        self.context = p.context;
+        self.resume_at = p.resume_at;
+        self.busy_since = p.busy_since;
+        self.to_end = true;
+        self.list_sessions();
+    }
+
+    fn end(&mut self, session: Option<Session>) {
+        if let Some(old) = session {
+            self.closing.retain(|t| !t.is_finished());
+            self.closing.push(thread::spawn(move || {
+                old.close(Duration::from_secs(5));
+            }));
+        }
+    }
+
+    /// Puts another conversation on screen. The process of the last one ends, unless it is at work.
     fn show(&mut self, chat: Chat) {
-        self.generation += 1;
+        self.park();
+        self.renumber();
         self.want_focus = true;
         self.tab = Tab::Closed;
         self.switching = None;
@@ -616,12 +695,8 @@ impl App {
         self.heights.clear();
         self.cache = view::Cache::default();
         self.context = None;
-        if let Some(old) = self.session.take() {
-            self.closing.retain(|t| !t.is_finished());
-            self.closing.push(thread::spawn(move || {
-                old.close(Duration::from_secs(5));
-            }));
-        }
+        let old = self.session.take();
+        self.end(old);
     }
 
     fn keep_commands(&mut self) {
@@ -649,7 +724,7 @@ impl App {
         }
         self.rewind = None;
         self.keep_commands();
-        self.generation += 1; // the old process has nothing more to say
+        self.renumber(); // the old process has nothing more to say
         self.tab = Tab::Moving;
         let (generation, session) = (self.generation, self.session.take());
         self.background(move || {
@@ -762,6 +837,9 @@ impl App {
     }
 
     pub fn resume(&mut self, id: String, file: PathBuf) {
+        if let Some(i) = self.parked.iter().position(|p| p.is(&id)) {
+            return self.unpark(i);
+        }
         self.show(Chat::default());
         self.chat.note("Loading…", false);
         let generation = self.generation;
@@ -770,6 +848,7 @@ impl App {
 
     fn launch(&mut self, resume: Option<String>) {
         self.outdated = false;
+        self.session_exe.clone_from(&self.start.exe);
         self.chat.tasks.clear();
         let tools = self.start.tools.iter().flat_map(|t| ["--mcp-config".to_owned(), t.clone()]);
         let options = Options {
@@ -805,6 +884,12 @@ impl App {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Claude(g, event) if g == self.generation => self.event(*event),
+                Msg::Claude(g, event) if self.parked.iter().any(|p| p.generation == g) => {
+                    if matches!(*event, Event::TurnEnd(_)) {
+                        self.list_sessions();
+                    }
+                    self.parked.iter_mut().filter(|p| p.generation == g).for_each(|p| p.apply((*event).clone()));
+                }
                 Msg::Loaded(g, id, chat) if g == self.generation => {
                     self.heights.clear();
                     match chat {
@@ -1149,7 +1234,11 @@ impl App {
                     }
                 });
             }
-            if ui.button(RichText::new("New chat").color(theme::ACCENT)).on_hover_text("Ctrl+N").clicked() {
+            if ui
+                .button(RichText::new("New chat").color(theme::ACCENT))
+                .on_hover_text("Ctrl+N. Work that is going on here continues")
+                .clicked()
+            {
                 folder = Some(self.start.cwd.clone());
             }
         });
@@ -1172,6 +1261,14 @@ impl App {
             self.start.commands = !self.start.commands;
         }
         ui.separator();
+        match parked::list(ui, &self.parked) {
+            Some(parked::Click::Open(i)) => self.unpark(i),
+            Some(parked::Click::End(i)) => {
+                let p = self.parked.remove(i);
+                self.end(p.session);
+            }
+            None => {}
+        }
         if self.sessions.len() > 8 {
             let field = egui::TextEdit::singleline(&mut self.session_search).hint_text("Search conversations");
             ui.add(field.desired_width(f32::INFINITY));
@@ -1184,7 +1281,7 @@ impl App {
         ScrollArea::vertical().max_height(ui.available_height() - limits).auto_shrink(false).show(ui, |ui| {
             for s in self.sessions.iter().filter(|s| s.title.to_lowercase().contains(&wanted)) {
                 let here = self.chat.session_id.as_ref() == Some(&s.id);
-                let elsewhere = s.open_elsewhere && !here;
+                let elsewhere = s.open_elsewhere && !self.is_ours(s);
                 // Titles repeat; the age tells them apart.
                 let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
                 let row = ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
@@ -1613,15 +1710,6 @@ impl App {
         self.heights.clear();
     }
 
-    /// Leaving a conversation ends its process, so a key must not do that while Claude works.
-    fn may_leave(&mut self) -> bool {
-        let free = !self.chat.busy && self.chat.asks.is_empty();
-        if !free {
-            self.chat.note("Claude is still working here. Wait or press Stop first.", true);
-        }
-        free
-    }
-
     fn shortcuts(&mut self, ui: &mut Ui) {
         // A terminal that has the focus gets every key.
         if !matches!(self.tab, Tab::Closed) || self.terminal_open && self.terminal.as_ref().is_some_and(|t| t.focused) {
@@ -1653,10 +1741,10 @@ impl App {
         if changes {
             self.toggle_changes();
         }
-        if new && self.may_leave() {
+        if new {
             self.new_chat();
-        } else if step != 0 && self.may_leave() {
-            let open: Vec<&Saved> = self.sessions.iter().filter(|s| !s.open_elsewhere || self.is_here(s)).collect();
+        } else if step != 0 {
+            let open: Vec<&Saved> = self.sessions.iter().filter(|s| !s.open_elsewhere || self.is_ours(s)).collect();
             let at = open.iter().position(|s| self.is_here(s));
             let to = match at {
                 Some(at) => (at as i32 + step).rem_euclid(open.len() as i32) as usize,
@@ -1667,6 +1755,11 @@ impl App {
                 self.resume(id, file);
             }
         }
+    }
+
+    /// On screen, or at work in this window.
+    fn is_ours(&self, s: &Saved) -> bool {
+        self.is_here(s) || self.parked.iter().any(|p| p.is(&s.id))
     }
 
     fn is_here(&self, s: &Saved) -> bool {
@@ -1778,6 +1871,9 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.stop_shell();
+        for p in std::mem::take(&mut self.parked) {
+            self.end(p.session);
+        }
         if let Some(s) = self.session.take() {
             s.close(Duration::from_secs(5));
         }

@@ -263,9 +263,8 @@ fn keys_do_the_everyday_things() {
     w.state_mut().input = "a draft".into();
     assert_eq!(press(&mut w, none, egui::Key::ArrowUp), "a draft", "never overwrites what is being written");
 
-    let items = w.state().chat.items.len();
     press(&mut w, egui::Modifiers::CTRL, egui::Key::N);
-    assert_eq!(w.state().chat.items.len(), items + 1, "Claude is busy: a note, and the conversation stays");
+    assert!(!w.state().chat.busy && w.state().parked.is_empty(), "a new chat; without a process nothing goes on");
 
     let ask = RECORDED.lines().map(Event::parse).find(|e| matches!(e, Event::Ask(a) if a.tool == "Write")).unwrap();
     for key in [egui::Key::Y, egui::Key::N] {
@@ -526,8 +525,11 @@ fn live_command_panel_runs_and_opens_screens() {
     wait(&mut w, |a| !a.chat.busy && a.chat.session_id != old);
     assert_eq!(w.state().chat.items.len(), 1, "only /clear itself is left");
     w.state_mut().say("/permissions".into());
-    wait(&mut w, |a| if let Tab::Open(t) = &a.tab { t.text().contains("Allow") } else { false });
+    // The way back is closed as long as Claude says it is busy, also while it starts.
+    let there = |a: &App| if let Tab::Open(t) = &a.tab { t.text().contains("Allow") && !a.tab_busy } else { false };
+    wait(&mut w, there);
     w.run_steps(12);
+    println!("busy before the click: {}", w.state().tab_busy);
     w.get_by_label("Back to chat").click();
     w.run_steps(3);
     wait(&mut w, |a| matches!(a.tab, Tab::Closed) && a.session.is_some());
@@ -1041,6 +1043,59 @@ fn live_always_allow_asks_only_once() {
     assert!(w.state().chat.asks.is_empty(), "asked again");
     assert!(dir.path().join("a.txt").exists() && dir.path().join("b.txt").exists());
     println!("mode now: {:?}", w.state().chat.mode);
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_two_conversations_work_at_once() {
+    let (dir, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        say: Some("Use the Write tool to create a.txt containing hi, then reply finished.".into()),
+        extra_args: ["--setting-sources", "project", "--permission-mode", "default"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    w.run_steps(12);
+    w.get_by_label("New chat").click();
+    w.run_steps(3);
+    assert_eq!(w.state().parked.len(), 1, "left while at work");
+    w.state_mut().say("Reply with the word second.".into());
+    wait(&mut w, |a| !a.chat.busy && !a.parked[0].chat.asks.is_empty());
+    let second = texts(&w.state().chat);
+    assert!(second.len() == 2 && second[1].to_lowercase().contains("second"), "{second:?}");
+    w.run_steps(3);
+    w.get_by_label("asks you");
+
+    // From another folder back to the one that asks.
+    w.state_mut().enter_for_test(other.path().into());
+    w.run_steps(12);
+    assert_eq!(w.state().parked.len(), 1, "the second one had nothing to do");
+    w.get_by_label("Use the Write tool to create a.txt containing hi, then reply finished.").click();
+    w.run_steps(12);
+    assert!(w.state().parked.is_empty() && w.state().start.cwd == dir.path());
+    w.get_by_label("Allow").click();
+    w.run_steps(3);
+    wait(&mut w, |a| !a.chat.busy);
+    assert!(dir.path().join("a.txt").exists());
+    assert!(texts(&w.state().chat).last().unwrap().to_lowercase().contains("finished"));
+
+    // Left again while it works, it is done by itself, and a click in the list of conversations finds it.
+    w.state_mut().say("Reply with the word third.".into());
+    w.run_steps(1);
+    w.get_by_label("New chat").click();
+    w.run_steps(3);
+    wait(&mut w, |a| a.parked.first().is_some_and(|p| !p.chat.busy));
+    w.run_steps(3);
+    w.get_by_label("done");
+    let id = w.state().parked[0].chat.session_id.clone().unwrap();
+    let file = history::file_of(dir.path(), &id).unwrap();
+    w.state_mut().resume(id, file);
+    assert!(w.state().parked.is_empty() && w.state().session.is_some());
+    assert!(texts(&w.state().chat).last().unwrap().to_lowercase().contains("third"));
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 

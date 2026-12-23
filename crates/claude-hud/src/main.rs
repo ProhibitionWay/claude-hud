@@ -7,6 +7,7 @@ mod changes;
 mod chat;
 mod commands;
 mod history;
+mod parked;
 mod rewind;
 mod shell;
 mod terminal;

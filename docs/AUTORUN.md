@@ -64,9 +64,9 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 - Fail on this PC on `main` v0.20.1 as well, none of it from the auto modes:
   - `always_allow`, `looks_at_a_picture`, `going_back`: only because %TEMP% has a short name here (`SHORTN~1`) and Claude asks before it
     writes there. With a long name in TEMP and TMP they pass. `canonicalize` in the tests would do the same (see `haiku` in `tests.rs`).
-  - `command_panel`, `moves_to_the_terminal`: the terminal asks "Trust this repository?" for a folder never trusted on this PC.
-  - `a_rule_from_the_question`: Haiku ran `git init` without the name it was told. Not looked into.
-  - `desk.rs` `a_picture_shows_the_window_or_one_control`: 26 instead of 25 pixels. Not looked into.
+  - `command_panel`, `moves_to_the_terminal`: the terminal asked whether to trust this folder. Trusted on this PC since 2026-12-23: they pass.
+  - `a_rule_from_the_question`: Haiku took the "first" in `git init first` for "do this first". With `demo` it passes.
+  - `desk.rs` `a_picture_shows_the_window_or_one_control`: 26 instead of 25 pixels at 150 % display scaling, a rounding fault in `shot.rs`. Fixed.
 - `window.rs`: `leave`, `ask_to_leave` (the question at the cross) and `Sign::Limit`. `on_exit` hides the windows first
   (`claude_link::hide_windows`): it waits up to 5 seconds for Claude, and the window hung there that long. Measured on the real app: gone
   after 0.01 s. Hooks that wait in the background are one reason why Claude ends slowly.

@@ -47,3 +47,6 @@ paths:
 - 2026-12-23: hidden desktop: a program without DPI support draws small there (measure in its own DPI context); a classic combo box
   forgets a choice made by UI Automation (use `CB_SETCURSEL` and tell the parent).
 - 2026-12-23: `cargo test` does not renew `target/debug/claude-hud.exe`: `cargo build` before `tools/hidden.ps1`, or the picture is old.
+- 2026-12-23: dragging tested on a hidden desktop with posted mouse messages: Windows adds "mouse left" after each move (the real mouse is
+  elsewhere), so drop `Event::PointerGone` in an egui plugin (`input_hook`) for the test. `PrintWindow` shows no OpenGL there and eframe
+  takes no screenshot of a second window: read the pixels in a paint callback. Kill the app within 30 s, else it saves over the owner's state.

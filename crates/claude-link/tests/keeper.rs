@@ -265,3 +265,18 @@ fn the_icon_knows_what_runs_and_brings_the_app() {
     until("nothing is left", &|s| !s.shown());
     keeper.join().unwrap();
 }
+
+/// A window closes, and the app right after it: the keeper may not have noticed yet that nobody has the conversation.
+#[test]
+fn what_was_let_go_a_moment_ago_ends_with_the_rest() {
+    let ((host, keeper), dir) = (host("rest"), tempfile::tempdir().unwrap());
+    let options = options(&dir);
+    for n in 0..20 {
+        let (s, _events) = host.start(&format!("c{n}"), &options, &json!({})).unwrap();
+        let pid = s.pid();
+        drop(s);
+        host.end_rest().into_iter().for_each(|t| t.join().unwrap());
+        assert!(!is_running(pid), "round {n}: {:?}", host.list());
+    }
+    keeper.join().unwrap();
+}

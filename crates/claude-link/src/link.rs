@@ -8,6 +8,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::{
+    collections::HashSet,
     fs::{self, File},
     hash::{DefaultHasher, Hasher},
     io::{self, BufRead, BufReader, Write},
@@ -237,20 +238,38 @@ impl Host {
 
     /// Ends what no window has. The threads end once Claude has.
     pub fn end_rest(&self) -> Vec<JoinHandle<()>> {
-        for k in self.consoles().into_iter().filter(|k| !k.taken) {
-            if let Ok((screen, _)) = self.attach_console(&k.key) {
-                screen.close();
-            }
-        }
-        let end = |k: Kept| {
-            let host = self.clone();
-            thread::spawn(move || {
-                if let Ok((session, _, _)) = host.attach(&k.key) {
-                    session.close(Duration::from_secs(5));
+        let (mut seen, mut ending) = (HashSet::new(), Vec::new());
+        // What a window has let go of just now still counts as taken until the keeper notices. What another app has stays so.
+        let end = Instant::now() + Duration::from_millis(500);
+        loop {
+            let (consoles, chats) = (self.consoles(), self.list());
+            let mut taken = false;
+            for k in consoles.into_iter().filter(|k| !seen.contains(&k.key)).collect::<Vec<_>>() {
+                if k.taken {
+                    taken = true;
+                } else if let Ok((screen, _)) = self.attach_console(&k.key) {
+                    screen.close();
+                    seen.insert(k.key);
                 }
-            })
-        };
-        self.list().into_iter().filter(|k| !k.taken).map(end).collect()
+            }
+            for k in chats.into_iter().filter(|k| !seen.contains(&k.key)).collect::<Vec<_>>() {
+                if k.taken {
+                    taken = true;
+                    continue;
+                }
+                seen.insert(k.key.clone());
+                let host = self.clone();
+                ending.push(thread::spawn(move || {
+                    if let Ok((session, _, _)) = host.attach(&k.key) {
+                        session.close(Duration::from_secs(5));
+                    }
+                }));
+            }
+            if !taken || Instant::now() >= end {
+                return ending;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// Starts a program in a console that outlives us. `env` comes on top of ours.

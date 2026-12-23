@@ -393,6 +393,11 @@ impl Keeper {
         for line in from.lines().map_while(Result::ok) {
             let Ok(mut v) = serde_json::from_str::<Value>(&line) else { continue };
             if let Some(ms) = v["close"].as_u64() {
+                // The app asks to listen right after it has it. Without that it would not hear when Claude has ended.
+                let end = Instant::now() + Duration::from_secs(1);
+                while lock(h).app.as_ref().is_some_and(|a| a.0 == app && a.1.is_none()) && Instant::now() < end {
+                    thread::sleep(Duration::from_millis(2));
+                }
                 lock(&self.held).remove(key);
                 let process = lock(h).process.take();
                 let code = process.and_then(|p| p.close(Duration::from_millis(ms)));

@@ -19,9 +19,20 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 ## Steps
 
 1. **Built, on `feature/auto-compact`:** the limit, Auto-Compact-Restart, Auto-Compact-AutoRun, "Get it done".
-2. Open: Auto-Run and Auto-Restart (a fresh conversation takes over), with the check for work that is not committed.
+2. **Built, on `feature/auto-restart` (starts from step 1's branch):** Auto-Run and Auto-Restart. At the limit, and in Auto-Run after a
+   finished phase, Claude wraps up and ends with `AUTO-RUN WRAPPED`. `saved.rs` then asks git or Mercurial. Changed files or work that
+   still runs: Claude is told, up to three times, then the conversation stays and says so. A line `UNCOMMITTED-OK: <why>` lets changes
+   through. All saved: a fresh conversation takes over in the same place, on screen or in the background; Auto-Run goes on from the
+   handoff notes, Auto-Restart waits.
 3. Open: starting again after the reset, the state on the tabs, the question at X, Continue. Until then the mode and the limit are
    forgotten when a conversation is closed and opened again.
+
+## Good to know
+
+- Files git or Mercurial does not know yet do not count as unsaved: they stay on the disk. Only the repo the project folder lies in is
+  looked at, not other repos inside it.
+- Four Auto-Run conversations in a row that hand over within two minutes each: it pauses, or it would restart without end.
+- The old process is ended at a takeover, so its timers and background work end too.
 
 ## Seen on 2.1.357
 
@@ -32,13 +43,15 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 
 ## For the owner's Claude
 
-- `app.rs`: only `event`, `receive` (the parked part), `tell`, the new `auto` and one line in `bottom`. The "context 25%" text moved from `state` into
+- `app.rs` (step 2): `launch` is split, `start_claude` starts a process for any conversation; new are `act`, `take_over`, `Msg::Saved`.
+- `app.rs` (step 1): only `event`, `receive` (the parked part), `tell`, the new `auto` and one line in `bottom`. The "context 25%" text moved from `state` into
   the hover of the limit button.
 - The summary after a compaction is no longer shown as a message of the user (`chat.rs`, `Event::User`).
 - A typed `/compact` also gets the nine points for a good summary; the owner's own words come first.
 - What the app tells Claude starts with `[Claude HUD]` and shows as a note.
 - Fail on this PC on `main` as well (seen on v0.18.0), not looked into: `desk.rs` `a_picture_shows_the_window_or_one_control` (26 instead of 25
   pixels) and the live tests `always_allow`, `looks_at_a_picture`, `hidden_program`, `command_panel`, `going_back`, `moves_to_the_terminal`.
-  A guess for some of them: the temp folder has a short name here, and Claude asks before it writes there.
+  `moves_to_the_terminal` waits forever because the terminal asks "Trust this repository?" for a folder never trusted on this PC. A
+  guess for some others: the temp folder has a short name here, and Claude asks before it writes there.
 - Seen, not changed: closing the window freezes it for up to 5 seconds when Claude is slow to end (`on_exit` waits).
 - Not checked: the phone notification from inside the app, a real long Auto-Run, a real conversation at 400k.

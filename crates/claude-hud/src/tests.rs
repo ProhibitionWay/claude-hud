@@ -3,10 +3,11 @@ use crate::{
     attach,
     autorun::{self, Auto, Mode, Moment},
     changes,
-    chat::{Chat, Detail, Item, summary},
+    chat::{Chat, Detail, Do, Item, summary},
     history, icon, intro,
     notify::Notify,
     rewind::{Choice, Files},
+    saved,
     settings::{self, Advice, Choices, Known, Skill, Store},
     window::{Kept, Restart, Window, make, usual_place},
 };
@@ -1885,7 +1886,10 @@ fn happens(chat: &mut Chat, v: &serde_json::Value) -> Option<String> {
     let event = Event::parse(&v.to_string());
     let moment = Moment::of(&event);
     chat.apply(event);
-    chat.steer(&moment)
+    match chat.steer(&moment)? {
+        Do::Send(text) => Some(text),
+        other => Some(format!("{other:?}")),
+    }
 }
 
 fn compacted(chat: &mut Chat, trigger: &str, left: u64) -> Option<String> {
@@ -2000,6 +2004,118 @@ fn auto_run_goes_on_until_it_is_done_stopped_or_idle() {
     assert!(compacted(&mut chat, "manual", 500).unwrap().contains("the same test fails twice"));
     chat.auto.mode = Mode::Compact;
     assert!(compacted(&mut chat, "manual", 500).unwrap().contains("Auto-Run is OFF"));
+}
+
+#[test]
+fn a_fresh_conversation_takes_over_once_all_is_saved() {
+    for mode in [Mode::Fresh, Mode::Restart] {
+        let mut chat = auto(mode);
+        chat.auto.agents = true;
+        chat.auto.wanted = 300_000;
+        chat.auto.news();
+        assert!(reply(&mut chat, 300_000, true, "").unwrap().contains("Wrap up now"), "in the middle of a turn");
+        let end = |text: &str| json!({"type":"result","terminal_reason":"completed","result":text});
+        assert_eq!(happens(&mut chat, &end("Which one?\nAUTO-RUN WAITING")), None, "the owner is asked first");
+        assert_eq!(happens(&mut chat, &end("All saved.\n**AUTO-RUN WRAPPED**")).unwrap(), "Check");
+        assert!(!chat.idle(), "the process stays");
+        let Some(Do::Send(sent)) = chat.checked(&["M app.rs".into()]) else { panic!() };
+        assert!(sent.contains("M app.rs") && sent.contains("UNCOMMITTED-OK:"), "{sent}");
+        assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")).unwrap(), "Check");
+        assert_eq!(chat.checked(&[]), Some(Do::Restart));
+
+        let mut next = chat.successor();
+        assert_eq!((next.auto.mode, next.auto.agents, next.auto.wanted), (mode, true, 300_000));
+        assert_eq!(next.auto.tokens, None);
+        let first = next.auto.first();
+        assert_eq!(first.is_some(), mode == Mode::Fresh, "only Auto-Run goes on by itself");
+        assert!(first.is_none_or(|f| f.contains("handoff") && f.contains("Get it done is ON")));
+    }
+}
+
+#[test]
+fn work_that_is_not_saved_keeps_the_conversation() {
+    let end = |text: &str| json!({"type":"result","terminal_reason":"completed","result":text});
+    let dirty = ["M app.rs".to_owned()];
+    let mut chat = auto(Mode::Restart);
+    for _ in 0..3 {
+        assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")).unwrap(), "Check");
+        assert!(matches!(chat.checked(&dirty), Some(Do::Send(_))));
+    }
+    assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")).unwrap(), "Check");
+    assert_eq!(chat.checked(&dirty), None);
+    assert!(matches!(chat.items.last(), Some(Item::Note { text, .. }) if text.contains("could not be saved")));
+    assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")), None, "until the owner speaks");
+
+    // A reason lets changes through, but not work that still runs.
+    chat.auto.spoken();
+    assert_eq!(happens(&mut chat, &end("UNCOMMITTED-OK: the owner's edit\nAUTO-RUN WRAPPED")).unwrap(), "Restart");
+    let tasks = json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a","task_type":"local_bash"}]});
+    happens(&mut chat, &tasks);
+    let sent = happens(&mut chat, &end("UNCOMMITTED-OK: x\nAUTO-RUN WRAPPED")).unwrap();
+    assert!(sent.contains("still runs"), "{sent}");
+    assert_eq!(happens(&mut chat, &end("Waiting for the build.")), None, "woken when it ends");
+
+    // What the owner says while the project is looked at comes first, and so does another mode.
+    let mut chat = auto(Mode::Restart);
+    assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")).unwrap(), "Check");
+    chat.auto.spoken();
+    assert_eq!(chat.checked(&[]), None);
+    assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")).unwrap(), "Check");
+    chat.busy = true;
+    assert_eq!(chat.checked(&[]), None);
+    chat.busy = false;
+    assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")).unwrap(), "Check");
+    chat.auto.mode = Mode::Compact;
+    assert_eq!(chat.checked(&[]), None);
+}
+
+#[test]
+fn conversations_that_only_hand_over_come_to_an_end() {
+    let mut chat = auto(Mode::Fresh);
+    let wrapped = json!({"type":"result","terminal_reason":"completed","result":"AUTO-RUN WRAPPED"});
+    for _ in 0..3 {
+        assert_eq!(happens(&mut chat, &wrapped).unwrap(), "Check");
+        assert_eq!(chat.checked(&[]), Some(Do::Restart));
+        chat = chat.successor();
+    }
+    assert_eq!(happens(&mut chat, &wrapped).unwrap(), "Check");
+    assert_eq!(chat.checked(&[]), None);
+    assert!(matches!(chat.items.last(), Some(Item::Note { text, .. }) if text.starts_with("Auto-Run paused")));
+}
+
+/// Without the settings of this PC. `false`: the tool is not installed.
+fn run(dir: &Path, tool: &str, args: &[&str]) -> bool {
+    let mut c = std::process::Command::new(tool);
+    c.args(args).current_dir(dir).env("HGPLAIN", "1").env("HGRCPATH", "");
+    c.env("GIT_CONFIG_GLOBAL", "NUL").env("GIT_CONFIG_SYSTEM", "NUL");
+    let Ok(out) = c.output() else { return false };
+    assert!(out.status.success(), "{tool} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    true
+}
+
+#[test]
+fn uncommitted_work_is_seen_in_git_and_mercurial() {
+    let none = project();
+    assert_eq!(saved::uncommitted(none.path()), Vec::<String>::new(), "no repo");
+    let git: &[&[&str]] = &[
+        &["init"],
+        &["add", "app.rs", "note.txt"],
+        &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "x"],
+    ];
+    let hg: &[&[&str]] = &[&["init"], &["add", "app.rs", "note.txt"], &["commit", "-u", "t", "-m", "x"]];
+    for (tool, steps) in [("git", git), ("hg", hg)] {
+        let dir = project();
+        if !steps.iter().all(|args| run(dir.path(), tool, args)) {
+            eprintln!("{tool} is not installed: not checked");
+            continue;
+        }
+        let deep = dir.path().join("my docs/deep");
+        assert_eq!(saved::uncommitted(&deep), Vec::<String>::new(), "{tool}: a new file it does not know is no loss");
+        std::fs::write(dir.path().join("app.rs"), "changed").unwrap();
+        std::fs::remove_file(dir.path().join("note.txt")).unwrap();
+        let left = saved::uncommitted(&deep);
+        assert!(left.len() == 2 && left[0].contains("app.rs"), "{tool}: {left:?}");
+    }
 }
 
 #[test]
@@ -2120,4 +2236,54 @@ fn live_auto_run_does_one_step_after_the_other_and_ends() {
     assert!(notes(chat).iter().filter(|n| **n == "Auto-Run is on.").count() >= 2, "{:?}", notes(chat));
     assert!(texts(chat).last().unwrap().contains("AUTO-RUN DONE"), "{:?}", texts(chat));
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_fresh_conversation_goes_on_from_the_handoff() {
+    let dir = project();
+    std::fs::write(dir.path().join("HANDOFF.md"), "# Start here\nNext step: write one.txt.\n").unwrap();
+    assert!(run(dir.path(), "git", &["init"]) && run(dir.path(), "git", &["add", "."]));
+    run(dir.path(), "git", &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "x"]);
+    let mut w = haiku(dir.path(), "Read,Write,Edit");
+    w.state_mut().chat.auto.mode = Mode::Fresh;
+    let work = "This is a test of handing over, you have no tool to commit. Do exactly this: write one.txt containing 1. Then write \
+        HANDOFF.md anew: '# Start here' and 'Next and last step: write two.txt containing the word PELICAN, then all work is done \
+        (AUTO-RUN DONE).' Then end your reply with these two lines:\nUNCOMMITTED-OK: test\nAUTO-RUN WRAPPED";
+    w.state_mut().say(work.into());
+    wait(&mut w, |a| a.chat.session_id.is_some());
+    let first = w.state().chat.session_id.clone();
+    wait(&mut w, |a| !a.chat.busy && a.chat.session_id.is_some() && a.chat.session_id != first);
+    let chat = &w.state().chat;
+    assert!(notes(chat)[0].starts_with("A fresh conversation took over"), "{:?}", notes(chat));
+    let two = std::fs::read_to_string(dir.path().join("two.txt")).unwrap_or_default();
+    assert!(two.contains("PELICAN"), "{:?} {:?}", texts(chat), notes(chat));
+    assert!(texts(chat).last().unwrap().contains("AUTO-RUN DONE"), "{:?}", texts(chat));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_conversation_in_the_background_is_taken_over_too() {
+    let dir = project();
+    let mut w = haiku(dir.path(), "Write");
+    w.state_mut().chat.auto.mode = Mode::Restart;
+    let work =
+        "Write a.txt containing 1. Then end your reply with these two lines:\nUNCOMMITTED-OK: test\nAUTO-RUN WRAPPED";
+    w.state_mut().say(work.into());
+    w.run_steps(3);
+    w.get_by_label("New chat").click();
+    w.run_steps(3);
+    assert_eq!(w.state().parked.len(), 1);
+    let (on_screen, old) = (w.state().generation(), w.state().parked[0].generation);
+    wait(&mut w, |a| a.parked[0].generation != old);
+    let p = &w.state().parked[0];
+    assert!(dir.path().join("a.txt").exists());
+    assert!(notes(&p.chat)[0].starts_with("A fresh conversation took over"), "{:?}", notes(&p.chat));
+    assert!(p.session.is_some() && !p.chat.busy && p.chat.auto.mode == Mode::Restart);
+    assert_eq!(w.state().generation(), on_screen, "what is on screen stays");
+    assert_eq!(w.state().chat.auto.mode, Mode::Compact);
+    assert_eq!(w.state().sign(), Sign::Quiet, "nothing works any more, and the project is on screen");
 }

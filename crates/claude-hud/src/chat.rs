@@ -86,6 +86,16 @@ impl Detail {
     }
 }
 
+/// What the app has to do for the auto mode.
+#[derive(Debug, PartialEq)]
+pub enum Do {
+    Send(String),
+    /// Look what is not committed, for `Chat::checked`.
+    Check,
+    /// Go on in `Chat::successor`.
+    Restart,
+}
+
 #[derive(Default)]
 pub struct Chat {
     pub items: Vec<Item>,
@@ -113,9 +123,34 @@ impl Chat {
     }
 
     /// What the app tells Claude by itself after this moment, if anything. It counts as sent.
-    pub fn steer(&mut self, moment: &Moment) -> Option<String> {
-        let text = match self.auto.step(moment, &self.tasks, autorun::used_up(&self.limits))? {
+    pub fn steer(&mut self, moment: &Moment) -> Option<Do> {
+        let step = self.auto.step(moment, &self.tasks, autorun::used_up(&self.limits))?;
+        self.take(step)
+    }
+
+    /// The project was looked at for the wrap-up.
+    pub fn checked(&mut self, left: &[String]) -> Option<Do> {
+        if self.busy || !self.asks.is_empty() {
+            self.auto.checking = false; // the end of this turn asks again
+            return None;
+        }
+        let step = self.auto.checked(left, &self.tasks)?;
+        self.take(step)
+    }
+
+    /// The conversation that takes over from this one.
+    pub fn successor(&self) -> Chat {
+        let mut next =
+            Chat { mode: self.mode.clone(), limits: self.limits.clone(), auto: self.auto.fresh(), ..Chat::default() };
+        next.note("A fresh conversation took over. The old one is in the list on the left.", false);
+        next
+    }
+
+    fn take(&mut self, step: Step) -> Option<Do> {
+        let text = match step {
             Step::Say(text) => text,
+            Step::Check => return Some(Do::Check),
+            Step::Restart => return Some(Do::Restart),
             Step::Compact => {
                 let (now, limit) = (self.auto.tokens.unwrap_or(0), self.auto.limit());
                 self.note(format!("{} of {}: compacting", autorun::short(now), autorun::short(limit)), false);
@@ -127,7 +162,7 @@ impl Chat {
             }
         };
         self.busy = true;
-        Some(text)
+        Some(Do::Send(text))
     }
 
     /// Nothing would be lost if this Claude process ended now and another one went on.
@@ -135,7 +170,11 @@ impl Chat {
         // Its timers live in the process.
         let timer =
             |i: &Item| matches!(i, Item::Tool(t) if ["CronCreate", "ScheduleWakeup"].contains(&t.name.as_str()));
-        !self.busy && self.asks.is_empty() && self.tasks.is_empty() && !self.items.iter().any(timer)
+        !self.busy
+            && !self.auto.checking
+            && self.asks.is_empty()
+            && self.tasks.is_empty()
+            && !self.items.iter().any(timer)
     }
 
     /// The uuid and text of a message the conversation can go back to: Claude is idle, and has read and not compacted it.

@@ -15,9 +15,27 @@ const ROOM: u64 = 20_000;
 const NUDGE: Duration = Duration::from_secs(600);
 /// So many replies in a row without any work, and it no longer goes on by itself.
 const EMPTY_ROUNDS: u8 = 3;
+/// A conversation that hands over sooner than this did nothing but read the notes.
+const SHORT: Duration = Duration::from_secs(120);
 /// The last line of a reply that ends or pauses the work.
 const DONE: &str = "AUTO-RUN DONE";
 const WAITING: &str = "AUTO-RUN WAITING";
+/// All is saved: a fresh conversation can take over.
+const WRAPPED: &str = "AUTO-RUN WRAPPED";
+/// A line with the reason why something stays uncommitted.
+const EXCUSE: &str = "UNCOMMITTED-OK:";
+/// So often Claude is asked to finish the wrap-up.
+const TRIES: u8 = 3;
+
+const WRAP: &str = "Wrap up now, a fresh conversation then takes over. Start nothing new and bring the current step to a safe point \
+    (finish or revert a half-done edit). Then follow the project's own wrap-up steps. If it has none: bring the \"start here\" part of \
+    the handoff notes (HANDOFF.md, NextSession.md or what the project names) up to date, so that someone who knows nothing of this \
+    conversation can go on exactly here: the goal, the user's words that still count, what is done, the next step with files, open \
+    questions. Commit; push only as the project's rules say. Let agents and background work finish, or stop them.";
+const UNSAVED: &str = "The wrap-up is not complete, so no fresh conversation took over yet. Finish or stop what still runs, and commit \
+    or revert these:";
+const CONTINUE: &str = "This is a fresh conversation that goes on with earlier work. Read the \"start here\" part of the project's \
+    handoff notes (HANDOFF.md, NextSession.md or what the project names) and the files it names, then go on with the next step.";
 
 const WARN: &str = "The context limit of this conversation is reached. Bring the current step to a safe point (finish or revert \
     a half-done edit), start nothing new, and end your turn. The app then compacts the conversation and you go on here.";
@@ -76,6 +94,10 @@ const MORE_AGENTS: &str = "Get it done is on, and you are about to wait with few
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
     Off,
+    /// Keeps working; at the limit or after a phase a fresh conversation takes over.
+    Fresh,
+    /// At the limit it wraps up, and an empty conversation waits for the owner.
+    Restart,
     /// Compacts at the limit, finishes what it was doing and waits for the owner.
     #[default]
     Compact,
@@ -84,11 +106,13 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Off, Mode::Compact, Mode::Run];
+    pub const ALL: [Mode; 5] = [Mode::Off, Mode::Fresh, Mode::Restart, Mode::Compact, Mode::Run];
 
     pub fn name(self) -> &'static str {
         match self {
             Mode::Off => "Off",
+            Mode::Fresh => "Auto-Run",
+            Mode::Restart => "Auto-Restart",
             Mode::Compact => "Auto-Compact-Restart",
             Mode::Run => "Auto-Compact-AutoRun",
         }
@@ -97,9 +121,24 @@ impl Mode {
     pub fn about(self) -> &'static str {
         match self {
             Mode::Off => "The app never tells Claude anything by itself",
+            Mode::Fresh => {
+                "Claude keeps working by itself. At the limit or after a phase it saves its work, and a fresh conversation goes on. \
+                    Starts with your next message"
+            }
+            Mode::Restart => "At the limit Claude saves its work, and a fresh conversation waits for you",
             Mode::Compact => "At the limit Claude compacts, catches up, finishes the job and waits for you",
             Mode::Run => "Claude keeps working by itself, and compacts at the limit. Starts with your next message",
         }
+    }
+
+    /// Keeps working without the owner.
+    pub fn runs(self) -> bool {
+        matches!(self, Mode::Fresh | Mode::Run)
+    }
+
+    /// A fresh conversation takes over, instead of a compaction.
+    pub fn restarts(self) -> bool {
+        matches!(self, Mode::Fresh | Mode::Restart)
     }
 }
 
@@ -135,6 +174,10 @@ impl Moment {
 pub enum Step {
     Say(String),
     Compact,
+    /// Look whether all is committed, then call `checked`.
+    Check,
+    /// A fresh conversation takes over.
+    Restart,
     /// It no longer goes on by itself, and why.
     Hold(&'static str),
 }
@@ -159,11 +202,18 @@ pub struct Auto {
     warned: bool,
     compacting: bool,
     compacted: bool,
+    /// Wrapping up, and how often it was asked to.
+    wrapping: Option<u8>,
+    /// The project is being looked at; the process has to stay.
+    pub checking: bool,
     /// Until the owner says something.
     held: bool,
     worked: bool,
     empty_rounds: u8,
     nudged: Option<Instant>,
+    born: Instant,
+    /// So many conversations in a row handed over at once.
+    short_lives: u8,
 }
 
 impl Default for Auto {
@@ -181,10 +231,14 @@ impl Default for Auto {
             warned: false,
             compacting: false,
             compacted: false,
+            wrapping: None,
+            checking: false,
             held: false,
             worked: false,
             empty_rounds: 0,
             nudged: None,
+            born: Instant::now(),
+            short_lives: 0,
         }
     }
 }
@@ -231,17 +285,11 @@ impl Auto {
                 // One that Claude did by itself in the middle of a turn goes on by itself too.
                 self.compacted = about["trigger"] != "auto";
                 // The summary may have dropped them. What was switched off is still to be said.
-                self.told_run &= self.mode != Mode::Run;
+                self.told_run &= !self.mode.runs();
                 self.told_agents &= !self.agents;
             }
             Event::Unknown(v) if v["type"] == "conversation_reset" => {
-                *self = Auto {
-                    mode: self.mode,
-                    wanted: self.wanted,
-                    agents: self.agents,
-                    window: self.window,
-                    ..Auto::default()
-                };
+                *self = self.fresh();
             }
             _ => {}
         }
@@ -251,14 +299,84 @@ impl Auto {
     pub fn spoken(&mut self) {
         self.held = false;
         self.empty_rounds = 0;
+        self.wrapping = None;
+        self.checking = false;
+        self.short_lives = 0;
+    }
+
+    /// The same choices for the conversation that takes over.
+    pub fn fresh(&self) -> Auto {
+        let short_lives = if self.born.elapsed() < SHORT { self.short_lives + 1 } else { 0 };
+        Auto {
+            mode: self.mode,
+            wanted: self.wanted,
+            agents: self.agents,
+            window: self.window,
+            short_lives,
+            ..Auto::default()
+        }
+    }
+
+    /// What a fresh conversation starts with, if it does not wait for the owner.
+    pub fn first(&mut self) -> Option<String> {
+        self.mode
+            .runs()
+            .then(|| format!("{TAG} {CONTINUE}{}", self.news().map(|n| format!("\n\n{n}")).unwrap_or_default()))
+    }
+
+    fn wrap(&mut self) -> Option<Step> {
+        let tries = self.wrapping.map_or(1, |t| t + 1);
+        if tries > TRIES {
+            return self.give_up();
+        }
+        self.wrapping = Some(tries);
+        say(&format!("{WRAP} When all of that is done, end your reply with the line {WRAPPED}."))
+    }
+
+    fn give_up(&mut self) -> Option<Step> {
+        (self.wrapping, self.held) = (None, true);
+        Some(Step::Hold("The work could not be saved, so this conversation stays. Your next message goes on here."))
+    }
+
+    /// The answer to `Step::Check`: what is not committed.
+    pub fn checked(&mut self, left: &[String], tasks: &[Task]) -> Option<Step> {
+        if !std::mem::take(&mut self.checking) {
+            return None; // the owner said something in the meantime
+        }
+        if !self.mode.restarts() {
+            self.wrapping = None;
+            return None;
+        }
+        let running = tasks.iter().map(|t| format!("still runs: {}", t.about));
+        let all: Vec<String> = left.iter().cloned().chain(running).collect();
+        if all.is_empty() {
+            if self.mode.runs() && self.short_lives >= EMPTY_ROUNDS {
+                (self.wrapping, self.held) = (None, true);
+                return Some(Step::Hold(
+                    "Auto-Run paused: one conversation after the other handed over at once. Your next message starts it again.",
+                ));
+            }
+            return Some(Step::Restart);
+        }
+        let tries = self.wrapping.map_or(1, |t| t + 1);
+        if tries > TRIES {
+            return self.give_up();
+        }
+        self.wrapping = Some(tries);
+        let more = if all.len() > 12 { "\n..." } else { "" };
+        let list = all[..all.len().min(12)].join("\n");
+        say(&format!(
+            "{UNSAVED}\n{list}{more}\nThen end your reply with the line {WRAPPED}. If something must stay uncommitted, put a line \
+                \"{EXCUSE} <why>\" before it and write the reason into the handoff notes too."
+        ))
     }
 
     /// What was switched on or off since Claude last heard of it.
     pub fn news(&mut self) -> Option<String> {
-        let run = self.mode == Mode::Run;
+        let run = self.mode.runs();
         let mut news = Vec::new();
         if std::mem::replace(&mut self.told_run, run) != run {
-            news.push(if run { run_rules() } else { RUN_OFF.to_owned() });
+            news.push(if run { run_rules(self.mode) } else { RUN_OFF.to_owned() });
         }
         if std::mem::replace(&mut self.told_agents, self.agents) != self.agents {
             news.push(if self.agents { AGENTS } else { AGENTS_OFF }.to_owned());
@@ -273,12 +391,13 @@ impl Auto {
                 self.worked = true;
                 if self.over() && !self.warned && !self.held {
                     self.warned = true;
-                    return say(WARN);
+                    return if self.mode.restarts() { self.wrap() } else { say(WARN) };
                 }
                 self.news().map(Step::Say)
             }
             Moment::Broken => {
                 (self.warned, self.compacting, self.compacted, self.held) = (false, false, false, true);
+                self.wrapping = None;
                 None
             }
             Moment::Ended(text) => self.ended(text, tasks, plan_used_up),
@@ -292,8 +411,8 @@ impl Auto {
         if std::mem::take(&mut self.compacted) {
             let then = match self.mode {
                 Mode::Off => return None,
-                Mode::Compact => THEN_WAIT,
-                Mode::Run => THEN_RUN,
+                Mode::Compact | Mode::Restart => THEN_WAIT,
+                Mode::Run | Mode::Fresh => THEN_RUN,
             };
             let news = self.news().map(|n| format!("\n\n{n}")).unwrap_or_default();
             return say(&format!("{CATCH_UP} {then}{news}"));
@@ -305,11 +424,26 @@ impl Auto {
         if self.held {
             return None;
         }
-        if self.over() {
+        let last = text.trim_end().lines().last().unwrap_or_default();
+        if self.mode.restarts() {
+            if last.contains(WRAPPED) {
+                self.checking = true;
+                let excused = text.lines().any(|l| l.trim_start_matches(['*', '`', ' ']).starts_with(EXCUSE));
+                return if excused { self.checked(&[], tasks) } else { Some(Step::Check) };
+            }
+            if last.contains(WAITING) {
+                return None; // the owner has to answer first
+            }
+            if self.wrapping.is_some() && !tasks.is_empty() {
+                return None; // it waits for them, and is woken when they end
+            }
+            if self.over() || self.wrapping.is_some() {
+                return self.wrap();
+            }
+        } else if self.over() {
             self.compacting = true;
             return Some(Step::Compact);
         }
-        let last = text.trim_end().lines().last().unwrap_or_default();
         let stops = last.contains(DONE) || last.contains(WAITING);
         let helpers = tasks.iter().filter(|t| t.kind.contains("agent")).count();
         if self.agents
@@ -323,7 +457,7 @@ impl Auto {
             return say(MORE_AGENTS);
         }
         // Not told yet means that it was switched on just now: it starts with the owner's next message.
-        if self.mode != Mode::Run || !self.told_run || stops {
+        if !self.mode.runs() || !self.told_run || stops {
             return None;
         }
         if !tasks.is_empty() {
@@ -351,8 +485,16 @@ fn ends() -> String {
     )
 }
 
-fn run_rules() -> String {
-    format!("{RUN}\n- {}", ends())
+fn run_rules(mode: Mode) -> String {
+    let phase = if mode == Mode::Fresh {
+        format!(
+            "\n- After a finished phase, wrap up: handoff notes, commit, and end your reply with the line {WRAPPED}. A fresh \
+            conversation then goes on with the next phase. If no work is left, that line is {DONE} instead."
+        )
+    } else {
+        String::new()
+    };
+    format!("{RUN}{phase}\n- {}", ends())
 }
 
 /// `/compact` with what the owner wrote behind it, and what makes a good summary.

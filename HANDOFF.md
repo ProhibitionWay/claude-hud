@@ -6,8 +6,10 @@ without breaking..
 **Phase:** 1 to 5 and hidden window control (3e) are built, settings per project (v0.19.0) and permission rules (v0.20.1, also from a question in the chat). Auto modes: compacting, Auto-Run, Auto-Restart, going on after a reset (v0.23.0). Tabs can be dragged into windows of their own (v0.24.0). Jarvis shows what Claude does (v0.25.0). Conversations and terminals go on without the window (v0.26.0, collaborator), with a setting and an icon by the clock (v0.27.0). What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 ## Next steps
-1. **Work on the app itself** with the owner: what they saw while using it comes first (files: `view.rs`, `app.rs`, `window.rs`).
-2. Movable panes (3d in the plan), more native screens (the "Tab" lines in `docs/PARITY.md`: MCP, memory).
+0. **First: merge `origin/feature/chats-survive`** (owner's yes, 2026-12-23): 3 new commits up to `bb5c41a`, tests and a fix in `keeper.rs` `known`.
+   One conflict, `tests.rs`: keep both sides. Then all checks and `tools/close.ps1`; ask before the push.
+1. **Work on the app itself** with the owner: what they saw while using it comes first.
+2. Movable panes (3d in the plan), more native screens ("Tab" in `docs/PARITY.md`).
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of
@@ -32,13 +34,13 @@ without breaking..
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.25.2`; v0.27.0 waits for the owner's OK.
+- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.27.0` (2026-12-23).
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
 - Picture of the window, always hidden (the owner may be in a game; never open the app unasked):
   `pwsh -File tools/hidden.ps1 '"<folder>" --model haiku --say "..." --shot "out.png"'` (quits by itself);
-  `--page` opens the project settings, `--settings` those of the app; `--demo` shows all of Jarvis; `--terminal "command"` opens the terminal section and runs it; `--file F` puts a file in the message; several folders open several tabs; `--say /diff` shows the changes.
+  `--page` opens the project settings, `--settings` those of the app; `--demo` shows all of Jarvis; `--terminal "command"` opens the terminal section and runs it; `--file F` puts a file in the message; `--say /diff` shows the changes.
 
 - Closing the real app (keeper, setting, icon): `pwsh -File tools/close.ps1`; its own `--home`, so the owner's chats are safe.
 
@@ -50,5 +52,4 @@ without breaking..
 - Smaller gaps: `docs/archive/2026-12-23.md`, "Handoff, v0.19.0".
 
 ## Open questions (for the owner)
-- Push v0.27.0 to `origin`? `fix/auto-compact-note` there has nothing new.
 - A project with only a terminal in the keeper also starts a Claude (about 250 MB): change that?

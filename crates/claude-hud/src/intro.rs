@@ -4,7 +4,7 @@ use crate::theme;
 use eframe::egui::{self, Color32, FontId, TextFormat, Ui, text::LayoutJob};
 use std::time::{Duration, Instant};
 
-pub const LENGTH: Duration = Duration::from_millis(1700);
+pub const LENGTH: Duration = Duration::from_millis(2125);
 const COLUMNS: usize = 66;
 const ROWS: usize = 31;
 const NAME: &str = "C L A U D E   H U D";
@@ -26,8 +26,8 @@ pub fn frame(t: f32) -> Vec<Vec<(char, Light)>> {
         _ => Light::On,
     };
     let cell = |x: usize, y: usize| {
-        // A character is about twice as high as it is wide.
-        let dx = (x as f32 - (COLUMNS - 1) as f32 / 2.0) / 30.0;
+        // A line is twice as high as a character is wide; `show` sees to that.
+        let dx = (x as f32 - (COLUMNS - 1) as f32 / 2.0) / 30.5;
         let dy = (y as f32 - (ROWS - 1) as f32 / 2.0) / 15.0;
         let r = dx.hypot(dy);
         // From the top, clockwise, 0 to 1.
@@ -69,6 +69,13 @@ pub fn show(ui: &mut Ui, since: Instant) -> bool {
         // Fades at the end.
         let strength = ((1.0 - t) / 0.12).min(1.0);
         let size = (ui.available_height() / 42.0).min(ui.available_width() / 40.0).clamp(5.0, 16.0);
+        let font = FontId::monospace(size);
+        // Measured, for the ring to be round in any font.
+        let line = ui.painter().layout_no_wrap("#".repeat(COLUMNS), font.clone(), theme::ACCENT);
+        let wide = line.size().x / COLUMNS as f32;
+        // Lines are whole pixels high, so the rest goes between the characters.
+        let pixel = ui.ctx().pixels_per_point();
+        let line = (2.0 * wide * pixel).ceil() / pixel;
         let mut job = LayoutJob::default();
         let format = |light| {
             let color = match light {
@@ -76,7 +83,8 @@ pub fn show(ui: &mut Ui, since: Instant) -> bool {
                 Light::On => theme::ACCENT,
                 Light::New => Color32::WHITE,
             };
-            TextFormat::simple(FontId::monospace(size), color.gamma_multiply(strength))
+            let format = TextFormat::simple(font.clone(), color.gamma_multiply(strength));
+            TextFormat { line_height: Some(line), extra_letter_spacing: line / 2.0 - wide, ..format }
         };
         for row in frame(t / 0.88) {
             for run in row.chunk_by(|a, b| a.1 == b.1) {

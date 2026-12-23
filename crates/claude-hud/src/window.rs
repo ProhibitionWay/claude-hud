@@ -164,6 +164,8 @@ pub struct Pane {
     reveal: bool,
     keys: bool,
     settings: bool,
+    /// Jarvis is on in this window.
+    pub jarvis: bool,
     /// The owner is asked whether to close this one although it is at work.
     pub asked: Option<u64>,
     /// The owner is asked whether to close the window although something is at work.
@@ -189,6 +191,7 @@ impl Pane {
             reveal: false,
             keys: false,
             settings: false,
+            jarvis: false,
             asked: None,
             leaving: false,
             creating: None,
@@ -292,7 +295,7 @@ impl Window {
             },
             versions: updater.as_ref().map(Updater::known).unwrap_or_default(),
             restart,
-            pane: Pane { settings: base.settings, ..Pane::new(ViewportId::ROOT) },
+            pane: Pane { settings: base.settings, jarvis: base.jarvis, ..Pane::new(ViewportId::ROOT) },
             others: Vec::new(),
             carry: None,
             moving: Vec::new(),
@@ -614,6 +617,7 @@ impl Window {
         // Used once, like the keys of projects.
         self.last_key += 1;
         pane.area = area;
+        pane.jarvis = self.pane.jarvis;
         pane.open.push(p);
         self.others.push(pane);
         self.within(self.others.len() - 1, |w| w.go(key));
@@ -1355,8 +1359,11 @@ impl Window {
         self.ask_to_close(ui);
         self.ask_to_leave(ui);
         self.new_project(ui);
+        let jarvis = self.pane.jarvis;
         if let Some(app) = self.app_mut() {
+            app.jarvis_on = jarvis;
             app.ui(ui);
+            self.pane.jarvis = app.jarvis_on;
             self.sync();
         } else if self.pane.shown().is_some_and(|p| !p.blank()) {
             egui::CentralPanel::default().show(ui, |ui| ui.centered_and_justified(|ui| ui.spinner()));
@@ -1495,6 +1502,7 @@ impl eframe::App for Window {
         }
         storage.set_string("notify", self.shared.notify.written());
         storage.set_string("intro", self.base.intro.to_string());
+        storage.set_string("jarvis", self.pane.jarvis.to_string());
         storage.set_string("commands", self.shared.commands.to_string());
         storage.set_string("terminal_commands", self.base.terminal_commands.join(" "));
     }

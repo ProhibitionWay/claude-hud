@@ -8,6 +8,7 @@ use crate::{
     commands::{self, Action},
     gauges,
     history::{self, Saved},
+    jarvis::{self, Mood},
     notify::Notify,
     parked::{self, Base, Parked},
     rewind::{self, Choice, Files, Rewind},
@@ -99,6 +100,10 @@ pub struct Start {
     pub settings: bool,
     /// The command panel is open.
     pub commands: bool,
+    /// Jarvis shows all he can.
+    pub demo: bool,
+    /// Jarvis is in the side panel.
+    pub jarvis: bool,
     /// The animation at the start.
     pub intro: bool,
     pub skip_intro: bool,
@@ -136,6 +141,7 @@ impl Start {
             tools: self.tools.clone(),
             terminal: self.terminal.take(),
             page: std::mem::take(&mut self.page),
+            demo: std::mem::take(&mut self.demo),
             terminal_commands: self.terminal_commands.clone(),
             commands: self.commands,
             notify: self.notify,
@@ -260,6 +266,9 @@ pub struct App {
     pub terminal: Option<Terminal>,
     /// Hidden, the shell goes on.
     terminal_open: bool,
+    /// Jarvis is on. The window tells it and looks after drawing whether it was changed: each has its own choice.
+    pub jarvis_on: bool,
+    demo_since: Option<Instant>,
     pub tab: Tab,
     tab_checked: Option<Instant>,
     pub tab_busy: bool,
@@ -399,6 +408,8 @@ impl App {
             sessions: Vec::new(),
             terminal: None,
             terminal_open: false,
+            jarvis_on: false,
+            demo_since: None,
             tab: Tab::Closed,
             tab_checked: None,
             tab_busy: false,
@@ -2015,11 +2026,16 @@ impl App {
 
     fn side(&mut self, ui: &mut Ui) {
         // A long question or message must not take the place of the conversations.
-        let height = self.foot.height.min(260.0).max(self.foot.top + 8.0);
-        // The line of a panel without a frame is drawn one point higher.
+        let height = self.foot.height.min(260.0).max(self.foot.top);
         let edge = ui.ctx().content_rect().max.y - ui.max_rect().max.y;
-        let tools = Panel::bottom("tools").resizable(false).frame(egui::Frame::NONE).exact_size(height - edge - 1.0);
-        tools.show(ui, |ui| self.tools(ui));
+        let tools = Panel::bottom("tools").resizable(false).frame(egui::Frame::NONE).exact_size(height - edge);
+        // In a low window the conversations need the place.
+        let room = ui.available_height() - height > jarvis::HEIGHT + 165.0;
+        tools.show(ui, |ui| self.tools(ui, room));
+        if self.jarvis_on && room {
+            let jarvis = Panel::bottom("jarvis").resizable(false).frame(egui::Frame::NONE);
+            jarvis.exact_size(jarvis::HEIGHT).show(ui, |ui| self.jarvis(ui));
+        }
         ui.add_space(6.0);
         let name = RichText::new(name_of(&self.start.cwd)).heading().strong().color(theme::ACCENT);
         ui.add(egui::Label::new(name).truncate());
@@ -2083,21 +2099,49 @@ impl App {
         }
     }
 
+    /// What Claude does right now, as a picture.
+    fn jarvis(&mut self, ui: &mut Ui) {
+        if self.start.demo {
+            let since = self.demo_since.get_or_insert_with(Instant::now).elapsed();
+            if let Some((mood, n)) = jarvis::demo(since) {
+                ui.ctx().request_repaint_after(Duration::from_millis(60));
+                return jarvis::show(ui, mood, &format!("Demo {n} of {}", Mood::ALL.len()));
+            }
+            self.start.demo = false;
+        }
+        let mood = match self.tab {
+            Tab::Closed => self.chat.mood(),
+            // There only the terminal knows more.
+            _ if self.tab_busy => Mood::Working,
+            _ => Mood::Idle,
+        };
+        let clock = |s: u64| format!("{}:{:02}", s / 60, s % 60);
+        let more = match (mood, self.busy_since, self.chat.auto.waits()) {
+            (Mood::Limit, _, Some(left)) => format!("{} min left", left.as_secs().div_ceil(60)),
+            (Mood::Background, ..) => format!("{} running", self.chat.tasks.len()),
+            (Mood::Idle | Mood::Offline, ..) => String::new(),
+            (_, Some(since), _) => clock(since.elapsed().as_secs()),
+            _ => String::new(),
+        };
+        jarvis::show(ui, mood, &more);
+    }
+
     /// Below the conversations: what else can be on screen.
-    fn tools(&mut self, ui: &mut Ui) {
+    fn tools(&mut self, ui: &mut Ui, room: bool) {
         let (all, low) = (ui.max_rect(), ui.ctx().content_rect().max.y);
         let buttons = egui::Rect::from_x_y_ranges(all.x_range(), low - self.foot.top..=low - self.foot.bottom);
         let gap = ui.spacing().item_spacing.y;
         let line = egui::vec2(all.width(), ui.spacing().interact_size.y);
         let version = egui::Rect::from_min_size(buttons.left_bottom() + egui::vec2(0.0, gap), line);
         let chat = matches!(self.tab, Tab::Closed);
-        let (mut terminal, mut changes, mut claude) = (false, false, false);
+        let (mut terminal, mut changes) = (false, false);
         ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
             let size = (buttons.size() - egui::vec2(6.0, 6.0)) / 2.0;
             let switch = |ui: &mut Ui, usable, on, name: &str, about: &str| {
                 let button = egui::Button::new(name).selected(on).truncate();
-                ui.add_enabled_ui(usable, |ui| ui.add_sized(size, button)).inner.on_hover_text(about).clicked()
+                let r = ui.add_enabled_ui(usable, |ui| ui.add_sized(size, button)).inner;
+                r.on_hover_text(about).on_disabled_hover_text(about).clicked()
             };
             ui.horizontal(|ui| {
                 let about = "PowerShell in this folder (Ctrl+`)";
@@ -2110,8 +2154,11 @@ impl App {
                 if switch(ui, chat, self.start.commands, "Commands", about) {
                     self.start.commands = !self.start.commands;
                 }
-                let about = "This conversation in the real claude in a terminal, with everything it can do";
-                claude = switch(ui, chat, false, "Claude CLI", about);
+                let about =
+                    if room { "Shows what Claude does, in this window" } else { "This window is too low for him" };
+                if switch(ui, room, self.jarvis_on, "J.A.R.V.I.S", about) {
+                    self.jarvis_on = !self.jarvis_on;
+                }
             });
         });
         if terminal {
@@ -2119,9 +2166,6 @@ impl App {
         }
         if changes {
             self.toggle_changes();
-        }
-        if claude {
-            self.open_tab(None);
         }
         let about = match &self.versions {
             State { unclear: Some(why), .. } => format!("A newer version could not be checked yet: {why}"),
@@ -2240,8 +2284,21 @@ impl App {
         found.into_iter().map(pick).collect()
     }
 
-    /// `tall`: the least height of the message field. Gives its place.
-    fn bottom(&mut self, ui: &mut Ui, tall: f32) -> egui::Rect {
+    /// What comes and goes with the work: questions, tasks, what Claude does. It has a place of its own above the message
+    /// field, so nothing else moves with it.
+    fn passing(&mut self, ui: &mut Ui) {
+        if !self.chat.busy {
+            self.busy_since = None;
+        }
+        let quiet = self.chat.asks.is_empty() && self.rewind.is_none() && self.chat.tasks.is_empty();
+        if quiet && !self.chat.busy && self.shell.is_none() && !self.input.starts_with('!') {
+            return;
+        }
+        let panel = Panel::bottom("passing").resizable(false).show_separator_line(false);
+        panel.show(ui, |ui| view::column(ui, |ui| self.passing_lines(ui)));
+    }
+
+    fn passing_lines(&mut self, ui: &mut Ui) {
         ui.add_space(4.0);
         if let Some(ask) = self.chat.asks.first() {
             let id = ask.request_id.clone();
@@ -2267,9 +2324,14 @@ impl App {
             self.session.as_ref().map(|s| s.stop_task(&id));
             self.chat.tasks.iter_mut().filter(|t| t.id == id).for_each(|t| t.stopping = true);
         }
-        self.take_given(ui);
         self.shell_status(ui);
         self.status(ui);
+    }
+
+    /// `tall`: the least height of the message field. Gives its place.
+    fn bottom(&mut self, ui: &mut Ui, tall: f32) -> egui::Rect {
+        ui.add_space(4.0);
+        self.take_given(ui);
         let field = egui::Id::unique(("message", self.key));
         let focused = ui.memory(|m| m.has_focus(field));
         let cursor = egui::TextEdit::load_state(ui.ctx(), field).and_then(|s| s.cursor.char_range());
@@ -2657,11 +2719,17 @@ impl App {
             let (top, bottom) = shown.inner.map_or((Foot::default().top, Foot::default().bottom), |card| {
                 (area.max.y - card.min.y, area.max.y - card.max.y)
             });
-            let foot = Foot { height: area.height(), top, bottom };
-            if foot != self.foot {
+            // A longer message makes the field higher, and only that. The place of the side panel stays.
+            let plain = self.input.is_empty() && self.pictures.is_empty();
+            let height = if plain { area.height() } else { self.foot.height - self.foot.top + top };
+            let foot = Foot { height, top, bottom };
+            // Less than a point is only rounding.
+            let same = !plain && (top - self.foot.top).abs() < 1.0;
+            if foot != self.foot && !same {
                 self.foot = foot;
                 ui.ctx().request_repaint();
             }
+            self.passing(ui);
             egui::CentralPanel::default().show(ui, |ui| {
                 if !self.show_changes(ui) && !self.show_page(ui) {
                     self.conversation(ui);

@@ -26,9 +26,7 @@ keeper we did not start, nor replace the exe it runs from; a change shows for th
 - `jarvis.rs` the orb in the side panel: `Mood` from `Chat::mood` (`follow` reads the signals), `cell` draws; per window (`Pane::jarvis`). `App::passing`: what comes and goes, above the field.
 - `alone.rs`, `claude-link/src/keeper.rs`, `link.rs`, `pipe.rs`, `console.rs`, `tray.rs`: the keeper (`--keep`) outlives the app: `docs/KEEPER.md`.
 - `chat.rs` events to items (no drawing), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
-- `parked.rs` conversations at work off screen: `App::park`, `unpark`. Each has its own `generation`, used once.
-- `shell.rs` `!command`; `App::run`, `Chat::take_shells`. `changes.rs` all changes from git (Ctrl+D).
-- Smaller files (`gauges`, `rewind`, `attach`, `commands`, `terminal`, `Tab`): `docs/archive/2026-12-23.md`, "Handoff, v0.26.0".
+- Smaller files (`parked`, `shell`, `changes`, `gauges`, `rewind`, `attach`, `commands`, `terminal`): `docs/archive/2026-12-23.md`, "Smaller files".
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
   `failed.json`); `window.rs` `watch_versions`; `app.rs` `update`, `move_over`. Fake Claude for tests: `tests/fixtures/fake_claude.rs`.
 - `crates/claude-media`: `look.rs` small image from a picture or video, `video.rs` frames, `server.rs` MCP,

@@ -135,6 +135,8 @@ pub struct Project {
     /// Conversations of it that went on without a window.
     kept: Vec<claude_link::Kept>,
     consoles: Vec<claude_link::KeptConsole>,
+    /// Its window was closed just now, and what runs in it went on.
+    left: bool,
     /// `None`: not on screen yet since the start of the app, so nothing runs for it.
     pub app: Option<App>,
 }
@@ -163,7 +165,7 @@ pub struct Pane {
     /// The tab on screen has to be in sight.
     reveal: bool,
     keys: bool,
-    settings: bool,
+    pub settings: bool,
     /// Jarvis is on in this window.
     pub jarvis: bool,
     /// The owner is asked whether to close this one although it is at work.
@@ -214,7 +216,7 @@ impl Pane {
     }
 
     /// The tab with this folder.
-    fn with(&self, cwd: &Path) -> Option<u64> {
+    pub fn with(&self, cwd: &Path) -> Option<u64> {
         self.open.iter().find(|p| same(&p.cwd, cwd)).map(|p| p.key)
     }
 
@@ -246,7 +248,7 @@ pub struct Window {
     rx: Receiver<Msg>,
     /// How new projects start.
     base: Start,
-    shared: Shared,
+    pub shared: Shared,
     versions: State,
     pub restart: Restart,
     /// The window being worked on: the main one, except while another is drawn (`within`).
@@ -291,6 +293,7 @@ impl Window {
                 notify: base.notify,
                 defaults: base.defaults.clone(),
                 commands: base.commands,
+                stop_on_close: base.stop_on_close,
                 ..Shared::default()
             },
             versions: updater.as_ref().map(Updater::known).unwrap_or_default(),
@@ -459,6 +462,7 @@ impl Window {
             after: Vec::new(),
             kept,
             consoles,
+            left: false,
             app: None,
         });
         self.last_key
@@ -548,6 +552,23 @@ impl Window {
             return;
         }
         p.after.clear();
+        if let Some(host) = self.base.host.as_ref().filter(|_| p.kept.is_empty() && p.consoles.is_empty()) {
+            // It may have gone on since its window was closed. The keeper needs a moment to see that we let go.
+            let end = Instant::now() + Duration::from_millis(if p.left { 500 } else { 0 });
+            loop {
+                (p.kept, p.consoles) = (host.list(), host.consoles());
+                p.kept.retain(|k| same(&k.options.cwd, &p.cwd));
+                p.consoles.retain(|k| same(&k.cwd, &p.cwd));
+                let taken = p.kept.iter().any(|k| k.taken) || p.consoles.iter().any(|k| k.taken);
+                if !taken || Instant::now() > end {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(5));
+            }
+            p.kept.retain(|k| !k.taken);
+            p.consoles.retain(|k| !k.taken);
+        }
+        p.left = false;
         let kept = std::mem::take(&mut p.kept);
         let waiting = std::mem::take(&mut p.waiting);
         let consoles = std::mem::take(&mut p.consoles);
@@ -577,7 +598,7 @@ impl Window {
     pub fn close_now(&mut self, key: u64) {
         let Some(at) = self.at(key) else { return };
         let p = self.take_out(at);
-        self.put_away(p);
+        self.put_away(p, App::finish);
     }
 
     /// Takes a tab out of this window, which then shows its right neighbour, as browsers do.
@@ -597,14 +618,14 @@ impl Window {
         p
     }
 
-    /// Ends a closed project. It can be brought back.
-    fn put_away(&mut self, mut p: Project) {
+    /// A closed project can be brought back. `end`: what becomes of what runs in it.
+    fn put_away(&mut self, mut p: Project, end: fn(App) -> Vec<JoinHandle<()>>) {
         if p.blank() {
             return;
         }
         if let Some(app) = p.app.take() {
             p.resume = app.saved();
-            p.after = app.finish();
+            p.after = end(app);
         }
         self.closed.push(p);
     }
@@ -686,8 +707,9 @@ impl Window {
 
     /// Closes this window with its projects. The app goes on in the others.
     pub fn close_window(&mut self) {
-        for p in std::mem::take(&mut self.pane.open) {
-            self.put_away(p);
+        for mut p in std::mem::take(&mut self.pane.open) {
+            p.left = self.goes_on();
+            self.put_away(p, App::leave);
         }
         // Without tabs the others go by themselves. The main one can't: it takes the place of the next.
         if self.pane.id != ViewportId::ROOT || self.others.is_empty() {
@@ -1157,16 +1179,19 @@ impl Window {
         }
     }
 
+    /// Claude does not end with its window.
+    fn goes_on(&self) -> bool {
+        self.base.host.is_some() && !self.shared.stop_on_close
+    }
+
     /// The cross of the window: the owner is asked first if that would stop something.
     fn leave(&mut self) {
         let id = self.pane.id;
         if self.base.shot.is_some() || !self.ctx.input_for(id, |i| i.viewport().close_requested()) {
             return;
         }
-        // With other windows it closes only the tabs in this one, else the app; and then the keeper goes on.
-        let stops = if self.others.is_empty() { App::ends_with_window } else { App::at_work };
         // A second click on the cross means it.
-        if !self.pane.leaving && self.pane.apps().any(stops) {
+        if !self.pane.leaving && self.pane.apps().any(App::ends_with_window) {
             self.pane.leaving = true;
             self.ctx.send_viewport_cmd_to(id, ViewportCommand::CancelClose);
             // It may have been closed from the taskbar.
@@ -1183,7 +1208,7 @@ impl Window {
             return;
         }
         let count: usize = self.pane.apps().map(App::working).sum();
-        let kept = self.base.host.is_some() && self.others.is_empty();
+        let kept = self.goes_on();
         let text = match count {
             _ if kept => "A command is still running.".to_owned(),
             0 => "Something is still going on.".to_owned(),
@@ -1197,7 +1222,7 @@ impl Window {
         window.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
             ui.label(format!("{text} Closing the {what} stops that."));
             ui.label(if kept {
-                "Conversations and terminals go on without the window. They are here again when you open the app."
+                "Conversations and terminals go on without the window. They are back when you open the project again."
             } else {
                 "Conversations stay in the list. Auto-Run can go on there later with Continue."
             });
@@ -1247,6 +1272,17 @@ impl Window {
                 for (restart, _, name) in Restart::ALL {
                     ui.radio_value(&mut self.restart, restart, name);
                 }
+                ui.separator();
+                let mut keep = !self.shared.stop_on_close;
+                ui.checkbox(&mut keep, "Keep Claude running when a window or the app closes");
+                self.shared.stop_on_close = !keep;
+                let text = if keep {
+                    "Conversations and terminals go on without the window and are back when you open the app or the project again."
+                } else {
+                    "Closing a window ends the conversations and terminals of its projects. Other windows go on."
+                };
+                ui.label(RichText::new(text).color(theme::DIM));
+                ui.separator();
                 ui.checkbox(&mut self.base.intro, "Animation at the start");
                 ui.separator();
                 ui.label(RichText::new("DEFAULTS FOR PROJECTS").color(theme::ACCENT));
@@ -1501,6 +1537,7 @@ impl eframe::App for Window {
             storage.set_string("place", place.to_string_lossy().into_owned());
         }
         storage.set_string("notify", self.shared.notify.written());
+        storage.set_string("keep_running", (!self.shared.stop_on_close).to_string());
         storage.set_string("intro", self.base.intro.to_string());
         storage.set_string("jarvis", self.pane.jarvis.to_string());
         storage.set_string("commands", self.shared.commands.to_string());
@@ -1514,7 +1551,11 @@ impl eframe::App for Window {
         let open = std::iter::once(&mut self.pane).chain(&mut self.others).flat_map(|p| p.open.drain(..));
         for p in open.chain(self.closed.drain(..)) {
             ending.extend(p.after);
-            ending.extend(p.app.map(App::let_go).unwrap_or_default());
+            ending.extend(p.app.map(App::leave).unwrap_or_default());
+        }
+        // Also what went on from a window that was closed before.
+        if let Some(host) = self.base.host.as_ref().filter(|_| self.shared.stop_on_close) {
+            ending.extend(host.end_rest());
         }
         for t in ending {
             let _ = t.join();

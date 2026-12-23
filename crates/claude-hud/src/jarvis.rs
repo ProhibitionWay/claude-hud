@@ -13,8 +13,6 @@ const RATE: f32 = 15.0;
 /// At rest a light goes round once in so many seconds, and takes so long for it.
 const REST: f32 = 9.0;
 const ROUND: f32 = 1.5;
-/// The core.
-const EYE: Color32 = Color32::from_rgb(255, 130, 35);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mood {
@@ -292,7 +290,7 @@ pub fn show(ui: &mut Ui, mood: Mood, more: &str) {
         }
         let row: Vec<_> = row.iter().enumerate().map(|(x, c)| (c.0, step(c.1), eye(mood, x, n))).collect();
         for run in row.chunk_by(|a, b| (a.1, a.2) == (b.1, b.2)) {
-            let color = if run[0].2 { EYE } else { mood.color() }.gamma_multiply(f32::from(run[0].1) / 10.0);
+            let color = if run[0].2 { theme::EYE } else { mood.color() }.gamma_multiply(f32::from(run[0].1) / 10.0);
             let format = TextFormat::simple(font.clone(), color);
             let format = TextFormat { line_height: Some(line), extra_letter_spacing: line / 2.0 - wide, ..format };
             job.append(&run.iter().map(|c| c.0).collect::<String>(), 0.0, format);

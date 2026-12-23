@@ -90,6 +90,11 @@ struct Keeper {
     decide: Decide,
 }
 
+/// The app wants it to end with the window, however that goes.
+fn ends(about: &Value) -> bool {
+    about["ends"] == true
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -287,8 +292,13 @@ impl Keeper {
                 }
             }
         }
-        if let Some(s) = lock(&self.screens).get_mut(key).filter(|s| s.app.as_ref().is_some_and(|a| a.0 == app)) {
-            s.app = None;
+        let mut all = lock(&self.screens);
+        let Some(s) = all.get_mut(key).filter(|s| s.app.as_ref().is_some_and(|a| a.0 == app)) else { return };
+        s.app = None;
+        if ends(&s.about) {
+            let gone = all.remove(key);
+            drop(all);
+            gone.into_iter().for_each(|s| s.console.close());
         }
     }
 
@@ -313,6 +323,13 @@ impl Keeper {
         let mut held = lock(h);
         if held.app.as_ref().is_some_and(|a| a.0 == app) {
             held.app = None;
+            if ends(&held.about) {
+                let process = held.process.take();
+                drop(held);
+                lock(&self.held).remove(key);
+                process.map(|p| p.close(Duration::from_secs(5)));
+                return;
+            }
             let left = Left { options: &held.options, about: &held.about, lines: &held.lines, busy: held.busy };
             held.alone = Some((self.decide)(&left));
         }

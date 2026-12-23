@@ -115,6 +115,8 @@ pub struct Start {
     pub store: Store,
     /// Where the last new project was made.
     pub place: Option<PathBuf>,
+    /// Claude ends with the window that has it, instead of going on in the keeper.
+    pub stop_on_close: bool,
     /// Holds the conversations, so that they outlive the window. Without it they end with it.
     pub host: Option<Host>,
     /// What it holds of this project from before.
@@ -145,6 +147,7 @@ impl Start {
             terminal_commands: self.terminal_commands.clone(),
             commands: self.commands,
             notify: self.notify,
+            stop_on_close: self.stop_on_close,
             defaults: self.defaults.clone(),
             store: self.store.clone(),
             host: self.host.clone(),
@@ -165,6 +168,7 @@ pub struct Shared {
     pub notify: Notify,
     pub defaults: Choices,
     pub commands: bool,
+    pub stop_on_close: bool,
     pub hide_refused: bool,
     /// The refused version the owner chose anyway; it stays until the app closes.
     pub trying: Option<PathBuf>,
@@ -680,6 +684,7 @@ impl App {
             notify: self.start.notify,
             defaults: self.start.defaults.clone(),
             commands: self.start.commands,
+            stop_on_close: self.start.stop_on_close,
             hide_refused: self.hide_refused,
             trying: self.trying.clone(),
         }
@@ -688,6 +693,7 @@ impl App {
     pub fn share(&mut self, now: &Shared) {
         self.start.notify = now.notify;
         self.start.commands = now.commands;
+        self.start.stop_on_close = now.stop_on_close;
         self.hide_refused = now.hide_refused;
         if self.start.defaults != now.defaults {
             let was = self.wants();
@@ -713,9 +719,9 @@ impl App {
         }
     }
 
-    /// Closing the app now would stop something: all but what the keeper has.
+    /// Closing its window now would stop something: all but what goes on in the keeper.
     pub fn ends_with_window(&self) -> bool {
-        if self.start.host.is_none() {
+        if self.start.host.is_none() || self.start.stop_on_close {
             return self.at_work();
         }
         self.shell.is_some() || self.loading > 0 || matches!(self.tab, Tab::Moving)
@@ -1315,11 +1321,13 @@ impl App {
         if self.start.host.is_none() {
             return;
         }
+        // The keeper ends it then also if we crash.
+        let ends = self.start.stop_on_close;
         if let Some(t) = &mut self.terminal {
-            t.about(json!({"kind": "shell", "open": self.terminal_open}));
+            t.about(json!({"kind": "shell", "open": self.terminal_open, "ends": ends}));
         }
         if let Tab::Open(t) = &mut self.tab {
-            t.about(json!({"kind": "claude", "session": self.chat.session_id}));
+            t.about(json!({"kind": "claude", "session": self.chat.session_id, "ends": ends}));
         }
         let here = (!self.coming_back).then_some((&self.session, &self.chat, &mut self.base, true));
         let parked = self.parked.iter_mut().filter(|p| !p.coming_back);
@@ -1327,7 +1335,7 @@ impl App {
         for (session, chat, base, shown) in here.into_iter().chain(parked) {
             let Some(s) = session else { continue };
             let now = json!({"auto": chat.auto.written(), "shown": shown, "id": base.id, "bytes": base.bytes,
-                "resume_at": base.resume_at});
+                "resume_at": base.resume_at, "ends": ends});
             if base.told != now {
                 s.about(&now);
                 base.told = now;
@@ -1335,8 +1343,13 @@ impl App {
         }
     }
 
-    /// The app closes: what the keeper holds goes on without us. A conversation in which nothing was said is not worth it.
-    pub fn let_go(mut self) -> Vec<JoinHandle<()>> {
+    /// Its window closes. What the owner chose decides whether Claude goes on.
+    pub fn leave(self) -> Vec<JoinHandle<()>> {
+        if self.start.stop_on_close { self.finish() } else { self.let_go() }
+    }
+
+    /// What the keeper holds goes on without us. A conversation in which nothing was said is not worth it.
+    fn let_go(mut self) -> Vec<JoinHandle<()>> {
         self.tell_keeper();
         if self.start.host.is_some() {
             let said = |c: &Chat| !c.ended && c.items.iter().any(|i| matches!(i, Item::User { .. }));

@@ -1365,7 +1365,8 @@ fn the_icon_is_round_and_bright_in_the_middle() {
         let i = icon::rgba(size);
         let at = |x: u32, y: u32| &i[((y * size + x) * 4) as usize..][..4];
         assert_eq!(at(0, 0)[3], 0, "clear corners");
-        assert!(at(size / 2, size / 2).iter().all(|c| *c > 200));
+        let eye = at(size / 2, size / 2);
+        assert!(eye[0] > 240 && eye[0] > eye[1] && eye[1] > eye[2], "an orange eye: {eye:?}");
     }
 }
 
@@ -3320,4 +3321,108 @@ fn several_projects_come_back_and_the_demo_is_on_screen() {
     }
     leave(w, &host);
     keeper.join().unwrap();
+}
+
+/// Closes the window that is shown first, or the app if there is no other.
+#[test]
+fn the_owner_chooses_whether_claude_goes_on_without_a_window() {
+    let (dir, (host, keeper)) = (tempfile::tempdir().unwrap(), keeper("choice"));
+    let (_dirs, [one, two]) = folders(["one", "two"]);
+    let exe = answering(dir.path());
+    let start = |stop_on_close| Start { exe: exe.clone(), host: Some(host.clone()), stop_on_close, ..Start::default() };
+    let pid = |w: &Harness<'static, Window>| w.state().session.as_ref().unwrap().pid();
+    let gone = |pid: u32| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while claude_link::is_running(pid) {
+            assert!(Instant::now() < end, "Claude did not stop");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let talk = |w: &mut Harness<'static, Window>, folder: &PathBuf| {
+        w.state_mut().open_folder(folder.clone());
+        w.state_mut().say("first".into());
+        wait(w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+        pid(w)
+    };
+
+    // On, which is the default. Two windows: closing one leaves its Claude running, and its project finds it again.
+    let mut w = windows(start(Start::default().stop_on_close), Restart::Nothing, Kept::default(), None);
+    let (first, second) = (talk(&mut w, &one), talk(&mut w, &two));
+    let key = w.state().pane.open[1].key;
+    w.state_mut().detach(key, None);
+    w.run_steps(3);
+    w.state_mut().say("slowly".into());
+    wait(&mut w, |a| a.chat.busy);
+    w.state_mut().close_window();
+    w.run_steps(3);
+    assert!(on_screen(&w) == two && claude_link::is_running(first));
+    w.state_mut().open_folder(one.clone());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1", "answer 2"]);
+    assert_eq!(pid(&w), first, "the same Claude");
+
+    // Off: closing one window ends only what is in it.
+    w.state_mut().pane.settings = true;
+    w.run_steps(12);
+    w.get_by_label("Keep Claude running when a window or the app closes").click();
+    w.run_steps(3);
+    w.state_mut().pane.settings = false;
+    assert!(w.state().shared.stop_on_close, "the click counts");
+    let key = w.state().pane.with(&one).unwrap();
+    w.state_mut().detach(key, None);
+    w.run_steps(3);
+    assert_eq!(on_screen(&w), two);
+    assert!(w.state().others[0].apps().all(|a| a.start.stop_on_close), "in every window");
+    w.state_mut().say("slowly".into());
+    wait(&mut w, |a| a.chat.busy);
+    assert!(w.state().ends_with_window(), "it asks first");
+    w.state_mut().close_window();
+    w.run_steps(3);
+    gone(second);
+    assert!(on_screen(&w) == one && claude_link::is_running(first), "the other window goes on");
+    // And the app with the last one.
+    leave(w, &host);
+    assert!(!claude_link::is_running(first) && host.list().is_empty());
+
+    // Off: what went on from a window that closed before ends with the app, and so does one whose app crashes.
+    let mut w = windows(start(false), Restart::Nothing, Kept::default(), None);
+    let (first, second) = (talk(&mut w, &one), talk(&mut w, &two));
+    let key = w.state().pane.open[1].key;
+    w.state_mut().detach(key, None);
+    w.run_steps(3);
+    w.state_mut().close_window();
+    w.run_steps(3);
+    w.state_mut().shared.stop_on_close = true;
+    let shared = w.state().shared.clone();
+    w.state_mut().share(&shared);
+    leave(w, &host);
+    assert!(!claude_link::is_running(first) && !claude_link::is_running(second));
+    let mut w = windows(start(true), Restart::Nothing, Kept::default(), None);
+    let first = talk(&mut w, &one);
+    drop(w);
+    gone(first);
+    keeper.join().unwrap();
+}
+
+#[test]
+fn the_eye_of_the_start_is_that_of_jarvis() {
+    let since = Instant::now().checked_sub(intro::LENGTH.mul_f32(0.85)).unwrap();
+    let mut w = Harness::builder().with_size([1200.0, 800.0]).build_ui(move |ui| {
+        intro::show(ui, since);
+    });
+    w.step();
+    let colors = |c: char| {
+        let texts = w.output().shapes.iter().filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.job.clone()),
+            _ => None,
+        });
+        let runs = texts.flat_map(|j| {
+            j.sections
+                .iter()
+                .map(|s| (j.text[s.byte_range.start.0..s.byte_range.end.0].contains(c), s.format.color))
+                .collect::<Vec<_>>()
+        });
+        runs.filter(|r| r.0).map(|r| r.1).collect::<Vec<_>>()
+    };
+    assert!(!colors('@').is_empty() && colors('@').iter().all(|c| *c == crate::theme::EYE));
+    assert!(colors('#').iter().all(|c| *c == crate::theme::ACCENT));
 }

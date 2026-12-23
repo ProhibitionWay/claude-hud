@@ -1,5 +1,8 @@
 //! The app's picture: a ring that powers a core. Drawn by code; `build.rs` uses this file too, for the exe.
 
+/// The core.
+pub const EYE: [u8; 3] = [255, 130, 35];
+
 /// `size` x `size` pixels, RGBA.
 pub fn rgba(size: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity((size * size * 4) as usize);
@@ -23,8 +26,8 @@ pub fn rgba(size: u32) -> Vec<u8> {
                 (band(-1.0, 0.98), [8.0, 20.0, 30.0]),
                 (band(0.84, 0.95), [80.0, 215.0, 255.0]),
                 (band(0.50, 0.74) * gap, [40.0, 150.0, 195.0]),
-                (band(-1.0, 0.36), [80.0, 215.0, 255.0]),
-                (band(-1.0, 0.24), [235.0, 252.0, 255.0]),
+                (band(-1.0, 0.36), EYE.map(f32::from)),
+                (band(-1.0, 0.15), [255.0, 205.0, 140.0]),
             ];
             let mut color = [0.0; 3];
             for (much, c) in light {

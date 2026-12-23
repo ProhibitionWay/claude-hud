@@ -1,4 +1,4 @@
-//! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--commands] [--demo] [--shot FILE.png] [-- options for claude]`.
+//! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--commands] [--demo] [--home FOLDER] [--shot FILE.png] [-- options for claude]`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod alone;
@@ -57,6 +57,7 @@ fn main() -> eframe::Result {
     unsafe { claude_link::leave_parent_session() };
     let mut start = Start::default();
     let mut folders = Vec::new();
+    let mut home: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -68,6 +69,8 @@ fn main() -> eframe::Result {
             "--settings" => start.settings = true,
             "--commands" => start.commands = true,
             "--demo" => start.demo = true,
+            // Its own settings and keeper, for checks beside the owner's app.
+            "--home" => home = args.next().and_then(|d| std::path::absolute(d).ok()),
             "--shot" => start.shot = args.next().map(PathBuf::from),
             "--" => start.extra_args = args.by_ref().collect(),
             _ => folders.push(PathBuf::from(a)),
@@ -75,6 +78,10 @@ fn main() -> eframe::Result {
     }
     // A picture is for a check, which must leave nothing behind. Without a keeper the conversations end with the window.
     start.host = if start.shot.is_none() { claude_link::Host::of_this_user().ok() } else { None };
+    if let (Some(home), Some(host)) = (&home, &mut start.host) {
+        let name: String = home.to_string_lossy().chars().filter(char::is_ascii_alphanumeric).collect();
+        host.pipe = format!("{}-{name}", host.pipe);
+    }
     // From the keeper's copy: a conversation that goes on would keep our own exe from being replaced.
     let exe = start.host.as_ref().map(|h| h.exe.clone()).or_else(|| std::env::current_exe().ok());
     start.tools = exe.map(|exe| {
@@ -82,6 +89,7 @@ fn main() -> eframe::Result {
         serde_json::json!({"mcpServers": {"hud": look}}).to_string()
     });
     let options = eframe::NativeOptions {
+        persistence_path: home.as_ref().map(|d| d.join("app.ron")),
         viewport: theme::window().with_title("Claude HUD").with_inner_size([1200.0, 800.0]),
         ..Default::default()
     };
@@ -109,7 +117,7 @@ fn main() -> eframe::Result {
             }
             let known = cc.storage.and_then(|s| s.get_string("terminal_commands")).unwrap_or_default();
             start.terminal_commands = known.split_whitespace().map(str::to_owned).collect();
-            start.store = settings::Store::of_this_user();
+            start.store = home.map_or_else(settings::Store::of_this_user, |d| settings::Store(Some(d)));
             start.defaults = start.store.defaults().unwrap_or_else(|| {
                 // Until v0.18 the detail was one for all projects.
                 let detail = text("detail");
@@ -121,6 +129,7 @@ fn main() -> eframe::Result {
             let quick = start.shot.is_some() || start.say.is_some();
             start.intro = cc.storage.and_then(|s| s.get_string("intro")).as_deref() != Some("false");
             start.skip_intro = quick;
+            start.stop_on_close = cc.storage.and_then(|s| s.get_string("keep_running")).as_deref() == Some("false");
             start.jarvis = cc.storage.and_then(|s| s.get_string("jarvis")).as_deref() != Some("false") || start.demo;
             let notify = cc.storage.and_then(|s| s.get_string("notify"));
             start.notify = notify.map(|n| notify::Notify::read(&n)).unwrap_or_default();

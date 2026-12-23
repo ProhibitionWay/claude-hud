@@ -3,6 +3,11 @@
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
 use std::sync::Arc;
 
+/// The eye of Jarvis, as in the icon.
+pub const EYE: Color32 = {
+    let [r, g, b] = crate::icon::EYE;
+    Color32::from_rgb(r, g, b)
+};
 pub const ACCENT: Color32 = Color32::from_rgb(80, 215, 255);
 pub const DIM: Color32 = Color32::from_rgb(110, 145, 165);
 pub const WARN: Color32 = Color32::from_rgb(255, 190, 80);

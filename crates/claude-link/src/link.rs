@@ -197,6 +197,24 @@ impl Host {
         ask().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
     }
 
+    /// Ends what no window has. The threads end once Claude has.
+    pub fn end_rest(&self) -> Vec<JoinHandle<()>> {
+        for k in self.consoles().into_iter().filter(|k| !k.taken) {
+            if let Ok((screen, _)) = self.attach_console(&k.key) {
+                screen.close();
+            }
+        }
+        let end = |k: Kept| {
+            let host = self.clone();
+            thread::spawn(move || {
+                if let Ok((session, _, _)) = host.attach(&k.key) {
+                    session.close(Duration::from_secs(5));
+                }
+            })
+        };
+        self.list().into_iter().filter(|k| !k.taken).map(end).collect()
+    }
+
     /// Starts a program in a console that outlives us. `env` comes on top of ours.
     pub fn start_console(&self, key: &str, p: &Program, about: &Value) -> io::Result<(Screen, Receiver<Piece>)> {
         let mut env = our_env();

@@ -28,6 +28,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Going on after the usage limit resets | Native | T | what the limit stopped; never seen with a real reset yet |
 | Several conversations at work at once | Native | T L | one that works goes on when another is opened: "At work" |
 | Several projects open | Native | T L | a tab each, with its own Claude, message and terminal; the tab shows asks, working, done |
+| Going on while the app is closed | Native | T | conversations and terminals; only closing their tab ends them: `docs/KEEPER.md` |
 | Rewind | Native | T L | "Go back to here" on a message; not past a compaction. Text and pictures of that message come back to the field |
 | Branch | Tab | - | |
 | Background tasks | Native | T L | list with time and Stop; their output: Tab |

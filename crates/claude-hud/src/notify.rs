@@ -1,7 +1,7 @@
 //! Signs that Claude needs the owner or is done, when the window is not the one in use. They never take the focus.
 
 use claude_link::{Event, TurnEnd};
-use eframe::egui::{self, UserAttentionType, ViewportCommand};
+use eframe::egui::{self, UserAttentionType, ViewportCommand, ViewportId};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Notify {
@@ -42,14 +42,17 @@ impl Notify {
         }
     }
 
-    pub fn give(self, ctx: &egui::Context) {
-        let in_use = ctx.input(|i| i.viewport().focused == Some(true) && i.viewport().minimized != Some(true));
+    /// `window`: the one the project is in.
+    pub fn give(self, ctx: &egui::Context, window: ViewportId) {
+        let in_use =
+            ctx.input_for(window, |i| i.viewport().focused == Some(true) && i.viewport().minimized != Some(true));
         if in_use {
             return;
         }
         if self.flash {
             // Only the button in the taskbar, until the window is used again.
-            ctx.send_viewport_cmd(ViewportCommand::RequestUserAttention(UserAttentionType::Informational));
+            let flash = ViewportCommand::RequestUserAttention(UserAttentionType::Informational);
+            ctx.send_viewport_cmd_to(window, flash);
         }
         if self.sound {
             claude_link::beep();

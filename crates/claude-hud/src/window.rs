@@ -7,9 +7,13 @@ use crate::{
     settings::{self, Choices, Known, Page},
     theme, view,
 };
-use claude_link::{State, Updater};
+use claude_link::{
+    State, Updater,
+    place::{self, Area, Handle},
+};
 use eframe::egui::{
-    self, Align, Align2, Key, Layout, Modifiers, Panel, Rect, RichText, ScrollArea, Sense, Stroke, TextStyle, Ui, vec2,
+    self, Align, Align2, Key, Layout, Modifiers, Panel, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextStyle, Ui,
+    ViewportCommand, ViewportId, vec2,
 };
 use serde_json::{Value, json};
 use std::{
@@ -26,12 +30,21 @@ const LOOK: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_secs(3600);
 const TAB: egui::Vec2 = vec2(200.0, 28.0);
 const GAP: f32 = 3.0;
+/// A tab dragged this far above or below the tabs leaves them.
+const AWAY: f32 = 30.0;
+/// The top of a window that takes a tab dropped on it.
+const STRIP: f32 = 44.0;
+/// So long a window is held at its new place: on a screen of another scaling Windows changes its size afterwards.
+const FRAMES: u8 = 12;
+const CARRIED: &str = "Claude HUD tab";
+const NEW_TAB: &str = "New tab";
 
 enum Msg {
     Projects(Vec<PathBuf>),
-    Folder(PathBuf),
+    /// Chosen in this window.
+    Folder(ViewportId, PathBuf),
     /// Where the new project goes.
-    Place(PathBuf),
+    Place(ViewportId, PathBuf),
     /// What can be chosen in the defaults.
     Known(Result<Known, String>),
     /// News about Claude's versions.
@@ -111,6 +124,7 @@ pub struct Creating {
 pub struct Project {
     /// Used once.
     pub key: u64,
+    /// Empty: a new tab, for which no project was chosen yet.
     pub cwd: PathBuf,
     /// The conversation it goes on with once it starts.
     resume: Option<String>,
@@ -125,6 +139,104 @@ pub struct Project {
     pub app: Option<App>,
 }
 
+impl Project {
+    pub fn blank(&self) -> bool {
+        self.cwd.as_os_str().is_empty()
+    }
+}
+
+/// One window on the screen: its tabs, and what is open on top of them.
+pub struct Pane {
+    id: ViewportId,
+    /// `None`: not made yet.
+    handle: Option<Handle>,
+    /// Where it opens. Not for the main window.
+    area: Option<Area>,
+    pub open: Vec<Project>,
+    /// The key of the tab on screen. `None`: no tab is open.
+    active: Option<u64>,
+    /// Where Escape on a new tab leads.
+    before: Option<u64>,
+    search: String,
+    pick: usize,
+    want_focus: bool,
+    /// The tab on screen has to be in sight.
+    reveal: bool,
+    keys: bool,
+    settings: bool,
+    /// The owner is asked whether to close this one although it is at work.
+    pub asked: Option<u64>,
+    /// The owner is asked whether to close the window although something is at work.
+    pub leaving: bool,
+    pub creating: Option<Creating>,
+    title: String,
+    /// Where the tabs start, and from one to the next.
+    row: (f32, f32),
+}
+
+impl Pane {
+    fn new(id: ViewportId) -> Pane {
+        Pane {
+            id,
+            handle: None,
+            area: None,
+            open: Vec::new(),
+            active: None,
+            before: None,
+            search: String::new(),
+            pick: 0,
+            want_focus: true,
+            reveal: false,
+            keys: false,
+            settings: false,
+            asked: None,
+            leaving: false,
+            creating: None,
+            title: String::new(),
+            row: (0.0, TAB.x),
+        }
+    }
+
+    /// The place among the tabs at this point.
+    fn slot(&self, x: f32) -> usize {
+        ((x - self.row.0) / self.row.1).clamp(0.0, self.open.len() as f32) as usize
+    }
+
+    fn at(&self, key: u64) -> Option<usize> {
+        self.open.iter().position(|p| p.key == key)
+    }
+
+    fn shown(&self) -> Option<&Project> {
+        self.open.get(self.at(self.active?)?)
+    }
+
+    /// The tab with this folder.
+    fn with(&self, cwd: &Path) -> Option<u64> {
+        self.open.iter().find(|p| same(&p.cwd, cwd)).map(|p| p.key)
+    }
+
+    fn apps(&self) -> impl Iterator<Item = &App> {
+        self.open.iter().filter_map(|p| p.app.as_ref())
+    }
+
+    /// What tells it from the other windows.
+    fn name(&self) -> String {
+        self.shown().filter(|p| !p.blank()).map_or_else(|| NEW_TAB.into(), |p| name_of(&p.cwd))
+    }
+}
+
+/// A tab on its way out of its window.
+pub struct Carry {
+    key: u64,
+    name: String,
+    /// Where its window would be.
+    area: Option<Area>,
+    /// The window that takes it if it is let go now, and its place among the tabs there.
+    pub over: Option<(ViewportId, usize)>,
+    /// What letting go does otherwise.
+    alone: bool,
+}
+
 pub struct Window {
     ctx: egui::Context,
     tx: Sender<Msg>,
@@ -134,18 +246,16 @@ pub struct Window {
     shared: Shared,
     versions: State,
     pub restart: Restart,
-    pub open: Vec<Project>,
-    /// The key of the project on screen. `None`: the start page.
-    active: Option<u64>,
-    /// Where Escape on the start page leads.
-    before: Option<u64>,
+    /// The window being worked on: the main one, except while another is drawn (`within`).
+    pub pane: Pane,
+    /// Windows made by dragging a tab out.
+    pub others: Vec<Pane>,
+    pub carry: Option<Carry>,
+    /// Windows on their way to a place, for so many frames more.
+    moving: Vec<(Handle, Area, u8)>,
     last_key: u64,
     /// Closed ones, the last at the end.
     closed: Vec<Project>,
-    /// The owner is asked whether to close this one although it is at work.
-    pub asked: Option<u64>,
-    /// The owner is asked whether to close the app although something is at work.
-    pub leaving: bool,
     closing: Vec<JoinHandle<()>>,
     /// Conversations that went on without a window and have no tab yet.
     held: Vec<claude_link::Kept>,
@@ -154,22 +264,13 @@ pub struct Window {
     /// Open when the app was last closed.
     last: Kept,
     recent: Vec<PathBuf>,
-    search: String,
-    pick: usize,
-    want_focus: bool,
-    /// The tab on screen has to be in sight.
-    reveal: bool,
     limits: Vec<crate::chat::Limit>,
     /// The animation is on screen since then.
     intro_since: Option<Instant>,
-    keys: bool,
-    settings: bool,
     /// The defaults for projects, in the settings.
     page: Page,
     looking: bool,
     not_kept: Option<String>,
-    pub creating: Option<Creating>,
-    title: String,
     frames_until_shot: u32,
 }
 
@@ -191,31 +292,22 @@ impl Window {
             },
             versions: updater.as_ref().map(Updater::known).unwrap_or_default(),
             restart,
-            open: Vec::new(),
-            active: None,
-            before: None,
+            pane: Pane { settings: base.settings, ..Pane::new(ViewportId::ROOT) },
+            others: Vec::new(),
+            carry: None,
+            moving: Vec::new(),
             last_key: 0,
             closed: Vec::new(),
-            asked: None,
-            leaving: false,
             closing: Vec::new(),
             held: Vec::new(),
             consoles: Vec::new(),
             last,
             recent: Vec::new(),
-            search: String::new(),
-            pick: 0,
-            want_focus: true,
-            reveal: false,
             limits: Vec::new(),
             intro_since: (base.intro && !base.skip_intro).then(Instant::now),
-            keys: false,
-            settings: false,
             page: Page::default(),
             looking: false,
             not_kept: None,
-            creating: None,
-            title: String::new(),
             frames_until_shot: 60,
             base,
         };
@@ -227,6 +319,7 @@ impl Window {
         w.held.retain(|k| !k.taken);
         w.consoles = w.base.host.as_ref().map(claude_link::Host::consoles).unwrap_or_default();
         w.consoles.retain(|k| !k.taken);
+        w.look();
         // A picture is for a check, which has nothing to do with the owner's projects.
         if w.restart != Restart::Nothing && w.base.shot.is_none() {
             w.reopen(w.restart == Restart::Conversations, folders.is_empty());
@@ -236,7 +329,7 @@ impl Window {
         };
         while let Some(cwd) = next(&w) {
             let key = w.add(cwd, None);
-            if w.active.is_none() && folders.is_empty() {
+            if w.pane.active.is_none() && folders.is_empty() {
                 w.go(key);
             }
         }
@@ -244,8 +337,8 @@ impl Window {
             w.open_folder(folder);
         }
         // They went on without a window, so all of them are at home again at once.
-        for at in 0..w.open.len() {
-            if !w.open[at].kept.is_empty() || !w.open[at].consoles.is_empty() {
+        for at in 0..w.pane.open.len() {
+            if !w.pane.open[at].kept.is_empty() || !w.pane.open[at].consoles.is_empty() {
                 w.start(at);
             }
         }
@@ -295,21 +388,58 @@ impl Window {
     }
 
     fn at(&self, key: u64) -> Option<usize> {
-        self.open.iter().position(|p| p.key == key)
+        self.pane.at(key)
     }
 
-    /// Where the tab on screen is. `None`: the start page.
+    /// Works on another window for a moment.
+    pub fn within<R>(&mut self, i: usize, act: impl FnOnce(&mut Window) -> R) -> R {
+        std::mem::swap(&mut self.pane, &mut self.others[i]);
+        let r = act(self);
+        std::mem::swap(&mut self.pane, &mut self.others[i]);
+        r
+    }
+
+    /// Works on the window with this id, or on the present one if that is gone.
+    fn on(&mut self, id: ViewportId, act: impl FnOnce(&mut Window)) {
+        match self.others.iter().position(|p| p.id == id) {
+            Some(i) => self.within(i, act),
+            None => act(self),
+        }
+    }
+
+    fn panes(&self) -> impl Iterator<Item = &Pane> {
+        std::iter::once(&self.pane).chain(&self.others)
+    }
+
+    /// The projects that run, in all windows.
+    fn apps_mut(&mut self) -> impl Iterator<Item = &mut App> {
+        let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
+        panes.flat_map(|p| &mut p.open).filter_map(|p| p.app.as_mut())
+    }
+
+    /// Shows the folder if it is open in another window.
+    fn go_elsewhere(&mut self, cwd: &Path) -> bool {
+        let found = self.others.iter().enumerate().find_map(|(i, p)| Some((i, p.with(cwd)?)));
+        let Some((i, key)) = found else { return false };
+        self.within(i, |w| w.go(key));
+        let id = self.others[i].id;
+        self.ctx.send_viewport_cmd_to(id, ViewportCommand::Minimized(false));
+        self.ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
+        true
+    }
+
+    /// Where the tab on screen is. `None`: no tab is open.
     pub fn active(&self) -> Option<usize> {
-        self.at(self.active?)
+        self.at(self.pane.active?)
     }
 
     pub fn app(&self) -> Option<&App> {
-        self.open[self.active()?].app.as_ref()
+        self.pane.open[self.active()?].app.as_ref()
     }
 
     pub fn app_mut(&mut self) -> Option<&mut App> {
         let at = self.active()?;
-        self.open[at].app.as_mut()
+        self.pane.open[at].app.as_mut()
     }
 
     fn add(&mut self, cwd: PathBuf, resume: Option<String>) -> u64 {
@@ -318,7 +448,7 @@ impl Window {
         self.held = others;
         let (consoles, others) = std::mem::take(&mut self.consoles).into_iter().partition(|k| same(&k.cwd, &cwd));
         self.consoles = others;
-        self.open.push(Project {
+        self.pane.open.push(Project {
             key: self.last_key,
             cwd,
             resume,
@@ -331,12 +461,24 @@ impl Window {
         self.last_key
     }
 
-    /// Shows this folder: its tab, or a new one.
+    /// Shows this folder: its tab, wherever that is, or a new one.
     pub fn open_folder(&mut self, cwd: PathBuf) {
         let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
-        let key = match self.open.iter().find(|p| same(&p.cwd, &cwd)) {
-            Some(p) => p.key,
-            None => self.add(cwd.clone(), None),
+        if self.pane.with(&cwd).is_none() && self.go_elsewhere(&cwd) {
+            return;
+        }
+        // A new tab becomes the project; it is not left behind either if the project has a tab already.
+        let blank = self.active().filter(|at| self.pane.open[*at].blank());
+        let key = match (self.pane.with(&cwd), blank) {
+            (Some(key), blank) => {
+                blank.map(|at| self.pane.open.remove(at));
+                key
+            }
+            (None, Some(at)) => {
+                self.pane.open[at].cwd.clone_from(&cwd);
+                self.pane.open[at].key
+            }
+            (None, None) => self.add(cwd.clone(), None),
         };
         self.recent.retain(|p| !same(p, &cwd));
         self.recent.insert(0, cwd);
@@ -348,12 +490,12 @@ impl Window {
         let Kept { projects, active, behind } = self.last.clone();
         let mut wanted = None;
         for (i, (cwd, session)) in projects.into_iter().enumerate() {
-            if !cwd.is_dir() || self.open.iter().any(|p| same(&p.cwd, &cwd)) {
+            if !cwd.is_dir() || self.panes().any(|p| p.with(&cwd).is_some()) {
                 continue;
             }
             let waiting = behind.iter().filter(|b| conversations && same(&b.0, &cwd)).map(|b| b.1.clone()).collect();
             let key = self.add(cwd, session.filter(|_| conversations));
-            if let Some(p) = self.open.last_mut() {
+            if let Some(p) = self.pane.open.last_mut() {
                 p.waiting = waiting;
             }
             if i == active || wanted.is_none() {
@@ -361,14 +503,23 @@ impl Window {
             }
         }
         if let Some(key) = wanted.filter(|_| show) {
+            if let Some(at) = self.active().filter(|at| self.pane.open[*at].blank()) {
+                self.pane.open.remove(at);
+            }
             self.go(key);
         }
     }
 
     fn go(&mut self, key: u64) {
-        self.active = Some(key);
-        self.reveal = true;
-        self.search.clear();
+        if self.at(key).is_some_and(|at| self.pane.open[at].blank()) && self.pane.active != Some(key) {
+            self.pane.before = self.pane.active;
+            self.find_projects();
+        }
+        self.pane.active = Some(key);
+        self.pane.pick = 0;
+        self.pane.want_focus = true;
+        self.pane.reveal = true;
+        self.pane.search.clear();
         self.wake();
         if let Some(app) = self.app_mut() {
             app.shown();
@@ -378,10 +529,10 @@ impl Window {
     /// Starts the project on screen if it has not run yet.
     fn wake(&mut self) {
         let Some(at) = self.active() else { return };
-        if self.open[at].app.is_some() {
+        if self.pane.open[at].app.is_some() || self.pane.open[at].blank() {
             return;
         }
-        if self.open[at].after.iter().any(|t| !t.is_finished()) {
+        if self.pane.open[at].after.iter().any(|t| !t.is_finished()) {
             self.ctx.request_repaint_after(Duration::from_millis(50));
             return;
         }
@@ -389,7 +540,7 @@ impl Window {
     }
 
     fn start(&mut self, at: usize) {
-        let p = &mut self.open[at];
+        let p = &mut self.pane.open[at];
         if p.app.is_some() {
             return;
         }
@@ -404,21 +555,17 @@ impl Window {
         p.app = Some(app);
     }
 
-    pub fn start_page(&mut self) {
-        if self.active.is_some() {
-            self.before = self.active.take();
-            self.find_projects();
-        }
-        self.search.clear();
-        self.pick = 0;
-        self.want_focus = true;
+    /// A new tab, as many as the owner likes. A project can be chosen in it later.
+    pub fn new_tab(&mut self) {
+        let key = self.add(PathBuf::new(), None);
+        self.go(key);
     }
 
     /// Closes the tab, or asks first if that would stop something.
     pub fn close(&mut self, key: u64) {
         let Some(at) = self.at(key) else { return };
-        if self.open[at].app.as_ref().is_some_and(App::at_work) {
-            self.asked = Some(key);
+        if self.pane.open[at].app.as_ref().is_some_and(App::at_work) {
+            self.pane.asked = Some(key);
         } else {
             self.close_now(key);
         }
@@ -426,48 +573,164 @@ impl Window {
 
     pub fn close_now(&mut self, key: u64) {
         let Some(at) = self.at(key) else { return };
-        let mut p = self.open.remove(at);
+        let p = self.take_out(at);
+        self.put_away(p);
+    }
+
+    /// Takes a tab out of this window, which then shows its right neighbour, as browsers do.
+    fn take_out(&mut self, at: usize) -> Project {
+        let p = self.pane.open.remove(at);
+        if self.pane.active == Some(p.key) {
+            self.pane.active = None;
+            match self.pane.open.get(at).or(self.pane.open.last()).map(|p| p.key) {
+                Some(next) => self.go(next),
+                None => {
+                    self.pane.search.clear();
+                    self.pane.want_focus = true;
+                    self.find_projects();
+                }
+            }
+        }
+        p
+    }
+
+    /// Ends a closed project. It can be brought back.
+    fn put_away(&mut self, mut p: Project) {
+        if p.blank() {
+            return;
+        }
         if let Some(app) = p.app.take() {
             p.resume = app.saved();
             p.after = app.finish();
         }
         self.closed.push(p);
-        if self.active == Some(key) {
-            self.active = None;
-            // Its right neighbour, as browsers do.
-            match self.open.get(at).or(self.open.last()).map(|p| p.key) {
-                Some(next) => self.go(next),
-                None => self.start_page(),
-            }
+    }
+
+    /// Gives a tab its own window. What runs in it goes on.
+    pub fn detach(&mut self, key: u64, area: Option<Area>) {
+        let Some(at) = self.at(key).filter(|_| self.pane.open.len() > 1) else { return };
+        let p = self.take_out(at);
+        let mut pane = Pane::new(ViewportId::from_hash_of(("window", self.last_key)));
+        // Used once, like the keys of projects.
+        self.last_key += 1;
+        pane.area = area;
+        pane.open.push(p);
+        self.others.push(pane);
+        self.within(self.others.len() - 1, |w| w.go(key));
+        self.ctx.request_repaint();
+    }
+
+    /// Moves a tab to this place in another window. A window without tabs is gone.
+    pub fn move_to(&mut self, key: u64, id: ViewportId, slot: usize) {
+        let (Some(at), Some(i)) = (self.at(key), self.others.iter().position(|p| p.id == id)) else { return };
+        let p = self.take_out(at);
+        self.within(i, |w| {
+            w.pane.open.insert(slot.min(w.pane.open.len()), p);
+            w.go(key);
+        });
+        self.ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
+        self.ctx.request_repaint();
+        if self.pane.open.is_empty() {
+            self.close_window();
         }
+    }
+
+    /// A point of the window being drawn, in pixels of the whole screen.
+    fn on_screen(&self, at: Pos2) -> Option<(i32, i32)> {
+        self.ctx.input(|i| {
+            let at = (i.viewport().inner_rect?.min + at.to_vec2()).to_vec2() * i.pixels_per_point();
+            Some((at.x.round() as i32, at.y.round() as i32))
+        })
+    }
+
+    /// The other window whose tabs are at this point, and the place there that a tab would get.
+    fn over(&self, at: Pos2) -> Option<(ViewportId, usize)> {
+        let (x, y) = self.on_screen(at)?;
+        let top = place::window_at(x, y);
+        let p = self.others.iter().find(|p| p.handle == Some(top))?;
+        self.ctx.input_for(p.id, |i| {
+            let inner = i.viewport().inner_rect?.min.to_vec2();
+            let at = vec2(x as f32, y as f32) / i.pixels_per_point() - inner;
+            // The title above the tabs counts too.
+            (at.y < STRIP).then(|| (p.id, p.slot(at.x)))
+        })
+    }
+
+    /// Where the window of a tab goes that is let go at this point: a quarter of that screen, or the size it has.
+    fn landing(&self, at: Pos2) -> Option<Area> {
+        let (x, y) = self.on_screen(at)?;
+        if self.pane.open.len() > 1 {
+            return place::quarter(x, y);
+        }
+        Some(place::seen(self.pane.handle?)?.held(x, y))
+    }
+
+    /// A tab was dropped at this point of the window, away from the tabs.
+    fn dropped(&mut self, key: u64, at: Pos2) {
+        self.carry = None;
+        let area = self.landing(at);
+        if let Some((id, slot)) = self.over(at) {
+            self.move_to(key, id, slot);
+        } else if self.pane.open.len() > 1 {
+            self.detach(key, area);
+        } else if let (Some(area), Some(handle)) = (area, self.pane.handle) {
+            // Its only tab: the window itself moves.
+            self.ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+            self.moving.push((handle, area, FRAMES));
+        }
+    }
+
+    /// Closes this window with its projects. The app goes on in the others.
+    pub fn close_window(&mut self) {
+        for p in std::mem::take(&mut self.pane.open) {
+            self.put_away(p);
+        }
+        // Without tabs the others go by themselves. The main one can't: it takes the place of the next.
+        if self.pane.id != ViewportId::ROOT || self.others.is_empty() {
+            return;
+        }
+        let next = self.others.remove(0);
+        let info = self.ctx.input_for(next.id, |i| i.viewport().clone());
+        let tell = |c| self.ctx.send_viewport_cmd_to(ViewportId::ROOT, c);
+        // A minimized window can not be moved.
+        tell(ViewportCommand::Minimized(false));
+        tell(ViewportCommand::Maximized(false));
+        let handle = self.pane.handle;
+        if info.maximized == Some(true) {
+            tell(ViewportCommand::Maximized(true));
+        } else if info.minimized == Some(true) {
+            tell(ViewportCommand::Minimized(true));
+        } else if let (Some(handle), Some(area)) = (handle, next.handle.and_then(place::seen)) {
+            self.moving.push((handle, area, FRAMES));
+        }
+        self.pane = Pane { id: ViewportId::ROOT, handle, title: String::new(), ..next };
+        self.focus();
+        self.ctx.request_repaint();
     }
 
     /// Brings back the tab that was closed last.
     fn undo_close(&mut self) {
         let Some(p) = self.closed.pop() else { return };
-        let key = match self.open.iter().find(|o| same(&o.cwd, &p.cwd)) {
-            Some(there) => {
-                let key = there.key;
-                self.closing.extend(p.after);
-                key
-            }
-            None => {
-                let key = p.key;
-                self.open.push(p);
-                key
-            }
-        };
-        self.go(key);
+        if let Some(key) = self.pane.with(&p.cwd) {
+            self.closing.extend(p.after);
+            self.go(key);
+        } else if self.go_elsewhere(&p.cwd) {
+            self.closing.extend(p.after);
+        } else {
+            let key = p.key;
+            self.pane.open.push(p);
+            self.go(key);
+        }
     }
 
     fn pick_folder(&self) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (tx, ctx, id) = (self.tx.clone(), self.ctx.clone(), self.pane.id);
         let from = self.recent.first().and_then(|p| p.parent()).map(Path::to_owned);
         thread::spawn(move || {
             let dialog = rfd::FileDialog::new();
             let dialog = if let Some(from) = from { dialog.set_directory(from) } else { dialog };
             if let Some(dir) = dialog.pick_folder() {
-                let _ = tx.send(Msg::Folder(dir));
+                let _ = tx.send(Msg::Folder(id, dir));
                 ctx.request_repaint();
             }
         });
@@ -477,14 +740,14 @@ impl Window {
     pub fn ask_new(&mut self) {
         let place = self.base.place.clone().filter(|p| p.is_dir());
         let place = place.or_else(|| usual_place(&self.recent)).or_else(std::env::home_dir).unwrap_or_default();
-        self.creating = Some(Creating { place: place.to_string_lossy().into_owned(), ..Creating::default() });
+        self.pane.creating = Some(Creating { place: place.to_string_lossy().into_owned(), ..Creating::default() });
     }
 
     fn create(&mut self) {
-        let Some(new) = &mut self.creating else { return };
+        let Some(new) = &mut self.pane.creating else { return };
         match make(&new.name, &new.place) {
             Ok(folder) => {
-                self.creating = None;
+                self.pane.creating = None;
                 self.base.place = folder.parent().map(Path::to_owned);
                 // Its file is also what keeps it in the list.
                 self.not_kept = self.base.store.keep_project(&folder, &Choices::default()).err().map(|e| e.to_string());
@@ -495,7 +758,7 @@ impl Window {
     }
 
     fn new_project(&mut self, ui: &mut Ui) {
-        let Some(new) = &mut self.creating else { return };
+        let Some(new) = &mut self.pane.creating else { return };
         let mut cancel = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         let (mut create, mut browse) = (false, false);
         let window = egui::Window::new("New project").collapsible(false).resizable(false);
@@ -522,10 +785,10 @@ impl Window {
             });
         });
         if browse {
-            let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), new.place.clone());
+            let (tx, ctx, id, from) = (self.tx.clone(), self.ctx.clone(), self.pane.id, new.place.clone());
             thread::spawn(move || {
                 if let Some(dir) = rfd::FileDialog::new().set_directory(from).pick_folder() {
-                    let _ = tx.send(Msg::Place(dir));
+                    let _ = tx.send(Msg::Place(id, dir));
                     ctx.request_repaint();
                 }
             });
@@ -533,7 +796,7 @@ impl Window {
         if create {
             self.create();
         } else if cancel {
-            self.creating = None;
+            self.pane.creating = None;
             self.focus();
         }
     }
@@ -542,12 +805,12 @@ impl Window {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Projects(list) => self.recent = list,
-                Msg::Folder(cwd) => self.open_folder(cwd),
-                Msg::Place(place) => {
-                    if let Some(new) = &mut self.creating {
+                Msg::Folder(id, cwd) => self.on(id, |w| w.open_folder(cwd)),
+                Msg::Place(id, place) => self.on(id, |w| {
+                    if let Some(new) = &mut w.pane.creating {
                         new.place = place.to_string_lossy().into_owned();
                     }
-                }
+                }),
                 Msg::Known(known) => {
                     self.looking = false;
                     self.page.known = Some(known);
@@ -556,26 +819,32 @@ impl Window {
                     if let Some(good) = &now.good {
                         self.base.exe.clone_from(&good.exe);
                     }
-                    self.versions = now;
-                    self.open.iter_mut().filter_map(|p| p.app.as_mut()).for_each(|a| a.update(self.versions.clone()));
+                    self.versions = now.clone();
+                    self.apps_mut().for_each(|a| a.update(now.clone()));
                 }
             }
         }
     }
 
-    /// What was changed in the project on screen counts in the others too. The usage limits belong to the account.
+    /// What was changed in a project on screen counts in the others too. The usage limits belong to the account.
     fn sync(&mut self) {
-        if let Some(now) = self.app().map(App::shared) {
+        let mut on_screen = self.panes().filter_map(|p| p.shown()?.app.as_ref());
+        let now = on_screen.find_map(|a| Some(a.shared()).filter(|s| *s != self.shared));
+        drop(on_screen);
+        if let Some(now) = now {
             self.shared = now;
         }
-        let apps = || self.open.iter().filter_map(|p| p.app.as_ref());
-        if let Some(new) = apps().map(|a| &a.chat.limits).find(|l| !l.is_empty() && **l != self.limits) {
-            self.limits = new.clone();
+        let mut limits = self.panes().flat_map(Pane::apps).map(|a| &a.chat.limits);
+        let new = limits.find(|l| !l.is_empty() && **l != self.limits).cloned();
+        drop(limits);
+        if let Some(new) = new {
+            self.limits = new;
         }
-        for app in self.open.iter_mut().filter_map(|p| p.app.as_mut()) {
-            app.share(&self.shared);
-            if app.chat.limits != self.limits {
-                app.chat.limits.clone_from(&self.limits);
+        let (shared, limits) = (self.shared.clone(), self.limits.clone());
+        for app in self.apps_mut() {
+            app.share(&shared);
+            if app.chat.limits != limits {
+                app.chat.limits.clone_from(&limits);
             }
         }
     }
@@ -586,25 +855,28 @@ impl Window {
 
     /// The title tells it in the taskbar, without a sound or taking the focus.
     fn set_title(&mut self) {
-        let title = match self.open.iter().map(Window::sign).max() {
-            Some(Sign::Asks) => "Asks you - Claude HUD",
-            Some(Sign::Working) => "Working - Claude HUD",
-            _ => "Claude HUD",
+        let app =
+            if self.others.is_empty() { "Claude HUD".into() } else { format!("{} - Claude HUD", self.pane.name()) };
+        let title = match self.pane.open.iter().map(Window::sign).max() {
+            Some(Sign::Asks) => format!("Asks you - {app}"),
+            Some(Sign::Working) => format!("Working - {app}"),
+            _ => app,
         };
-        if self.title != title {
-            self.title = title.into();
-            self.ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.into()));
+        if self.pane.title != title {
+            self.pane.title.clone_from(&title);
+            self.ctx.send_viewport_cmd_to(self.pane.id, ViewportCommand::Title(title));
         }
     }
 
     /// Folder names; two of the same name also get the folder they are in.
     fn names(&self) -> Vec<String> {
-        let plain: Vec<String> = self.open.iter().map(|p| name_of(&p.cwd)).collect();
+        let plain: Vec<String> = self.pane.open.iter().map(|p| name_of(&p.cwd)).collect();
         let full = |(p, name): (&Project, &String)| match p.cwd.parent() {
             Some(parent) if plain.iter().filter(|n| *n == name).count() > 1 => format!("{name} ({})", name_of(parent)),
+            _ if p.blank() => NEW_TAB.into(),
             _ => name.clone(),
         };
-        self.open.iter().zip(&plain).map(full).collect()
+        self.pane.open.iter().zip(&plain).map(full).collect()
     }
 
     fn shortcuts(&mut self, ui: &mut Ui) {
@@ -613,52 +885,52 @@ impl Window {
         // Terminals have no use for this one, so it works there too.
         // The longer one first: a pattern without Shift also takes the key with it.
         let step = if key(both, Key::Tab) { -1 } else { key(ctrl, Key::Tab).into() };
-        if step != 0 && !self.open.is_empty() {
+        if step != 0 && !self.pane.open.is_empty() {
             let at = match self.active() {
-                Some(at) => (at as i32 + step).rem_euclid(self.open.len() as i32) as usize,
+                Some(at) => (at as i32 + step).rem_euclid(self.pane.open.len() as i32) as usize,
                 None => 0,
             };
-            self.go(self.open[at].key);
+            self.go(self.pane.open[at].key);
         }
         if self.app().is_some_and(App::in_terminal) {
             return;
         }
-        if key(ctrl, Key::Slash) || self.keys && key(Modifiers::NONE, Key::Escape) {
-            self.keys = !self.keys;
+        if key(ctrl, Key::Slash) || self.pane.keys && key(Modifiers::NONE, Key::Escape) {
+            self.pane.keys = !self.pane.keys;
             self.focus();
         }
-        if self.settings && key(Modifiers::NONE, Key::Escape) {
-            self.settings = false;
+        if self.pane.settings && key(Modifiers::NONE, Key::Escape) {
+            self.pane.settings = false;
             self.focus();
         }
         if key(both, Key::T) {
             self.undo_close();
         }
         if key(ctrl, Key::T) {
-            self.start_page();
+            self.new_tab();
         }
         if key(ctrl, Key::W)
-            && let Some(active) = self.active
+            && let Some(active) = self.pane.active
         {
             self.close(active);
         }
         let numbers = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8];
         for (i, number) in numbers.into_iter().enumerate() {
             if key(ctrl, number)
-                && let Some(p) = self.open.get(i)
+                && let Some(p) = self.pane.open.get(i)
             {
                 self.go(p.key);
             }
         }
         if key(ctrl, Key::Num9)
-            && let Some(p) = self.open.last()
+            && let Some(p) = self.pane.open.last()
         {
             self.go(p.key);
         }
     }
 
     fn focus(&mut self) {
-        self.want_focus = true;
+        self.pane.want_focus = true;
         if let Some(app) = self.app_mut() {
             app.shown();
         }
@@ -670,20 +942,20 @@ impl Window {
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.button("Settings").on_hover_text("Defaults for projects, notifications, start").clicked() {
-                        self.settings = !self.settings;
+                        self.pane.settings = !self.pane.settings;
                         self.look();
                     }
                     if ui.button("Keys").on_hover_text("Keyboard shortcuts (Ctrl+/)").clicked() {
-                        self.keys = !self.keys;
+                        self.pane.keys = !self.pane.keys;
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = GAP;
                         self.tabs(ui);
-                        let plus = egui::Button::new("+").selected(self.active.is_none()).min_size(vec2(TAB.y, TAB.y));
+                        let plus = egui::Button::new("+").min_size(vec2(TAB.y, TAB.y));
                         let r = ui.add(plus);
-                        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Open a project"));
-                        if r.on_hover_text("Open a project (Ctrl+T)").clicked() {
-                            self.start_page();
+                        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, NEW_TAB));
+                        if r.on_hover_text("New tab (Ctrl+T)").clicked() {
+                            self.new_tab();
                         }
                     });
                 });
@@ -692,20 +964,30 @@ impl Window {
     }
 
     fn tabs(&mut self, ui: &mut Ui) {
-        if self.open.is_empty() {
+        let coming =
+            self.carry.as_ref().and_then(|c| Some((c.over.filter(|o| o.0 == self.pane.id)?.1, c.name.clone())));
+        if self.pane.open.is_empty() && coming.is_none() {
             return;
         }
-        let (names, count) = (self.names(), self.open.len() as f32);
+        let names = self.names();
+        let count = (self.pane.open.len() + usize::from(coming.is_some())) as f32;
         let room = ui.available_width() - TAB.y - 2.0 * GAP;
         let width = (room / count - GAP).clamp(90.0, TAB.x).floor();
-        let (mut go, mut close, mut drag) = (None, None, None);
+        let (mut go, mut close, mut drag, mut out, mut carried) = (None, None, None, None, None);
+        let mut to_window = None;
+        let windows: Vec<(ViewportId, String)> = self.others.iter().map(|p| (p.id, p.name())).collect();
+        let strip = ui.available_rect_before_wrap().y_range().expand(AWAY);
         ScrollArea::horizontal().id_salt("tabs").max_width(room).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let left = ui.cursor().left();
-                for (i, (p, name)) in self.open.iter().zip(&names).enumerate() {
-                    let on = self.active == Some(p.key);
+                self.pane.row = (left, width + GAP);
+                for (i, (p, name)) in self.pane.open.iter().zip(&names).enumerate() {
+                    if let Some((_, name)) = coming.as_ref().filter(|c| c.0 == i) {
+                        ghost(ui, name, width);
+                    }
+                    let on = self.pane.active == Some(p.key);
                     let (r, x) = tab(ui, p, name, on, width);
-                    if on && std::mem::take(&mut self.reveal) {
+                    if on && std::mem::take(&mut self.pane.reveal) {
                         r.scroll_to_me(None);
                     }
                     if x || r.middle_clicked() {
@@ -713,17 +995,46 @@ impl Window {
                     } else if r.clicked() {
                         go = Some(p.key);
                     }
-                    if r.dragged()
-                        && let Some(at) = r.interact_pointer_pos()
-                    {
-                        drag = Some((i, ((at.x - left) / (width + GAP)).clamp(0.0, count - 1.0) as usize));
+                    let mouse = ui.input(|i| i.pointer.latest_pos());
+                    if let Some(at) = mouse.filter(|_| r.dragged() || r.drag_stopped()) {
+                        if strip.contains(at.y) && ui.ctx().content_rect().x_range().contains(at.x) {
+                            drag = Some((i, ((at.x - left) / (width + GAP)).clamp(0.0, count - 1.0) as usize));
+                        } else if r.drag_stopped() {
+                            out = Some((p.key, at));
+                        } else {
+                            carried = Some((p.key, name.clone(), at));
+                        }
                     }
+                    if count > 1.0 || !windows.is_empty() {
+                        r.context_menu(|ui| {
+                            if count > 1.0 && ui.button("Move to a new window").clicked() {
+                                to_window = Some((p.key, None));
+                            }
+                            for (id, name) in &windows {
+                                if ui.button(format!("Move to the window with {name}")).clicked() {
+                                    to_window = Some((p.key, Some(*id)));
+                                }
+                            }
+                        });
+                    }
+                }
+                if let Some((_, name)) = coming.as_ref().filter(|c| c.0 >= names.len()) {
+                    ghost(ui, name, width);
                 }
             });
         });
+        if let Some((key, name, at)) = carried {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            let alone = self.pane.open.len() == 1;
+            self.carry = Some(Carry { key, name, area: self.landing(at), over: self.over(at), alone });
+            ui.ctx().request_repaint();
+        } else if self.carry.as_ref().is_some_and(|c| self.at(c.key).is_some()) {
+            // Back among its own tabs, or let go.
+            self.carry = None;
+        }
         if let Some((from, to)) = drag.filter(|d| d.0 != d.1) {
-            let p = self.open.remove(from);
-            self.open.insert(to, p);
+            let p = self.pane.open.remove(from);
+            self.pane.open.insert(to, p);
         }
         if let Some(key) = go {
             self.go(key);
@@ -731,30 +1042,38 @@ impl Window {
         if let Some(key) = close {
             self.close(key);
         }
+        if let Some((key, at)) = out {
+            self.dropped(key, at);
+        }
+        match to_window {
+            Some((key, Some(id))) => self.move_to(key, id, usize::MAX),
+            Some((key, None)) => self.detach(key, self.landing(ui.ctx().content_rect().center())),
+            None => {}
+        }
     }
 
     /// No project on screen: which one to open.
     fn welcome(&mut self, ui: &mut Ui) {
         let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
-        let free = !self.keys && !self.settings && self.asked.is_none() && self.creating.is_none();
+        let free = !self.pane.keys && !self.pane.settings && self.pane.asked.is_none() && self.pane.creating.is_none();
         if free
             && key(Key::Escape)
-            && let Some(before) = self.before.filter(|b| self.at(*b).is_some())
+            && let Some(before) = self.pane.before.filter(|b| self.at(*b).is_some())
         {
             return self.go(before);
         }
-        let wanted = self.search.trim().to_lowercase();
+        let wanted = self.pane.search.trim().to_lowercase();
         let fits = |p: &&PathBuf| p.to_string_lossy().to_lowercase().contains(&wanted);
         let found: Vec<PathBuf> = self.recent.iter().filter(fits).cloned().collect();
         let last = found.len().saturating_sub(1);
         if key(Key::ArrowDown) {
-            self.pick += 1;
+            self.pane.pick += 1;
         }
         if key(Key::ArrowUp) {
-            self.pick = self.pick.min(last).saturating_sub(1);
+            self.pane.pick = self.pane.pick.min(last).saturating_sub(1);
         }
-        self.pick = self.pick.min(last);
-        let mut open = if free && key(Key::Enter) { found.get(self.pick).cloned() } else { None };
+        self.pane.pick = self.pane.pick.min(last);
+        let mut open = if free && key(Key::Enter) { found.get(self.pane.pick).cloned() } else { None };
 
         ui.add_space((ui.available_height() * 0.12).min(90.0));
         ui.label(RichText::new("Open a project").heading().strong().color(theme::ACCENT));
@@ -767,7 +1086,7 @@ impl Window {
                 self.ask_new();
             }
             let count = self.last.projects.iter().filter(|p| p.0.is_dir()).count();
-            if self.open.is_empty() && count > 0 {
+            if self.panes().flat_map(|p| &p.open).all(Project::blank) && count > 0 {
                 let text =
                     if count == 1 { "Reopen the last project".into() } else { format!("Reopen the last {count}") };
                 let names: Vec<String> = self.last.projects.iter().map(|p| name_of(&p.0)).collect();
@@ -776,12 +1095,12 @@ impl Window {
                 }
             }
         });
-        let field = egui::TextEdit::singleline(&mut self.search).hint_text("Search projects. Enter opens");
+        let field = egui::TextEdit::singleline(&mut self.pane.search).hint_text("Search projects. Enter opens");
         let r = ui.add(field.desired_width(f32::INFINITY));
         if r.changed() {
-            self.pick = 0;
+            self.pane.pick = 0;
         }
-        if std::mem::take(&mut self.want_focus) {
+        if std::mem::take(&mut self.pane.want_focus) {
             r.request_focus();
         }
         ui.add_space(4.0);
@@ -791,14 +1110,14 @@ impl Window {
                 ui.label(RichText::new(text).color(theme::DIM));
             }
             for (i, p) in found.iter().enumerate() {
-                let there = self.open.iter().any(|o| same(&o.cwd, p));
+                let there = self.panes().any(|o| o.with(p).is_some());
                 let mut text = egui::text::LayoutJob::default();
                 let font = TextStyle::Button.resolve(ui.style());
                 text.append(&name_of(p), 0.0, egui::TextFormat::simple(font, ui.visuals().text_color()));
                 let small = TextStyle::Small.resolve(ui.style());
                 let about = format!("{}{}", p.display(), if there { "  (open)" } else { "" });
                 text.append(&about, 14.0, egui::TextFormat::simple(small, theme::DIM));
-                let row = egui::Button::selectable(i == self.pick, (text, egui::Atom::grow())).truncate();
+                let row = egui::Button::selectable(i == self.pane.pick, (text, egui::Atom::grow())).truncate();
                 let r = ui.add_sized([ui.available_width(), 28.0], row);
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Open {}", p.display())));
                 if r.clicked() {
@@ -812,8 +1131,8 @@ impl Window {
     }
 
     fn ask_to_close(&mut self, ui: &mut Ui) {
-        let Some(at) = self.asked.and_then(|key| self.at(key)) else { return };
-        let (key, name) = (self.open[at].key, name_of(&self.open[at].cwd));
+        let Some(at) = self.pane.asked.and_then(|key| self.at(key)) else { return };
+        let (key, name) = (self.pane.open[at].key, name_of(&self.pane.open[at].cwd));
         let (mut close, mut keep) = (false, ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)));
         let window =
             egui::Window::new(format!("Close {name}?")).id(egui::Id::unique("close project")).collapsible(false);
@@ -826,7 +1145,7 @@ impl Window {
             });
         });
         if close || keep {
-            self.asked = None;
+            self.pane.asked = None;
             self.focus();
         }
         if close {
@@ -834,27 +1153,33 @@ impl Window {
         }
     }
 
-    /// The cross of the app: the owner is asked first if that would stop something.
-    fn leave(&mut self, ctx: &egui::Context) {
-        // A second click on the cross means it.
-        if self.leaving || self.base.shot.is_some() || !ctx.input(|i| i.viewport().close_requested()) {
+    /// The cross of the window: the owner is asked first if that would stop something.
+    fn leave(&mut self) {
+        let id = self.pane.id;
+        if self.base.shot.is_some() || !self.ctx.input_for(id, |i| i.viewport().close_requested()) {
             return;
         }
-        if self.open.iter().filter_map(|p| p.app.as_ref()).any(App::ends_with_window) {
-            self.leaving = true;
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        // With other windows it closes only the tabs in this one, else the app; and then the keeper goes on.
+        let stops = if self.others.is_empty() { App::ends_with_window } else { App::at_work };
+        // A second click on the cross means it.
+        if !self.pane.leaving && self.pane.apps().any(stops) {
+            self.pane.leaving = true;
+            self.ctx.send_viewport_cmd_to(id, ViewportCommand::CancelClose);
             // It may have been closed from the taskbar.
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            self.ctx.send_viewport_cmd_to(id, ViewportCommand::Minimized(false));
+            self.ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
+        } else if !self.others.is_empty() {
+            self.ctx.send_viewport_cmd_to(id, ViewportCommand::CancelClose);
+            self.close_window();
         }
     }
 
     fn ask_to_leave(&mut self, ui: &mut Ui) {
-        if !self.leaving {
+        if !self.pane.leaving {
             return;
         }
-        let count: usize = self.open.iter().filter_map(|p| p.app.as_ref()).map(App::working).sum();
-        let kept = self.base.host.is_some();
+        let count: usize = self.pane.apps().map(App::working).sum();
+        let kept = self.base.host.is_some() && self.others.is_empty();
         let text = match count {
             _ if kept => "A command is still running.".to_owned(),
             0 => "Something is still going on.".to_owned(),
@@ -862,9 +1187,11 @@ impl Window {
             n => format!("{n} conversations are at work."),
         };
         let mut keep = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        let window = egui::Window::new("Close Claude HUD?").collapsible(false).resizable(false);
+        let (title, what) =
+            if self.others.is_empty() { ("Close Claude HUD?", "app") } else { ("Close this window?", "window") };
+        let window = egui::Window::new(title).collapsible(false).resizable(false);
         window.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
-            ui.label(format!("{text} Closing the app stops that."));
+            ui.label(format!("{text} Closing the {what} stops that."));
             ui.label(if kept {
                 "Conversations and terminals go on without the window. They are here again when you open the app."
             } else {
@@ -872,20 +1199,20 @@ impl Window {
             });
             ui.horizontal(|ui| {
                 if ui.button(RichText::new("Stop and close").color(theme::BAD)).clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 }
                 keep |= ui.button("Keep it open").clicked();
             });
         });
         if keep {
-            self.leaving = false;
+            self.pane.leaving = false;
             self.focus();
         }
     }
 
     /// Reads what can be chosen in the defaults, once.
     fn look(&mut self) {
-        if !self.settings || self.looking || matches!(self.page.known, Some(Ok(_))) {
+        if !self.pane.settings || self.looking || matches!(self.page.known, Some(Ok(_))) {
             return;
         }
         self.looking = true;
@@ -900,13 +1227,16 @@ impl Window {
     }
 
     fn settings(&mut self, ui: &mut Ui) {
-        let window = egui::Window::new("Settings of the app").open(&mut self.settings).collapsible(false);
         let before = self.shared.clone();
-        let height = (ui.ctx().content_rect().height() - 120.0).max(200.0);
+        let screen = ui.ctx().content_rect();
+        let most = (screen.size() - vec2(40.0, 80.0)).max(vec2(300.0, 200.0));
+        // The id is not the title: what egui kept under that is the small window of before v0.24.
+        let window = egui::Window::new("Settings of the app").id(egui::Id::unique("app settings window"));
+        let window = window.open(&mut self.pane.settings).collapsible(false).pivot(Align2::CENTER_CENTER);
+        let window = window.default_pos(screen.center()).default_size(vec2(920.0, 1000.0).min(most)).max_size(most);
         let mut click = None;
-        window.resizable(false).anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
-            ui.set_width(600.0);
-            ScrollArea::vertical().id_salt("app settings").max_height(height).show(ui, |ui| {
+        window.min_size([420.0_f32.min(most.x), 200.0]).show(ui.ctx(), |ui| {
+            ScrollArea::vertical().id_salt("app settings").auto_shrink(false).show(ui, |ui| {
                 self.shared.notify.settings(ui);
                 ui.separator();
                 ui.label("When the app starts, open");
@@ -934,7 +1264,7 @@ impl Window {
         }
         if self.shared != before {
             let shared = self.shared.clone();
-            self.open.iter_mut().filter_map(|p| p.app.as_mut()).for_each(|a| a.share(&shared));
+            self.apps_mut().for_each(|a| a.share(&shared));
         }
     }
 
@@ -949,9 +1279,10 @@ impl Window {
             ("Esc", "Stop Claude"),
             ("Alt+Y / Alt+N", "Allow or deny what Claude asks"),
             ("Shift+Tab", "Next permission mode"),
-            ("Ctrl+T", "Open a project"),
+            ("Ctrl+T", "New tab"),
             ("Ctrl+W", "Close the project"),
             ("Ctrl+Shift+T", "Bring back the closed project"),
+            ("Drag a tab out", "Its own window. Drop it on the tabs of another to put it there"),
             ("Ctrl+Tab", "Next project, with Shift the one before"),
             ("Ctrl+1 to 8 / 9", "This project / the last one"),
             ("Ctrl+N", "New chat"),
@@ -966,7 +1297,7 @@ impl Window {
             ("Ctrl+Plus / Minus / 0", "Larger, smaller, normal size"),
             ("Ctrl+/", "This list"),
         ];
-        let window = egui::Window::new("Keyboard").open(&mut self.keys).collapsible(false).resizable(false);
+        let window = egui::Window::new("Keyboard").open(&mut self.pane.keys).collapsible(false).resizable(false);
         window.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
             egui::Grid::new("keys").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
                 for (key, what) in KEYS {
@@ -983,7 +1314,7 @@ impl Window {
         let Some(path) = &self.base.shot else { return };
         self.ctx.request_repaint_after(Duration::from_millis(30));
         let settled =
-            if self.active.is_some() { self.app().is_some_and(App::settled) } else { !self.recent.is_empty() };
+            if self.pane.active.is_some() { self.app().is_some_and(App::settled) } else { !self.recent.is_empty() };
         if settled && self.frames_until_shot > 0 {
             self.frames_until_shot -= 1;
             if self.frames_until_shot == 0 {
@@ -992,7 +1323,7 @@ impl Window {
                     if let Err(e) = save_png(&path, &image) {
                         eprintln!("no picture: {e}");
                     }
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    ctx.send_viewport_cmd(ViewportCommand::Close);
                 });
             }
         }
@@ -1000,32 +1331,135 @@ impl Window {
 
     /// For the next start. With nothing open, the last ones are still offered.
     pub fn kept(&self) -> Kept {
-        if self.open.is_empty() {
+        let all: Vec<&Project> = self.panes().flat_map(|p| &p.open).filter(|p| !p.blank()).collect();
+        if all.is_empty() {
             return self.last.clone();
         }
         let session = |p: &Project| p.app.as_ref().map_or_else(|| p.resume.clone(), App::saved);
-        let projects = self.open.iter().map(|p| (p.cwd.clone(), session(p))).collect();
-        let shown = self.active.or(self.before).and_then(|key| self.at(key));
-        let behind = |p: &Project| {
+        let behind = |p: &&Project| {
             let ids = p.app.as_ref().map_or_else(|| p.waiting.clone(), App::behind);
             ids.into_iter().map(|id| (p.cwd.clone(), id)).collect::<Vec<_>>()
         };
-        Kept { projects, active: shown.unwrap_or_default(), behind: self.open.iter().flat_map(behind).collect() }
+        let at = |key: Option<u64>| all.iter().position(|p| Some(p.key) == key);
+        let active = at(self.pane.active).or_else(|| at(self.pane.before)).unwrap_or_default();
+        let projects = all.iter().map(|p| (p.cwd.clone(), session(p))).collect();
+        Kept { projects, active, behind: all.iter().flat_map(behind).collect() }
+    }
+
+    /// Everything in one window.
+    fn draw(&mut self, ui: &mut Ui) {
+        self.shortcuts(ui);
+        self.strip(ui);
+        self.key_list(ui);
+        self.settings(ui);
+        self.ask_to_close(ui);
+        self.ask_to_leave(ui);
+        self.new_project(ui);
+        if let Some(app) = self.app_mut() {
+            app.ui(ui);
+            self.sync();
+        } else if self.pane.shown().is_some_and(|p| !p.blank()) {
+            egui::CentralPanel::default().show(ui, |ui| ui.centered_and_justified(|ui| ui.spinner()));
+        } else {
+            egui::CentralPanel::default().show(ui, |ui| view::centred(ui, |ui| self.welcome(ui)));
+        }
+    }
+
+    /// The windows besides the main one. They are part of its frame, so it also draws them while it is minimized.
+    fn draw_others(&mut self) {
+        let ctx = self.ctx.clone();
+        for i in 0..self.others.len() {
+            let p = &self.others[i];
+            let id = p.id;
+            // It stays hidden until it is in its place. Until then its title is one that no other window has.
+            let new = p.handle.is_none().then(|| format!("Claude HUD {id:?}"));
+            let title = new.as_ref().unwrap_or(&p.title);
+            let builder =
+                theme::window().with_title(title).with_inner_size([1000.0, 640.0]).with_visible(new.is_none());
+            self.within(i, |w| {
+                ctx.show_viewport_immediate(id, builder, |ui, _| {
+                    w.leave();
+                    w.draw(ui);
+                });
+            });
+            if let Some(handle) = new.and_then(|title| place::titled(&title)) {
+                let p = &mut self.others[i];
+                p.handle = Some(handle);
+                self.moving.extend(p.area.map(|area| (handle, area, FRAMES)));
+                ctx.request_repaint();
+            }
+        }
+        self.others.retain(|p| !p.open.is_empty());
+        self.draw_carried();
+        for (handle, area, left) in &mut self.moving {
+            place::place(*handle, *area);
+            *left -= 1;
+            ctx.request_repaint();
+        }
+        self.moving.retain(|m| m.2 > 0);
+    }
+
+    /// The window that a tab on its way would get, at its place and in its size, see-through. It takes no clicks and no focus.
+    fn draw_carried(&self) {
+        let Some(carry) = &self.carry else { return };
+        let Some(area) = carry.area.filter(|_| !self.ctx.embed_viewports()) else { return };
+        let what = if carry.alone { "Let go to move the window here" } else { "Let go for its own window here" };
+        let builder = egui::ViewportBuilder::default()
+            .with_title(CARRIED)
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(false)
+            .with_always_on_top()
+            .with_mouse_passthrough(true);
+        self.ctx.show_viewport_immediate(ViewportId::from_hash_of(CARRIED), builder, |ui, _| {
+            let all = ui.ctx().content_rect();
+            let paint = ui.painter();
+            paint.rect(all, 0.0, theme::CARD, Stroke::new(3.0, theme::ACCENT), egui::StrokeKind::Inside);
+            paint.hline(all.x_range(), all.top() + STRIP, Stroke::new(1.0, theme::LINE));
+            let tab = Rect::from_min_size(all.min + vec2(8.0, 8.0), TAB);
+            paint.rect_filled(tab, 3.0, theme::LINE);
+            paint.hline(tab.x_range(), tab.top() + 1.0, Stroke::new(2.0, theme::ACCENT));
+            let font = TextStyle::Button.resolve(ui.style());
+            let inside = paint.with_clip_rect(tab.shrink(4.0));
+            inside.text(tab.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, &carry.name, font, theme::TEXT);
+            let font = TextStyle::Heading.resolve(ui.style());
+            paint.text(all.center(), Align2::CENTER_CENTER, what, font, theme::ACCENT);
+        });
+        if let Some(handle) = place::titled(CARRIED) {
+            place::place(handle, area);
+            // Over the tabs of another window the place among them is shown there.
+            place::fade(handle, if carry.over.is_some() { 0 } else { 150 });
+        }
     }
 }
 
 impl eframe::App for Window {
     /// Runs also while the window is hidden.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // At the start it is the only one, with the title of `main`.
+        if self.pane.handle.is_none() && self.others.is_empty() {
+            self.pane.handle = place::titled("Claude HUD");
+        }
         self.receive();
         self.wake();
-        self.open.iter_mut().filter_map(|p| p.app.as_mut()).for_each(|a| a.logic(ctx));
-        if let Some(app) = self.app_mut() {
-            app.news = false;
+        self.set_title();
+        for i in 0..self.others.len() {
+            self.within(i, |w| {
+                w.wake();
+                w.set_title();
+            });
+        }
+        for pane in std::iter::once(&mut self.pane).chain(&mut self.others) {
+            for p in &mut pane.open {
+                if let Some(app) = &mut p.app {
+                    app.logic(ctx, pane.id);
+                    app.news &= pane.active != Some(p.key);
+                }
+            }
         }
         self.sync();
-        self.set_title();
-        self.leave(ctx);
+        self.leave();
         self.closing.retain(|t| !t.is_finished());
     }
 
@@ -1040,24 +1474,11 @@ impl eframe::App for Window {
             let typed: String = ui.input(|i| i.events.iter().filter_map(typed).collect());
             match self.app_mut() {
                 Some(app) => app.write(&typed),
-                None => self.search += &typed,
+                None => self.pane.search += &typed,
             }
         }
-        self.shortcuts(ui);
-        self.strip(ui);
-        self.key_list(ui);
-        self.settings(ui);
-        self.ask_to_close(ui);
-        self.ask_to_leave(ui);
-        self.new_project(ui);
-        if let Some(app) = self.app_mut() {
-            app.ui(ui);
-            self.sync();
-        } else if self.active.is_some() {
-            egui::CentralPanel::default().show(ui, |ui| ui.centered_and_justified(|ui| ui.spinner()));
-        } else {
-            egui::CentralPanel::default().show(ui, |ui| view::column(ui, |ui| self.welcome(ui)));
-        }
+        self.draw(ui);
+        self.draw_others();
         self.shoot();
     }
 
@@ -1082,7 +1503,8 @@ impl eframe::App for Window {
         // Claude can take seconds to end, and until then a window would only hang there.
         claude_link::hide_windows();
         let mut ending = std::mem::take(&mut self.closing);
-        for p in self.open.drain(..).chain(self.closed.drain(..)) {
+        let open = std::iter::once(&mut self.pane).chain(&mut self.others).flat_map(|p| p.open.drain(..));
+        for p in open.chain(self.closed.drain(..)) {
             ending.extend(p.after);
             ending.extend(p.app.map(App::let_go).unwrap_or_default());
         }
@@ -1090,6 +1512,20 @@ impl eframe::App for Window {
             let _ = t.join();
         }
     }
+}
+
+/// Where a tab from another window lands if it is let go now.
+fn ghost(ui: &mut Ui, name: &str, width: f32) {
+    let (rect, r) = ui.allocate_exact_size(vec2(width, TAB.y), Sense::hover());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{name} lands here")));
+    let line = Stroke::new(1.5, theme::ACCENT);
+    ui.painter().rect_filled(rect, 3.0, theme::ACCENT.gamma_multiply(0.18));
+    let r = rect.shrink(1.0);
+    let round = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+    ui.painter().extend(egui::Shape::dashed_line(&round, line, 5.0, 4.0));
+    let text = egui::WidgetText::from(RichText::new(name).color(theme::ACCENT.gamma_multiply(0.7)));
+    let text = text.into_galley(ui, Some(egui::TextWrapMode::Truncate), width - 24.0, TextStyle::Button);
+    ui.painter().galley(rect.center() - text.size() / 2.0, text, theme::ACCENT);
 }
 
 /// One tab. Returns also whether its cross was clicked.
@@ -1116,6 +1552,7 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
         Sign::Working => (theme::ACCENT, "Working"),
         Sign::Limit => (theme::WARN, "Goes on once the usage limit has reset"),
         Sign::Done => (theme::GOOD, "Done"),
+        Sign::Quiet if p.blank() => (theme::DIM, "No project yet"),
         Sign::Quiet => (theme::DIM, if p.app.is_some() { "Open" } else { "Starts when you open it" }),
     };
     let dot = rect.left_center() + vec2(13.0, 0.0);

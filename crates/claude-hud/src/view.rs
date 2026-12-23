@@ -74,8 +74,17 @@ pub fn markdown(ui: &mut Ui, md: &mut CommonMarkCache, text: &str) {
 /// The widest line that is still easy to read; code and tables need more than plain text would.
 pub const COLUMN: f32 = 760.0;
 
-/// Draws in a centred column.
+/// Free space left and right of the conversation.
+pub const MARGIN: f32 = 24.0;
+
+/// Draws over the whole width, from the left, with a margin on both sides.
 pub fn column<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let rect = ui.available_rect_before_wrap().shrink2(egui::vec2(MARGIN, 0.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), add).inner
+}
+
+/// Draws in a centred column.
+pub fn centred<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let mut rect = ui.available_rect_before_wrap();
     let side = ((rect.width() - COLUMN) / 2.0).max(0.0).floor();
     rect.min.x += side;

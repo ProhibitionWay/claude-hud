@@ -95,6 +95,8 @@ pub struct Start {
     pub terminal_commands: Vec<String>,
     /// The settings of the project are open.
     pub page: bool,
+    /// Shows the settings of the app at once.
+    pub settings: bool,
     /// The command panel is open.
     pub commands: bool,
     /// The animation at the start.
@@ -2131,7 +2133,7 @@ impl App {
         self.info["commands"].as_array().into_iter().flatten().map(|c| lower(&c["name"])).collect()
     }
 
-    /// The message field in line with the conversation, and the bars to the left of it, or above it if there is no room.
+    /// The bars and the message field, together as wide as the conversation: the bars left of the field, or above it if there is no room.
     /// Gives the place of the card if it is beside the field.
     fn below(&mut self, ui: &mut Ui) -> Option<egui::Rect> {
         const GAP: f32 = 16.0;
@@ -2142,27 +2144,30 @@ impl App {
         ui.ctx().request_repaint_after(Duration::from_secs(30));
 
         let all = ui.available_rect_before_wrap();
-        let margin = ((all.width() - view::COLUMN) / 2.0).floor();
+        // The margin of the conversation, or less if the bars would lose their place beside the field.
+        let spare = all.width() - gauges::WIDTH - GAP - FIELD;
+        let margin = if spare < 0.0 { view::MARGIN } else { (spare / 2.0).floor().min(view::MARGIN) };
+        let all = all.shrink2(egui::vec2(margin, 0.0));
         let mut field = all;
-        if margin >= gauges::WIDTH + GAP {
-            field.min.x += margin;
-            field.max.x -= margin;
-        } else if all.width() >= gauges::WIDTH + GAP + FIELD {
-            field.min.x += gauges::WIDTH + GAP;
-            field.max.x = field.max.x.min(field.min.x + view::COLUMN);
+        if spare >= 0.0 {
+            // The bars get wider only when the field has enough.
+            let width = (all.width() - GAP - view::COLUMN).clamp(gauges::WIDTH, gauges::WIDE);
+            field.min.x += width + GAP;
         } else {
-            ui.add_space(4.0);
-            let size = egui::vec2(all.width(), gauges::height(&rows));
-            let place = egui::Rect::from_min_size(ui.cursor().min, size);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
-            self.state(ui);
-            self.bottom(ui, 0.0);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(all), |ui| {
+                ui.add_space(4.0);
+                let size = egui::vec2(all.width(), gauges::height(&rows));
+                let place = egui::Rect::from_min_size(ui.cursor().min, size);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
+                self.state(ui);
+                self.bottom(ui, 0.0);
+            });
             return None;
         }
         // The card and the field are of one height, and so are the lines below them.
         let tall = gauges::height(&rows);
         let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| self.bottom(ui, tall)).inner;
-        let width = (field.min.x - all.min.x - GAP).min(gauges::WIDE);
+        let width = field.min.x - all.min.x - GAP;
         let corner = egui::pos2(field.min.x - GAP - width, shown.max.y - tall);
         let place = egui::Rect::from_min_size(corner, egui::vec2(width, tall));
         ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
@@ -2620,14 +2625,14 @@ impl App {
 
 impl App {
     /// Runs also while the project or the window is not on screen.
-    pub fn logic(&mut self, ctx: &egui::Context) {
+    pub fn logic(&mut self, ctx: &egui::Context, window: egui::ViewportId) {
         self.receive();
         self.move_over();
         self.look_at_tab();
         self.after_reset();
         self.tell_keeper();
         if std::mem::take(&mut self.alert) {
-            self.start.notify.give(ctx);
+            self.start.notify.give(ctx, window);
         }
     }
 

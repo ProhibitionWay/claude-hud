@@ -92,7 +92,9 @@ fn saved_session_loads_without_private_lines() {
 }
 
 fn window(start: Start) -> Harness<'static, Window> {
-    let folder = start.cwd.clone();
+    // Without a folder it would be a new tab.
+    let named = !start.cwd.as_os_str().is_empty();
+    let folder = if named { start.cwd.clone() } else { std::env::current_dir().unwrap() };
     windows(start, Restart::Nothing, Kept::default(), Some(folder))
 }
 
@@ -1291,9 +1293,9 @@ fn live_two_conversations_work_at_once() {
     // To another project and back to the one that asks.
     w.state_mut().open_folder(other.path().into());
     w.run_steps(12);
-    assert_eq!(w.state().open.len(), 2);
+    assert_eq!(w.state().pane.open.len(), 2);
     assert!(w.state().parked.is_empty() && w.state().session.is_some());
-    assert_eq!(w.state().open[0].app.as_ref().unwrap().sign(), Sign::Asks);
+    assert_eq!(w.state().pane.open[0].app.as_ref().unwrap().sign(), Sign::Asks);
     w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Tab);
     w.run_steps(12);
     assert_eq!(w.state().parked.len(), 1, "as it was left");
@@ -1466,7 +1468,7 @@ fn no_claude() -> Start {
 }
 
 fn open(w: &Harness<'static, Window>) -> Vec<String> {
-    w.state().open.iter().map(|p| p.cwd.file_name().unwrap().to_string_lossy().into_owned()).collect()
+    w.state().pane.open.iter().map(|p| p.cwd.file_name().unwrap().to_string_lossy().into_owned()).collect()
 }
 
 fn on_screen<'a>(w: &'a Harness<'static, Window>) -> &'a Path {
@@ -1478,7 +1480,7 @@ fn projects_are_tabs_that_keep_what_is_in_them() {
     let (_dir, [one, two, three]) = folders(["one", "two", "three"]);
     let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), None);
     w.run_steps(12);
-    assert!(w.state().open.is_empty() && w.state().active().is_none());
+    assert!(w.state().pane.open.is_empty() && w.state().active().is_none());
     w.get_by_label("Open folder…");
     for folder in [&one, &two, &three] {
         w.state_mut().open_folder(folder.clone());
@@ -1513,13 +1515,18 @@ fn projects_are_tabs_that_keep_what_is_in_them() {
     // The same folder is never open twice.
     w.state_mut().open_folder(one.to_string_lossy().to_uppercase().into());
     w.run_steps(3);
-    assert!(on_screen(&w) == one && w.state().open.len() == 3);
+    assert!(on_screen(&w) == one && w.state().pane.open.len() == 3);
 
-    // The start page and back.
+    // A new tab and back.
     press(&mut w, ctrl, egui::Key::T);
-    assert!(w.state().active().is_none() && w.query_by_label("New chat").is_none());
+    assert!(w.state().app().is_none() && w.query_by_label("New chat").is_none());
     press(&mut w, none, egui::Key::Escape);
     assert_eq!(on_screen(&w), one);
+    press(&mut w, ctrl, egui::Key::Num4);
+    assert!(w.state().app().is_none(), "it stays");
+    press(&mut w, ctrl, egui::Key::W);
+    w.state_mut().open_folder(one.clone());
+    w.run_steps(12);
 
     // Closed and brought back.
     press(&mut w, ctrl, egui::Key::W);
@@ -1544,9 +1551,9 @@ fn a_tab_shows_its_state_and_asks_before_it_stops_something() {
     w.state_mut().chat.busy = true;
     w.state_mut().open_folder(two.clone());
     w.run_steps(12);
-    let sign = |w: &Harness<'static, Window>| w.state().open[0].app.as_ref().unwrap().sign();
+    let sign = |w: &Harness<'static, Window>| w.state().pane.open[0].app.as_ref().unwrap().sign();
     assert_eq!(sign(&w), Sign::Working);
-    w.state_mut().open[0].app.as_mut().unwrap().event(Event::parse(r#"{"type":"result"}"#));
+    w.state_mut().pane.open[0].app.as_mut().unwrap().event(Event::parse(r#"{"type":"result"}"#));
     w.run_steps(3);
     assert_eq!(sign(&w), Sign::Done);
     w.get_by_label("one").click();
@@ -1556,10 +1563,10 @@ fn a_tab_shows_its_state_and_asks_before_it_stops_something() {
     w.state_mut().chat.busy = true;
     w.get_by_label("Close one").click();
     w.run_steps(12);
-    assert_eq!(w.state().open.len(), 2);
+    assert_eq!(w.state().pane.open.len(), 2);
     w.get_by_label("Keep it open").click();
     w.run_steps(12);
-    assert!(w.state().asked.is_none() && w.state().open.len() == 2);
+    assert!(w.state().pane.asked.is_none() && w.state().pane.open.len() == 2);
     w.get_by_label("Close one").click();
     w.run_steps(12);
     w.get_by_label("Stop and close").click();
@@ -1592,6 +1599,98 @@ fn tabs_move_by_dragging_and_same_names_are_told_apart() {
 }
 
 #[test]
+fn new_tabs_need_no_project() {
+    let (_dir, [one, two]) = folders(["one", "two"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one.clone()));
+    w.run_steps(12);
+    for _ in 0..3 {
+        // The tab before it can have the same name, the button cannot.
+        let plus = w.get_all_by_label("New tab").max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
+        plus.unwrap().click();
+        w.run_steps(12);
+    }
+    assert_eq!(w.state().pane.open.len(), 4);
+    assert_eq!(w.state().active(), Some(3));
+    assert_eq!(w.state().kept().projects.len(), 1, "empty ones are not kept for the next start");
+    w.state_mut().open_folder(two.clone());
+    w.run_steps(12);
+    assert!(w.state().pane.open.len() == 4 && w.state().active() == Some(3), "the tab became the project");
+    assert_eq!(on_screen(&w), two);
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Num2);
+    w.run_steps(12);
+    w.state_mut().open_folder(two.clone());
+    w.run_steps(12);
+    assert!(w.state().pane.open.len() == 3 && on_screen(&w) == two, "it is open already: its own tab");
+}
+
+#[test]
+fn a_tab_gets_its_own_window_and_comes_back() {
+    let (_dir, [one, two, three]) = folders(["one", "two", "three"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one.clone()));
+    w.state_mut().open_folder(two.clone());
+    w.state_mut().open_folder(three.clone());
+    w.run_steps(12);
+    w.state_mut().input = "half a message".into();
+    let from = w.get_by_role_and_label(egui::Role::Button, "three").rect().center();
+    w.drag_at(from);
+    w.run_steps(2);
+    for part in [0.3, 1.0] {
+        w.hover_at(from + egui::vec2(50.0, 400.0) * part);
+        w.run_steps(2);
+    }
+    assert!(w.state().others.is_empty(), "not before it is let go");
+    w.drop_at(from + egui::vec2(50.0, 400.0));
+    w.run_steps(3);
+    assert!(open(&w) == ["one", "two"] && on_screen(&w) == two);
+    let other = |w: &Harness<'static, Window>| {
+        let p = &w.state().others[0].open[0];
+        (p.cwd.clone(), p.app.as_ref().map(|a| a.input.clone()))
+    };
+    assert_eq!(other(&w), (three.clone(), Some("half a message".into())), "the same project goes on");
+    assert_eq!(w.state().kept().projects.len(), 3);
+
+    // Open there, so not a second time here.
+    w.state_mut().open_folder(three.clone());
+    w.run_steps(3);
+    assert!(open(&w) == ["one", "two"] && w.state().others.len() == 1);
+
+    // The main window closes: the other takes its place.
+    w.state_mut().close_window();
+    w.run_steps(3);
+    assert!(w.state().others.is_empty() && open(&w) == ["three"] && on_screen(&w) == three);
+    assert_eq!(w.state().input, "half a message");
+
+    // The last tab of a window moves over: that window is gone.
+    w.state_mut().open_folder(one.clone());
+    w.run_steps(3);
+    let key = w.state().pane.open[1].key;
+    w.state_mut().detach(key, None);
+    w.run_steps(3);
+    let root = egui::ViewportId::ROOT;
+    w.state_mut().within(0, |w| w.move_to(key, root, 0));
+    w.run_steps(3);
+    assert!(w.state().others.is_empty() && open(&w) == ["one", "three"] && on_screen(&w) == one);
+}
+
+#[test]
+fn the_settings_open_large_and_can_be_dragged() {
+    let mut w = window(Start { settings: true, ..no_claude() });
+    w.run_steps(12);
+    let all = w.get_by_label("Settings of the app").rect();
+    let place = |w: &Harness<'static, Window>| w.get_by_label("When the app starts, open").rect().min;
+    let before = place(&w);
+    assert!(all.width() > 900.0 && all.height() > 700.0, "{all:?}");
+    let (from, by) = (all.center_top() + egui::vec2(0.0, 14.0), egui::vec2(60.0, 30.0));
+    w.drag_at(from);
+    w.run_steps(2);
+    w.hover_at(from + by);
+    w.run_steps(2);
+    w.drop_at(from + by);
+    w.run_steps(3);
+    assert!((place(&w) - before).x > 30.0, "{before:?} {:?}", place(&w));
+}
+
+#[test]
 fn the_start_opens_what_the_owner_chose() {
     let (dir, [one, two]) = folders(["one", "two"]);
     let gone = dir.path().join("gone");
@@ -1610,7 +1709,7 @@ fn the_start_opens_what_the_owner_chose() {
     // Nothing by itself, but one click away; and not forgotten if it stays closed.
     let mut w = windows(no_claude(), Restart::Nothing, last.clone(), None);
     w.run_steps(12);
-    assert!(w.state().open.is_empty() && w.state().kept() == last);
+    assert!(w.state().pane.open.is_empty() && w.state().kept() == last);
     w.get_by_label("Reopen the last 2").click();
     w.run_steps(12);
     assert!(open(&w) == ["one", "two"] && on_screen(&w) == two);
@@ -1618,7 +1717,7 @@ fn the_start_opens_what_the_owner_chose() {
     let mut w = windows(no_claude(), Restart::Conversations, last.clone(), None);
     w.run_steps(12);
     assert!(open(&w) == ["one", "two"] && on_screen(&w) == two);
-    assert!(w.state().open[0].app.is_none(), "it starts only when it is opened");
+    assert!(w.state().pane.open[0].app.is_none(), "it starts only when it is opened");
     assert_eq!(w.state().kept().projects, last.projects[1..], "its conversation is kept until then");
 
     let w = windows(no_claude(), Restart::Projects, last, Some(one.clone()));
@@ -1644,7 +1743,7 @@ fn live_a_closed_project_comes_back_with_its_conversation() {
     w.run_steps(3);
     w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::W);
     w.run_steps(3);
-    assert!(w.state().open.is_empty());
+    assert!(w.state().pane.open.is_empty());
     w.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::T);
     // Its old Claude has to end first.
     let end = Instant::now() + Duration::from_secs(20);
@@ -1812,15 +1911,15 @@ fn a_new_project_is_made_and_stays_in_the_list() {
     w.run_steps(12);
     w.get_by_label("New project…").click();
     w.run_steps(12);
-    w.state_mut().creating.as_mut().unwrap().name = "one".into();
+    w.state_mut().pane.creating.as_mut().unwrap().name = "one".into();
     w.get_by_label("Create project").click();
     w.run_steps(12);
-    assert!(w.state().creating.is_some() && w.state().open.is_empty(), "it is there already");
-    w.state_mut().creating.as_mut().unwrap().name = "fresh".into();
+    assert!(w.state().pane.creating.is_some() && w.state().pane.open.is_empty(), "it is there already");
+    w.state_mut().pane.creating.as_mut().unwrap().name = "fresh".into();
     w.get_by_label("Create project").click();
     w.run_steps(12);
     let fresh = code.join("fresh");
-    assert!(fresh.is_dir() && w.state().creating.is_none() && on_screen(&w) == fresh);
+    assert!(fresh.is_dir() && w.state().pane.creating.is_none() && on_screen(&w) == fresh);
     assert_eq!(store.folders(), [fresh]);
 }
 
@@ -2395,15 +2494,15 @@ fn closing_the_app_asks_only_while_something_works() {
     };
     w.run_steps(3);
     close(&mut w);
-    assert!(!w.state().leaving, "nothing works: it closes at once");
+    assert!(!w.state().pane.leaving, "nothing works: it closes at once");
     w.state_mut().chat.ended = false;
     w.state_mut().chat.busy = true;
     close(&mut w);
-    assert!(w.state().leaving);
+    assert!(w.state().pane.leaving);
     w.get_by_label_contains("1 conversation is at work");
     w.get_by_label("Keep it open").click();
     w.run_steps(3);
-    assert!(!w.state().leaving && w.query_by_label("Stop and close").is_none());
+    assert!(!w.state().pane.leaving && w.query_by_label("Stop and close").is_none());
 }
 
 /// Without the settings of this PC. `false`: the tool is not installed.
@@ -2563,19 +2662,22 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
     w.state_mut().chat.mode = Some("auto".into());
     for commands in [true, false] {
         w.state_mut().start.commands = commands;
-        for width in [640.0, 1200.0, 1900.0] {
-            w.set_size(egui::vec2(width, 800.0));
+        // The two in the middle: a quarter of a 4K screen at 200 % and at 175 %, without the title and the taskbar.
+        for (width, height) in
+            [(640.0, 310.0), (640.0, 800.0), (960.0, 480.0), (1083.0, 553.0), (1200.0, 800.0), (1900.0, 800.0)]
+        {
+            w.set_size(egui::vec2(width, height));
             w.run_steps(12);
             let context = w.get_by_label("Context: 126k / 400k (32%)").rect();
             let mode = w.get_by_label("permissions: auto").rect();
             let (add, send) = (w.get_by_label("Add file").rect(), w.get_by_label("Send").rect());
-            assert!(send.max.x <= width && context.max.y <= 800.0 && mode.max.y <= 800.0, "cut off at {width}");
+            assert!(send.max.x <= width && context.max.y <= height && mode.max.y <= height, "cut off at {width}");
             assert!([context, mode].iter().all(|r| !r.intersects(add) && !r.intersects(send)), "covered at {width}");
-            if width > 1000.0 {
-                assert!(context.max.x < add.min.x && context.min.y > 600.0, "beside the field at {width}");
+            if width > 1100.0 || width > 900.0 && !commands {
+                assert!(context.max.x < add.min.x && context.min.y > height - 200.0, "beside the field at {width}");
                 let pace = w.get_by_label("Pace: –").rect();
                 assert!(pace.max.y < add.min.y && (mode.center().y - add.center().y).abs() < 4.0, "in line at {width}");
-                assert!(add.max.y > 780.0, "no empty space below at {width}");
+                assert!(add.max.y > height - 20.0, "no empty space below at {width}");
                 let (first, last) = (w.get_by_label("Terminal").rect(), w.get_by_label("Claude CLI").rect());
                 let near = |a: f32, b: f32| (a - b).abs() < 1.0;
                 assert!(near(context.min.y - first.min.y, last.max.y - pace.max.y), "as high as the card at {width}");
@@ -2855,7 +2957,7 @@ fn conversations_outlive_the_window_and_end_with_their_tab() {
 
     // Whatever the settings say about the start, it has its tab again.
     let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
-    assert_eq!(w.state().open.len(), 1);
+    assert_eq!(w.state().pane.open.len(), 1);
     wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1", "answer 2"]);
     let said = |a: &App| a.chat.items.iter().filter(|i| matches!(i, Item::User { .. })).count();
     assert_eq!((w.state().session.as_ref().unwrap().pid(), said(w.state())), (pid, 2));
@@ -2877,7 +2979,7 @@ fn conversations_outlive_the_window_and_end_with_their_tab() {
     leave(w, &host);
     let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
     let window: &mut Window = w.state_mut();
-    window.close_now(window.open[0].key);
+    window.close_now(window.pane.open[0].key);
     leave(w, &host);
     let end = Instant::now() + Duration::from_secs(10);
     while claude_link::is_running(pid) || !host.list().is_empty() {
@@ -2977,7 +3079,7 @@ fn terminals_outlive_the_window_too() {
     wait(&mut w, |a| text(a).contains("again 4"));
 
     let window: &mut Window = w.state_mut();
-    window.close_now(window.open[0].key);
+    window.close_now(window.pane.open[0].key);
     leave(w, &host);
     let end = Instant::now() + Duration::from_secs(10);
     while claude_link::is_running(shell) || !host.consoles().is_empty() {

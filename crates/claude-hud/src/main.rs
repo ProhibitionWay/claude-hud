@@ -1,4 +1,4 @@
-//! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--commands] [--shot FILE.png] [-- options for claude]`.
+//! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--commands] [--shot FILE.png] [-- options for claude]`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod alone;
@@ -27,7 +27,6 @@ mod view;
 mod window;
 
 use app::Start;
-use eframe::egui;
 use std::path::PathBuf;
 use window::{Kept, Restart, Window};
 
@@ -65,6 +64,7 @@ fn main() -> eframe::Result {
             "--file" => start.files.extend(args.next().and_then(|f| std::path::absolute(f).ok())),
             "--terminal" => start.terminal = args.next(),
             "--page" => start.page = true,
+            "--settings" => start.settings = true,
             "--commands" => start.commands = true,
             "--shot" => start.shot = args.next().map(PathBuf::from),
             "--" => start.extra_args = args.by_ref().collect(),
@@ -80,12 +80,7 @@ fn main() -> eframe::Result {
         serde_json::json!({"mcpServers": {"hud": look}}).to_string()
     });
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_app_id("claude-hud")
-            .with_title("Claude HUD")
-            .with_icon(egui::IconData { rgba: icon::rgba(256), width: 256, height: 256 })
-            .with_inner_size([1200.0, 800.0])
-            .with_min_inner_size([640.0, 400.0]),
+        viewport: theme::window().with_title("Claude HUD").with_inner_size([1200.0, 800.0]),
         ..Default::default()
     };
     eframe::run_native(

@@ -10,6 +10,7 @@ mod job;
 pub mod keeper;
 mod link;
 pub mod pipe;
+pub mod place;
 pub mod request;
 mod session;
 mod update;

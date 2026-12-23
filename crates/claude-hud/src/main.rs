@@ -1,9 +1,10 @@
-//! Claude HUD: `claude-hud [folder] [--model M] [--say TEXT] [--shot FILE.png] [-- options for claude]`.
+//! Claude HUD: `claude-hud [folder] [--model M] [--say TEXT] [--terminal COMMAND] [--shot FILE.png] [-- options for claude]`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
 mod chat;
 mod history;
+mod terminal;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -14,6 +15,8 @@ use eframe::egui;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
+    // SAFETY: nothing else runs yet.
+    unsafe { claude_link::leave_parent_session() };
     let mut start = Start::default();
     let mut folder = None;
     let mut args = std::env::args().skip(1);
@@ -21,6 +24,7 @@ fn main() -> eframe::Result {
         match a.as_str() {
             "--model" => start.model = args.next(),
             "--say" => start.say = args.next(),
+            "--terminal" => start.terminal = args.next(),
             "--shot" => start.shot = args.next().map(PathBuf::from),
             "--" => start.extra_args = args.by_ref().collect(),
             _ => folder = Some(PathBuf::from(a)),

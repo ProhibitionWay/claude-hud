@@ -43,6 +43,17 @@ const NOT_INHERITED: [&str; 16] = [
     "CLAUDE_AUTORUN",
 ];
 
+/// Removes these variables from our own process, for programs that are started another way (the terminal).
+///
+/// # Safety
+/// Only while no other thread runs, so at the start of `main`: see [`std::env::remove_var`].
+pub unsafe fn leave_parent_session() {
+    for name in NOT_INHERITED {
+        // SAFETY: the caller promises it.
+        unsafe { std::env::remove_var(name) };
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     pub exe: PathBuf,

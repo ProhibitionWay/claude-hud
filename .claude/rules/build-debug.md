@@ -28,3 +28,5 @@ paths:
   Record the process family before stopping Claude (`claude-link/src/job.rs`), and check for leftovers after live tests.
 - 2026-12-23: egui UI tests (egui_kittest): a panel needs about 4 frames to reach its size, so step 12 before clicking. The harness panics
   on a missing glyph or an unnamed dropdown; the real app only draws a box. egui 0.38 names differ from older ones: grep the crate source.
+- 2026-12-23: Ctrl+C does nothing in a child? "Ignore Ctrl+C" is inherited from the parent (tool shells set it): call
+  `claude_link::allow_ctrl_c()` before starting it.

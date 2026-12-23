@@ -108,6 +108,18 @@ pub fn is_running(pid: u32) -> bool {
     all_processes().iter().any(|p| p.0 == pid)
 }
 
+/// Children inherit "ignore Ctrl+C" from us, and we may have it from whatever started us (seen when run from Claude's
+/// shell). Programs in a terminal must react to it.
+pub fn allow_ctrl_c() {
+    // SAFETY: no handler is passed, so this only clears the flag of our own process.
+    unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0) };
+}
+
+/// Processes that name `pid` as their parent.
+pub fn children(pid: u32) -> Vec<u32> {
+    all_processes().into_iter().filter(|p| p.1 == pid).map(|p| p.0).collect()
+}
+
 /// Everything a process started, directly or not. Collect it while that process is alive: Claude runs PowerShell through a
 /// `cmd` that dies together with Claude, and without `cmd` nothing links PowerShell to Claude any more.
 ///

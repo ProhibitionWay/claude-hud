@@ -10,6 +10,6 @@ mod session;
 mod versions;
 
 pub use event::{Ask, Block, Event, ToolResult, TurnEnd};
-pub use job::is_running;
-pub use session::{Options, Session};
+pub use job::{allow_ctrl_c, children, is_running};
+pub use session::{Options, Session, leave_parent_session};
 pub use versions::{Installed, installed, newest, parse_version, permission_modes};

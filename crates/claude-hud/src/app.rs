@@ -3,6 +3,7 @@
 use crate::{
     chat::Chat,
     history::{self, Saved},
+    terminal::Terminal,
     theme, view,
 };
 use claude_link::{Event, Options, Session};
@@ -36,6 +37,8 @@ pub struct Start {
     /// Saves a picture of the window here once Claude is done or asks something, then quits. For checking the look.
     pub shot: Option<PathBuf>,
     pub extra_args: Vec<String>,
+    /// Opens the terminal section and runs this in it.
+    pub terminal: Option<String>,
 }
 
 pub struct App {
@@ -65,6 +68,9 @@ pub struct App {
     sessions: Vec<Saved>,
     projects: Vec<PathBuf>,
     frames_until_shot: u32,
+    pub terminal: Option<Terminal>,
+    /// Hidden, the shell goes on.
+    terminal_open: bool,
 }
 
 impl App {
@@ -94,6 +100,8 @@ impl App {
             sessions: Vec::new(),
             projects: Vec::new(),
             frames_until_shot: 60,
+            terminal: None,
+            terminal_open: false,
             start,
         };
         let exe = app.start.exe.clone();
@@ -102,6 +110,12 @@ impl App {
         app.open_folder(app.start.cwd.clone());
         if let Some(text) = app.start.say.take() {
             app.say(text);
+        }
+        if let Some(command) = app.start.terminal.take() {
+            app.toggle_terminal();
+            if let Some(t) = &app.terminal {
+                t.send(command + "\r");
+            }
         }
         app
     }
@@ -112,6 +126,56 @@ impl App {
             let _ = tx.send(work());
             ctx.request_repaint();
         });
+    }
+
+    /// Shows the terminal section, with a new shell in the open folder if none is running, or hides it.
+    fn toggle_terminal(&mut self) {
+        self.terminal_open = !self.terminal_open;
+        if !self.terminal_open {
+            self.want_focus = true;
+            return;
+        }
+        if self.terminal.is_none() {
+            match Terminal::shell(&self.ctx, &self.start.cwd) {
+                Ok(t) => self.terminal = Some(t),
+                Err(e) => {
+                    self.terminal_open = false;
+                    self.chat.note(format!("The terminal did not start: {e}"), true);
+                }
+            }
+        }
+        if let Some(t) = &mut self.terminal {
+            t.focus();
+            self.want_focus = false;
+        }
+    }
+
+    fn terminal(&mut self, ui: &mut Ui) {
+        if self.terminal.as_ref().is_some_and(Terminal::ended) {
+            self.terminal = None;
+            self.terminal_open = false;
+            self.want_focus = true;
+        }
+        let Some(t) = self.terminal.as_mut().filter(|_| self.terminal_open) else { return };
+        let mut close = false;
+        Panel::bottom("terminal").resizable(true).default_size(260.0).size_range(90.0..=900.0).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    close = ui.button("End").on_hover_text("Ends the shell and what runs in it").clicked();
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.label(RichText::new("TERMINAL").color(theme::ACCENT));
+                        let started = RichText::new(t.cwd.to_string_lossy()).color(theme::DIM);
+                        ui.add(egui::Label::new(started).truncate()).on_hover_text("Started in this folder");
+                    });
+                });
+            });
+            t.show(ui);
+        });
+        if close {
+            self.terminal = None;
+            self.terminal_open = false;
+            self.want_focus = true;
+        }
     }
 
     fn list_sessions(&self) {
@@ -284,6 +348,10 @@ impl App {
                 folder = Some(self.start.cwd.clone());
             }
         });
+        let label = if self.terminal_open { "Hide terminal" } else { "Show terminal" };
+        if ui.button(label).on_hover_text("PowerShell in this folder (Ctrl+`)").clicked() {
+            self.toggle_terminal();
+        }
         ui.separator();
         let mut open = None;
         let limits = 24.0 * self.chat.limits.len() as f32 + 10.0;
@@ -526,6 +594,11 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         Panel::left("side").default_size(230.0).size_range(160.0..=420.0).show(ui, |ui| self.side(ui));
+        if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Backtick)) {
+            self.toggle_terminal();
+        }
+        // Before the message field, which would take Escape to stop Claude.
+        self.terminal(ui);
         Panel::bottom("bottom").show(ui, |ui| self.bottom(ui));
         egui::CentralPanel::default().show(ui, |ui| self.conversation(ui));
         self.shoot(ui);

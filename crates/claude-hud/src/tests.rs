@@ -158,6 +158,57 @@ fn keyboard_sends_and_picks_commands() {
     assert_eq!(w.state().input, "", "sent");
 }
 
+/// Runs the real PowerShell.
+#[test]
+fn terminal_runs_commands_and_leaves_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(3);
+    w.get_by_label("Show terminal").click();
+    w.run_steps(12);
+    // Typed as by hand, with the program that must end later still running.
+    w.event(egui::Event::Text("'one' + 'two'; (Get-Location).Path; ping -t 127.0.0.1".into()));
+    w.key_press(egui::Key::Enter);
+    let text = |a: &App| a.terminal.as_ref().map(crate::terminal::Terminal::text).unwrap_or_default();
+    wait(&mut w, |a| text(a).contains("onetwo") && text(a).matches("127.0.0.1").count() > 3);
+    let folder = dir.path().file_name().unwrap().to_string_lossy().into_owned();
+    assert!(text(w.state()).contains(&folder), "starts in the open folder");
+    assert_eq!(w.state().input, "", "nothing reaches the message field");
+
+    let shell = w.state().terminal.as_ref().unwrap().pid.unwrap();
+    let ping = claude_link::children(shell);
+    assert!(!ping.is_empty() && claude_link::is_running(shell));
+    w.event(egui::Event::Copy); // Ctrl+C without a selection
+    w.run_steps(3);
+    wait(&mut w, |_| !claude_link::is_running(ping[0]));
+
+    w.event(egui::Event::Text("ping -t 127.0.0.1".into()));
+    w.key_press(egui::Key::Enter);
+    wait(&mut w, |_| !claude_link::children(shell).is_empty());
+    let ping = claude_link::children(shell);
+    w.get_by_label("Hide terminal").click();
+    w.run_steps(12);
+    assert!(claude_link::is_running(shell), "hidden, it goes on");
+    w.get_by_label("Show terminal").click();
+    w.run_steps(12);
+    w.get_by_label("End").click();
+    w.run_steps(3);
+    assert!(w.state().terminal.is_none());
+    wait(&mut w, |_| !claude_link::is_running(shell) && !claude_link::is_running(ping[0]));
+}
+
+#[test]
+fn exit_closes_the_terminal_section() {
+    let dir = tempfile::tempdir().unwrap();
+    let start =
+        Start { exe: "no-such.exe".into(), cwd: dir.path().into(), terminal: Some("exit".into()), ..Start::default() };
+    let mut w = window(start);
+    assert!(w.state().terminal.is_some());
+    wait(&mut w, |a| a.terminal.is_none());
+    w.run_steps(12);
+    w.get_by_label("Show terminal");
+}
+
 /// Reads the owner's own files, so it only prints numbers: `cargo test big -- --ignored --nocapture`.
 #[test]
 #[ignore = "reads the real saved sessions"]
@@ -219,10 +270,14 @@ fn live_write_after_allow_then_resume() {
     assert_eq!(w.state().chat.session_id, Some(id));
 }
 
+#[track_caller]
 fn wait(w: &mut Harness<'static, App>, done: impl Fn(&App) -> bool) {
-    let end = Instant::now() + Duration::from_secs(60);
+    // Only Claude needs long.
+    let seconds = if w.state().terminal.is_some() { 20 } else { 60 };
+    let end = Instant::now() + Duration::from_secs(seconds);
     while !done(w.state()) {
-        assert!(Instant::now() < end, "Claude took too long");
+        let screen = w.state().terminal.as_ref().map(crate::terminal::Terminal::text);
+        assert!(Instant::now() < end, "took too long; terminal: {screen:?}");
         std::thread::sleep(Duration::from_millis(30));
         w.step();
     }

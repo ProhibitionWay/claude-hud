@@ -63,7 +63,7 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
    picker, resume list, model/mode/effort pickers, slash-command menu, HUD theme. Done: a real task done without the terminal.
    **Added by the owner (2026-12-23), both required:**
    - **Terminal section:** a panel in the app to type commands by hand (PowerShell, ConPTY) and see the output. Same terminal
-     code as the `claude` tab, so it comes first in phase 3.
+     code as the `claude` tab, so it comes first in phase 3. **Built 2026-12-23 (v0.3.0).**
    - **Photo and video viewer** for the owner, that Claude can use too and that saves tokens: Claude asks for a small
      image, a crop, or one contact sheet of video frames instead of whole files. Its own phase, 3b. Not decided: how
      Claude calls it (small CLI or MCP server) and the video decoder (no ffmpeg on this PC; Media Foundation is built in).

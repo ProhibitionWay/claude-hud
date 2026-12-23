@@ -1634,7 +1634,7 @@ fn wait(w: &mut Harness<'static, Window>, done: impl Fn(&App) -> bool) {
     let seconds = if w.state().terminal.is_some() || matches!(w.state().tab, Tab::Open(_)) { 20 } else { 60 };
     let end = Instant::now() + Duration::from_secs(seconds);
     while !done(w.state()) {
-        let tab = if let Tab::Open(t) = &w.state().tab { Some(t) } else { None };
+        let tab = if let Tab::Open(t) = &w.state().tab { Some(&**t) } else { None };
         let screen = w.state().terminal.as_ref().or(tab).map(crate::terminal::Terminal::text);
         let chat = &w.state().chat;
         assert!(
@@ -1888,10 +1888,14 @@ fn the_settings_open_large_and_can_be_dragged() {
 fn the_start_opens_what_the_owner_chose() {
     let (dir, [one, two]) = folders(["one", "two"]);
     let gone = dir.path().join("gone");
-    let last = Kept { projects: vec![(gone, None), (one.clone(), Some("id".into())), (two.clone(), None)], active: 2 };
+    let last = Kept {
+        projects: vec![(gone, None), (one.clone(), Some("id".into())), (two.clone(), None)],
+        active: 2,
+        behind: vec![(one.clone(), "other".into())],
+    };
     assert_eq!(Kept::read(&last.written()), last);
     assert_eq!(Kept::read("no json"), Kept::default());
-    assert_eq!(Restart::read(""), Restart::Nothing);
+    assert_eq!(Restart::read(""), Restart::Conversations);
     for r in [Restart::Nothing, Restart::Projects, Restart::Conversations] {
         assert_eq!(Restart::read(r.written()), r);
     }
@@ -3076,4 +3080,204 @@ fn live_a_request_for_a_new_session_is_sent_back() {
     );
     assert!(dir.path().join("one.txt").exists(), "{:?}", texts(chat));
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Answers every message at once; "slowly" takes it two seconds.
+fn answering(dir: &Path) -> PathBuf {
+    let script = r#"
+$n = 0
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+    $m = $line | ConvertFrom-Json
+    if ($m.type -eq 'control_request' -and $m.request.subtype -eq 'initialize') {
+        [Console]::Out.WriteLine('{"type":"control_response","response":{"subtype":"success","request_id":"' + $m.request_id + '","response":{}}}')
+    }
+    if ($m.type -ne 'user') { continue }
+    $n++
+    $said = $m.message.content; if ($said -isnot [string]) { $said = $said[0].text }
+    $text = $said | ConvertTo-Json
+    [Console]::Out.WriteLine('{"type":"user","isReplay":true,"uuid":"u' + $n + '","message":{"role":"user","content":' + $text + '}}')
+    if ($said -match 'slowly') { Start-Sleep 2 }
+    [Console]::Out.WriteLine('{"type":"assistant","message":{"id":"m' + $n + '","content":[{"type":"text","text":"answer ' + $n + '"}]}}')
+    [Console]::Out.WriteLine('{"type":"result","subtype":"success","is_error":false,"result":"answer ' + $n + '"}')
+}
+"#;
+    std::fs::write(dir.join("fake.ps1"), script).unwrap();
+    let exe = dir.join("fake.cmd");
+    std::fs::write(&exe, "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0fake.ps1\"\r\n").unwrap();
+    exe
+}
+
+/// A keeper in this process, which ends once it holds nothing.
+fn keeper(name: &str) -> (claude_link::Host, std::thread::JoinHandle<()>) {
+    let pipe = format!(r"\\.\pipe\claude-hud-test-{name}-{}", std::process::id());
+    let there = pipe.clone();
+    let idle = Duration::from_millis(500);
+    let t = std::thread::spawn(move || claude_link::keeper::keep(&there, crate::alone::decide, idle).unwrap());
+    while claude_link::pipe::connect(&pipe).is_err() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    (claude_link::Host { pipe, exe: "none".into() }, t)
+}
+
+fn answers(chat: &Chat) -> Vec<String> {
+    texts(chat).into_iter().filter(|t| t.starts_with("answer")).collect()
+}
+
+/// The cross of the app.
+fn leave(mut w: Harness<'static, Window>, host: &claude_link::Host) {
+    eframe::App::on_exit(w.state_mut(), None);
+    drop(w);
+    let end = Instant::now() + Duration::from_secs(10);
+    while host.list().iter().any(|k| k.taken) {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn conversations_outlive_the_window_and_end_with_their_tab() {
+    let (dir, (host, keeper)) = (tempfile::tempdir().unwrap(), keeper("window"));
+    let exe = answering(dir.path());
+    let start = || Start { exe: exe.clone(), cwd: dir.path().into(), host: Some(host.clone()), ..Start::default() };
+    let mut w = window(start());
+    w.state_mut().say("first".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    let pid = w.state().session.as_ref().unwrap().pid();
+    w.state_mut().say("slowly".into());
+    wait(&mut w, |a| a.chat.busy);
+    assert!(!w.state().ends_with_window(), "nothing to ask at the cross");
+    leave(w, &host);
+    assert!(claude_link::is_running(pid));
+
+    // Whatever the settings say about the start, it has its tab again.
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
+    assert_eq!(w.state().pane.open.len(), 1);
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1", "answer 2"]);
+    let said = |a: &App| a.chat.items.iter().filter(|i| matches!(i, Item::User { .. })).count();
+    assert_eq!((w.state().session.as_ref().unwrap().pid(), said(w.state())), (pid, 2));
+    w.state_mut().say("third".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat).len() == 3);
+
+    // Another one on screen while the first is at work: both come back, in their places.
+    w.state_mut().say("slowly, please".into());
+    wait(&mut w, |a| a.chat.busy);
+    w.state_mut().new_chat();
+    w.state_mut().say("other".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    leave(w, &host);
+    assert_eq!(host.list().len(), 2);
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
+    wait(&mut w, |a| answers(&a.chat) == ["answer 1"] && a.parked.len() == 1 && answers(&a.parked[0].chat).len() == 4);
+
+    // A tab that closes takes them along, also right after the start.
+    leave(w, &host);
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
+    let window: &mut Window = w.state_mut();
+    window.close_now(window.pane.open[0].key);
+    leave(w, &host);
+    let end = Instant::now() + Duration::from_secs(10);
+    while claude_link::is_running(pid) || !host.list().is_empty() {
+        assert!(Instant::now() < end, "{:?}", host.list());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    keeper.join().unwrap();
+}
+
+#[test]
+fn without_a_window_the_same_decisions_are_made() {
+    use claude_link::keeper::{Left, Order};
+    let dir = tempfile::tempdir().unwrap();
+    let options = claude_link::Options { cwd: dir.path().into(), ..Default::default() };
+    let mut auto = auto(Mode::Fresh).auto;
+    auto.agents = true;
+    auto.wanted = 300_000;
+    assert_eq!(crate::autorun::Auto::read(&auto.written()).written(), auto.written());
+    let about = json!({"auto": auto.written(), "shown": true, "id": "old", "bytes": 5});
+    let lines = [json!({"type":"system","subtype":"init","session_id":"old"}).to_string()];
+    let mut alone = crate::alone::decide(&Left { options: &options, about: &about, lines: &lines, busy: true });
+    assert_eq!(alone.about(), about, "nothing has changed yet");
+    let end = json!({"type":"result","terminal_reason":"completed","result":"AUTO-RUN WRAPPED"}).to_string();
+    let orders = alone.line(Some(&end));
+    let [Order::Restart(Some(first))] = orders.as_slice() else { panic!("{orders:?}") };
+    assert!(first.to_string().contains("handoff"));
+    let now = alone.about();
+    assert!(now["took_over"] == true && now["id"].is_null() && now["shown"] == true, "{now}");
+    alone.line(None);
+    assert_eq!(alone.tick(), []);
+}
+
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_after_a_restart_of_the_computer_all_chats_are_back_and_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = haiku(dir.path(), "");
+    let cwd = w.state().start.cwd.clone();
+    w.state_mut().say("Write a story of 900 words about a ship.".into());
+    wait(&mut w, |a| a.chat.busy && !a.chat.items.is_empty() && a.saved().is_some());
+    w.state_mut().new_chat();
+    w.state_mut().say("Answer only: OK".into());
+    wait(&mut w, |a| !a.chat.busy && a.saved().is_some());
+    let window: &mut Window = w.state_mut();
+    let last = Kept::read(&window.kept().written());
+    assert_eq!((last.projects.len(), last.behind.len()), (1, 1));
+    // Without a keeper all end here, as with the computer.
+    eframe::App::on_exit(window, None);
+    drop(w);
+
+    let start = Start {
+        exe: claude_link::newest().unwrap().exe,
+        model: Some("haiku".into()),
+        extra_args: ["--setting-sources", "project", "--tools", ""].map(str::to_owned).into(),
+        cwd,
+        ..Start::default()
+    };
+    let mut w = windows(start, Restart::Conversations, last, None);
+    wait(&mut w, |a| a.parked.len() == 1 && a.session.is_some() && texts(&a.chat).contains(&"OK".to_owned()));
+    assert!(w.state().parked[0].session.is_none(), "nothing starts by itself");
+    w.state_mut().unpark(0);
+    assert!(texts(&w.state().chat)[0].contains("about a ship"));
+    w.state_mut().say("No story now. What vehicle did I mention in my first message? One word.".into());
+    wait(&mut w, |a| !a.chat.busy && texts(&a.chat).last().is_some_and(|t| t.to_lowercase().contains("ship")));
+}
+
+#[test]
+fn terminals_outlive_the_window_too() {
+    let (dir, (host, keeper)) = (tempfile::tempdir().unwrap(), keeper("terminals"));
+    let start = || Start { cwd: dir.path().into(), host: Some(host.clone()), ..no_claude() };
+    let mut w = window(Start { terminal: Some("echo \"shown $(1 + 1)\"".into()), ..start() });
+    let text = |a: &App| a.terminal.as_ref().map(crate::terminal::Terminal::text).unwrap_or_default();
+    wait(&mut w, |a| text(a).contains("shown 2"));
+    let shell = w.state().terminal.as_ref().unwrap().pid.unwrap();
+    let cmd = PathBuf::from(std::env::var("ComSpec").unwrap());
+    let ctx = w.ctx.clone();
+    let claude = crate::terminal::Terminal::start(&ctx, Some(&host), &cmd, &["/k", "echo in the tab"], dir.path(), &[]);
+    w.state_mut().tab = Tab::Open(Box::new(claude.unwrap()));
+    w.state_mut().chat.session_id = Some("theirs".into());
+    let tab = |a: &App| if let Tab::Open(t) = &a.tab { t.text() } else { String::new() };
+    wait(&mut w, |a| tab(a).contains("in the tab"));
+    assert!(!w.state().ends_with_window());
+    leave(w, &host);
+    let end = Instant::now() + Duration::from_secs(10);
+    while host.consoles().iter().any(|k| k.taken) {
+        assert!(Instant::now() < end);
+    }
+
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
+    wait(&mut w, |a| text(a).contains("shown 2") && tab(a).contains("in the tab"));
+    assert_eq!(w.state().terminal.as_ref().unwrap().pid, Some(shell));
+    assert_eq!(w.state().chat.session_id.as_deref(), Some("theirs"));
+    assert!(w.state().session.is_none() && w.state().parked.is_empty());
+    // It has the size of the window again and takes what is typed.
+    w.run_steps(3);
+    w.state().terminal.as_ref().unwrap().send("echo \"again $(2 + 2)\"\r");
+    wait(&mut w, |a| text(a).contains("again 4"));
+
+    let window: &mut Window = w.state_mut();
+    window.close_now(window.pane.open[0].key);
+    leave(w, &host);
+    let end = Instant::now() + Duration::from_secs(10);
+    while claude_link::is_running(shell) || !host.consoles().is_empty() {
+        assert!(Instant::now() < end, "{:?}", host.consoles());
+    }
+    keeper.join().unwrap();
 }

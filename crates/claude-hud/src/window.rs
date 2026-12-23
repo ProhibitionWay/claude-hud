@@ -54,9 +54,9 @@ enum Msg {
 /// What the app opens by itself.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum Restart {
-    #[default]
     Nothing,
     Projects,
+    #[default]
     Conversations,
 }
 
@@ -83,6 +83,8 @@ pub struct Kept {
     pub projects: Vec<(PathBuf, Option<String>)>,
     /// Which one was on screen.
     pub active: usize,
+    /// Conversations that were at work behind the one on screen, with their folders.
+    pub behind: Vec<(PathBuf, String)>,
 }
 
 impl Kept {
@@ -92,12 +94,21 @@ impl Kept {
         Kept {
             projects: v["projects"].as_array().into_iter().flatten().filter_map(one).collect(),
             active: v["active"].as_u64().unwrap_or_default() as usize,
+            behind: v["behind"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(one)
+                .filter_map(|p| Some((p.0, p.1?)))
+                .collect(),
         }
     }
 
     pub fn written(&self) -> String {
         let one = |p: &(PathBuf, Option<String>)| json!({"folder": p.0.to_string_lossy(), "session": p.1});
-        json!({"projects": self.projects.iter().map(one).collect::<Vec<_>>(), "active": self.active}).to_string()
+        let behind = self.behind.iter().map(|p| one(&(p.0.clone(), Some(p.1.clone())))).collect::<Vec<_>>();
+        json!({"projects": self.projects.iter().map(one).collect::<Vec<_>>(), "active": self.active, "behind": behind})
+            .to_string()
     }
 }
 
@@ -117,8 +128,13 @@ pub struct Project {
     pub cwd: PathBuf,
     /// The conversation it goes on with once it starts.
     resume: Option<String>,
+    /// Conversations that were at work behind it.
+    waiting: Vec<String>,
     /// It starts after these: its last Claude is still ending.
     after: Vec<JoinHandle<()>>,
+    /// Conversations of it that went on without a window.
+    kept: Vec<claude_link::Kept>,
+    consoles: Vec<claude_link::KeptConsole>,
     /// `None`: not on screen yet since the start of the app, so nothing runs for it.
     pub app: Option<App>,
 }
@@ -244,6 +260,10 @@ pub struct Window {
     /// Closed ones, the last at the end.
     closed: Vec<Project>,
     closing: Vec<JoinHandle<()>>,
+    /// Conversations that went on without a window and have no tab yet.
+    held: Vec<claude_link::Kept>,
+    /// The same for programs in terminals.
+    consoles: Vec<claude_link::KeptConsole>,
     /// Open when the app was last closed.
     last: Kept,
     recent: Vec<PathBuf>,
@@ -282,6 +302,8 @@ impl Window {
             last_key: 0,
             closed: Vec::new(),
             closing: Vec::new(),
+            held: Vec::new(),
+            consoles: Vec::new(),
             last,
             recent: Vec::new(),
             limits: Vec::new(),
@@ -296,13 +318,32 @@ impl Window {
             w.watch_versions(updater);
         }
         w.find_projects();
+        w.held = w.base.host.as_ref().map(claude_link::Host::list).unwrap_or_default();
+        w.held.retain(|k| !k.taken);
+        w.consoles = w.base.host.as_ref().map(claude_link::Host::consoles).unwrap_or_default();
+        w.consoles.retain(|k| !k.taken);
         w.look();
         // A picture is for a check, which has nothing to do with the owner's projects.
         if w.restart != Restart::Nothing && w.base.shot.is_none() {
             w.reopen(w.restart == Restart::Conversations, folders.is_empty());
         }
+        let next = |w: &Window| {
+            w.held.first().map(|k| k.options.cwd.clone()).or_else(|| w.consoles.first().map(|k| k.cwd.clone()))
+        };
+        while let Some(cwd) = next(&w) {
+            let key = w.add(cwd, None);
+            if w.pane.active.is_none() && folders.is_empty() {
+                w.go(key);
+            }
+        }
         for folder in folders {
             w.open_folder(folder);
+        }
+        // They went on without a window, so all of them are at home again at once.
+        for at in 0..w.pane.open.len() {
+            if !w.pane.open[at].kept.is_empty() || !w.pane.open[at].consoles.is_empty() {
+                w.start(at);
+            }
         }
         w
     }
@@ -406,7 +447,20 @@ impl Window {
 
     fn add(&mut self, cwd: PathBuf, resume: Option<String>) -> u64 {
         self.last_key += 1;
-        self.pane.open.push(Project { key: self.last_key, cwd, resume, after: Vec::new(), app: None });
+        let (kept, others) = std::mem::take(&mut self.held).into_iter().partition(|k| same(&k.options.cwd, &cwd));
+        self.held = others;
+        let (consoles, others) = std::mem::take(&mut self.consoles).into_iter().partition(|k| same(&k.cwd, &cwd));
+        self.consoles = others;
+        self.pane.open.push(Project {
+            key: self.last_key,
+            cwd,
+            resume,
+            waiting: Vec::new(),
+            after: Vec::new(),
+            kept,
+            consoles,
+            app: None,
+        });
         self.last_key
     }
 
@@ -436,13 +490,17 @@ impl Window {
 
     /// The projects of last time. Only the one on screen starts Claude.
     fn reopen(&mut self, conversations: bool, show: bool) {
-        let Kept { projects, active } = self.last.clone();
+        let Kept { projects, active, behind } = self.last.clone();
         let mut wanted = None;
         for (i, (cwd, session)) in projects.into_iter().enumerate() {
             if !cwd.is_dir() || self.panes().any(|p| p.with(&cwd).is_some()) {
                 continue;
             }
+            let waiting = behind.iter().filter(|b| conversations && same(&b.0, &cwd)).map(|b| b.1.clone()).collect();
             let key = self.add(cwd, session.filter(|_| conversations));
+            if let Some(p) = self.pane.open.last_mut() {
+                p.waiting = waiting;
+            }
             if i == active || wanted.is_none() {
                 wanted = Some(key);
             }
@@ -481,9 +539,20 @@ impl Window {
             self.ctx.request_repaint_after(Duration::from_millis(50));
             return;
         }
+        self.start(at);
+    }
+
+    fn start(&mut self, at: usize) {
         let p = &mut self.pane.open[at];
+        if p.app.is_some() {
+            return;
+        }
         p.after.clear();
-        let mut app = App::new(&self.ctx, p.key, self.base.project(p.cwd.clone(), p.resume.take()));
+        let kept = std::mem::take(&mut p.kept);
+        let waiting = std::mem::take(&mut p.waiting);
+        let consoles = std::mem::take(&mut p.consoles);
+        let start = Start { kept, consoles, waiting, ..self.base.project(p.cwd.clone(), p.resume.take()) };
+        let mut app = App::new(&self.ctx, p.key, start);
         app.share(&self.shared);
         app.update(self.versions.clone());
         p.app = Some(app);
@@ -505,7 +574,7 @@ impl Window {
         }
     }
 
-    fn close_now(&mut self, key: u64) {
+    pub fn close_now(&mut self, key: u64) {
         let Some(at) = self.at(key) else { return };
         let p = self.take_out(at);
         self.put_away(p);
@@ -1088,14 +1157,16 @@ impl Window {
         }
     }
 
-    /// The cross of the window: with something at work the owner is asked first.
+    /// The cross of the window: the owner is asked first if that would stop something.
     fn leave(&mut self) {
         let id = self.pane.id;
         if self.base.shot.is_some() || !self.ctx.input_for(id, |i| i.viewport().close_requested()) {
             return;
         }
+        // With other windows it closes only the tabs in this one, else the app; and then the keeper goes on.
+        let stops = if self.others.is_empty() { App::ends_with_window } else { App::at_work };
         // A second click on the cross means it.
-        if !self.pane.leaving && self.pane.apps().any(App::at_work) {
+        if !self.pane.leaving && self.pane.apps().any(stops) {
             self.pane.leaving = true;
             self.ctx.send_viewport_cmd_to(id, ViewportCommand::CancelClose);
             // It may have been closed from the taskbar.
@@ -1112,7 +1183,9 @@ impl Window {
             return;
         }
         let count: usize = self.pane.apps().map(App::working).sum();
+        let kept = self.base.host.is_some() && self.others.is_empty();
         let text = match count {
+            _ if kept => "A command is still running.".to_owned(),
             0 => "Something is still going on.".to_owned(),
             1 => "1 conversation is at work.".to_owned(),
             n => format!("{n} conversations are at work."),
@@ -1123,7 +1196,11 @@ impl Window {
         let window = egui::Window::new(title).collapsible(false).resizable(false);
         window.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
             ui.label(format!("{text} Closing the {what} stops that."));
-            ui.label("Conversations stay in the list. Auto-Run can go on there later with Continue.");
+            ui.label(if kept {
+                "Conversations and terminals go on without the window. They are here again when you open the app."
+            } else {
+                "Conversations stay in the list. Auto-Run can go on there later with Continue."
+            });
             ui.horizontal(|ui| {
                 if ui.button(RichText::new("Stop and close").color(theme::BAD)).clicked() {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close);
@@ -1263,9 +1340,14 @@ impl Window {
             return self.last.clone();
         }
         let session = |p: &Project| p.app.as_ref().map_or_else(|| p.resume.clone(), App::saved);
+        let behind = |p: &&Project| {
+            let ids = p.app.as_ref().map_or_else(|| p.waiting.clone(), App::behind);
+            ids.into_iter().map(|id| (p.cwd.clone(), id)).collect::<Vec<_>>()
+        };
         let at = |key: Option<u64>| all.iter().position(|p| Some(p.key) == key);
         let active = at(self.pane.active).or_else(|| at(self.pane.before)).unwrap_or_default();
-        Kept { projects: all.iter().map(|p| (p.cwd.clone(), session(p))).collect(), active }
+        let projects = all.iter().map(|p| (p.cwd.clone(), session(p))).collect();
+        Kept { projects, active, behind: all.iter().flat_map(behind).collect() }
     }
 
     /// Everything in one window.
@@ -1414,7 +1496,7 @@ impl eframe::App for Window {
         if self.base.shot.is_none() {
             storage.set_string("projects", self.kept().written());
         }
-        storage.set_string("restart", self.restart.written().into());
+        storage.set_string("reopen", self.restart.written().into());
         if let Some(place) = &self.base.place {
             storage.set_string("place", place.to_string_lossy().into_owned());
         }
@@ -1432,7 +1514,7 @@ impl eframe::App for Window {
         let open = std::iter::once(&mut self.pane).chain(&mut self.others).flat_map(|p| p.open.drain(..));
         for p in open.chain(self.closed.drain(..)) {
             ending.extend(p.after);
-            ending.extend(p.app.map(App::finish).unwrap_or_default());
+            ending.extend(p.app.map(App::let_go).unwrap_or_default());
         }
         for t in ending {
             let _ = t.join();

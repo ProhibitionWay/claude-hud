@@ -4,8 +4,12 @@
 //! [`Event::Broken`], so a Claude update can add messages without breaking the app.
 
 mod check;
+pub mod console;
 mod event;
 mod job;
+pub mod keeper;
+mod link;
+pub mod pipe;
 pub mod place;
 pub mod request;
 mod session;
@@ -15,6 +19,7 @@ mod versions;
 pub use check::check;
 pub use event::{Ask, Block, Event, ToolResult, TurnEnd};
 pub use job::{Family, Job, allow_ctrl_c, beep, children, hide_windows, is_running};
+pub use link::{Host, Kept, KeptConsole, Screen};
 pub use session::{Options, Session, leave_parent_session};
 pub use update::{State, Updater, dotted};
 pub use versions::{Installed, installed, newest, parse_version, permission_modes};

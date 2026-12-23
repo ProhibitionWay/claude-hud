@@ -9,6 +9,7 @@ use claude_link::{Event, Session};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Ui};
 use std::{path::PathBuf, time::Instant};
 
+#[derive(Default)]
 pub struct Parked {
     /// The number its events carry.
     pub generation: u64,
@@ -19,6 +20,21 @@ pub struct Parked {
     pub context: Option<f64>,
     pub resume_at: Option<String>,
     pub busy_since: Option<Instant>,
+    /// The keeper is still telling what was said before.
+    pub coming_back: bool,
+    /// What it was told of this conversation.
+    pub base: Base,
+}
+
+/// Where the lines of a process begin: what the keeper has to give back to the next window.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Base {
+    pub id: Option<String>,
+    /// Size of the saved file then.
+    pub bytes: u64,
+    pub resume_at: Option<String>,
+    /// Told last.
+    pub told: serde_json::Value,
 }
 
 impl Parked {
@@ -26,8 +42,16 @@ impl Parked {
         if matches!(event, Event::TurnEnd(_) | Event::Assistant { .. }) {
             self.resume_at = None;
         }
+        if let Event::CaughtUp { busy } = event {
+            self.coming_back = false;
+            crate::app::caught_up(&mut self.chat, busy, &self.base);
+            return None;
+        }
         let moment = Moment::of(&event);
         self.chat.apply(event);
+        if self.coming_back {
+            return None;
+        }
         self.session.as_ref()?;
         self.chat.steer(&moment)
     }
@@ -51,6 +75,7 @@ impl Parked {
             c if c.busy => ("working", theme::ACCENT),
             c if c.auto.waits().is_some() => ("until the reset", theme::DIM),
             c if !c.idle() => ("waiting", theme::DIM),
+            c if c.auto.reopened => ("stopped", theme::WARN),
             _ => ("done", theme::GOOD),
         }
     }

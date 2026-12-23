@@ -31,7 +31,7 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
    - A conversation the usage limit stopped goes on one minute after the reset, in every mode but Off. Finished ones, and Auto-Run ones
      that wait for an answer, do not. A reset more than 6 hours away (the limit of the week) is left to the owner.
    - The tab: a yellow ring until the reset; its hover text names the mode, how full it is, or what it waits for.
-   - The cross of the app asks first if something works. The window goes at once, Claude ends behind it.
+   - The cross of the app: since `docs/KEEPER.md` the conversations go on without the window, so it asks only if a `!command` runs.
 
 ## Good to know
 

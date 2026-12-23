@@ -1,0 +1,68 @@
+# Conversations that outlive the window
+
+Asked for by OmicronVega69420 (2026-12-23): "I don't want to lose a terminal chat if Claude HUD closes. It only stops a terminal if I
+close a tab." Branch `feature/chats-survive`, made on v0.23.0, merged with v0.24.1. The owner decides whether it goes into `main`.
+
+## Decided (OmicronVega69420, 2026-12-23)
+
+- A small hidden helper program holds the conversations, "must be in Rust code". They outlive closing, a crash and an update of the app.
+- Closing the app stops none of them, idle ones included. Closing a project tab (or the ✖ of one at work) does.
+- While the app is closed they go on as when it is open: Auto-Run, compactions, going on after a reset of the usage limit.
+- One that needs an answer meanwhile: phone notification (Claude's own tool). No icon by the clock, no Windows notification.
+- Within a tab as before: an idle conversation that is left ends and is loaded again on a click.
+- After a restart of the PC all tabs and conversations come back from their files and wait; Auto-Run ones show Continue.
+- The command terminal at the bottom survives too, as a second step.
+
+## How
+
+- **Keeper:** the app's own exe with `--keep`, run from a copy (a running exe can't be replaced by an update or a build). It starts with the
+  first conversation, has no window, and ends once it holds nothing and no app is connected.
+- **Link:** named pipes, one for each direction (one synchronous handle can't read and write at once), only for this Windows user, not
+  over the network. Lines of JSON.
+- **`Session` keeps its interface** in `claude-link`: it either owns the process (version check, settings) or talks to the keeper.
+  Dropping one of the keeper's only lets go of it; `close` ends Claude.
+- **Coming back:** the keeper remembers Claude's lines since the start (without the parts of unfinished text) and how long the saved file was
+  then. The app loads the file up to there and replays the lines.
+- **One brain at a time:** connected, the app decides (`Chat::steer`) and tells the keeper its `Auto` after each change. Alone, the
+  keeper replays the lines into a `Chat` of its own and goes on with that `Auto`.
+- One app at a time has a conversation; a second window sees it as open elsewhere.
+
+## In the app
+
+- `Start.host: Option<Host>` (`main.rs`: `Host::of_this_user()`). `None` in most tests and with `--shot`: our own processes as before.
+- `--look-server` in `Start.tools` names the keeper's copy, else a conversation that goes on would lock the app's exe.
+- `about` is what the next window needs: `{"auto", "shown", "id", "bytes", "resume_at"}` for a conversation, `{"kind": "shell", "open"}` or
+  `{"kind": "claude", "session"}` for a terminal. `App::tell_keeper` sends it when it has changed.
+- `App::come_back`: per conversation a thread loads the saved file up to `bytes` and calls `host.attach`. Until `Event::CaughtUp` the lines
+  only fill the `Chat`: nothing is decided, no sign, no sound. The one with `shown` goes on screen, the others to `parked`.
+- `App::finish` (tab closed) ends all, also what is still on its way back (`over`, `fetching`). `App::let_go` (app closed) only lets go;
+  a chat in which nothing was said ends.
+- `Window::new` opens a tab for each folder the keeper has something of, whatever "When the app starts" says.
+- With several windows, closing one of them closes its tabs, and asks first as before. Closing the last one lets everything go on.
+- `alone.rs` decides in the keeper: a `Chat` filled from the lines, `steer`, `after_reset`, `saved::uncommitted`.
+- **After a restart of the computer** nothing runs any more: `Kept.behind` (saved with the projects) also names the conversations at work
+  behind the one on screen. They come back into "At work" as "stopped", without a process, and wait.
+- "When the app starts" is now "The projects of last time and their conversations" unless chosen otherwise. "nothing" saved by an older
+  version was the default and no choice, so it does not count; the key in the storage is `reopen` now.
+- **Terminals** (`console.rs`, `terminal.rs`): with a keeper the pseudoconsole is there. It keeps the last 2 to 4 MB of output with the
+  sizes the window had, and the window fills its `Term` with them. Answers to the program are off meanwhile.
+- The keeper starts programs with the environment of the app that asks: its own may be from last week.
+
+## Good to know
+
+- An update of the app does not replace a running keeper: it ends 10 seconds after its last conversation and terminal. So a change to
+  the pipe's JSON or pieces has to work with a keeper of the version before; add fields, don't change them.
+- Each open conversation keeps its Claude, about 220 to 280 MB, also while the app is closed (measured 2026-12-23).
+- New windows-sys features in `claude-link`: Authorization, FileSystem, IO, Pipes. No new crate.
+- Not kept: notes of the app and results of `!command` that were only on screen. A `!command` that runs still ends with the app, so the
+  cross asks then.
+- A permission question while the app is closed waits until it is open again: Claude stands still and can't send a notification itself.
+- Two windows of the app: what one has, the other does not get.
+
+## Checked (2026-12-23, on v0.24.1)
+
+- `claude-link/tests/keeper.rs` (fake Claude, `cmd`), `tests.rs`: `outlive`, `without_a_window`, live: `live_after_a_restart_of_the_computer`.
+- The real app on a hidden desktop: X while Claude wrote and a `ping` ran in the terminal: app gone after 0.18 s, both went on, the turn
+  ended without a window, a new window had both with the same processes. The same after the app was killed.
+- Not checked: Auto-Run over hours without a window, a real reset of the usage limit without one, a real restart of the computer (the test
+  ends all processes instead), a phone notification.

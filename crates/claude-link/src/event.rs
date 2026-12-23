@@ -60,6 +60,10 @@ pub enum Event {
     Exited {
         stderr: String,
     },
+    /// From the keeper: all that was said before has come, now it is live. `busy`: Claude is in a turn.
+    CaughtUp {
+        busy: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

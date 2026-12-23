@@ -3,6 +3,7 @@
 use crate::{
     Ask, Event,
     job::{Family, Job},
+    link::Link,
     request,
 };
 use serde_json::{Value, json};
@@ -73,6 +74,8 @@ pub struct Options {
     pub add_dirs: Vec<PathBuf>,
     /// Passed on as they are.
     pub extra_args: Vec<String>,
+    /// All of it; empty: ours.
+    pub env: Vec<(String, String)>,
 }
 
 enum Out {
@@ -80,18 +83,23 @@ enum Out {
     Close,
 }
 
-/// Dropping it kills the process and everything it started. Use [`Session::close`] for a clean end.
-pub struct Session {
+/// What a process says.
+pub(crate) enum Raw {
+    Line(String),
+    /// With the end of its stderr.
+    Exited(String),
+}
+
+/// Claude as a child of ours. Dropping it kills it and everything it started. Use [`Process::close`] for a clean end.
+pub(crate) struct Process {
     child: Child,
     _job: Job,
     family: Family,
     out: Sender<Out>,
-    next_id: AtomicU64,
 }
 
-impl Session {
-    /// Starts Claude and sends `initialize`; its [`Event::Reply`] has the id `hud-0`. That alone uses no tokens.
-    pub fn start(o: &Options) -> io::Result<(Session, Receiver<Event>)> {
+impl Process {
+    pub fn start(o: &Options) -> io::Result<(Process, Receiver<Raw>)> {
         let mut c = Command::new(&o.exe);
         c.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]);
         c.args(["--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio"]);
@@ -110,6 +118,9 @@ impl Session {
             c.arg("--add-dir").arg(d);
         }
         c.args(&o.extra_args).current_dir(&o.cwd).creation_flags(CREATE_NO_WINDOW);
+        if !o.env.is_empty() {
+            c.env_clear().envs(o.env.iter().map(|(k, v)| (k, v)));
+        }
         for name in NOT_INHERITED {
             c.env_remove(name);
         }
@@ -139,38 +150,124 @@ impl Session {
             }
         });
 
-        let (events, inbox) = channel();
+        let (lines_in, inbox) = channel();
         let errors = thread::spawn(move || tail(stderr));
         let refuse = out.clone();
         thread::spawn(move || {
             read_lines(stdout, |line| {
-                let event = Event::parse(line);
-                if let Event::Unknown(v) = &event
+                if line.contains("control_request")
+                    && let Event::Unknown(v) = Event::parse(line)
                     && v["type"] == "control_request"
                     && let Some(id) = v["request_id"].as_str()
                 {
                     let subtype = v["request"]["subtype"].as_str().unwrap_or("?");
                     let _ = refuse.send(Out::Line(request::unsupported(id, subtype)));
                 }
-                let _ = events.send(event);
+                let _ = lines_in.send(Raw::Line(line.to_owned()));
             });
             // A background child of Claude can hold stderr open, but the job ends those with the session.
-            let stderr = errors.join().unwrap_or_default();
-            let _ = events.send(Event::Exited { stderr });
+            let _ = lines_in.send(Raw::Exited(errors.join().unwrap_or_default()));
         });
 
-        let session = Session { child, _job: job, family: Family::default(), out, next_id: AtomicU64::new(0) };
-        session.control("initialize", json!({}));
-        Ok((session, inbox))
+        let process = Process { child, _job: job, family: Family::default(), out };
+        process.send(request::control("hud-0", "initialize", json!({})));
+        Ok((process, inbox))
     }
 
     pub fn pid(&self) -> u32 {
         self.child.id()
     }
 
-    /// Queues one line. A dead process is reported by [`Event::Exited`], not here.
     pub fn send(&self, line: Value) {
         let _ = self.out.send(Out::Line(line));
+    }
+
+    /// `None` while it runs.
+    fn exit_code(&mut self) -> Option<i32> {
+        self.child.try_wait().ok().flatten().and_then(|s| s.code())
+    }
+
+    /// Ends the input and gives Claude up to `wait` to finish; then whatever is left is killed.
+    pub fn close(mut self, wait: Duration) -> Option<i32> {
+        self.family.update(&self.child);
+        let _ = self.out.send(Out::Close);
+        let end = Instant::now() + wait;
+        while Instant::now() < end {
+            if let Some(code) = self.exit_code() {
+                return Some(code);
+            }
+            thread::sleep(Duration::from_millis(20));
+            self.family.update(&self.child);
+        }
+        None
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        self.family.update(&self.child);
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.family.kill(&self.child);
+    }
+}
+
+enum Way {
+    Own(Process),
+    Kept(Link),
+}
+
+/// One running Claude: our own, which ends with this, or one the keeper holds, which is only let go. [`Session::close`] ends either.
+pub struct Session {
+    way: Way,
+    /// Ids of our requests: another app may have had the same conversation before.
+    prefix: String,
+    next_id: AtomicU64,
+}
+
+impl Session {
+    /// Starts Claude and sends `initialize`; its [`Event::Reply`] has the id `hud-0`. That alone uses no tokens.
+    pub fn start(o: &Options) -> io::Result<(Session, Receiver<Event>)> {
+        let (process, lines) = Process::start(o)?;
+        let (events, inbox) = channel();
+        thread::spawn(move || {
+            for raw in lines {
+                let event = match raw {
+                    Raw::Line(line) => Event::parse(&line),
+                    Raw::Exited(stderr) => Event::Exited { stderr },
+                };
+                if events.send(event).is_err() {
+                    return;
+                }
+            }
+        });
+        Ok((Session { way: Way::Own(process), prefix: "hud-".into(), next_id: AtomicU64::new(1) }, inbox))
+    }
+
+    pub(crate) fn kept(link: Link, app: u64) -> Session {
+        Session { way: Way::Kept(link), prefix: format!("hud-{app}-"), next_id: AtomicU64::new(1) }
+    }
+
+    pub fn pid(&self) -> u32 {
+        match &self.way {
+            Way::Own(p) => p.pid(),
+            Way::Kept(l) => l.pid,
+        }
+    }
+
+    /// Queues one line. A dead process is reported by [`Event::Exited`], not here.
+    pub fn send(&self, line: Value) {
+        match &self.way {
+            Way::Own(p) => p.send(line),
+            Way::Kept(l) => l.send(&json!({"say": line})),
+        }
+    }
+
+    /// What the keeper needs to go on alone, and an app that comes later. Our own Claude has no use for it.
+    pub fn about(&self, about: &Value) {
+        if let Way::Kept(l) = &self.way {
+            l.send(&json!({"about": about}));
+        }
     }
 
     pub fn say(&self, text: &str) {
@@ -187,7 +284,7 @@ impl Session {
 
     /// Sends a control request; the [`Event::Reply`] with the returned id is its answer.
     pub fn control(&self, subtype: &str, fields: Value) -> String {
-        let id = format!("hud-{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+        let id = format!("{}{}", self.prefix, self.next_id.fetch_add(1, Ordering::Relaxed));
         self.send(request::control(&id, subtype, fields));
         id
     }
@@ -214,33 +311,12 @@ impl Session {
         self.control("stop_task", json!({"task_id": task_id}))
     }
 
-    /// `None` while it runs.
-    pub fn exit_code(&mut self) -> Option<i32> {
-        self.child.try_wait().ok().flatten().and_then(|s| s.code())
-    }
-
     /// Ends the input and gives Claude up to `wait` to finish; then whatever is left is killed.
-    pub fn close(mut self, wait: Duration) -> Option<i32> {
-        self.family.update(&self.child);
-        let _ = self.out.send(Out::Close);
-        let end = Instant::now() + wait;
-        while Instant::now() < end {
-            if let Some(code) = self.exit_code() {
-                return Some(code);
-            }
-            thread::sleep(Duration::from_millis(20));
-            self.family.update(&self.child);
+    pub fn close(self, wait: Duration) -> Option<i32> {
+        match self.way {
+            Way::Own(p) => p.close(wait),
+            Way::Kept(l) => l.close(wait),
         }
-        None
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        self.family.update(&self.child);
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        self.family.kill(&self.child);
     }
 }
 

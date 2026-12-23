@@ -1030,7 +1030,7 @@ fn a_sign_comes_only_when_wanted_and_the_window_is_not_in_use() {
     let dir = tempfile::tempdir().unwrap();
     let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
     w.run_steps(12);
-    let mut flashes = |w: &mut Harness<'static, App>, in_use: bool, event: &str| {
+    let flashes = |w: &mut Harness<'static, App>, in_use: bool, event: &str| {
         w.input_mut().viewports.get_mut(&ViewportId::ROOT).unwrap().focused = Some(in_use);
         w.state_mut().event(Event::parse(event));
         w.step();

@@ -28,7 +28,13 @@ Every turn re-reads the whole context, so cost = turns x context size. Never sav
 
 ## Sessions
 
-- Start: read `HANDOFF.md` once, then only the files its next step needs.
+- Start: `git fetch origin` (changes no files), then read `HANDOFF.md` once, then only the files its next step needs.
+- **A collaborator works on this too** (owner, 2026-12-23), so the code can change during any pause. At each start from the handoff:
+  if `git log --format="%h %an %ad %s" main..origin/main` shows commits, show them to the owner (who, when, what, which files) and
+  ask with AskUserQuestion whether to pull and work from there. Never pull, merge or rebase without that yes. Fetch again before a
+  push. Point out changes to `.claude/`, `build.rs`, `tools/` or dependencies: they run code on this PC.
+- Before a pull: commit our own work and push it to `backup`, with a branch `local/YYYY-MM-DD` there, so our copy always stays.
+  After a pull: build and run the checks before going on. Never force-push to `origin`.
 - One task per session. When it is done and the next one is unrelated, wrap up and suggest `/clear`.
 - A big job (a new phase, a lot of reading): write the plan to `docs/PLAN.md`, wrap up, start it in a fresh session.
 - Context limit for this project: 80% of the window (owner, 2026-12-23). Work on until then, one finished step after the
@@ -46,7 +52,7 @@ Every turn re-reads the whole context, so cost = turns x context size. Never sav
   default answers.
 - Git is automatic: commit each clean change (builds + tests pass after the last edit) without asking, then `git push backup main --tags`
   (local `repo.git`). Tag releases vX.Y.Z and bump the version. Roll back with `git revert` or by checking out a tag.
-  Never add or push to an online remote without asking.
+  `origin` is the private GitHub repo the collaborator sees: never push there, or add another online remote, without asking.
 - Stop only processes we started; check the parent first.
 - Secrets (passwords, tokens): never print them; move them as files.
 

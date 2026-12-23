@@ -25,8 +25,8 @@ real task in the app (end of phase 2).
 - `crates/claude-media`: `look.rs` small image from a picture or video, `video.rs` frames, `server.rs` MCP.
 
 ## Git
-- `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, made on 2026-12-23 because the
-  owner asked for it; ask before pushing there again.
+- `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
+  collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.

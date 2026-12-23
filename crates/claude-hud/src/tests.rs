@@ -1099,6 +1099,30 @@ fn changes_are_read_from_git_and_a_line_goes_to_the_message() {
 }
 
 #[test]
+fn the_ring_of_the_start_is_round() {
+    let mut w = window(Start { intro: true, ..no_claude() });
+    for (size, scale) in [((1200.0, 800.0), 1.0), ((1083.0, 553.0), 1.75), ((2000.0, 1100.0), 1.25)] {
+        w.set_size(size.into());
+        w.set_pixels_per_point(scale);
+        w.run_steps(2);
+        let ring = w.output().shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().contains("####") => Some(t.galley.clone()),
+            _ => None,
+        });
+        let ring = ring.expect("the animation is on screen");
+        let mut all = egui::Rect::NOTHING;
+        for row in &ring.rows {
+            for g in row.glyphs.iter().filter(|g| g.chr == '#') {
+                all.extend_with(row.pos + egui::vec2(g.pos.x + g.advance_width / 2.0, row.size.y / 2.0));
+            }
+        }
+        // From the middle of the outer characters: 60 across and 30 lines down.
+        let shape = all.width() / all.height();
+        assert!((shape - 1.0).abs() < 0.03, "{shape} at {size:?} x {scale}");
+    }
+}
+
+#[test]
 fn the_start_powers_up_and_the_first_letter_is_kept() {
     let lit = |t| intro::frame(t).iter().flatten().filter(|c| c.1 != intro::Light::Off).count();
     let steps: Vec<usize> = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0].map(lit).into();

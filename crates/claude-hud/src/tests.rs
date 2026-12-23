@@ -3435,11 +3435,9 @@ fn windows_gives_a_terminal_really_admin_rights() {
     };
     assert_eq!(whoami(Some(&admin)), (true, false));
     assert_eq!(whoami(None), (false, true), "we ourselves have none");
-    let end = Instant::now() + Duration::from_secs(30);
-    while admin.runs() {
-        assert!(Instant::now() < end, "it ends once it holds nothing");
-        std::thread::sleep(Duration::from_millis(200));
-    }
+    // Asked only once: each question counts as somebody who needs it.
+    std::thread::sleep(Duration::from_secs(15));
+    assert!(!admin.runs(), "it ends once it holds nothing");
 }
 
 #[test]

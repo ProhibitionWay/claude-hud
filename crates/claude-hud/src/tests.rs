@@ -1,5 +1,5 @@
 use crate::{
-    app::{App, Start},
+    app::{App, Start, Tab},
     chat::{Chat, Item, summary},
     history,
 };
@@ -270,13 +270,61 @@ fn live_write_after_allow_then_resume() {
     assert_eq!(w.state().chat.session_id, Some(id));
 }
 
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_conversation_moves_to_the_terminal_and_back() {
+    // Inside this project, because Claude asks in an unknown folder whether to trust it.
+    let dir = tempfile::tempdir_in("../../target").unwrap();
+    let start = Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: std::path::absolute(dir.path()).unwrap(),
+        model: Some("haiku".into()),
+        say: Some("Reply with exactly: zebra-7".into()),
+        extra_args: ["--setting-sources", "project"].map(str::to_owned).into(),
+        ..Start::default()
+    };
+    let mut w = window(start);
+    wait(&mut w, |a| !a.chat.busy && a.chat.session_id.is_some());
+    let id = w.state().chat.session_id.clone();
+    let screen = |a: &App| if let Tab::Open(t) = &a.tab { t.text() } else { String::new() };
+    let pid = |a: &App| if let Tab::Open(t) = &a.tab { t.pid.unwrap() } else { 0 };
+
+    w.run_steps(12);
+    w.get_by_label("Claude in the terminal").click();
+    w.run_steps(3);
+    wait(&mut w, |a| screen(a).matches("zebra-7").count() >= 2);
+    assert!(w.state().session.is_none(), "never open twice");
+    let first = pid(w.state());
+    wait(&mut w, |a| history::running(pid(a)).is_some_and(|r| Some(r.0) == id));
+    w.run_steps(12);
+    w.get_by_label("Back to chat").click();
+    w.run_steps(3);
+    wait(&mut w, |a| a.session.is_some() && a.chat.items.len() >= 2);
+    assert!(!claude_link::is_running(first));
+    assert_eq!(w.state().chat.session_id, id);
+
+    // A command only the terminal has, then `/exit` there.
+    assert!(w.state().start.terminal_commands.iter().any(|c| c == "color"));
+    w.state_mut().say("/color red".into());
+    wait(&mut w, |a| screen(a).contains("color set") || screen(a).contains("color to"));
+    w.run_steps(12);
+    w.event(egui::Event::Text("/exit".into()));
+    w.run_steps(3);
+    std::thread::sleep(Duration::from_millis(500)); // its command menu opens
+    w.key_press(egui::Key::Enter);
+    wait(&mut w, |a| matches!(a.tab, Tab::Closed) && a.session.is_some());
+    assert_eq!(w.state().chat.session_id, id);
+}
+
 #[track_caller]
 fn wait(w: &mut Harness<'static, App>, done: impl Fn(&App) -> bool) {
     // Only Claude needs long.
-    let seconds = if w.state().terminal.is_some() { 20 } else { 60 };
+    let seconds = if w.state().terminal.is_some() || matches!(w.state().tab, Tab::Open(_)) { 20 } else { 60 };
     let end = Instant::now() + Duration::from_secs(seconds);
     while !done(w.state()) {
-        let screen = w.state().terminal.as_ref().map(crate::terminal::Terminal::text);
+        let tab = if let Tab::Open(t) = &w.state().tab { Some(t) } else { None };
+        let screen = w.state().terminal.as_ref().or(tab).map(crate::terminal::Terminal::text);
         assert!(Instant::now() < end, "took too long; terminal: {screen:?}");
         std::thread::sleep(Duration::from_millis(30));
         w.step();

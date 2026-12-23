@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
     sync::mpsc::{Receiver, Sender, channel},
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// What background threads tell the window. The number says which session it is about; old ones are dropped.
@@ -25,6 +25,10 @@ enum Msg {
     Projects(Vec<PathBuf>),
     Modes(Vec<String>),
     Folder(PathBuf),
+    /// The chat process has ended: open the session in the terminal, with this command.
+    Moved(u64, Option<String>),
+    /// The terminal Claude has ended (`false`: it would not): go on with this session here.
+    Back(u64, Option<String>, bool),
 }
 
 #[derive(Default)]
@@ -39,13 +43,24 @@ pub struct Start {
     pub extra_args: Vec<String>,
     /// Opens the terminal section and runs this in it.
     pub terminal: Option<String>,
+    /// Commands that work only in the terminal, from the last run: Claude names them only after the first message.
+    pub terminal_commands: Vec<String>,
+}
+
+/// The same conversation in the real `claude`. A session is never open in both: one process ends before the other starts.
+#[derive(Default)]
+pub enum Tab {
+    #[default]
+    Closed,
+    Moving,
+    Open(Terminal),
 }
 
 pub struct App {
     ctx: egui::Context,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
-    start: Start,
+    pub start: Start,
     pub session: Option<Session>,
     generation: u64,
     closing: Vec<JoinHandle<()>>,
@@ -71,6 +86,9 @@ pub struct App {
     pub terminal: Option<Terminal>,
     /// Hidden, the shell goes on.
     terminal_open: bool,
+    pub tab: Tab,
+    tab_checked: Option<Instant>,
+    tab_busy: bool,
 }
 
 impl App {
@@ -102,6 +120,9 @@ impl App {
             frames_until_shot: 60,
             terminal: None,
             terminal_open: false,
+            tab: Tab::Closed,
+            tab_checked: None,
+            tab_busy: false,
             start,
         };
         let exe = app.start.exe.clone();
@@ -201,6 +222,8 @@ impl App {
     fn show(&mut self, chat: Chat) {
         self.generation += 1;
         self.want_focus = true;
+        self.tab = Tab::Closed;
+        self.keep_commands();
         self.chat = chat;
         self.heights.clear();
         self.md = CommonMarkCache::default();
@@ -211,6 +234,128 @@ impl App {
                 old.close(Duration::from_secs(5));
             }));
         }
+    }
+
+    fn keep_commands(&mut self) {
+        if !self.chat.terminal_commands.is_empty() {
+            self.start.terminal_commands.clone_from(&self.chat.terminal_commands);
+        }
+    }
+
+    /// Moves the conversation to the real `claude`, which may run `command` at once.
+    pub fn open_tab(&mut self, command: Option<String>) {
+        if !matches!(self.tab, Tab::Closed) {
+            return;
+        }
+        if self.chat.busy || !self.chat.asks.is_empty() {
+            self.chat.note("Claude is still working. Wait or press Stop, then open the terminal.", true);
+            return;
+        }
+        self.keep_commands();
+        self.generation += 1; // the old process has nothing more to say
+        self.tab = Tab::Moving;
+        let (generation, session) = (self.generation, self.session.take());
+        self.background(move || {
+            if let Some(s) = session {
+                s.close(Duration::from_secs(5));
+            }
+            Msg::Moved(generation, command)
+        });
+    }
+
+    fn start_tab(&mut self, command: Option<&str>) {
+        let saved = self.chat.session_id.clone().filter(|id| history::file_of(&self.start.cwd, id).is_some());
+        let mut args = Vec::new();
+        for (flag, value) in [
+            ("--resume", &saved),
+            ("--model", &self.start.model),
+            ("--effort", &self.effort),
+            ("--permission-mode", &self.chat.mode),
+        ] {
+            if let Some(v) = value {
+                args.extend([flag, v]);
+            }
+        }
+        args.extend(self.start.extra_args.iter().map(String::as_str));
+        args.extend(command);
+        let env = [("DISABLE_AUTOUPDATER", "1")];
+        match Terminal::start(&self.ctx, &self.start.exe, &args, &self.start.cwd, &env) {
+            Ok(t) => self.tab = Tab::Open(t),
+            Err(e) => {
+                self.tab = Tab::Closed;
+                self.chat.note(format!("Claude did not start in the terminal: {e}"), true);
+                self.launch(saved);
+            }
+        }
+    }
+
+    /// Ends the terminal Claude and shows its conversation here.
+    pub fn close_tab(&mut self) {
+        let Tab::Open(t) = std::mem::replace(&mut self.tab, Tab::Moving) else { return };
+        let (pid, id, generation) = (t.pid, self.chat.session_id.clone(), self.generation);
+        drop(t);
+        self.background(move || {
+            let end = Instant::now() + Duration::from_secs(10);
+            let runs = || pid.is_some_and(claude_link::is_running);
+            while runs() && Instant::now() < end {
+                thread::sleep(Duration::from_millis(50));
+            }
+            Msg::Back(generation, id, !runs())
+        });
+    }
+
+    fn back(&mut self, id: Option<String>, ended: bool) {
+        self.tab = Tab::Closed;
+        if !ended {
+            self.chat.ended = true;
+            self.chat.note("Claude in the terminal did not end, so this session stays closed here.", true);
+            return;
+        }
+        match id.and_then(|id| Some((history::file_of(&self.start.cwd, &id)?, id))) {
+            Some((file, id)) => {
+                self.resume(id, file);
+                self.list_sessions();
+            }
+            None => self.new_chat(),
+        }
+    }
+
+    /// The real `claude` in place of the conversation. `false`: it isn't open.
+    fn tab(&mut self, ui: &mut Ui) -> bool {
+        let t = match &mut self.tab {
+            Tab::Closed => return false,
+            Tab::Moving => {
+                egui::CentralPanel::default().show(ui, |ui| ui.centered_and_justified(|ui| ui.spinner()));
+                return true;
+            }
+            Tab::Open(t) => t,
+        };
+        // `/clear` or `/resume` in the terminal changes the session, so keep looking which one it is.
+        if self.tab_checked.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
+            self.tab_checked = Some(Instant::now());
+            let now = t.pid.and_then(history::running);
+            self.tab_busy = now.as_ref().is_some_and(|n| n.1);
+            if let Some((id, _)) = now {
+                self.chat.session_id = Some(id);
+            }
+        }
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+        let mut back = t.ended();
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("CLAUDE IN THE TERMINAL").color(theme::ACCENT));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let r = ui.add_enabled(!self.tab_busy, egui::Button::new("Back to chat"));
+                    let r = r.on_hover_text("Goes on with this conversation in the normal view");
+                    back |= r.on_disabled_hover_text("Claude is working. Esc stops it").clicked();
+                });
+            });
+            t.show(ui);
+        });
+        if back {
+            self.close_tab();
+        }
+        true
     }
 
     pub fn resume(&mut self, id: String, file: PathBuf) {
@@ -262,7 +407,9 @@ impl App {
                         Err(e) => self.chat.note(format!("Could not read the session: {e}"), true),
                     }
                 }
-                Msg::Claude(..) | Msg::Loaded(..) => {}
+                Msg::Moved(g, command) if g == self.generation => self.start_tab(command.as_deref()),
+                Msg::Back(g, id, ended) if g == self.generation => self.back(id, ended),
+                Msg::Claude(..) | Msg::Loaded(..) | Msg::Moved(..) | Msg::Back(..) => {}
                 Msg::Sessions(cwd, list) if cwd == self.start.cwd => self.sessions = list,
                 Msg::Sessions(..) => {}
                 Msg::Projects(mut list) => {
@@ -302,8 +449,12 @@ impl App {
 
     pub fn say(&mut self, text: String) {
         let command = text.strip_prefix('/').and_then(|t| t.split_whitespace().next());
-        if let Some(c) = command.filter(|c| self.chat.terminal_commands.iter().any(|t| t == c)) {
-            self.chat.note(format!("/{c} works only in the terminal, which this app doesn't have yet"), true);
+        let known = match self.chat.terminal_commands.as_slice() {
+            [] => &self.start.terminal_commands,
+            now => now,
+        };
+        if command.is_some_and(|c| known.iter().any(|t| t == c)) {
+            self.open_tab(Some(text));
             return;
         }
         if self.chat.ended || self.session.is_none() {
@@ -348,6 +499,10 @@ impl App {
                 folder = Some(self.start.cwd.clone());
             }
         });
+        let r = ui.add_enabled(matches!(self.tab, Tab::Closed), egui::Button::new("Claude in the terminal"));
+        if r.on_hover_text("This conversation in the real claude, with everything it can do").clicked() {
+            self.open_tab(None);
+        }
         let label = if self.terminal_open { "Hide terminal" } else { "Show terminal" };
         if ui.button(label).on_hover_text("PowerShell in this folder (Ctrl+`)").clicked() {
             self.toggle_terminal();
@@ -571,7 +726,8 @@ impl App {
     fn shoot(&mut self, ui: &Ui) {
         let Some(path) = &self.start.shot else { return };
         ui.ctx().request_repaint_after(Duration::from_millis(30));
-        let settled = !self.info.is_null() && (!self.chat.busy || !self.chat.asks.is_empty());
+        let settled =
+            matches!(self.tab, Tab::Open(_)) || !self.info.is_null() && (!self.chat.busy || !self.chat.asks.is_empty());
         if settled && self.frames_until_shot > 0 {
             self.frames_until_shot -= 1;
             if self.frames_until_shot == 0 {
@@ -599,13 +755,17 @@ impl eframe::App for App {
         }
         // Before the message field, which would take Escape to stop Claude.
         self.terminal(ui);
-        Panel::bottom("bottom").show(ui, |ui| self.bottom(ui));
-        egui::CentralPanel::default().show(ui, |ui| self.conversation(ui));
+        if !self.tab(ui) {
+            Panel::bottom("bottom").show(ui, |ui| self.bottom(ui));
+            egui::CentralPanel::default().show(ui, |ui| self.conversation(ui));
+        }
         self.shoot(ui);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.keep_commands();
         storage.set_string("folder", self.start.cwd.to_string_lossy().into_owned());
+        storage.set_string("terminal_commands", self.start.terminal_commands.join(" "));
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

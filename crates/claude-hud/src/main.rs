@@ -51,6 +51,8 @@ fn main() -> eframe::Result {
                 .or_else(|| history::projects().into_iter().next())
                 .or_else(std::env::home_dir)
                 .unwrap_or_default();
+            let known = cc.storage.and_then(|s| s.get_string("terminal_commands")).unwrap_or_default();
+            start.terminal_commands = known.split_whitespace().map(str::to_owned).collect();
             start.cwd = std::path::absolute(&start.cwd).unwrap_or(start.cwd);
             Ok(Box::new(App::new(&cc.egui_ctx, start)))
         }),

@@ -27,6 +27,19 @@ fn folder_name(cwd: &Path) -> String {
     cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
+/// Where Claude saved this session. `None`: nothing was said in it yet, so it can't be resumed.
+pub fn file_of(cwd: &Path, id: &str) -> Option<PathBuf> {
+    let file = claude_dir()?.join("projects").join(folder_name(cwd)).join(format!("{id}.jsonl"));
+    file.is_file().then_some(file)
+}
+
+/// The session a running Claude has open now, and whether it is working.
+pub fn running(pid: u32) -> Option<(String, bool)> {
+    let file = claude_dir()?.join("sessions").join(format!("{pid}.json"));
+    let v: Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+    Some((v["sessionId"].as_str()?.to_owned(), v["status"] == "busy"))
+}
+
 /// Sessions of one project, newest first.
 pub fn sessions(cwd: &Path) -> Vec<Saved> {
     let Some(claude) = claude_dir() else { return Vec::new() };

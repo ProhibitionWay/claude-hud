@@ -97,9 +97,10 @@ pub struct Terminal {
     size: Size,
     /// Wheel movement that is not a whole line yet.
     scroll: f32,
+    /// Where the mouse was last reported to the program.
+    reported: Option<Point>,
     want_focus: bool,
     pub cwd: PathBuf,
-    #[cfg(test)]
     pub pid: Option<u32>,
 }
 
@@ -115,21 +116,30 @@ impl Terminal {
         let path = std::env::var_os("PATH").unwrap_or_default();
         // The Store build is an app alias: it can be started, but `is_file` says no.
         let pwsh = std::env::split_paths(&path).map(|d| d.join("pwsh.exe")).find(|p| p.symlink_metadata().is_ok());
-        Terminal::start(ctx, &pwsh.unwrap_or_else(|| "powershell.exe".into()), &["-NoLogo"], cwd)
+        Terminal::start(ctx, &pwsh.unwrap_or_else(|| "powershell.exe".into()), &["-NoLogo"], cwd, &[])
     }
 
-    pub fn start(ctx: &egui::Context, exe: &Path, args: &[&str], cwd: &Path) -> io::Result<Terminal> {
+    pub fn start(
+        ctx: &egui::Context,
+        exe: &Path,
+        args: &[&str],
+        cwd: &Path,
+        env: &[(&str, &str)],
+    ) -> io::Result<Terminal> {
         let size = Size { columns: 100, lines: 12 };
         let options = tty::Options {
             shell: Some(Shell::new(format!("\"{}\"", exe.display()), args.iter().map(|a| (*a).to_owned()).collect())),
             working_directory: Some(cwd.to_owned()),
             drain_on_exit: true,
-            env: [("COLORTERM".to_owned(), "truecolor".to_owned())].into(),
+            env: [("COLORTERM", "truecolor")]
+                .iter()
+                .chain(env)
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect(),
             escape_args: true,
         };
         claude_link::allow_ctrl_c();
         let pty = tty::new(&options, size.window(), 0)?;
-        #[cfg(test)]
         let pid = pty.child_watcher().pid().map(Into::into);
         let listener = Listener { ctx: ctx.clone(), out: Arc::default(), ended: Arc::default() };
         let term = Arc::new(FairMutex::new(Term::new(Config::default(), &size, listener.clone())));
@@ -138,17 +148,7 @@ impl Terminal {
         let out = events.channel();
         let _ = cell.set(out.clone());
         events.spawn();
-        Ok(Terminal {
-            term,
-            out,
-            ended,
-            size,
-            scroll: 0.0,
-            want_focus: true,
-            cwd: cwd.to_owned(),
-            #[cfg(test)]
-            pid,
-        })
+        Ok(Terminal { term, out, ended, size, scroll: 0.0, reported: None, want_focus: true, cwd: cwd.to_owned(), pid })
     }
 
     /// The program has ended by itself.
@@ -229,6 +229,41 @@ impl Terminal {
         let Some(pos) = r.interact_pointer_pos().or(r.hover_pos()) else { return };
         let mut term = self.term.lock();
         let (point, side) = point_at(pos, term.grid().display_offset(), self.size);
+        let mode = *term.mode();
+        let shift = ui.input(|i| i.modifiers.shift);
+        // The program wants the mouse. With Shift it stays ours, for selecting text.
+        let theirs = mode.intersects(TermMode::MOUSE_MODE) && mode.contains(TermMode::SGR_MOUSE) && !shift;
+        if theirs {
+            let out = self.out.clone();
+            let report = |button: u8, at: Point, end: char| {
+                let text = format!("\x1b[<{button};{};{}{end}", at.column.0 + 1, at.line.0 + 1);
+                let _ = out.send(Msg::Input(text.into_bytes().into()));
+            };
+            let (events, down) = ui.input(|i| (i.events.clone(), i.pointer.primary_down()));
+            for e in events {
+                match e {
+                    Event::PointerButton { pos, button, pressed, .. } if r.contains_pointer() => {
+                        let button = match button {
+                            egui::PointerButton::Primary => 0,
+                            egui::PointerButton::Middle => 1,
+                            egui::PointerButton::Secondary => 2,
+                            _ => continue,
+                        };
+                        report(button, point_at(pos, 0, self.size).0, if pressed { 'M' } else { 'm' });
+                    }
+                    Event::PointerMoved(pos) => {
+                        let at = point_at(pos, 0, self.size).0;
+                        let wanted =
+                            mode.contains(TermMode::MOUSE_MOTION) || down && mode.contains(TermMode::MOUSE_DRAG);
+                        if wanted && self.reported != Some(at) {
+                            self.reported = Some(at);
+                            report(if down { 32 } else { 35 }, at, 'M');
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
         let whole = if r.triple_clicked() {
             Some(SelectionType::Lines)
         } else if r.double_clicked() {
@@ -236,7 +271,9 @@ impl Terminal {
         } else {
             None
         };
-        if let Some(kind) = whole {
+        if theirs {
+            term.selection = None;
+        } else if let Some(kind) = whole {
             term.selection = Some(Selection::new(kind, point, side));
         } else if r.drag_started_by(egui::PointerButton::Primary) {
             // The drag is noticed only after some pixels: start where the button went down.
@@ -262,9 +299,8 @@ impl Terminal {
         if lines == 0 {
             return;
         }
-        let mode = *term.mode();
         let times = lines.unsigned_abs() as usize;
-        if mode.intersects(TermMode::MOUSE_MODE) && mode.contains(TermMode::SGR_MOUSE) {
+        if theirs {
             let (column, line) = (point.column.0 + 1, point.line.0 + 1);
             let button = if lines > 0 { 64 } else { 65 };
             self.send(format!("\x1b[<{button};{column};{line}M").repeat(times));

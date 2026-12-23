@@ -48,6 +48,11 @@ const NOT_INHERITED: [&str; 16] = [
 /// # Safety
 /// Only while no other thread runs, so at the start of `main`: see [`std::env::remove_var`].
 pub unsafe fn leave_parent_session() {
+    // Claude's tool shell also turns colours off. Set by the owner, it stays.
+    if std::env::var_os("CLAUDECODE").is_some() {
+        // SAFETY: the caller promises it.
+        unsafe { std::env::remove_var("NO_COLOR") };
+    }
     for name in NOT_INHERITED {
         // SAFETY: the caller promises it.
         unsafe { std::env::remove_var(name) };

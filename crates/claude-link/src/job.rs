@@ -115,6 +115,13 @@ pub fn allow_ctrl_c() {
     unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0) };
 }
 
+/// The sound Windows has for messages, as the user has set it.
+pub fn beep() {
+    use windows_sys::Win32::{System::Diagnostics::Debug::MessageBeep, UI::WindowsAndMessaging::MB_ICONASTERISK};
+    // SAFETY: takes no memory of ours; it only queues the sound.
+    unsafe { MessageBeep(MB_ICONASTERISK) };
+}
+
 /// Processes that name `pid` as their parent.
 pub fn children(pid: u32) -> Vec<u32> {
     all_processes().into_iter().filter(|p| p.1 == pid).map(|p| p.0).collect()

@@ -596,6 +596,10 @@ fn palette(i: usize) -> Color32 {
     }
 }
 
+fn font() -> FontId {
+    FontId::new(FONT_SIZE, crate::theme::terminal_font())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -628,8 +632,4 @@ mod tests {
         assert_eq!(palette(255), Color32::from_gray(238));
         (0..alacritty_terminal::term::color::COUNT).for_each(|i| assert_eq!(palette(i).a(), 255));
     }
-}
-
-fn font() -> FontId {
-    FontId::new(FONT_SIZE, crate::theme::terminal_font())
 }

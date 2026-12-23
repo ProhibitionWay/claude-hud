@@ -9,6 +9,7 @@ mod commands;
 mod history;
 mod icon;
 mod intro;
+mod notify;
 mod parked;
 mod rewind;
 mod shell;
@@ -82,6 +83,8 @@ fn main() -> eframe::Result {
             let quick = start.shot.is_some() || start.say.is_some();
             start.intro = cc.storage.and_then(|s| s.get_string("intro")).as_deref() != Some("false");
             start.skip_intro = quick;
+            let notify = cc.storage.and_then(|s| s.get_string("notify"));
+            start.notify = notify.map(|n| notify::Notify::read(&n)).unwrap_or_default();
             start.commands |= cc.storage.and_then(|s| s.get_string("commands")).as_deref() == Some("true");
             start.cwd = std::path::absolute(&start.cwd).unwrap_or(start.cwd);
             Ok(Box::new(App::new(&cc.egui_ctx, start)))

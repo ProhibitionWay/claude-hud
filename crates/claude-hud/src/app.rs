@@ -7,6 +7,7 @@ use crate::{
     commands::{self, Action},
     history::{self, Saved},
     intro,
+    notify::Notify,
     parked::{self, Parked},
     rewind::{self, Choice, Files, Rewind},
     shell,
@@ -90,6 +91,7 @@ pub struct Start {
     /// The animation at the start.
     pub intro: bool,
     pub skip_intro: bool,
+    pub notify: Notify,
     pub detail: Detail,
     /// Finds, checks and installs new versions. Without it the app stays on `exe`.
     pub updater: Option<Updater>,
@@ -148,6 +150,9 @@ pub struct App {
     session_search: String,
     /// The list of keys is on screen.
     keys: bool,
+    settings: bool,
+    /// Something happened that is worth a sign.
+    alert: bool,
     busy_since: Option<Instant>,
     /// How many of our messages back the message field shows.
     recalled: usize,
@@ -224,6 +229,8 @@ impl App {
             command_search: String::new(),
             session_search: String::new(),
             keys: false,
+            settings: false,
+            alert: false,
             busy_since: None,
             recalled: 0,
             to_end: false,
@@ -894,6 +901,7 @@ impl App {
             match msg {
                 Msg::Claude(g, event) if g == self.generation => self.event(*event),
                 Msg::Claude(g, event) if self.parked.iter().any(|p| p.generation == g) => {
+                    self.alert |= self.start.notify.wants(&event);
                     if matches!(*event, Event::TurnEnd(_)) {
                         self.list_sessions();
                     }
@@ -960,6 +968,7 @@ impl App {
     }
 
     pub fn event(&mut self, event: Event) {
+        self.alert |= self.start.notify.wants(&event);
         match &event {
             Event::Reply { request_id, result: Ok(v) } if request_id == "hud-0" => {
                 if self.chat.mode.is_none() {
@@ -1216,6 +1225,9 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.small_button("Keys").on_hover_text("Keyboard shortcuts (Ctrl+/)").clicked() {
                     self.keys = !self.keys;
+                }
+                if ui.small_button("Settings").on_hover_text("Notifications and more").clicked() {
+                    self.settings = !self.settings;
                 }
             });
         });
@@ -1686,7 +1698,7 @@ impl App {
     }
 
     /// The title tells it in the taskbar, without a sound or taking the focus.
-    fn set_title(&mut self, ui: &Ui) {
+    fn set_title(&mut self, ctx: &egui::Context) {
         let all = || std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat));
         let title = match () {
             () if all().any(|c| !c.asks.is_empty()) => "Asks you - Claude HUD",
@@ -1695,7 +1707,7 @@ impl App {
         };
         if self.title != title {
             self.title = title.into();
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title.into()));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.into()));
         }
     }
 
@@ -1801,6 +1813,19 @@ impl App {
         }
     }
 
+    fn settings(&mut self, ui: &mut Ui) {
+        if self.settings && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.settings = false;
+            self.want_focus = true;
+        }
+        let window = egui::Window::new("Settings of the app").open(&mut self.settings).collapsible(false);
+        window.resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
+            self.start.notify.settings(ui);
+            ui.separator();
+            ui.checkbox(&mut self.start.intro, "Animation at the start");
+        });
+    }
+
     fn key_list(&mut self, ui: &mut Ui) {
         const KEYS: &[(&str, &str)] = &[
             ("Enter", "Send"),
@@ -1832,8 +1857,6 @@ impl App {
                     ui.end_row();
                 }
             });
-            ui.separator();
-            ui.checkbox(&mut self.start.intro, "Animation at the start");
         });
     }
 
@@ -1859,13 +1882,17 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    /// Runs also while the window is hidden.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.receive();
         self.move_over();
+        self.set_title(ctx);
+        if std::mem::take(&mut self.alert) {
+            self.start.notify.give(ctx);
+        }
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        self.set_title(ui);
         if let Some(since) = self.intro {
             if intro::show(ui, since) {
                 return;
@@ -1882,6 +1909,7 @@ impl eframe::App for App {
         }
         self.shortcuts(ui);
         self.key_list(ui);
+        self.settings(ui);
         self.refused(ui);
         self.commands(ui);
         // Before the message field, which would take Escape to stop Claude.
@@ -1901,6 +1929,7 @@ impl eframe::App for App {
         self.keep_commands();
         storage.set_string("folder", self.start.cwd.to_string_lossy().into_owned());
         storage.set_string("detail", self.start.detail.name().into());
+        storage.set_string("notify", self.start.notify.written());
         storage.set_string("intro", self.start.intro.to_string());
         storage.set_string("commands", self.start.commands.to_string());
         storage.set_string("terminal_commands", self.start.terminal_commands.join(" "));

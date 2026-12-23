@@ -7,9 +7,9 @@ without breaking. For the owner's own use.
 real task in the app (end of phase 2).
 
 ## Next steps
-1. The owner's comments after using it.
+1. Which tool for Claude comes next: the owner wants to talk about it (ideas: 3b in `docs/PLAN.md`). Also their comments after use.
 2. Movable panes (3d in the plan), more native screens (the "Tab" lines in `docs/PARITY.md`: MCP, permissions, memory).
-3. If the owner picks one: more tools for Claude (3b in `docs/PLAN.md`), next to `look` in `crates/claude-media/src/server.rs`.
+3. A new tool for Claude goes next to `look` in `crates/claude-media/src/server.rs`.
 
 ## Where things are (`crates/claude-hud/src`)
 - `app.rs` window, pickers, input, sessions. `launch` starts Claude, `receive` and `event` take what it says, `tell` sends.
@@ -27,6 +27,8 @@ real task in the app (end of phase 2).
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
+- Pushed up to `6e6f6e2` (2026-12-23, owner's OK). Not on GitHub yet: the tag `v0.16.0` and the commit with this handoff.
+- The collaborator's guide is `docs/COLLABORATING.md`: they send pull requests, we review, merge, set versions and tag.
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
@@ -53,5 +55,5 @@ real task in the app (end of phase 2).
 - If `claude` fails at once in its tab, the tab closes without showing why.
 
 ## Open questions (for the owner)
-- Which tool for Claude comes next (3b in the plan)? The owner wants to talk about it soon.
+- Which tool for Claude comes next (step 1)?
 - Decided 2026-12-23: `look` stays in the app only, not in plain terminal sessions.

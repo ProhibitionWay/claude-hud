@@ -1,6 +1,8 @@
 use crate::{
     app::{App, Sign, Start, Tab},
-    attach, changes,
+    attach,
+    autorun::{self, Auto, Mode, Moment},
+    changes,
     chat::{Chat, Detail, Item, summary},
     history, icon, intro,
     notify::Notify,
@@ -1399,7 +1401,15 @@ fn wait(w: &mut Harness<'static, Window>, done: impl Fn(&App) -> bool) {
     while !done(w.state()) {
         let tab = if let Tab::Open(t) = &w.state().tab { Some(t) } else { None };
         let screen = w.state().terminal.as_ref().or(tab).map(crate::terminal::Terminal::text);
-        assert!(Instant::now() < end, "took too long; terminal: {screen:?}");
+        let chat = &w.state().chat;
+        assert!(
+            Instant::now() < end,
+            "took too long; terminal: {screen:?}, busy: {}, asks: {}, said: {:?}, notes: {:?}",
+            chat.busy,
+            chat.asks.len(),
+            texts(chat),
+            notes(chat)
+        );
         std::thread::sleep(Duration::from_millis(30));
         w.step();
     }
@@ -1604,5 +1614,258 @@ fn live_a_closed_project_comes_back_with_its_conversation() {
     w.state_mut().say("Which word did I ask you to remember? Only the word.".into());
     wait(&mut w, |a| !a.chat.busy);
     assert!(texts(&w.state().chat).last().unwrap().to_lowercase().contains("pineapple"));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// A reply of the size `tokens`, with or without work, and the end of its turn. What the app says to it.
+fn reply(chat: &mut Chat, tokens: u64, work: bool, text: &str) -> Option<String> {
+    let block = if work {
+        json!({"type":"tool_use","id":"t","name":"Bash","input":{}})
+    } else {
+        json!({"type":"text","text":text})
+    };
+    let said = json!({"type":"assistant","message":{"id":"m","content":[block],"usage":{"input_tokens":2,"cache_read_input_tokens":tokens - 2}}});
+    happens(chat, &said)
+        .or_else(|| happens(chat, &json!({"type":"result","terminal_reason":"completed","result":text})))
+}
+
+fn happens(chat: &mut Chat, v: &serde_json::Value) -> Option<String> {
+    let event = Event::parse(&v.to_string());
+    let moment = Moment::of(&event);
+    chat.apply(event);
+    chat.steer(&moment)
+}
+
+fn compacted(chat: &mut Chat, trigger: &str, left: u64) -> Option<String> {
+    happens(
+        chat,
+        &json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":trigger,"post_tokens":left}}),
+    );
+    happens(chat, &json!({"type":"result","result":""}))
+}
+
+fn auto(mode: Mode) -> Chat {
+    let mut chat = Chat::default();
+    chat.auto.mode = mode;
+    chat
+}
+
+#[test]
+fn at_the_limit_it_compacts_catches_up_and_waits() {
+    let mut chat = Chat::default();
+    assert_eq!((chat.auto.mode, chat.auto.limit()), (Mode::Compact, 400_000), "every new conversation");
+    assert_eq!(reply(&mut chat, 399_999, false, "ok"), None);
+    let sent = reply(&mut chat, 400_000, false, "ok").unwrap();
+    assert!(sent.starts_with("/compact Write a good compact message") && chat.busy);
+    assert!(matches!(chat.items.last(), Some(Item::Note { text, .. }) if text == "400k of 400k: compacting"));
+    let sent = compacted(&mut chat, "manual", 30_000).unwrap();
+    assert!(sent.starts_with(autorun::TAG) && sent.contains("Catch up now") && sent.contains("wait"), "{sent}");
+    assert_eq!(chat.auto.tokens, None, "known with the next reply");
+    assert_eq!(reply(&mut chat, 60_000, true, "done"), None, "then it waits");
+
+    // One the owner typed is caught up too; one Claude did by itself in the middle of a turn goes on by itself.
+    assert!(compacted(&mut chat, "manual", 30_000).is_some());
+    assert_eq!(reply(&mut chat, 60_000, false, "done"), None);
+    assert_eq!(compacted(&mut chat, "auto", 30_000), None);
+
+    let mut off = auto(Mode::Off);
+    assert_eq!(reply(&mut off, 900_000, true, "ok"), None);
+    assert_eq!(compacted(&mut off, "manual", 30_000), None);
+}
+
+#[test]
+fn in_the_middle_of_a_turn_it_is_told_once_to_come_to_a_safe_point() {
+    let mut chat = Chat::default();
+    let tool = json!({"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}],
+        "usage":{"input_tokens":410_000}}});
+    assert!(happens(&mut chat, &tool).unwrap().contains("safe point"));
+    assert_eq!(happens(&mut chat, &tool), None);
+    let mut agent = tool.clone();
+    agent["parent_tool_use_id"] = json!("t1");
+    agent["message"]["usage"]["input_tokens"] = json!(5);
+    assert_eq!(happens(&mut chat, &agent), None);
+    assert_eq!(chat.auto.tokens, Some(410_000), "agents have their own context");
+    let end = json!({"type":"result","terminal_reason":"completed","result":"safe"});
+    assert!(happens(&mut chat, &end).unwrap().starts_with("/compact"));
+}
+
+#[test]
+fn it_never_compacts_again_and_again() {
+    let mut chat = auto(Mode::Run);
+    chat.auto.wanted = 100_000;
+    chat.auto.news();
+    assert!(reply(&mut chat, 100_000, true, "ok").unwrap().contains("safe point"));
+    assert!(happens(&mut chat, &json!({"type":"result","result":"ok"})).unwrap().starts_with("/compact"));
+    // More is left than the limit allows, and Claude's own number is far too low: there still is room to work.
+    assert!(compacted(&mut chat, "manual", 3_000).unwrap().contains("Catch up"));
+    assert!(!reply(&mut chat, 110_000, false, "ok").unwrap().starts_with("/compact"));
+    assert!(!reply(&mut chat, 120_000, false, "ok").unwrap().starts_with("/compact"));
+    assert!(reply(&mut chat, 135_000, false, "ok").unwrap().starts_with("/compact"));
+    // Refused: it is not tried again before the owner says something.
+    assert_eq!(happens(&mut chat, &json!({"type":"result","result":"Not enough messages"})), None);
+    assert_eq!(reply(&mut chat, 135_000, false, "ok"), None);
+    chat.auto.spoken();
+    assert!(reply(&mut chat, 135_000, false, "ok").unwrap().starts_with("/compact"));
+}
+
+#[test]
+fn a_small_model_lowers_the_limit() {
+    let mut a = Auto::at(Mode::Compact, 0);
+    a.room(json!({"m": {"contextWindow": 200_000}, "helper": {"contextWindow": 1_000_000}}));
+    assert_eq!(a.limit(), 160_000);
+    a.room(json!({"m": {"contextWindow": 1_000_000}}));
+    assert_eq!(a.limit(), 400_000);
+    a.room(json!({"m": {"contextWindow": "?"}}));
+    a.room(json!(null));
+    assert_eq!(a.limit(), 400_000, "another shape changes nothing");
+}
+
+#[test]
+fn auto_run_goes_on_until_it_is_done_stopped_or_idle() {
+    let mut chat = auto(Mode::Run);
+    assert_eq!(reply(&mut chat, 1000, false, "hi"), None, "it starts with the owner's next message");
+    let rules = chat.auto.news().unwrap();
+    assert!(rules.contains("the same test fails twice") && rules.contains("AUTO-RUN DONE"));
+    assert_eq!(chat.auto.news(), None, "told once");
+    assert!(reply(&mut chat, 1000, true, "step 1").unwrap().contains("Go on with the next step"));
+    for end in ["All good.\nAUTO-RUN DONE", "Which one?\n**AUTO-RUN WAITING**\n"] {
+        assert_eq!(reply(&mut chat, 1000, false, end), None, "{end}");
+    }
+    // Stopped by the owner: quiet until they speak.
+    assert_eq!(happens(&mut chat, &json!({"type":"result","terminal_reason":"aborted_streaming"})), None);
+    assert_eq!(reply(&mut chat, 1000, false, "ok"), None);
+    chat.auto.spoken();
+    assert!(reply(&mut chat, 1000, false, "ok").is_some());
+    assert!(reply(&mut chat, 1000, false, "ok").is_some());
+    assert_eq!(reply(&mut chat, 1000, false, "ok"), None, "three empty rounds");
+    assert!(matches!(chat.items.last(), Some(Item::Note { text, .. }) if text.starts_with("Auto-Run paused")));
+    // An error is no reason to try again at once.
+    chat.auto.spoken();
+    assert_eq!(happens(&mut chat, &json!({"type":"result","is_error":true,"result":"limit"})), None);
+    assert_eq!(reply(&mut chat, 1000, false, "ok"), None);
+    // After a compaction the rules are told again; switched off, that is told even if a compaction came between.
+    chat.auto.spoken();
+    assert!(compacted(&mut chat, "manual", 500).unwrap().contains("the same test fails twice"));
+    chat.auto.mode = Mode::Compact;
+    assert!(compacted(&mut chat, "manual", 500).unwrap().contains("Auto-Run is OFF"));
+}
+
+#[test]
+fn get_it_done_is_told_and_asks_for_more_agents_while_waiting() {
+    let mut chat = Chat::default();
+    chat.auto.agents = true;
+    let tool = json!({"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}});
+    assert!(happens(&mut chat, &tool).unwrap().contains("Get it done is ON"), "at once while it works");
+    let tasks = |kinds: &[&str]| {
+        let tasks: Vec<_> = kinds.iter().map(|k| json!({"task_id": k, "task_type": k})).collect();
+        json!({"type":"system","subtype":"background_tasks_changed","tasks":tasks})
+    };
+    happens(&mut chat, &tasks(&["local_bash", "local_agent", "local_agent"]));
+    assert_eq!(reply(&mut chat, 1000, false, "waiting"), None, "two agents at work");
+    happens(&mut chat, &tasks(&["local_bash", "local_agent"]));
+    assert!(reply(&mut chat, 1000, false, "waiting").unwrap().contains("fewer than two agents"));
+    assert_eq!(reply(&mut chat, 1000, false, "waiting"), None, "not again so soon");
+    chat.auto.agents = false;
+    assert!(chat.auto.news().unwrap().contains("Get it done is OFF"));
+}
+
+#[test]
+fn what_the_app_says_is_a_note_and_a_typed_compact_keeps_the_owners_words() {
+    let mut chat = Chat::default();
+    let echo = |text: &str| json!({"type":"user","uuid":"u","isReplay":true,"message":{"role":"user","content":text}});
+    happens(&mut chat, &echo("[Claude HUD] Auto-Run is on. Go on with the next step. If all"));
+    assert!(matches!(&chat.items[..], [Item::Note { text, .. }] if text == "Auto-Run is on."));
+    let sent = autorun::compact(" keep the port 7778 ");
+    assert!(sent.starts_with("/compact ") && sent.contains("keep the port 7778") && sent.contains("9. REOPEN"));
+    assert_eq!(autorun::written(&sent["/compact ".len()..]), "keep the port 7778");
+    assert_eq!(autorun::written(&autorun::compact("")["/compact ".len()..]), "");
+    assert_eq!(autorun::written("fix the build"), "fix the build");
+}
+
+#[test]
+fn the_auto_modes_are_chosen_below_the_conversation() {
+    let mut w = window(no_claude());
+    w.run_steps(3);
+    w.get_by_label("Auto mode").click();
+    w.run_steps(3);
+    w.get_by_label("Auto-Compact-AutoRun").click();
+    w.run_steps(3);
+    w.get_by_label("Get it done").click();
+    w.run_steps(3);
+    assert_eq!((w.state().chat.auto.mode, w.state().chat.auto.agents), (Mode::Run, true));
+    w.state_mut().chat.auto.wanted = 550_000;
+    // Also in the smallest window nothing lies on top of another.
+    for width in [640.0, 1200.0] {
+        w.set_size(egui::vec2(width, 800.0));
+        w.run_steps(3);
+        let names = ["Auto mode", "Get it done", "Context limit", "Send"];
+        let at = names.map(|n| w.get_by_label(n).rect());
+        for (i, a) in at.iter().enumerate() {
+            assert!(a.max.x <= width, "{} is cut off at {width}", names[i]);
+            assert!(at[..i].iter().all(|b| !a.intersects(*b)), "{} is covered at {width}", names[i]);
+        }
+    }
+    w.get_by_label("Context limit").click();
+    w.run_steps(3);
+    assert!(w.query_by_label("Limit of this conversation, in thousand tokens").is_some());
+    assert_eq!(w.state().chat.auto.wanted, 550_000, "opening it changes nothing");
+}
+
+fn haiku(cwd: &Path, tools: &str) -> Harness<'static, Window> {
+    // Claude asks before it writes to a short name like RUNNER~1.
+    let cwd = PathBuf::from(cwd.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\"));
+    window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd,
+        model: Some("haiku".into()),
+        extra_args: ["--setting-sources", "project", "--permission-mode", "acceptEdits", "--tools", tools]
+            .map(str::to_owned)
+            .into(),
+        ..Start::default()
+    })
+}
+
+fn notes(chat: &Chat) -> Vec<&str> {
+    chat.items.iter().filter_map(|i| if let Item::Note { text, .. } = i { Some(text.as_str()) } else { None }).collect()
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_the_limit_compacts_and_claude_still_knows() {
+    let dir = project();
+    let mut w = haiku(dir.path(), "");
+    w.state_mut().chat.auto.wanted = 3_000;
+    w.state_mut().say("The code word is WALRUS and the port is 7778. Reply only with: ok".into());
+    // The end of the turn, the compaction and the catching up follow each other without a gap.
+    wait(&mut w, |a| !a.chat.busy);
+    let all = notes(&w.state().chat).join("\n");
+    assert!(all.contains("of 3k: compacting") && all.contains("Conversation compacted"), "{all}");
+    assert_eq!(all.matches("just compacted").count(), 1, "caught up once: {all}");
+    w.state_mut().chat.auto.mode = Mode::Off;
+    w.state_mut().say("Which code word and which port? Only the two.".into());
+    wait(&mut w, |a| !a.chat.busy);
+    let last = texts(&w.state().chat).last().unwrap().clone();
+    assert!(last.contains("WALRUS") && last.contains("7778"), "{last}");
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_auto_run_does_one_step_after_the_other_and_ends() {
+    let dir = project();
+    let mut w = haiku(dir.path(), "Write");
+    w.state_mut().chat.auto.mode = Mode::Run;
+    let work = "Three steps: write one.txt, then two.txt, then three.txt, each containing its number. Write only one file per \
+        turn, then end your turn without any AUTO-RUN line: the app sends you on to the next file by itself.";
+    w.state_mut().say(work.into());
+    wait(&mut w, |a| !a.chat.busy);
+    for file in ["one.txt", "two.txt", "three.txt"] {
+        assert!(dir.path().join(file).exists(), "{file}: {:?} {:?}", texts(&w.state().chat), notes(&w.state().chat));
+    }
+    let chat = &w.state().chat;
+    assert!(notes(chat).iter().filter(|n| **n == "Auto-Run is on.").count() >= 2, "{:?}", notes(chat));
+    assert!(texts(chat).last().unwrap().contains("AUTO-RUN DONE"), "{:?}", texts(chat));
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }

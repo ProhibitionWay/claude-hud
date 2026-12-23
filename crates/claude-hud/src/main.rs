@@ -3,6 +3,7 @@
 
 mod app;
 mod attach;
+mod autorun;
 mod changes;
 mod chat;
 mod commands;

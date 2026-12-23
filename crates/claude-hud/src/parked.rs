@@ -1,6 +1,7 @@
 //! Conversations that go on working while another one is on screen.
 
 use crate::{
+    autorun::Moment,
     chat::{Chat, Item},
     theme,
 };
@@ -23,11 +24,16 @@ pub struct Parked {
 }
 
 impl Parked {
-    pub fn apply(&mut self, event: Event) {
+    /// `true`: the app told Claude to go on.
+    pub fn apply(&mut self, event: Event) -> bool {
         if matches!(event, Event::TurnEnd(_) | Event::Assistant { .. }) {
             self.resume_at = None;
         }
+        let moment = Moment::of(&event);
         self.chat.apply(event);
+        let Some(s) = &self.session else { return false };
+        let more = self.chat.steer(&moment);
+        more.inspect(|text| s.say(text)).is_some()
     }
 
     pub fn is(&self, id: &str) -> bool {

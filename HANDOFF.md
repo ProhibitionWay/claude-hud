@@ -47,7 +47,6 @@ without breaking. For the owner's own use.
 ## Not checked
 - `live_command_panel...` failed once in 7 runs (`tab_busy` stayed on) with both live suites running.
 - A real conversation at 400k, a long Auto-Run, a real usage reset, the phone notification from inside the app.
-- By hand: dragging tabs with a real mouse, many tabs (they shrink, then scroll), a restart with "conversations" in the real app.
 - More to try by hand: `docs/archive/2026-12-23.md`, "Not checked, v0.21.0".
 
 ## Known gaps

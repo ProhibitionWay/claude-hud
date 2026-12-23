@@ -9,16 +9,17 @@ use crate::{
     notify::Notify,
     parked::{self, Parked},
     rewind::{self, Choice, Files, Rewind},
+    settings::{self, Advice, Choices, Known, Page, Skill, Store},
     shell,
     terminal::Terminal,
     theme, view,
 };
 use claude_link::{Event, Options, Session, State, Updater, dotted, parse_version, request};
 use claude_media::Attachment;
-use eframe::egui::{self, Align, ComboBox, Key, KeyboardShortcut, Layout, Modifiers, Panel, RichText, ScrollArea, Ui};
+use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, Panel, RichText, ScrollArea, Ui};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::PathBuf,
     sync::{
         Arc,
@@ -51,6 +52,9 @@ enum Msg {
     Rewound(u64, usize, Result<Option<String>, String>),
     /// What has changed in this folder.
     Changes(PathBuf, Result<Vec<changes::File>, String>),
+    /// What can be chosen in this project, and which skills a small Claude would keep.
+    Known(Result<Known, String>),
+    Advice(Result<BTreeMap<String, Advice>, String>),
     /// A `!command` has ended.
     Shell(u64, shell::Output),
 }
@@ -64,6 +68,7 @@ pub struct Start {
     pub cwd: PathBuf,
     /// This conversation instead of a new one.
     pub resume: Option<String>,
+    /// From the command line. It counts until a model is chosen in the app.
     pub model: Option<String>,
     /// First message, sent at once.
     pub say: Option<String>,
@@ -78,13 +83,21 @@ pub struct Start {
     pub terminal: Option<String>,
     /// Commands that work only in the terminal, from the last run: Claude names them only after the first message.
     pub terminal_commands: Vec<String>,
+    /// The settings of the project are open.
+    pub page: bool,
     /// The command panel is open.
     pub commands: bool,
     /// The animation at the start.
     pub intro: bool,
     pub skip_intro: bool,
     pub notify: Notify,
+    /// What counts now, from the project's settings.
     pub detail: Detail,
+    /// For what a project does not choose itself.
+    pub defaults: Choices,
+    pub store: Store,
+    /// Where the last new project was made.
+    pub place: Option<PathBuf>,
     /// Finds, checks and installs new versions. Without it the app stays on `exe`.
     pub updater: Option<Updater>,
 }
@@ -102,20 +115,22 @@ impl Start {
             extra_args: self.extra_args.clone(),
             tools: self.tools.clone(),
             terminal: self.terminal.take(),
+            page: std::mem::take(&mut self.page),
             terminal_commands: self.terminal_commands.clone(),
             commands: self.commands,
             notify: self.notify,
-            detail: self.detail,
+            defaults: self.defaults.clone(),
+            store: self.store.clone(),
             ..Start::default()
         }
     }
 }
 
-/// What the owner chose in one project and counts in all.
+/// What counts in all projects.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shared {
     pub notify: Notify,
-    pub detail: Detail,
+    pub defaults: Choices,
     pub commands: bool,
     pub hide_refused: bool,
     /// The refused version the owner chose anyway; it stays until the app closes.
@@ -161,7 +176,12 @@ pub struct App {
     /// Claude's answer to `initialize`: commands, models, ...
     info: Value,
     modes: Vec<String>,
-    effort: Option<String>,
+    /// The settings of this project.
+    pub mine: Choices,
+    /// They are on screen, in place of the conversation.
+    pub page: Option<Page>,
+    /// The skills there are, once the settings were on screen.
+    skills: Vec<Skill>,
     context_id: Option<String>,
     context: Option<f64>,
     pub input: String,
@@ -241,7 +261,9 @@ impl App {
             chat: Chat::default(),
             info: Value::Null,
             modes: Vec::new(),
-            effort: None,
+            mine: start.store.project(&start.cwd),
+            page: None,
+            skills: Vec::new(),
             context_id: None,
             context: None,
             input: String::new(),
@@ -285,6 +307,7 @@ impl App {
             resume_at: None,
             start,
         };
+        app.start.detail = app.wants().detail.unwrap_or_default();
         app.read_modes();
         match app.start.resume.take().and_then(|id| Some((history::file_of(&app.start.cwd, &id)?, id))) {
             Some((_, id)) if history::is_open(&id) => {
@@ -308,6 +331,9 @@ impl App {
         }
         for file in files {
             app.add(file);
+        }
+        if app.start.page {
+            app.toggle_page();
         }
         if let Some(command) = app.start.terminal.take() {
             app.toggle_terminal();
@@ -525,7 +551,7 @@ impl App {
     pub fn shared(&self) -> Shared {
         Shared {
             notify: self.start.notify,
-            detail: self.start.detail,
+            defaults: self.start.defaults.clone(),
             commands: self.start.commands,
             hide_refused: self.hide_refused,
             trying: self.trying.clone(),
@@ -536,8 +562,10 @@ impl App {
         self.start.notify = now.notify;
         self.start.commands = now.commands;
         self.hide_refused = now.hide_refused;
-        if self.start.detail != now.detail {
-            self.show_detail(now.detail);
+        if self.start.defaults != now.defaults {
+            let was = self.wants();
+            self.start.defaults.clone_from(&now.defaults);
+            self.apply(&was);
         }
         if self.trying != now.trying {
             self.trying.clone_from(&now.trying);
@@ -589,6 +617,9 @@ impl App {
 
     /// There is something to look at, for `--shot`.
     pub fn settled(&self) -> bool {
+        if self.page.as_ref().is_some_and(|p| p.known.is_none()) {
+            return false;
+        }
         matches!(self.tab, Tab::Open(_)) || !self.info.is_null() && (!self.chat.busy || !self.chat.asks.is_empty())
     }
 
@@ -666,6 +697,7 @@ impl App {
     /// Shows or hides the changes in the project.
     pub fn toggle_changes(&mut self) {
         self.want_focus = true;
+        self.page = None;
         self.changes = if self.changes.is_some() { None } else { Some(changes::View::default()) };
         self.read_changes();
     }
@@ -716,8 +748,6 @@ impl App {
         self.parked.push(Parked {
             generation: self.generation,
             exe: self.session_exe.clone(),
-            model: self.start.model.clone(),
-            effort: self.effort.clone(),
             session: Some(session),
             chat: std::mem::take(&mut self.chat),
             context: self.context,
@@ -733,8 +763,6 @@ impl App {
         self.generation = p.generation;
         self.outdated = p.exe != self.start.exe;
         self.session_exe = p.exe;
-        self.start.model = p.model;
-        self.effort = p.effort;
         self.session = p.session;
         self.chat = p.chat;
         self.context = p.context;
@@ -812,14 +840,18 @@ impl App {
         let saved = self.saved();
         let exe = self.tab_exe.take().unwrap_or_else(|| self.start.exe.clone());
         self.outdated = false;
+        let wants = self.wants();
+        let skills = wants.skill_settings().map(|s| s.to_string());
+        let mode = self.chat.mode.clone().or(wants.mode);
         let mut args = Vec::new();
         for (flag, value) in [
             // First: it takes every word up to the next option, so also the command at the end.
             ("--mcp-config", &self.start.tools),
             ("--resume", &saved),
-            ("--model", &self.start.model),
-            ("--effort", &self.effort),
-            ("--permission-mode", &self.chat.mode),
+            ("--model", &wants.model),
+            ("--effort", &wants.effort),
+            ("--permission-mode", &mode),
+            ("--settings", &skills),
         ] {
             if let Some(v) = value {
                 args.extend([flag, v]);
@@ -929,16 +961,18 @@ impl App {
         self.outdated = false;
         self.session_exe.clone_from(&self.start.exe);
         self.chat.tasks.clear();
+        let wants = self.wants();
         let tools = self.start.tools.iter().flat_map(|t| ["--mcp-config".to_owned(), t.clone()]);
+        let skills = wants.skill_settings().into_iter().flat_map(|s| ["--settings".to_owned(), s.to_string()]);
         let options = Options {
             exe: self.start.exe.clone(),
             cwd: self.start.cwd.clone(),
             resume_at: self.resume_at.clone().filter(|_| resume.is_some()),
             resume,
-            model: self.start.model.clone(),
-            permission_mode: self.chat.mode.clone(),
-            effort: self.effort.clone(),
-            extra_args: tools.chain(self.start.extra_args.iter().cloned()).collect(),
+            model: wants.model,
+            permission_mode: self.chat.mode.clone().or(wants.mode),
+            effort: wants.effort,
+            extra_args: tools.chain(skills).chain(self.start.extra_args.iter().cloned()).collect(),
             ..Options::default()
         };
         match Session::start(&options) {
@@ -994,6 +1028,20 @@ impl App {
                 Msg::Changes(cwd, files) => {
                     if let Some(c) = self.changes.as_mut().filter(|_| cwd == self.start.cwd) {
                         c.fill(files);
+                    }
+                }
+                Msg::Known(known) => {
+                    if let Ok(k) = &known {
+                        self.skills.clone_from(&k.skills);
+                    }
+                    if let Some(page) = &mut self.page {
+                        page.known = Some(known);
+                    }
+                }
+                Msg::Advice(advice) => {
+                    if let Some(page) = &mut self.page {
+                        page.asking = false;
+                        page.advice = Some(advice);
                     }
                 }
                 Msg::Shell(id, output) => {
@@ -1078,15 +1126,136 @@ impl App {
         }
     }
 
+    /// The settings that count here: the project's own, then the defaults of the app.
+    pub fn wants(&self) -> Choices {
+        let mut all = self.mine.over(&self.start.defaults);
+        if self.start.model.is_some() {
+            all.model.clone_from(&self.start.model);
+        }
+        all
+    }
+
+    /// New settings for this project. They count at once, also in conversations that are open.
+    pub fn choose(&mut self, mine: Choices) {
+        let was = self.wants();
+        if mine.model != self.mine.model {
+            self.start.model = None;
+        }
+        self.mine = mine;
+        if let Err(e) = self.start.store.keep_project(&self.start.cwd, &self.mine) {
+            self.chat.note(format!("The settings of this project could not be saved: {e}"), true);
+        }
+        self.apply(&was);
+    }
+
+    /// Tells every running Claude of this project what is different from `was`.
+    fn apply(&mut self, was: &Choices) {
+        let now = self.wants();
+        let skills = now.skill_changes(was, &self.skills);
+        for s in self.session.iter().chain(self.parked.iter().filter_map(|p| p.session.as_ref())) {
+            if now.model != was.model {
+                s.set_model(now.model.as_deref().unwrap_or("default"));
+            }
+            if now.effort != was.effort {
+                s.control("apply_flag_settings", json!({"settings": {"effortLevel": now.effort}}));
+            }
+            if let Some(mode) = now.mode.as_ref().filter(|_| now.mode != was.mode) {
+                s.set_permission_mode(mode);
+            }
+            if let Some(skills) = &skills {
+                s.control("apply_flag_settings", json!({"settings": skills}));
+            }
+        }
+        if self.session.is_none() && now.mode != was.mode {
+            self.chat.mode.clone_from(&now.mode);
+        }
+        if now.detail != was.detail {
+            self.show_detail(now.detail.unwrap_or_default());
+        }
+        // Claude names its commands only when it starts.
+        if skills.is_some()
+            && let Some(commands) = self.info.get_mut("commands").and_then(Value::as_array_mut)
+        {
+            let skill = |c: &Value| self.skills.iter().find(|s| c["name"] == s.name.as_str());
+            let off = |c: &Value| c["name"].as_str().is_some_and(|name| !now.has(name));
+            commands.retain(|c| skill(c).map_or_else(|| !off(c), |s| now.on(s)));
+            for s in self.skills.iter().filter(|s| now.on(s)) {
+                if !commands.iter().any(|c| c["name"] == s.name.as_str()) {
+                    commands.push(json!({"name": s.name, "description": s.about, "argumentHint": ""}));
+                }
+            }
+        }
+    }
+
     fn set_model(&mut self, value: String) {
-        self.session.as_ref().map(|s| s.set_model(&value));
-        self.start.model = Some(value);
+        self.choose(Choices { model: Some(value), ..self.mine.clone() });
     }
 
     fn set_effort(&mut self, level: String) {
-        let fields = json!({"settings": {"effortLevel": level}});
-        self.session.as_ref().map(|s| s.control("apply_flag_settings", fields));
-        self.effort = Some(level);
+        self.choose(Choices { effort: Some(level), ..self.mine.clone() });
+    }
+
+    /// Shows or hides the settings of the project.
+    pub fn toggle_page(&mut self) {
+        self.want_focus = true;
+        if self.page.take().is_none() {
+            self.changes = None;
+            self.page = Some(Page::default());
+            self.read_known();
+        }
+    }
+
+    fn read_known(&self) {
+        let (exe, cwd) = (self.start.exe.clone(), self.start.cwd.clone());
+        self.background(move || Msg::Known(settings::look(&exe, &cwd)));
+    }
+
+    /// `false`: they are not open.
+    fn show_page(&mut self, ui: &mut Ui) -> bool {
+        let Some(mut page) = self.page.take() else { return false };
+        let mut mine = self.mine.clone();
+        // An open dropdown takes Escape for itself.
+        let mut close =
+            !egui::Popup::is_any_open(ui.ctx()) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("PROJECT SETTINGS").color(theme::ACCENT));
+            close |= ui.button("Back to chat").on_hover_text("Ctrl+,").clicked();
+            let own = mine != Choices::default();
+            if ui.add_enabled(own, egui::Button::new("Use the app's defaults")).clicked() {
+                mine = Choices::default();
+            }
+        });
+        let text = format!(
+            "Only for {}. What you don't choose here follows the defaults under Settings, at the top right.",
+            name_of(&self.start.cwd)
+        );
+        ui.label(RichText::new(text).color(theme::DIM));
+        ui.add_space(8.0);
+        let area = ScrollArea::vertical().id_salt(("project settings", self.key)).auto_shrink(false);
+        let click = area.show(ui, |ui| settings::show(ui, &mut page, &mut mine, Some(&self.start.defaults))).inner;
+        match click {
+            Some(settings::Click::Look) => {
+                page.known = None;
+                self.read_known();
+            }
+            Some(settings::Click::Advise) => {
+                let skills = page.known.iter().flatten().flat_map(|k| k.skills.clone()).collect::<Vec<_>>();
+                page.asking = true;
+                page.advice = None;
+                let (exe, cwd) = (self.start.exe.clone(), self.start.cwd.clone());
+                self.background(move || Msg::Advice(settings::advise(&exe, &cwd, &skills)));
+            }
+            None => {}
+        }
+        self.page = Some(page);
+        if mine != self.mine {
+            self.choose(mine);
+        }
+        if close {
+            self.page = None;
+            self.want_focus = true;
+        }
+        true
     }
 
     fn commands(&mut self, ui: &mut Ui) {
@@ -1279,6 +1448,13 @@ impl App {
         let new = egui::Button::new(RichText::new("New chat").color(theme::ACCENT));
         let r = ui.add_sized([ui.available_width(), 28.0], new);
         let new = r.on_hover_text("Ctrl+N. Work that is going on here continues").clicked();
+        let settings = egui::Button::new("Project settings").selected(self.page.is_some());
+        let settings = ui
+            .add_enabled_ui(matches!(self.tab, Tab::Closed), |ui| ui.add_sized([ui.available_width(), 28.0], settings));
+        let about = "Model, effort, permissions, detail and skills, only for this project (Ctrl+,)";
+        if settings.inner.on_hover_text(about).clicked() {
+            self.toggle_page();
+        }
         ui.add_space(4.0);
         match parked::list(ui, &self.parked) {
             Some(parked::Click::Open(i)) => self.unpark(i),
@@ -1369,59 +1545,19 @@ impl App {
         ui.add_space(4.0);
     }
 
-    fn pickers(&mut self, ui: &mut Ui) {
-        let models = self.info["models"].as_array().cloned().unwrap_or_default();
-        let current = models
-            .iter()
-            .find(|m| self.start.model.as_deref().is_some_and(|v| m["value"] == v))
-            .or_else(|| models.iter().find(|m| self.chat.model.as_deref().is_some_and(|v| m["resolvedModel"] == v)))
-            .or(models.first());
-        let shown = current.and_then(|m| m["displayName"].as_str()).or(self.chat.model.as_deref()).unwrap_or("Model");
-        let r = ComboBox::from_id_salt("model").width(150.0).selected_text(shown).show_ui(ui, |ui| {
-            for m in &models {
-                let (Some(value), Some(name)) = (m["value"].as_str(), m["displayName"].as_str()) else { continue };
-                let on = current == Some(m);
-                let r = ui.selectable_label(on, name).on_hover_text(m["description"].as_str().unwrap_or(value));
-                if r.clicked() && !on {
-                    self.set_model(value.to_owned());
-                }
-            }
-        });
-        named(&r.response, "Model");
-        let levels = current.and_then(|m| m["supportedEffortLevels"].as_array()).cloned().unwrap_or_default();
-        if !levels.is_empty() {
-            let shown = self.effort.clone().unwrap_or_else(|| "Effort".into());
-            let r = ComboBox::from_id_salt("effort").width(80.0).selected_text(shown).show_ui(ui, |ui| {
-                for level in levels.iter().filter_map(Value::as_str) {
-                    if ui.selectable_label(self.effort.as_deref() == Some(level), level).clicked() {
-                        self.set_effort(level.to_owned());
-                    }
-                }
-            });
-            named(&r.response, "Effort");
-        }
-        let mode = self.chat.mode.clone().unwrap_or_else(|| "Mode".into());
-        let r = ComboBox::from_id_salt("mode").width(120.0).selected_text(&mode).show_ui(ui, |ui| {
-            for m in &self.modes {
-                if ui.selectable_label(*m == mode, m).clicked() {
-                    self.session.as_ref().map(|s| s.set_permission_mode(m));
-                }
-            }
-        });
-        named(&r.response, "Permission mode");
-        let r =
-            ComboBox::from_id_salt("detail").width(100.0).selected_text(self.start.detail.name()).show_ui(ui, |ui| {
-                for d in Detail::ALL {
-                    if ui.selectable_label(d == self.start.detail, d.name()).clicked() {
-                        self.show_detail(d);
-                    }
-                }
-            });
-        named(&r.response, "Detail");
-        r.response.on_hover_text("How much of Claude's work you see (Ctrl+O)");
-        if let Some(p) = self.context {
-            ui.label(RichText::new(format!("context {p:.0}%")).color(if p > 80.0 { theme::WARN } else { theme::DIM }));
-        }
+    #[cfg(test)]
+    pub fn command_names(&self) -> Vec<String> {
+        self.info["commands"].as_array().into_iter().flatten().map(|c| lower(&c["name"])).collect()
+    }
+
+    /// Only to read: the settings are on their own page.
+    fn state(&self, ui: &mut Ui) {
+        let mode = self.chat.mode.as_ref().map(|m| format!("permissions: {m}")).unwrap_or_default();
+        let context = self.context.map(|p| format!("context {p:.0}%")).unwrap_or_default();
+        let text = [mode, context].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("  ·  ");
+        let color = if self.context.is_some_and(|p| p > 80.0) { theme::WARN } else { theme::DIM };
+        let r = ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
+        r.on_hover_text("What Claude may do without asking (Shift+Tab changes it here), and how full its memory is");
     }
 
     /// What fits the command or the `@file` being typed.
@@ -1611,7 +1747,6 @@ impl App {
             ui.memory_mut(|m| m.request_focus(field));
         }
         ui.horizontal(|ui| {
-            self.pickers(ui);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 send |= ui.button(RichText::new("Send").color(theme::ACCENT)).clicked();
                 let about = "Send a picture along or mention a file. You can also drop it here, or paste a picture";
@@ -1631,6 +1766,7 @@ impl App {
                         self.want_focus = true;
                     }
                 }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| self.state(ui));
             });
         });
         if (send || self.send_then) && self.loading > 0 {
@@ -1780,12 +1916,17 @@ impl App {
             self.start.commands = !self.start.commands;
         }
         if key(ctrl, Key::O) {
-            self.show_detail(self.start.detail.next());
+            let detail = Some(self.start.detail.next());
+            self.choose(Choices { detail, ..self.mine.clone() });
         }
         if key(ctrl, Key::L) {
             self.want_focus = true;
         }
         let changes = key(ctrl, Key::D);
+        if key(ctrl, Key::Comma) && matches!(self.tab, Tab::Closed) {
+            self.toggle_page();
+            return;
+        }
         if key(ctrl, Key::End) {
             self.to_end = true;
         }
@@ -1856,7 +1997,7 @@ impl App {
         if !self.tab(ui) {
             Panel::bottom("bottom").show(ui, |ui| view::column(ui, |ui| self.bottom(ui)));
             egui::CentralPanel::default().show(ui, |ui| {
-                if !self.show_changes(ui) {
+                if !self.show_changes(ui) && !self.show_page(ui) {
                     self.conversation(ui);
                 }
             });
@@ -1881,11 +2022,6 @@ fn new_uuid() -> String {
 
 fn lower(v: &Value) -> String {
     v.as_str().unwrap_or_default().to_lowercase()
-}
-
-/// Dropdowns have no label on screen; screen readers and tests need one.
-fn named(r: &egui::Response, name: &str) {
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name));
 }
 
 /// The same for a narrow list.

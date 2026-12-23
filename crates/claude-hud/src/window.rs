@@ -3,7 +3,9 @@
 
 use crate::{
     app::{App, Shared, Sign, Start, name_of, save_png},
-    history, intro, theme, view,
+    history, intro,
+    settings::{self, Choices, Known, Page},
+    theme, view,
 };
 use claude_link::{State, Updater};
 use eframe::egui::{
@@ -28,6 +30,10 @@ const GAP: f32 = 3.0;
 enum Msg {
     Projects(Vec<PathBuf>),
     Folder(PathBuf),
+    /// Where the new project goes.
+    Place(PathBuf),
+    /// What can be chosen in the defaults.
+    Known(Result<Known, String>),
     /// News about Claude's versions.
     Update(State),
 }
@@ -82,6 +88,15 @@ impl Kept {
     }
 }
 
+/// The questions for a new project.
+#[derive(Default)]
+pub struct Creating {
+    pub name: String,
+    pub place: String,
+    problem: Option<String>,
+    asked: bool,
+}
+
 pub struct Project {
     /// Used once.
     key: u64,
@@ -127,6 +142,11 @@ pub struct Window {
     intro_since: Option<Instant>,
     keys: bool,
     settings: bool,
+    /// The defaults for projects, in the settings.
+    page: Page,
+    looking: bool,
+    not_kept: Option<String>,
+    pub creating: Option<Creating>,
     title: String,
     frames_until_shot: u32,
 }
@@ -141,7 +161,12 @@ impl Window {
             ctx: ctx.clone(),
             tx,
             rx,
-            shared: Shared { notify: base.notify, detail: base.detail, commands: base.commands, ..Shared::default() },
+            shared: Shared {
+                notify: base.notify,
+                defaults: base.defaults.clone(),
+                commands: base.commands,
+                ..Shared::default()
+            },
             versions: updater.as_ref().map(Updater::known).unwrap_or_default(),
             restart,
             open: Vec::new(),
@@ -161,6 +186,10 @@ impl Window {
             intro_since: (base.intro && !base.skip_intro).then(Instant::now),
             keys: false,
             settings: false,
+            page: Page::default(),
+            looking: false,
+            not_kept: None,
+            creating: None,
             title: String::new(),
             frames_until_shot: 60,
             base,
@@ -180,9 +209,16 @@ impl Window {
     }
 
     fn find_projects(&self) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let (tx, ctx, store) = (self.tx.clone(), self.ctx.clone(), self.base.store.clone());
         thread::spawn(move || {
-            let _ = tx.send(Msg::Projects(history::projects()));
+            let mut all = history::projects();
+            // New ones in which nothing was said yet; Claude does not know them.
+            for folder in store.folders() {
+                if !all.iter().any(|p| same(p, &folder)) {
+                    all.push(folder);
+                }
+            }
+            let _ = tx.send(Msg::Projects(all));
             ctx.request_repaint();
         });
     }
@@ -365,11 +401,85 @@ impl Window {
         });
     }
 
+    /// Asks for the name of a new project. The place offered is the last one, else where most projects are.
+    pub fn ask_new(&mut self) {
+        let place = self.base.place.clone().filter(|p| p.is_dir());
+        let place = place.or_else(|| usual_place(&self.recent)).or_else(std::env::home_dir).unwrap_or_default();
+        self.creating = Some(Creating { place: place.to_string_lossy().into_owned(), ..Creating::default() });
+    }
+
+    fn create(&mut self) {
+        let Some(new) = &mut self.creating else { return };
+        match make(&new.name, &new.place) {
+            Ok(folder) => {
+                self.creating = None;
+                self.base.place = folder.parent().map(Path::to_owned);
+                // Its file is also what keeps it in the list.
+                self.not_kept = self.base.store.keep_project(&folder, &Choices::default()).err().map(|e| e.to_string());
+                self.open_folder(folder);
+            }
+            Err(e) => new.problem = Some(e),
+        }
+    }
+
+    fn new_project(&mut self, ui: &mut Ui) {
+        let Some(new) = &mut self.creating else { return };
+        let mut cancel = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let (mut create, mut browse) = (false, false);
+        let window = egui::Window::new("New project").collapsible(false).resizable(false);
+        window.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
+            let label = ui.label("Name");
+            let r = ui.add(egui::TextEdit::singleline(&mut new.name).desired_width(420.0)).labelled_by(label.id);
+            create |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if !std::mem::replace(&mut new.asked, true) {
+                r.request_focus();
+            }
+            let label = ui.label("In the folder");
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut new.place).desired_width(340.0)).labelled_by(label.id);
+                browse = ui.button("Browse…").clicked();
+            });
+            let all = Path::new(new.place.trim()).join(new.name.trim());
+            ui.label(RichText::new(format!("Makes {}", all.display())).small().color(theme::DIM));
+            if let Some(problem) = &new.problem {
+                ui.label(RichText::new(problem).color(theme::BAD));
+            }
+            ui.horizontal(|ui| {
+                create |= ui.button(RichText::new("Create project").color(theme::ACCENT)).clicked();
+                cancel |= ui.button("Cancel").clicked();
+            });
+        });
+        if browse {
+            let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), new.place.clone());
+            thread::spawn(move || {
+                if let Some(dir) = rfd::FileDialog::new().set_directory(from).pick_folder() {
+                    let _ = tx.send(Msg::Place(dir));
+                    ctx.request_repaint();
+                }
+            });
+        }
+        if create {
+            self.create();
+        } else if cancel {
+            self.creating = None;
+            self.focus();
+        }
+    }
+
     fn receive(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Projects(list) => self.recent = list,
                 Msg::Folder(cwd) => self.open_folder(cwd),
+                Msg::Place(place) => {
+                    if let Some(new) = &mut self.creating {
+                        new.place = place.to_string_lossy().into_owned();
+                    }
+                }
+                Msg::Known(known) => {
+                    self.looking = false;
+                    self.page.known = Some(known);
+                }
                 Msg::Update(now) => {
                     if let Some(good) = &now.good {
                         self.base.exe.clone_from(&good.exe);
@@ -487,8 +597,9 @@ impl Window {
             ui.spacing_mut().interact_size.y = TAB.y;
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Settings").on_hover_text("Notifications, start and more").clicked() {
+                    if ui.button("Settings").on_hover_text("Defaults for projects, notifications, start").clicked() {
                         self.settings = !self.settings;
+                        self.look();
                     }
                     if ui.button("Keys").on_hover_text("Keyboard shortcuts (Ctrl+/)").clicked() {
                         self.keys = !self.keys;
@@ -553,7 +664,7 @@ impl Window {
     /// No project on screen: which one to open.
     fn welcome(&mut self, ui: &mut Ui) {
         let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
-        let free = !self.keys && !self.settings && self.asked.is_none();
+        let free = !self.keys && !self.settings && self.asked.is_none() && self.creating.is_none();
         if free
             && key(Key::Escape)
             && let Some(before) = self.before.filter(|b| self.at(*b).is_some())
@@ -579,6 +690,9 @@ impl Window {
         ui.horizontal(|ui| {
             if ui.button("Open folder…").on_hover_text("Any folder on this computer").clicked() {
                 self.pick_folder();
+            }
+            if ui.button("New project…").on_hover_text("Makes a new folder and opens it").clicked() {
+                self.ask_new();
             }
             let count = self.last.projects.iter().filter(|p| p.0.is_dir()).count();
             if self.open.is_empty() && count > 0 {
@@ -648,18 +762,55 @@ impl Window {
         }
     }
 
+    /// Reads what can be chosen in the defaults, once.
+    fn look(&mut self) {
+        if !self.settings || self.looking || matches!(self.page.known, Some(Ok(_))) {
+            return;
+        }
+        self.looking = true;
+        self.page.known = None;
+        // Not in a project: its own skills are no matter for the defaults.
+        let (tx, ctx, exe) = (self.tx.clone(), self.ctx.clone(), self.base.exe.clone());
+        let home = std::env::home_dir().unwrap_or_default();
+        thread::spawn(move || {
+            let _ = tx.send(Msg::Known(settings::look(&exe, &home)));
+            ctx.request_repaint();
+        });
+    }
+
     fn settings(&mut self, ui: &mut Ui) {
         let window = egui::Window::new("Settings of the app").open(&mut self.settings).collapsible(false);
         let before = self.shared.clone();
+        let height = (ui.ctx().content_rect().height() - 120.0).max(200.0);
+        let mut click = None;
         window.resizable(false).anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
-            self.shared.notify.settings(ui);
-            ui.separator();
-            ui.label("When the app starts, open");
-            for (restart, _, name) in Restart::ALL {
-                ui.radio_value(&mut self.restart, restart, name);
-            }
-            ui.checkbox(&mut self.base.intro, "Animation at the start");
+            ui.set_width(600.0);
+            ScrollArea::vertical().id_salt("app settings").max_height(height).show(ui, |ui| {
+                self.shared.notify.settings(ui);
+                ui.separator();
+                ui.label("When the app starts, open");
+                for (restart, _, name) in Restart::ALL {
+                    ui.radio_value(&mut self.restart, restart, name);
+                }
+                ui.checkbox(&mut self.base.intro, "Animation at the start");
+                ui.separator();
+                ui.label(RichText::new("DEFAULTS FOR PROJECTS").color(theme::ACCENT));
+                let text = "They count where a project has not chosen something else on its own Project settings page.";
+                ui.label(RichText::new(text).color(theme::DIM));
+                if let Some(e) = &self.not_kept {
+                    ui.label(RichText::new(format!("The settings could not be saved: {e}")).color(theme::BAD));
+                }
+                ui.add_space(4.0);
+                click = settings::show(ui, &mut self.page, &mut self.shared.defaults, None);
+            });
         });
+        if click.is_some() {
+            self.look();
+        }
+        if self.shared.defaults != before.defaults {
+            self.base.defaults.clone_from(&self.shared.defaults);
+            self.not_kept = self.base.store.keep_defaults(&self.base.defaults).err().map(|e| e.to_string());
+        }
         if self.shared != before {
             let shared = self.shared.clone();
             self.open.iter_mut().filter_map(|p| p.app.as_mut()).for_each(|a| a.share(&shared));
@@ -686,6 +837,7 @@ impl Window {
             ("Alt+Up / Down", "The conversation above or below"),
             ("Ctrl+O", "More or less detail"),
             ("Ctrl+D", "Changes in the project"),
+            ("Ctrl+,", "Settings of the project"),
             ("Ctrl+L", "To the message field"),
             ("Ctrl+End", "To the end of the conversation"),
             ("Ctrl+Shift+P", "Commands"),
@@ -770,6 +922,7 @@ impl eframe::App for Window {
         self.key_list(ui);
         self.settings(ui);
         self.ask_to_close(ui);
+        self.new_project(ui);
         if let Some(app) = self.app_mut() {
             app.ui(ui);
             self.sync();
@@ -789,7 +942,9 @@ impl eframe::App for Window {
             storage.set_string("projects", self.kept().written());
         }
         storage.set_string("restart", self.restart.written().into());
-        storage.set_string("detail", self.shared.detail.name().into());
+        if let Some(place) = &self.base.place {
+            storage.set_string("place", place.to_string_lossy().into_owned());
+        }
         storage.set_string("notify", self.shared.notify.written());
         storage.set_string("intro", self.base.intro.to_string());
         storage.set_string("commands", self.shared.commands.to_string());
@@ -857,8 +1012,41 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
     (r.on_hover_text(format!("{}\n{state}", p.cwd.display())), closed)
 }
 
+/// The folder that most of these are in; the first of equals.
+pub fn usual_place(projects: &[PathBuf]) -> Option<PathBuf> {
+    let parents: Vec<&Path> = projects.iter().filter_map(|p| p.parent()).filter(|p| p.is_dir()).collect();
+    let count = |p: &Path| parents.iter().filter(|o| same(o, p)).count();
+    parents.iter().rev().max_by_key(|p| count(p)).map(|p| p.to_path_buf())
+}
+
+/// Makes the folder of a new project.
+pub fn make(name: &str, place: &str) -> Result<PathBuf, String> {
+    let (name, place) = (name.trim(), Path::new(place.trim()));
+    if name.is_empty() {
+        return Err("Give it a name".into());
+    }
+    if name.ends_with('.') || name.contains(|c: char| c.is_control() || r#"\/:*?"<>|"#.contains(c)) {
+        return Err(r#"A name can't end with a dot or have any of \ / : * ? " < > |"#.into());
+    }
+    if !place.is_absolute() || !place.is_dir() {
+        return Err("The folder to put it in does not exist".into());
+    }
+    let folder = place.join(name);
+    match std::fs::create_dir(&folder) {
+        Ok(()) => Ok(folder),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            Err("There is already something with that name. To use that folder, take Open folder".into())
+        }
+        Err(e) => Err(format!("The folder could not be made: {e}")),
+    }
+}
+
+/// One way to write a folder.
+pub fn plain(p: &Path) -> String {
+    p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase()
+}
+
 /// The same folder, however it is written.
 fn same(a: &Path, b: &Path) -> bool {
-    let plain = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
     plain(a) == plain(b)
 }

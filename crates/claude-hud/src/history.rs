@@ -34,11 +34,11 @@ pub fn file_of(cwd: &Path, id: &str) -> Option<PathBuf> {
     file.is_file().then_some(file)
 }
 
-/// The session a running Claude has open now, and whether it is working.
-pub fn running(pid: u32) -> Option<(String, bool)> {
+/// The session a running Claude has open now, and what it does: `busy`, `idle`, or `shell` if only a command still runs.
+pub fn running(pid: u32) -> Option<(String, String)> {
     let file = claude_dir()?.join("sessions").join(format!("{pid}.json"));
     let v: Value = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
-    Some((v["sessionId"].as_str()?.to_owned(), v["status"] == "busy"))
+    Some((v["sessionId"].as_str()?.to_owned(), v["status"].as_str().unwrap_or_default().to_owned()))
 }
 
 /// Whether a Claude that runs now has this session open.

@@ -50,6 +50,8 @@ pub struct Choices {
     pub options: Options,
     /// Claude and the terminal get admin rights. Only the project's own, switched under "Project settings".
     pub admin: bool,
+    /// What the owner calls it, on its tab and on the phone. Only the project's own.
+    pub name: Option<String>,
 }
 
 impl Choices {
@@ -74,6 +76,7 @@ impl Choices {
             remote: v["remote_control"].as_bool(),
             options: Options::read(&v["options"]),
             admin: v["admin"] == true,
+            name: text("name"),
         }
     }
 
@@ -81,7 +84,7 @@ impl Choices {
         let detail = self.detail.map(Detail::name);
         json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail,
             "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents, "skills": self.skills, "mcp_servers": self.servers, "rules": self.rules.written(),
-            "remote_control": self.remote, "options": self.options.written(), "admin": self.admin})
+            "remote_control": self.remote, "options": self.options.written(), "admin": self.admin, "name": self.name})
     }
 
     /// These, and the defaults where nothing was chosen.
@@ -105,6 +108,7 @@ impl Choices {
             remote: self.remote.or(defaults.remote),
             options: self.options.clone(),
             admin: self.admin,
+            name: self.name.clone(),
         }
     }
 

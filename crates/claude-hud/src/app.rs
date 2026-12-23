@@ -220,6 +220,8 @@ pub enum Sign {
     Quiet,
     /// Something ended since the project was last on screen.
     Done,
+    /// Claude is done, but a command still runs.
+    Shell,
     /// Goes on by itself once the usage limit has reset.
     Limit,
     Working,
@@ -336,6 +338,8 @@ pub struct App {
     pub tab: Tab,
     tab_checked: Option<Instant>,
     pub tab_busy: bool,
+    /// Claude in the tab is done, but a command it started still runs.
+    tab_shell: bool,
     /// Another version than `start.exe`, for the terminal tab only.
     tab_exe: Option<PathBuf>,
     pub versions: State,
@@ -490,6 +494,7 @@ impl App {
             tab: Tab::Closed,
             tab_checked: None,
             tab_busy: false,
+            tab_shell: false,
             tab_exe: None,
             versions: State::default(),
             hide_refused: false,
@@ -788,11 +793,13 @@ impl App {
     }
 
     pub fn sign(&self) -> Sign {
+        let in_tab = matches!(self.tab, Tab::Open(_));
         let all = || std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat));
         match () {
             () if all().any(|c| !c.asks.is_empty()) => Sign::Asks,
-            () if all().any(|c| c.busy) || self.tab_busy && matches!(self.tab, Tab::Open(_)) => Sign::Working,
+            () if all().any(|c| c.busy || c.helpers()) || self.tab_busy && in_tab => Sign::Working,
             () if all().any(|c| c.auto.waits().is_some()) => Sign::Limit,
+            () if all().any(|c| !c.tasks.is_empty()) || self.shell.is_some() || self.tab_shell && in_tab => Sign::Shell,
             () if self.news => Sign::Done,
             () => Sign::Quiet,
         }
@@ -1152,7 +1159,7 @@ impl App {
         }
         let mut chosen = wants.options.args();
         if wants.remote.unwrap_or(self.start.remote) {
-            chosen.push(format!("--remote-control={}", name_of(&self.start.cwd)));
+            chosen.push(format!("--remote-control={}", self.name()));
         }
         args.extend(chosen.iter().map(String::as_str));
         args.extend(self.start.extra_args.iter().map(String::as_str));
@@ -1207,7 +1214,9 @@ impl App {
         if self.tab_checked.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
             self.tab_checked = Some(Instant::now());
             let now = t.pid.and_then(history::running);
-            let busy = now.as_ref().is_some_and(|n| n.1);
+            let is = |status| now.as_ref().is_some_and(|n| n.1 == status);
+            let busy = is("busy");
+            self.tab_shell = is("shell");
             self.news |= self.tab_busy && !busy;
             self.tab_busy = busy;
             if let Some((id, _)) = now {
@@ -1317,7 +1326,7 @@ impl App {
             session.set_permission_mode(MODE);
         }
         if wants.remote.unwrap_or(self.start.remote) {
-            session.remote(Some(&name_of(&self.start.cwd)));
+            session.remote(Some(&self.name()));
         }
         // Not with `--settings`: Claude would not let go of them when they are removed here.
         if !wants.rules.is_empty() {
@@ -1852,6 +1861,11 @@ impl App {
         all
     }
 
+    /// What the tab and the phone call it.
+    pub fn name(&self) -> String {
+        self.mine.name.clone().unwrap_or_else(|| name_of(&self.start.cwd))
+    }
+
     /// New settings for this project. They count at once, also in conversations that are open.
     pub fn choose(&mut self, mine: Choices) {
         let was = self.wants();
@@ -1893,11 +1907,21 @@ impl App {
             }
             if now.remote != was.remote {
                 let on = now.remote.unwrap_or(self.start.remote);
-                s.remote(on.then(|| name_of(&self.start.cwd)).as_deref());
+                s.remote(on.then(|| self.name()).as_deref());
             }
             if let Some(skills) = &skills {
                 s.control("apply_flag_settings", json!({"settings": skills}));
             }
+        }
+        // Claude also keeps it as the title of the conversation, so those behind it keep their own.
+        if now.name != was.name
+            && now.remote == was.remote
+            && now.remote.unwrap_or(self.start.remote)
+            && let Some(s) = &self.session
+        {
+            s.rename(&self.name());
+            // No second session on the phone; the keeper repeats it for a Claude that it starts.
+            s.remote(Some(&self.name()));
         }
         if now.rules != was.rules {
             for s in self.parked.iter().filter_map(|p| p.session.as_ref()) {
@@ -2014,7 +2038,8 @@ impl App {
             ui.label(RichText::new("PROJECT SETTINGS").color(theme::ACCENT));
             close |= ui.button("Back to chat").on_hover_text("Ctrl+,").clicked();
             // Rules are typed by hand and may protect something: they go one by one.
-            let plain = Choices { rules: mine.rules.clone(), admin: mine.admin, ..Choices::default() };
+            let plain =
+                Choices { rules: mine.rules.clone(), admin: mine.admin, name: mine.name.clone(), ..Choices::default() };
             let button = ui.add_enabled(mine != plain, egui::Button::new("Use the app's defaults"));
             if button.on_hover_text("The permission rules of this project stay").clicked() {
                 mine = plain;

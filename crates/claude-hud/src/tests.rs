@@ -1936,6 +1936,74 @@ fn a_tab_shows_its_state_and_asks_before_it_stops_something() {
 }
 
 #[test]
+fn a_tab_tells_a_command_that_still_runs_from_an_agent() {
+    let (_dir, [one]) = folders(["one"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
+    w.run_steps(12);
+    w.state_mut().chat = Chat::default();
+    let mut sign = |busy: bool, kinds: &[&str]| {
+        let tasks: Vec<_> = kinds.iter().map(|k| json!({"task_id": k, "task_type": k})).collect();
+        let line = json!({"type":"system","subtype":"background_tasks_changed","tasks":tasks}).to_string();
+        w.state_mut().event(Event::parse(&line));
+        w.state_mut().chat.busy = busy;
+        w.run_steps(3);
+        w.state().sign()
+    };
+    assert_eq!(sign(false, &["local_bash"]), Sign::Shell);
+    assert_eq!(sign(true, &["local_bash"]), Sign::Working);
+    assert_eq!(sign(false, &["local_bash", "local_agent"]), Sign::Working);
+    assert_eq!(sign(false, &[]), Sign::Quiet);
+}
+
+#[test]
+fn a_tab_gets_another_name() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let start = || Start { store: store.clone(), ..no_claude() };
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), Some(one.clone()));
+    w.state_mut().open_folder(two.clone());
+    w.run_steps(12);
+    w.get_by_label("one").click_secondary();
+    w.run_steps(12);
+    w.get_by_label("Rename…").click();
+    w.run_steps(12);
+    // The old name is selected, so typing replaces it.
+    w.event(egui::Event::Text("Main game".into()));
+    w.run_steps(3);
+    w.key_press(egui::Key::Enter);
+    w.run_steps(12);
+    assert!(w.state().pane.renaming.is_none());
+    w.get_by_label("Main game");
+    assert_eq!(store.project(&one).name.as_deref(), Some("Main game"));
+    assert_eq!(store.project(&two).name, None);
+
+    // After a start, also while its app does not run yet.
+    drop(w);
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), Some(one.clone()));
+    w.state_mut().open_folder(two);
+    w.run_steps(12);
+    w.get_by_label("Main game").click();
+    w.run_steps(12);
+    assert_eq!(w.state().name(), "Main game", "what the phone is told");
+    let key = w.state().pane.open[w.state().active().unwrap()].key;
+    // It is all that the tab says, also with admin rights.
+    let at = w.state().active().unwrap();
+    w.state_mut().pane.open[at].admin = true;
+    w.run_steps(3);
+    w.get_by_role_and_label(egui::Role::Button, "Main game");
+    w.state_mut().call(key, "one");
+    w.run_steps(3);
+    w.get_by_role_and_label(egui::Role::Button, "one");
+    w.state_mut().call(key, "");
+    w.run_steps(3);
+    w.get_by_role_and_label(egui::Role::Button, "Admin: one");
+    w.state_mut().pane.open[at].admin = false;
+    w.run_steps(3);
+    w.get_by_role_and_label(egui::Role::Button, "one");
+    assert_eq!(store.project(&one), Choices::default());
+}
+
+#[test]
 fn tabs_move_by_dragging_and_same_names_are_told_apart() {
     let (_dir, [a, b, c]) = folders(["left/app", "right/app", "other"]);
     let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(a));
@@ -4028,6 +4096,9 @@ fn live_remote_control_goes_on_and_off() {
         ..Start::default()
     });
     wait(&mut w, |a| a.chat.remote.as_ref().is_some_and(|r| r.0 == "connected"));
+    w.state_mut().choose(Choices { name: Some("claude-hud-test 2".into()), ..Choices::default() });
+    w.run_steps(12);
+    assert_eq!(w.state().chat.remote.as_ref().unwrap().0, "connected", "another name keeps it connected");
     w.state_mut().choose(Choices { remote: Some(false), ..Choices::default() });
     w.state_mut().say("/context".into());
     wait(&mut w, |a| !a.chat.busy);

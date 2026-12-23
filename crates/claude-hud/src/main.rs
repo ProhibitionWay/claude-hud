@@ -121,7 +121,7 @@ fn main() -> eframe::Result {
     let front = again.as_ref().is_none_or(|a| a.front);
     let options = eframe::NativeOptions {
         persistence_path: home.as_ref().map(|d| d.join("app.ron")),
-        viewport: theme::window().with_title("Claude HUD").with_inner_size([1200.0, 800.0]).with_active(front),
+        viewport: theme::window().with_title(window::TITLE).with_inner_size([1200.0, 800.0]).with_active(front),
         ..Default::default()
     };
     let done = eframe::run_native(

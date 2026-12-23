@@ -767,6 +767,10 @@ impl App {
         let fetching = std::mem::take(&mut self.fetching);
         let rx = std::mem::replace(&mut self.rx, channel().1);
         let mut ending = self.end_all();
+        if fetching.is_empty() {
+            // Else a tab that is opened again at once would wait for nothing.
+            return ending;
+        }
         ending.push(thread::spawn(move || {
             while !fetching.iter().all(JoinHandle::is_finished) {
                 rx.recv_timeout(Duration::from_millis(50)).into_iter().for_each(end_attached);

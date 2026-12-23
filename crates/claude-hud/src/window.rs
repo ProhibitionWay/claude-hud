@@ -218,7 +218,7 @@ impl Pane {
         self.open.iter().find(|p| same(&p.cwd, cwd)).map(|p| p.key)
     }
 
-    fn apps(&self) -> impl Iterator<Item = &App> {
+    pub fn apps(&self) -> impl Iterator<Item = &App> {
         self.open.iter().filter_map(|p| p.app.as_ref())
     }
 

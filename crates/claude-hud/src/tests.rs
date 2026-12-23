@@ -3281,3 +3281,43 @@ fn terminals_outlive_the_window_too() {
     }
     keeper.join().unwrap();
 }
+
+/// All that went on start at once, but what was asked for at the start belongs to the one on screen.
+#[test]
+fn several_projects_come_back_and_the_demo_is_on_screen() {
+    let (dir, (host, keeper)) = (tempfile::tempdir().unwrap(), keeper("several"));
+    let (_dirs, [one, two]) = folders(["one", "two"]);
+    let start = Start { exe: answering(dir.path()), host: Some(host.clone()), jarvis: true, ..Start::default() };
+    let again =
+        Start { demo: true, exe: start.exe.clone(), host: start.host.clone(), jarvis: true, ..Start::default() };
+    let mut w = windows(start, Restart::Nothing, Kept::default(), None);
+    for folder in [&one, &two] {
+        w.state_mut().open_folder(folder.clone());
+        w.state_mut().say("first".into());
+        wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    }
+    let pids = |w: &Harness<'static, Window>| {
+        let mut all: Vec<_> = w.state().pane.apps().filter_map(|a| Some(a.session.as_ref()?.pid())).collect();
+        all.sort_unstable();
+        all
+    };
+    let before = pids(&w);
+    assert_eq!(before.len(), 2);
+    leave(w, &host);
+
+    let mut w = windows(again, Restart::Nothing, Kept::default(), Some(two.clone()));
+    assert!(on_screen(&w) == two && w.state().start.demo);
+    assert_eq!(w.state().pane.apps().filter(|a| a.start.demo).count(), 1);
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    w.run_steps(12);
+    w.get_by_label("Demo 1 of 15");
+    assert_eq!(pids(&w), before, "no new Claude was started");
+    assert!(w.state().pane.apps().all(|a| a.chat.mood() == Mood::Idle), "Jarvis is at rest after the replay");
+
+    let window: &mut Window = w.state_mut();
+    for key in window.pane.open.iter().map(|p| p.key).collect::<Vec<_>>() {
+        window.close_now(key);
+    }
+    leave(w, &host);
+    keeper.join().unwrap();
+}

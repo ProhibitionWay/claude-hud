@@ -43,7 +43,7 @@ without breaking. For the owner's own use.
   conversations at once, two projects, a closed project brought back, `@file` with a picture, `look`, updater, `claude` tab and back.
 
 ## Not checked
-- `live_command_panel...` failed once in 7 runs (`tab_busy` stayed on), with both live suites running; cause unknown.
+- `live_command_panel...` failed once in 7 runs (`tab_busy` stayed on) with both live suites running.
 - By hand: dragging tabs with a real mouse, many tabs (they shrink, then scroll), a restart with "conversations" in the real app.
 - By hand: Browse in "New project", the defaults in Settings (same drawing code as the tested page).
 - By hand: Ctrl+V of a real screenshot, dropping files on the window, Add file and folder dialogs, Stop.

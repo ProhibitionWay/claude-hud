@@ -9,6 +9,7 @@ use crate::{
     notify::Notify,
     parked::{self, Parked},
     rewind::{self, Choice, Files, Rewind},
+    rules::Rules,
     settings::{self, Advice, Choices, Known, MODE, Page, Skill, Store},
     shell,
     terminal::Terminal,
@@ -183,6 +184,9 @@ pub struct App {
     /// The skills there are, once the settings were on screen.
     skills: Vec<Skill>,
     context_id: Option<String>,
+    /// The question which rules Claude took, and the conversation it was asked in.
+    pub rules_id: Option<(u64, String)>,
+    pub refused_rules: Vec<String>,
     context: Option<f64>,
     pub input: String,
     menu_pick: usize,
@@ -244,6 +248,12 @@ pub struct App {
     resume_at: Option<String>,
 }
 
+/// All of them each time, see [`Rules::written`]. Gives back the id of the question which ones Claude took.
+fn give_rules(s: &Session, rules: &Rules) -> String {
+    s.control("apply_flag_settings", json!({"settings": {"permissions": rules.written()}}));
+    s.control("get_settings", json!({}))
+}
+
 impl App {
     pub fn new(ctx: &egui::Context, key: u64, start: Start) -> App {
         let (tx, rx) = channel();
@@ -265,6 +275,8 @@ impl App {
             page: None,
             skills: Vec::new(),
             context_id: None,
+            rules_id: None,
+            refused_rules: Vec::new(),
             context: None,
             input: String::new(),
             menu_pick: 0,
@@ -841,7 +853,7 @@ impl App {
         let exe = self.tab_exe.take().unwrap_or_else(|| self.start.exe.clone());
         self.outdated = false;
         let wants = self.wants();
-        let skills = wants.skill_settings().map(|s| s.to_string());
+        let skills = wants.all_settings().map(|s| s.to_string());
         let mode = self.chat.mode.clone().or(wants.mode);
         let mut args = Vec::new();
         for (flag, value) in [
@@ -982,6 +994,10 @@ impl App {
                 if options.permission_mode.is_none() && !given {
                     session.set_permission_mode(MODE);
                 }
+                // Not with `--settings`: Claude would not let go of them when they are removed here.
+                if !wants.rules.is_empty() {
+                    self.rules_id = Some((self.generation, give_rules(&session, &wants.rules)));
+                }
                 self.session = Some(session);
                 let (tx, ctx, generation) = (self.tx.clone(), self.ctx.clone(), self.generation);
                 thread::spawn(move || {
@@ -1089,6 +1105,12 @@ impl App {
             Event::Reply { request_id, result: Ok(v) } if self.context_id.as_ref() == Some(request_id) => {
                 self.context = v["percentage"].as_f64();
             }
+            Event::Reply { request_id, result: Ok(v) }
+                if self.rules_id.as_ref().is_some_and(|(g, id)| *g == self.generation && id == request_id) =>
+            {
+                self.rules_id = None;
+                self.rules_answer(v);
+            }
             Event::Reply { request_id, result }
                 if self.rewind.as_ref().is_some_and(|r| r.request.as_ref() == Some(request_id)) =>
             {
@@ -1153,6 +1175,18 @@ impl App {
         self.apply(&was);
     }
 
+    /// A rule that Claude does not take protects nothing, so that is said aloud.
+    fn rules_answer(&mut self, settings: &Value) {
+        let Some(gone) = self.wants().rules.dropped(settings) else {
+            return self.chat.note("Claude does not say which permission rules it took. They may not count.", true);
+        };
+        if !gone.is_empty() && gone != self.refused_rules {
+            let text = format!("Claude can't read these permission rules, so they do nothing: {}", gone.join(", "));
+            self.chat.note(text, true);
+        }
+        self.refused_rules = gone;
+    }
+
     /// Tells every running Claude of this project what is different from `was`.
     fn apply(&mut self, was: &Choices) {
         let now = self.wants();
@@ -1170,6 +1204,12 @@ impl App {
             if let Some(skills) = &skills {
                 s.control("apply_flag_settings", json!({"settings": skills}));
             }
+        }
+        if now.rules != was.rules {
+            for s in self.parked.iter().filter_map(|p| p.session.as_ref()) {
+                give_rules(s, &now.rules);
+            }
+            self.rules_id = self.session.as_ref().map(|s| (self.generation, give_rules(s, &now.rules)));
         }
         if self.session.is_none() && now.mode != was.mode {
             self.chat.mode.clone_from(&now.mode);
@@ -1210,6 +1250,13 @@ impl App {
         }
     }
 
+    /// `/permissions`: the rules are on the page with the settings.
+    fn open_rules(&mut self) {
+        if self.page.is_none() {
+            self.toggle_page();
+        }
+    }
+
     fn read_known(&self) {
         let (exe, cwd) = (self.start.exe.clone(), self.start.cwd.clone());
         self.background(move || Msg::Known(settings::look(&exe, &cwd)));
@@ -1225,9 +1272,11 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("PROJECT SETTINGS").color(theme::ACCENT));
             close |= ui.button("Back to chat").on_hover_text("Ctrl+,").clicked();
-            let own = mine != Choices::default();
-            if ui.add_enabled(own, egui::Button::new("Use the app's defaults")).clicked() {
-                mine = Choices::default();
+            // Rules are typed by hand and may protect something: they go one by one.
+            let plain = Choices { rules: mine.rules.clone(), ..Choices::default() };
+            let button = ui.add_enabled(mine != plain, egui::Button::new("Use the app's defaults"));
+            if button.on_hover_text("The permission rules of this project stay").clicked() {
+                mine = plain;
             }
         });
         let text = format!(
@@ -1236,6 +1285,7 @@ impl App {
         );
         ui.label(RichText::new(text).color(theme::DIM));
         ui.add_space(8.0);
+        page.refused.clone_from(&self.refused_rules);
         let area = ScrollArea::vertical().id_salt(("project settings", self.key)).auto_shrink(false);
         let click = area.show(ui, |ui| settings::show(ui, &mut page, &mut mine, Some(&self.start.defaults))).inner;
         match click {
@@ -1249,6 +1299,10 @@ impl App {
                 page.advice = None;
                 let (exe, cwd) = (self.start.exe.clone(), self.start.cwd.clone());
                 self.background(move || Msg::Advice(settings::advise(&exe, &cwd, &skills)));
+            }
+            Some(settings::Click::Rules) => {
+                self.open_tab(Some("/permissions".into()));
+                close = true;
             }
             None => {}
         }
@@ -1276,6 +1330,7 @@ impl App {
         match action {
             Some(Action::Run(text)) => self.say(text),
             Some(Action::Terminal(text)) if text == "/diff" => self.toggle_changes(),
+            Some(Action::Terminal(text)) if text == "/permissions" => self.open_rules(),
             Some(Action::Terminal(text)) => self.open_tab(Some(text)),
             Some(Action::Model(value)) => self.set_model(value),
             Some(Action::Effort(level)) => self.set_effort(level),
@@ -1301,6 +1356,10 @@ impl App {
         if text == "/diff" {
             self.pictures.extend(pictures);
             return self.toggle_changes();
+        }
+        if text == "/permissions" {
+            self.pictures.extend(pictures);
+            return self.open_rules();
         }
         let command = text.strip_prefix('/').and_then(|t| t.split_whitespace().next());
         let reported = |c: &str| self.info["commands"].as_array().is_some_and(|all| all.iter().any(|r| r["name"] == c));

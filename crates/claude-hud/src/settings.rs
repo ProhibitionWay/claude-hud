@@ -2,7 +2,13 @@
 //! what it leaves open comes from the defaults of the app. Claude's own settings files are never touched: it gets
 //! everything as options and requests.
 
-use crate::{app::name_of, attach, chat::Detail, theme};
+use crate::{
+    app::name_of,
+    attach,
+    chat::Detail,
+    rules::{self, Rules},
+    theme,
+};
 use claude_link::{Event, Options, Session};
 use eframe::egui::{self, Align, ComboBox, Layout, RichText, Ui};
 use serde_json::{Map, Value, json};
@@ -26,6 +32,8 @@ pub struct Choices {
     pub mode: Option<String>,
     pub detail: Option<Detail>,
     pub skills: BTreeMap<String, bool>,
+    /// Added to those of the defaults and of Claude's own settings.
+    pub rules: Rules,
 }
 
 impl Choices {
@@ -39,12 +47,14 @@ impl Choices {
             mode: text("mode"),
             detail,
             skills: skills.filter_map(|(name, on)| Some((name.clone(), on.as_bool()?))).collect(),
+            rules: Rules::read(&v["rules"]),
         }
     }
 
     fn written(&self) -> Value {
         let detail = self.detail.map(Detail::name);
-        json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail, "skills": self.skills})
+        json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail, "skills": self.skills,
+            "rules": self.rules.written()})
     }
 
     /// These, and the defaults where nothing was chosen.
@@ -58,6 +68,7 @@ impl Choices {
             mode: or(&self.mode, &defaults.mode),
             detail: self.detail.or(defaults.detail),
             skills,
+            rules: self.rules.and(&defaults.rules),
         }
     }
 
@@ -69,6 +80,17 @@ impl Choices {
     /// Whether it is on, all in all.
     pub fn on(&self, skill: &Skill) -> bool {
         self.skills.get(&skill.name).copied().unwrap_or(skill.on)
+    }
+
+    /// Skills and rules, for a Claude that nothing can be changed in later: it never forgets a rule given like this.
+    pub fn all_settings(&self) -> Option<Value> {
+        let skills = self.skill_settings();
+        if self.rules.is_empty() {
+            return skills;
+        }
+        let mut all = skills.unwrap_or_else(|| json!({}));
+        all["permissions"] = self.rules.written();
+        Some(all)
     }
 
     /// For Claude's `--settings`. `None`: nothing was chosen.
@@ -180,6 +202,8 @@ pub struct Known {
     pub models: Vec<Value>,
     pub modes: Vec<String>,
     pub skills: Vec<Skill>,
+    /// The permission rules in Claude's own settings files, and which file.
+    pub rules: Vec<(String, Rules)>,
 }
 
 /// Asks a Claude of its own, without our choices, or skills that are off would be missing. Uses no tokens.
@@ -192,6 +216,7 @@ pub fn look(exe: &Path, cwd: &Path) -> Result<Known, String> {
     let mut info = reply(&events, "hud-0")?;
     // What Claude's settings files turn off is in none of the lists, unless it is turned on for this look.
     let own = reply(&events, &session.control("get_settings", json!({})))?;
+    let rules = rules::in_files(&own);
     let own = own["effective"]["skillOverrides"].as_object().cloned().unwrap_or_default();
     let hidden: Vec<&str> = own.iter().filter(|(_, how)| *how == "off").map(|(name, _)| name.as_str()).collect();
     if !hidden.is_empty() {
@@ -237,7 +262,7 @@ pub fn look(exe: &Path, cwd: &Path) -> Result<Known, String> {
     skills.extend(gone);
     skills.retain(|s| !s.name.is_empty());
     skills.sort_by(|a, b| (!a.builtin, &a.name).cmp(&(!b.builtin, &b.name)));
-    Ok(Known { models: list(&info["models"]), modes: claude_link::permission_modes(exe), skills })
+    Ok(Known { models: list(&info["models"]), modes: claude_link::permission_modes(exe), skills, rules })
 }
 
 /// A short-lived Claude that leaves no conversation behind.
@@ -348,6 +373,9 @@ pub struct Page {
     /// `None` in `advice` while `asking`: on its way.
     pub advice: Option<Result<BTreeMap<String, Advice>, String>>,
     pub asking: bool,
+    /// Rules of ours that Claude can't read.
+    pub refused: Vec<String>,
+    rule: rules::Draft,
     search: String,
 }
 
@@ -356,6 +384,8 @@ pub enum Click {
     Advise,
     /// Read again what can be chosen.
     Look,
+    /// Open Claude's own screen for the rules in its files.
+    Rules,
 }
 
 /// Draws the choices. `defaults`: those of the app, if these belong to a project.
@@ -409,7 +439,12 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
         ui.label(RichText::new("In this mode Claude does everything without asking you.").color(theme::WARN));
     }
     ui.add_space(10.0);
-    skills(ui, page, choices, defaults)
+    let ours = defaults.map(|d| ("the app's defaults".to_owned(), d.rules.clone()));
+    let others: Vec<_> = ours.into_iter().chain(known.rules.iter().cloned()).collect();
+    let in_project = defaults.is_some();
+    let files = rules::show(ui, &mut page.rule, &mut choices.rules, &others, &page.refused, in_project);
+    ui.add_space(10.0);
+    skills(ui, page, choices, defaults).or(files.then_some(Click::Rules))
 }
 
 /// One line with a dropdown. `options`: value, what is shown, what it is about.

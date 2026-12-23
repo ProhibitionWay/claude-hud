@@ -12,6 +12,7 @@ mod intro;
 mod notify;
 mod parked;
 mod rewind;
+mod rules;
 mod settings;
 mod shell;
 mod terminal;

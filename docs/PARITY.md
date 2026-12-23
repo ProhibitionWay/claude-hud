@@ -30,7 +30,8 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Branch | Tab | - | |
 | Background tasks | Native | T L | list with time and Stop; their output: Tab |
 | Agents | Native | T | their steps are in their card; managing them: Tab |
-| MCP, plugins, hooks, memory, permissions, settings | Tab | - | hooks of the owner run in our sessions too |
+| Permission rules | Native | T L | on the Project settings page (`/permissions`), per project and as defaults; those in Claude's files are shown, changing them: Tab |
+| MCP, plugins, hooks, memory, settings | Tab | - | hooks of the owner run in our sessions too |
 | Review of all changes (`/diff`) | Native | T | since the last commit, from git; a click on a line writes about it. Changes per turn: missing |
 | Export, copy the last answer | Tab | - | |
 | Voice | Tab | - | |

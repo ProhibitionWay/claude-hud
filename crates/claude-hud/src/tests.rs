@@ -1156,6 +1156,88 @@ fn jarvis_moves_differently_in_every_state() {
 }
 
 #[test]
+fn jarvis_and_the_lines_stay_where_they_are() {
+    // The lines over the whole width of the side panel and of the message field, and where Jarvis is.
+    let places = |w: &Harness<'static, Window>, mood: Mood| {
+        let edge = w.get_by_label("New chat").rect().right();
+        let mut lines = (Vec::new(), Vec::new());
+        for s in &w.output().shapes {
+            if let egui::Shape::LineSegment { points: [a, b], .. } = &s.shape
+                && a.y == b.y
+                && (b.x - a.x).abs() > 100.0
+                && a.y > 60.0
+            {
+                if a.x.max(b.x) < edge + 20.0 {
+                    lines.0.push(a.y)
+                } else {
+                    lines.1.push(a.y)
+                };
+            }
+        }
+        lines.0.sort_by(f32::total_cmp);
+        let jarvis = w.get_all_by_label(mood.name()).map(|n| n.rect()).find(|r| r.right() < edge + 20.0);
+        (lines.0, lines.1, jarvis.unwrap_or_else(|| panic!("{mood:?} is not beside Jarvis")).top())
+    };
+    let ask = RECORDED.lines().filter(|l| matches!(Event::parse(l), Event::Ask(_)));
+    let asks: Vec<&str> = ask.collect();
+    let task = json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a","task_type":"bash","description":"build"}]}).to_string();
+    let retry = json!({"type":"system","subtype":"api_retry","attempt":1,"max_retries":10}).to_string();
+    let compacting = json!({"type":"system","subtype":"status","status":"compacting"}).to_string();
+    let tool = |name: &str| {
+        json!({"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"t","name":name,"input":{}}]}})
+            .to_string()
+    };
+    let mut all: Vec<(bool, String, Mood)> = vec![
+        (false, task, Mood::Background),
+        (true, "{}".into(), Mood::Waiting),
+        (true, retry, Mood::Retrying),
+        (true, compacting, Mood::Compacting),
+    ];
+    for (name, mood) in [
+        ("Read", Mood::Reading),
+        ("Edit", Mood::Editing),
+        ("Bash", Mood::Running),
+        ("Agent", Mood::Agents),
+        ("Skill", Mood::Working),
+    ] {
+        all.push((true, tool(name), mood));
+    }
+    let live = |kind: &str| {
+        json!({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":kind}}}).to_string()
+    };
+    all.extend([(true, live("thinking"), Mood::Thinking), (true, live("text"), Mood::Writing)]);
+    all.extend(asks.iter().map(|a| (true, a.to_string(), Mood::Asking)));
+
+    for (size, scale) in
+        [((1900.0, 1000.0), 1.0), ((1083.0, 553.0), 1.75), ((1280.0, 660.0), 1.25), ((960.0, 700.0), 2.0)]
+    {
+        let mut w = window(Start { jarvis: true, ..no_claude() });
+        w.set_pixels_per_point(scale);
+        w.run_steps(2);
+        w.set_size(size.into());
+        w.run_steps(12);
+        w.state_mut().chat = Chat::default();
+        w.run_steps(12);
+        let rest = places(&w, Mood::Idle);
+        assert_eq!(rest.0.len(), 2, "one above and one below Jarvis: {rest:?}");
+        assert!(rest.1.iter().any(|y| (y - rest.0[1]).abs() < 0.1), "one line over both panels: {rest:?} {size:?}");
+        for (busy, event, mood) in &all {
+            w.state_mut().chat = Chat { busy: *busy, ..Chat::default() };
+            if event != "{}" {
+                w.state_mut().event(Event::parse(event));
+            }
+            w.run_steps(12);
+            assert_eq!(places(&w, *mood), rest, "{mood:?} at {size:?} x {scale}");
+        }
+        w.state_mut().chat = Chat::default();
+        w.state_mut().input = "a\nb\nc\nd\ne\nf\ng\nh\ni".into();
+        w.run_steps(12);
+        let typed = places(&w, Mood::Idle);
+        assert_eq!((typed.0, typed.2), (rest.0, rest.2), "a long message at {size:?}");
+    }
+}
+
+#[test]
 fn jarvis_is_switched_for_each_window() {
     let (_dir, [one, two]) = folders(["one", "two"]);
     let mut w = windows(Start { jarvis: true, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one));

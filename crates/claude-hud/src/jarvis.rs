@@ -13,6 +13,8 @@ const RATE: f32 = 15.0;
 /// At rest a light goes round once in so many seconds, and takes so long for it.
 const REST: f32 = 9.0;
 const ROUND: f32 = 1.5;
+/// The core.
+const EYE: Color32 = Color32::from_rgb(255, 130, 35);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mood {
@@ -101,10 +103,19 @@ pub fn frame(mood: Mood, t: f32) -> Vec<Vec<(char, f32)>> {
     (0..ROWS).map(|y| (0..COLUMNS).map(|x| cell(mood, t, x, y)).collect()).collect()
 }
 
+/// From the middle to the right and down; 1 is the edge. A line is twice as high as a character is wide; `show` sees to that.
+fn place(x: usize, y: usize) -> (f32, f32) {
+    ((x as f32 - (COLUMNS - 1) as f32 / 2.0) / 12.5, (y as f32 - (ROWS - 1) as f32 / 2.0) / 6.25)
+}
+
+/// Part of the eye. While he asks there is a question mark instead, and without Claude it is out.
+fn eye(mood: Mood, x: usize, y: usize) -> bool {
+    let (dx, dy) = place(x, y);
+    dx.hypot(dy) < 0.27 && !matches!(mood, Mood::Asking | Mood::Offline)
+}
+
 fn cell(mood: Mood, t: f32, x: usize, y: usize) -> (char, f32) {
-    // A line is twice as high as a character is wide; `show` sees to that.
-    let dx = (x as f32 - (COLUMNS - 1) as f32 / 2.0) / 12.5;
-    let dy = (y as f32 - (ROWS - 1) as f32 / 2.0) / 6.25;
+    let (dx, dy) = place(x, y);
     let r = dx.hypot(dy);
     // From the top, clockwise, 0 to 1.
     let turn = (dx.atan2(-dy) / TAU).rem_euclid(1.0);
@@ -119,7 +130,7 @@ fn cell(mood: Mood, t: f32, x: usize, y: usize) -> (char, f32) {
     let rest = match () {
         () if outer => ('.', 0.45),
         () if inner => (':', 0.35),
-        () if core => (if r < 0.1 { '@' } else { 'o' }, 0.6),
+        () if core => (if r < 0.1 { '@' } else { 'o' }, 0.9),
         () => (' ', 0.0),
     };
     let heart = |strength: f32| (if r < 0.1 { '@' } else { 'o' }, strength);
@@ -139,7 +150,7 @@ fn cell(mood: Mood, t: f32, x: usize, y: usize) -> (char, f32) {
         Mood::Waiting => match (behind(t * 0.5) * 3.0).fract() {
             b if outer && b < 0.25 => ('*', 1.0),
             b if outer && b < 0.55 => ('+', 0.6),
-            _ if core => heart(0.4 + 0.4 * wave(3.0)),
+            _ if core => heart(0.6 + 0.4 * wave(3.0)),
             _ => rest,
         },
         // Two broken rings turn against each other.
@@ -154,6 +165,7 @@ fn cell(mood: Mood, t: f32, x: usize, y: usize) -> (char, f32) {
             let loud = ((x as f32 * 0.9 + t * 7.0).sin() * (x as f32 * 0.37 - t * 3.3).sin()).abs();
             let high = (0.1 + 0.75 * loud) * (1.0 - dx * dx);
             match () {
+                () if core => heart(0.6 + 0.4 * wave(7.0)),
                 () if outer => ('.', 0.5),
                 () if r < 0.86 && dy.abs() < high => ('|', 1.0 - 0.5 * dy.abs() / high),
                 () => (' ', 0.0),
@@ -170,6 +182,7 @@ fn cell(mood: Mood, t: f32, x: usize, y: usize) -> (char, f32) {
         Mood::Editing => {
             let line = (t * 0.55).fract() * 2.6 - 1.3;
             match () {
+                () if core => heart(0.8),
                 () if (dy - line).abs() < 0.09 => ('=', 1.0),
                 () if dy < line && !outer => (if (x + y).is_multiple_of(2) { '+' } else { '-' }, 0.55),
                 () if outer => ('.', 0.5),
@@ -233,7 +246,7 @@ fn cell(mood: Mood, t: f32, x: usize, y: usize) -> (char, f32) {
         Mood::Limit => match () {
             () if outer => (if turn < (t / 12.0).fract() { 'o' } else { '.' }, 0.7),
             () if r < 0.7 && behind(t / 12.0) < 0.06 => ('+', 0.9),
-            () if core => heart(0.5),
+            () if core => heart(0.8),
             () => (' ', 0.0),
         },
     }
@@ -272,8 +285,9 @@ pub fn show(ui: &mut Ui, mood: Mood, more: &str) {
                 TextFormat { line_height: Some(line), ..TextFormat::simple(font.clone(), theme::DIM) },
             );
         }
-        for run in row.chunk_by(|a, b| step(a.1) == step(b.1)) {
-            let color = mood.color().gamma_multiply(f32::from(step(run[0].1)) / 10.0);
+        let row: Vec<_> = row.iter().enumerate().map(|(x, c)| (c.0, step(c.1), eye(mood, x, n))).collect();
+        for run in row.chunk_by(|a, b| (a.1, a.2) == (b.1, b.2)) {
+            let color = if run[0].2 { EYE } else { mood.color() }.gamma_multiply(f32::from(run[0].1) / 10.0);
             let format = TextFormat::simple(font.clone(), color);
             let format = TextFormat { line_height: Some(line), extra_letter_spacing: line / 2.0 - wide, ..format };
             job.append(&run.iter().map(|c| c.0).collect::<String>(), 0.0, format);

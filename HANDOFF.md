@@ -18,7 +18,7 @@ without breaking. For the owner's own use.
   `App::choose`, `apply`, `show_page`; defaults and "New project" in `window.rs`. Given to Claude by `--settings`, never written to its files.
 - `rules.rs` permission rules (in `Choices`), drawn on the same page; `give_rules`, `rules_answer` in `app.rs` send them and check what Claude took.
 - `autorun.rs` compacting at a limit, Auto-Run, "Get it done"; `Chat::steer`, `Choices::tune` (settings). `App::act`, `take_over`; `saved.rs` asks git. `docs/AUTORUN.md`.
-- `jarvis.rs` the orb in the side panel: `Mood` from `Chat::mood` (`follow` reads the signals), `cell` draws; on or off per window (`Pane::jarvis`).
+- `jarvis.rs` the orb in the side panel: `Mood` from `Chat::mood` (`follow` reads the signals), `cell` draws; per window (`Pane::jarvis`). `App::passing`: what comes and goes, above the field.
 - `gauges.rs` the bars left of the message field (`App::below`, `Foot`).
 - `chat.rs` events to items (no drawing), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
 - `parked.rs` conversations at work off screen: `App::park`, `unpark`. Each has its own `generation`, used once.
@@ -35,7 +35,7 @@ without breaking. For the owner's own use.
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.24.1`; v0.24.2 (animation) and v0.25.0 wait for the owner's test (2026-12-23, owner's OK).
+- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.24.1`; v0.24.2 to v0.25.1 (animation, Jarvis) wait for the owner's test (2026-12-23, owner's OK).
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.

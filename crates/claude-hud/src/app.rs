@@ -1705,10 +1705,9 @@ impl App {
 
     fn side(&mut self, ui: &mut Ui) {
         // A long question or message must not take the place of the conversations.
-        let height = self.foot.height.min(260.0).max(self.foot.top + 8.0);
-        // The line of a panel without a frame is drawn one point higher.
+        let height = self.foot.height.min(260.0).max(self.foot.top);
         let edge = ui.ctx().content_rect().max.y - ui.max_rect().max.y;
-        let tools = Panel::bottom("tools").resizable(false).frame(egui::Frame::NONE).exact_size(height - edge - 1.0);
+        let tools = Panel::bottom("tools").resizable(false).frame(egui::Frame::NONE).exact_size(height - edge);
         // In a low window the conversations need the place.
         let room = ui.available_height() - height > jarvis::HEIGHT + 165.0;
         tools.show(ui, |ui| self.tools(ui, room));
@@ -1956,8 +1955,21 @@ impl App {
         found.into_iter().map(pick).collect()
     }
 
-    /// `tall`: the least height of the message field. Gives its place.
-    fn bottom(&mut self, ui: &mut Ui, tall: f32) -> egui::Rect {
+    /// What comes and goes with the work: questions, tasks, what Claude does. It has a place of its own above the message
+    /// field, so nothing else moves with it.
+    fn passing(&mut self, ui: &mut Ui) {
+        if !self.chat.busy {
+            self.busy_since = None;
+        }
+        let quiet = self.chat.asks.is_empty() && self.rewind.is_none() && self.chat.tasks.is_empty();
+        if quiet && !self.chat.busy && self.shell.is_none() && !self.input.starts_with('!') {
+            return;
+        }
+        let panel = Panel::bottom("passing").resizable(false).show_separator_line(false);
+        panel.show(ui, |ui| view::column(ui, |ui| self.passing_lines(ui)));
+    }
+
+    fn passing_lines(&mut self, ui: &mut Ui) {
         ui.add_space(4.0);
         if let Some(ask) = self.chat.asks.first() {
             let id = ask.request_id.clone();
@@ -1983,9 +1995,14 @@ impl App {
             self.session.as_ref().map(|s| s.stop_task(&id));
             self.chat.tasks.iter_mut().filter(|t| t.id == id).for_each(|t| t.stopping = true);
         }
-        self.take_given(ui);
         self.shell_status(ui);
         self.status(ui);
+    }
+
+    /// `tall`: the least height of the message field. Gives its place.
+    fn bottom(&mut self, ui: &mut Ui, tall: f32) -> egui::Rect {
+        ui.add_space(4.0);
+        self.take_given(ui);
         let field = egui::Id::unique(("message", self.key));
         let focused = ui.memory(|m| m.has_focus(field));
         let cursor = egui::TextEdit::load_state(ui.ctx(), field).and_then(|s| s.cursor.char_range());
@@ -2372,11 +2389,17 @@ impl App {
             let (top, bottom) = shown.inner.map_or((Foot::default().top, Foot::default().bottom), |card| {
                 (area.max.y - card.min.y, area.max.y - card.max.y)
             });
-            let foot = Foot { height: area.height(), top, bottom };
-            if foot != self.foot {
+            // A longer message makes the field higher, and only that. The place of the side panel stays.
+            let plain = self.input.is_empty() && self.pictures.is_empty();
+            let height = if plain { area.height() } else { self.foot.height - self.foot.top + top };
+            let foot = Foot { height, top, bottom };
+            // Less than a point is only rounding.
+            let same = !plain && (top - self.foot.top).abs() < 1.0;
+            if foot != self.foot && !same {
                 self.foot = foot;
                 ui.ctx().request_repaint();
             }
+            self.passing(ui);
             egui::CentralPanel::default().show(ui, |ui| {
                 if !self.show_changes(ui) && !self.show_page(ui) {
                     self.conversation(ui);

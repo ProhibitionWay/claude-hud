@@ -1,26 +1,217 @@
 //! Colours and fonts of the HUD look.
 
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
-use std::sync::Arc;
+use std::{cell::Cell, sync::Arc};
 
-/// The eye of Jarvis, as in the icon.
-pub const EYE: Color32 = {
-    let [r, g, b] = crate::icon::EYE;
+/// How the whole app looks. The owner picks it in the settings.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Look {
+    #[default]
+    Jarvis,
+    /// As Claude Code in a new Windows Terminal: its dark theme, their colours and font.
+    Terminal,
+}
+
+impl Look {
+    pub const ALL: [(Look, &str, &str); 2] =
+        [(Look::Jarvis, "jarvis", "JARVIS"), (Look::Terminal, "terminal", "Claude terminal")];
+
+    pub fn read(text: &str) -> Look {
+        Look::ALL.iter().find(|l| l.1 == text).map_or_else(Look::default, |l| l.0)
+    }
+
+    pub fn written(self) -> &'static str {
+        Look::ALL.iter().find(|l| l.0 == self).map_or("", |l| l.1)
+    }
+
+    const fn palette(self) -> &'static Palette {
+        match self {
+            Look::Jarvis => &JARVIS,
+            Look::Terminal => &TERMINAL,
+        }
+    }
+}
+
+struct Palette {
+    eye: Color32,
+    accent: Color32,
+    dim: Color32,
+    warn: Color32,
+    admin: Color32,
+    bad: Color32,
+    good: Color32,
+    card: Color32,
+    text: Color32,
+    deep: Color32,
+    back: Color32,
+    line: Color32,
+    marked: Color32,
+    /// The text of a button that is on.
+    chosen: Color32,
+    /// The bars of the usage limits.
+    fill: Color32,
+    /// Buttons: at rest, under the mouse, pressed, with their menu open.
+    buttons: [Color32; 4],
+    /// The terminal: its text, its cursor, and the 16 colours of programs.
+    letters: Color32,
+    cursor: Color32,
+    ansi: [Color32; 16],
+}
+
+const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
     Color32::from_rgb(r, g, b)
+}
+
+const JARVIS: Palette = Palette {
+    // As in the icon.
+    eye: {
+        let [r, g, b] = crate::icon::EYE;
+        rgb(r, g, b)
+    },
+    accent: rgb(80, 215, 255),
+    dim: rgb(110, 145, 165),
+    warn: rgb(255, 190, 80),
+    admin: rgb(255, 130, 30),
+    bad: rgb(255, 105, 105),
+    good: rgb(95, 225, 160),
+    card: rgb(11, 24, 34),
+    text: rgb(208, 228, 238),
+    deep: rgb(3, 8, 12),
+    back: rgb(5, 12, 18),
+    line: rgb(28, 66, 84),
+    marked: rgb(20, 85, 110),
+    chosen: rgb(80, 215, 255),
+    fill: rgb(38, 132, 164),
+    buttons: [rgb(14, 34, 47), rgb(20, 52, 70), rgb(28, 78, 102), rgb(16, 42, 58)],
+    letters: rgb(208, 228, 238),
+    cursor: rgb(80, 215, 255),
+    ansi: [
+        rgb(20, 34, 44),
+        rgb(235, 95, 95),
+        rgb(85, 205, 145),
+        rgb(235, 180, 80),
+        rgb(85, 150, 245),
+        rgb(200, 125, 235),
+        rgb(70, 195, 230),
+        rgb(195, 212, 222),
+        rgb(100, 128, 145),
+        rgb(255, 125, 125),
+        rgb(120, 240, 180),
+        rgb(255, 210, 115),
+        rgb(125, 180, 255),
+        rgb(225, 160, 255),
+        rgb(115, 228, 255),
+        rgb(240, 248, 252),
+    ],
 };
-pub const ACCENT: Color32 = Color32::from_rgb(80, 215, 255);
-pub const DIM: Color32 = Color32::from_rgb(110, 145, 165);
-pub const WARN: Color32 = Color32::from_rgb(255, 190, 80);
+
+/// Claude Code 2.1.357, theme "dark", on "Campbell", the default of Windows Terminal.
+const TERMINAL: Palette = Palette {
+    eye: rgb(255, 255, 255),
+    accent: rgb(215, 119, 87),
+    dim: rgb(153, 153, 153),
+    warn: rgb(255, 193, 7),
+    // Orange is the accent here.
+    admin: rgb(175, 135, 255),
+    bad: rgb(255, 107, 128),
+    good: rgb(78, 186, 101),
+    card: rgb(28, 28, 28),
+    text: rgb(255, 255, 255),
+    deep: rgb(12, 12, 12),
+    back: rgb(12, 12, 12),
+    line: rgb(80, 80, 80),
+    marked: rgb(38, 79, 120),
+    chosen: rgb(255, 255, 255),
+    fill: rgb(177, 185, 249),
+    buttons: [rgb(38, 38, 38), rgb(55, 55, 55), rgb(75, 75, 75), rgb(50, 50, 50)],
+    letters: rgb(204, 204, 204),
+    cursor: rgb(255, 255, 255),
+    ansi: [
+        rgb(12, 12, 12),
+        rgb(197, 15, 31),
+        rgb(19, 161, 14),
+        rgb(193, 156, 0),
+        rgb(0, 55, 218),
+        rgb(136, 23, 152),
+        rgb(58, 150, 221),
+        rgb(204, 204, 204),
+        rgb(118, 118, 118),
+        rgb(231, 72, 86),
+        rgb(22, 198, 12),
+        rgb(249, 241, 165),
+        rgb(59, 120, 255),
+        rgb(180, 0, 158),
+        rgb(97, 214, 214),
+        rgb(242, 242, 242),
+    ],
+};
+
+thread_local! {
+    /// All windows are drawn by one thread. Tests run side by side, each with its own.
+    static LOOK: Cell<Look> = const { Cell::new(Look::Jarvis) };
+}
+
+fn now() -> &'static Palette {
+    LOOK.get().palette()
+}
+
+/// His name, as wide as his button has room for.
+pub fn jarvis() -> &'static str {
+    if LOOK.get() == Look::Terminal { "JARVIS" } else { "J.A.R.V.I.S" }
+}
+
+/// The eye of Jarvis.
+pub fn eye() -> Color32 {
+    now().eye
+}
+pub fn accent() -> Color32 {
+    now().accent
+}
+pub fn dim() -> Color32 {
+    now().dim
+}
+pub fn warn() -> Color32 {
+    now().warn
+}
 /// Only for admin rights.
-pub const ADMIN: Color32 = Color32::from_rgb(255, 130, 30);
-pub const BAD: Color32 = Color32::from_rgb(255, 105, 105);
-pub const GOOD: Color32 = Color32::from_rgb(95, 225, 160);
-pub const CARD: Color32 = Color32::from_rgb(11, 24, 34);
-pub const TEXT: Color32 = Color32::from_rgb(208, 228, 238);
-/// Inside fields and bars.
-pub const DEEP: Color32 = Color32::from_rgb(3, 8, 12);
-const BACK: Color32 = Color32::from_rgb(5, 12, 18);
-pub const LINE: Color32 = Color32::from_rgb(28, 66, 84);
+pub fn admin() -> Color32 {
+    now().admin
+}
+pub fn bad() -> Color32 {
+    now().bad
+}
+pub fn good() -> Color32 {
+    now().good
+}
+pub fn card() -> Color32 {
+    now().card
+}
+pub fn text() -> Color32 {
+    now().text
+}
+/// Inside fields and bars, and behind the terminal.
+pub fn deep() -> Color32 {
+    now().deep
+}
+pub fn line() -> Color32 {
+    now().line
+}
+/// Behind selected text.
+pub fn marked() -> Color32 {
+    now().marked
+}
+pub fn fill() -> Color32 {
+    now().fill
+}
+pub fn letters() -> Color32 {
+    now().letters
+}
+pub fn cursor() -> Color32 {
+    now().cursor
+}
+pub fn ansi(i: usize) -> Color32 {
+    now().ansi[i]
+}
 
 /// What all windows of the app have in common.
 pub fn window() -> egui::ViewportBuilder {
@@ -32,39 +223,49 @@ pub fn window() -> egui::ViewportBuilder {
         .with_min_inner_size([480.0, 300.0])
 }
 
-pub fn apply(ctx: &egui::Context) {
+/// Once at the start.
+pub fn apply(ctx: &egui::Context, look: Look) {
     ctx.set_theme(egui::Theme::Dark);
-    ctx.set_fonts(fonts());
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(9.0, 4.0);
         for size in s.text_styles.values_mut() {
             size.size *= 1.08;
         }
+    });
+    wear(ctx, look);
+}
+
+/// Another look, at once.
+pub fn wear(ctx: &egui::Context, look: Look) {
+    LOOK.set(look);
+    ctx.set_fonts(fonts(look));
+    let p = look.palette();
+    ctx.all_styles_mut(|s| {
         let mut v = Visuals::dark();
-        v.panel_fill = BACK;
-        v.window_fill = CARD;
-        v.window_stroke = Stroke::new(1.0, LINE);
-        v.extreme_bg_color = DEEP;
-        v.faint_bg_color = CARD;
-        v.hyperlink_color = ACCENT;
-        v.warn_fg_color = WARN;
-        v.error_fg_color = BAD;
-        v.selection.bg_fill = Color32::from_rgb(20, 85, 110);
-        v.selection.stroke = Stroke::new(1.0, ACCENT);
+        v.panel_fill = p.back;
+        v.window_fill = p.card;
+        v.window_stroke = Stroke::new(1.0, p.line);
+        v.extreme_bg_color = p.deep;
+        v.faint_bg_color = p.card;
+        v.hyperlink_color = p.accent;
+        v.warn_fg_color = p.warn;
+        v.error_fg_color = p.bad;
+        v.selection.bg_fill = p.marked;
+        v.selection.stroke = Stroke::new(1.0, p.chosen);
         let w = &mut v.widgets;
-        w.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
-        w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+        w.noninteractive.bg_stroke = Stroke::new(1.0, p.line);
+        w.noninteractive.fg_stroke = Stroke::new(1.0, p.text);
         for (state, fill, line) in [
-            (&mut w.inactive, Color32::from_rgb(14, 34, 47), LINE),
-            (&mut w.hovered, Color32::from_rgb(20, 52, 70), ACCENT),
-            (&mut w.active, Color32::from_rgb(28, 78, 102), ACCENT),
-            (&mut w.open, Color32::from_rgb(16, 42, 58), LINE),
+            (&mut w.inactive, p.buttons[0], p.line),
+            (&mut w.hovered, p.buttons[1], p.accent),
+            (&mut w.active, p.buttons[2], p.accent),
+            (&mut w.open, p.buttons[3], p.line),
         ] {
             state.bg_fill = fill;
             state.weak_bg_fill = fill;
             state.bg_stroke = Stroke::new(1.0, line);
-            state.fg_stroke = Stroke::new(1.0, TEXT);
+            state.fg_stroke = Stroke::new(1.0, p.text);
             state.corner_radius = CornerRadius::same(3);
         }
         s.visuals = v;
@@ -76,7 +277,7 @@ pub fn terminal_font() -> FontFamily {
 }
 
 /// Windows' own fonts where they exist; egui's fonts stay behind them for missing characters.
-fn fonts() -> FontDefinitions {
+fn fonts(look: Look) -> FontDefinitions {
     let mut f = FontDefinitions::default();
     let mut add = |family, file: &str, first: bool| {
         if let Ok(bytes) = std::fs::read(format!("C:/Windows/Fonts/{file}")) {
@@ -87,6 +288,11 @@ fn fonts() -> FontDefinitions {
     };
     add(FontFamily::Proportional, "segoeui.ttf", true);
     add(FontFamily::Monospace, "consola.ttf", true);
+    // Not on every PC; then it stays with the others.
+    if look == Look::Terminal {
+        add(FontFamily::Proportional, "CascadiaMono.ttf", true);
+        add(FontFamily::Monospace, "CascadiaMono.ttf", true);
+    }
     add(FontFamily::Proportional, "seguisym.ttf", false);
     add(FontFamily::Monospace, "seguisym.ttf", false);
     // The terminal keeps the letters where the font has them: lines and blocks must meet from cell to cell.

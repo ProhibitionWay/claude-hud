@@ -152,7 +152,7 @@ fn fit((name, about): &(&str, &str), wanted: &str) -> bool {
 pub fn show(ui: &mut Ui, info: &Value, now: &Options, draft: &mut Draft, wanted: &str) -> Option<Click> {
     let mut click = None;
     let about = "For every chat in this project. An open one starts again with them once Claude is idle, and goes on.";
-    ui.label(RichText::new(about).small().color(theme::DIM));
+    ui.label(RichText::new(about).small().color(theme::dim()));
     let shown: Vec<_> = ALL.iter().filter(|o| fit(o, wanted)).collect();
     tiles(ui, &shown, |ui, (name, about)| {
         let set = match *name {
@@ -226,7 +226,7 @@ fn menu(ui: &mut Ui, name: &str, info: &Value, now: &Options, draft: &mut Draft)
             let refused = typed(text).1;
             if !refused.is_empty() {
                 let text = format!("Not passed on, the app can't work with it: {}", refused.join(" "));
-                ui.label(RichText::new(text).small().color(theme::WARN));
+                ui.label(RichText::new(text).small().color(theme::warn()));
             }
             if ui.button("Use them").clicked() || enter(ui, &r) {
                 new.other = text.trim().to_owned();

@@ -72,6 +72,7 @@ fn main() -> eframe::Result {
     let mut again: Option<app::Again> = None;
     let mut folders = Vec::new();
     let mut home: Option<PathBuf> = None;
+    let mut look = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -90,6 +91,8 @@ fn main() -> eframe::Result {
                 let how = args.next().unwrap_or_default();
                 again = Some(app::Again { front: how == "front", minimized: how == "minimized", ..Default::default() });
             }
+            // For pictures: `terminal`, `jarvis`.
+            "--look" => look = args.next(),
             "--shot" => start.shot = args.next().map(PathBuf::from),
             "--" => start.extra_args = args.by_ref().collect(),
             _ => folders.push(PathBuf::from(a)),
@@ -160,6 +163,7 @@ fn main() -> eframe::Result {
             let quick = start.shot.is_some() || start.say.is_some();
             start.intro = cc.storage.and_then(|s| s.get_string("intro")).as_deref() != Some("false");
             start.skip_intro = quick || again.is_some();
+            start.look = theme::Look::read(&look.unwrap_or_else(|| text("look")));
             start.renew = cc.storage.and_then(|s| s.get_string("renew")).as_deref() != Some("false");
             start.again = again.map(|a| app::Again { drafts: window::drafts(&text("drafts")), ..a });
             start.stop_on_close = cc.storage.and_then(|s| s.get_string("keep_running")).as_deref() == Some("false");

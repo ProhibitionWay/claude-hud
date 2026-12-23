@@ -233,12 +233,12 @@ impl View {
         let mut click = None;
         let count = self.files.iter().flatten().flatten().count();
         ui.horizontal(|ui| {
-            ui.label(RichText::new("CHANGES").color(theme::ACCENT));
+            ui.label(RichText::new("CHANGES").color(theme::accent()));
             let sum = |of: fn(&File) -> usize| self.files.iter().flatten().flatten().map(of).sum::<usize>();
             let files = if count == 1 { "1 file".into() } else { format!("{count} files") };
-            ui.label(RichText::new(files).color(theme::DIM)).on_hover_text("Since the last commit");
-            ui.label(RichText::new(format!("+{}", sum(|f| f.plus))).color(theme::GOOD));
-            ui.label(RichText::new(format!("-{}", sum(|f| f.minus))).color(theme::BAD));
+            ui.label(RichText::new(files).color(theme::dim())).on_hover_text("Since the last commit");
+            ui.label(RichText::new(format!("+{}", sum(|f| f.plus))).color(theme::good()));
+            ui.label(RichText::new(format!("-{}", sum(|f| f.minus))).color(theme::bad()));
             if ui.button("Back to chat").on_hover_text("Ctrl+D").clicked() {
                 click = Some(Click::Back);
             }
@@ -278,7 +278,7 @@ impl View {
                         }
                     }
                     Row::Note(text) => {
-                        drop(row(ui, height, RichText::new(format!("      {text}")).color(theme::DIM), None))
+                        drop(row(ui, height, RichText::new(format!("      {text}")).color(theme::dim()), None))
                     }
                 }
             }
@@ -310,27 +310,27 @@ fn head(ui: &mut Ui, f: &File, open: bool, height: f32) -> bool {
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let mut text = egui::text::LayoutJob::default();
     let mut add = |t: &str, color| text.append(t, 0.0, egui::TextFormat::simple(font.clone(), color));
-    add(if open { "- " } else { "+ " }, theme::DIM);
-    add(&f.path, theme::ACCENT);
+    add(if open { "- " } else { "+ " }, theme::dim());
+    add(&f.path, theme::accent());
     match f.kind {
         Kind::Changed => {}
-        Kind::New => add("  new", theme::GOOD),
-        Kind::Deleted => add("  deleted", theme::BAD),
-        Kind::Renamed => add("  renamed", theme::WARN),
+        Kind::New => add("  new", theme::good()),
+        Kind::Deleted => add("  deleted", theme::bad()),
+        Kind::Renamed => add("  renamed", theme::warn()),
     }
-    add(&format!("  +{}", f.plus), theme::GOOD);
-    add(&format!(" -{}", f.minus), theme::BAD);
-    let r = row(ui, height, text, Some(theme::CARD));
+    add(&format!("  +{}", f.plus), theme::good());
+    add(&format!(" -{}", f.minus), theme::bad());
+    let r = row(ui, height, text, Some(theme::card()));
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &f.path));
     r.clicked()
 }
 
 fn line(ui: &mut Ui, l: &Line, height: f32) -> bool {
     let (color, fill) = match l.sign {
-        '+' => (theme::GOOD, Some(theme::GOOD.gamma_multiply(0.10))),
-        '-' => (theme::BAD, Some(theme::BAD.gamma_multiply(0.10))),
+        '+' => (theme::good(), Some(theme::good().gamma_multiply(0.10))),
+        '-' => (theme::bad(), Some(theme::bad().gamma_multiply(0.10))),
         '@' => {
-            row(ui, height, RichText::new(format!("  ...   {}", l.text)).monospace().color(theme::DIM), None);
+            row(ui, height, RichText::new(format!("  ...   {}", l.text)).monospace().color(theme::dim()), None);
             return false;
         }
         _ => (ui.visuals().text_color(), None),

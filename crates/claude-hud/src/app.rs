@@ -119,6 +119,7 @@ pub struct Start {
     pub demo: bool,
     /// Jarvis is in the side panel.
     pub jarvis: bool,
+    pub look: crate::theme::Look,
     /// The animation at the start.
     pub intro: bool,
     pub skip_intro: bool,
@@ -734,9 +735,9 @@ impl App {
         };
         Panel::top("refused").show(ui, |ui| {
             let new = dotted(bad.version);
-            ui.label(RichText::new(format!("Claude {new} failed the check: {why}")).color(theme::WARN));
+            ui.label(RichText::new(format!("Claude {new} failed the check: {why}")).color(theme::warn()));
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("The app stays on {}.", self.version())).color(theme::DIM));
+                ui.label(RichText::new(format!("The app stays on {}.", self.version())).color(theme::dim()));
                 let open =
                     ui.add_enabled(matches!(self.tab, Tab::Closed), egui::Button::new("Open it in the terminal"));
                 if open.on_hover_text("This conversation in the new version's own screen").clicked() {
@@ -942,8 +943,8 @@ impl App {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     close = ui.button("End").on_hover_text("Ends the shell and what runs in it").clicked();
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui.label(RichText::new("TERMINAL").color(theme::ACCENT));
-                        let started = RichText::new(t.cwd.to_string_lossy()).color(theme::DIM);
+                        ui.label(RichText::new("TERMINAL").color(theme::accent()));
+                        let started = RichText::new(t.cwd.to_string_lossy()).color(theme::dim());
                         ui.add(egui::Label::new(started).truncate()).on_hover_text("Started in this folder");
                     });
                 });
@@ -1239,7 +1240,7 @@ impl App {
         let mut back = t.ended();
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("CLAUDE IN THE TERMINAL").color(theme::ACCENT));
+                ui.label(RichText::new("CLAUDE IN THE TERMINAL").color(theme::accent()));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let r = ui.add_enabled(!self.tab_busy, egui::Button::new("Back to chat"));
                     let r = r.on_hover_text("Goes on with this conversation in the normal view");
@@ -2035,7 +2036,7 @@ impl App {
         let mut close =
             !egui::Popup::is_any_open(ui.ctx()) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         ui.horizontal(|ui| {
-            ui.label(RichText::new("PROJECT SETTINGS").color(theme::ACCENT));
+            ui.label(RichText::new("PROJECT SETTINGS").color(theme::accent()));
             close |= ui.button("Back to chat").on_hover_text("Ctrl+,").clicked();
             // Rules are typed by hand and may protect something: they go one by one.
             let plain =
@@ -2049,7 +2050,7 @@ impl App {
             "Only for {}. What you don't choose here follows the defaults under Settings, at the top right.",
             name_of(&self.start.cwd)
         );
-        ui.label(RichText::new(text).color(theme::DIM));
+        ui.label(RichText::new(text).color(theme::dim()));
         ui.add_space(8.0);
         page.refused.clone_from(&self.refused_rules);
         let area = ScrollArea::vertical().id_salt(("project settings", self.key)).auto_shrink(false);
@@ -2305,7 +2306,7 @@ impl App {
         }
         if hovers {
             ui.label(
-                RichText::new("Drop it: a picture is sent along, any other file is mentioned").color(theme::ACCENT),
+                RichText::new("Drop it: a picture is sent along, any other file is mentioned").color(theme::accent()),
             );
         }
     }
@@ -2340,10 +2341,10 @@ impl App {
         let asks = !self.chat.asks.is_empty();
         ScrollArea::vertical().id_salt("waiting").max_height(160.0).show(ui, |ui| {
             for (i, w) in self.chat.waiting.iter().enumerate() {
-                view::card(theme::DIM.gamma_multiply(0.4)).show(ui, |ui| {
+                view::card(theme::dim().gamma_multiply(0.4)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Not sent yet").small().color(theme::WARN));
+                        ui.label(RichText::new("Not sent yet").small().color(theme::warn()));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             let about = if asks {
                                 "Stops the current step and drops the open question, then Claude reads all that waits"
@@ -2362,12 +2363,12 @@ impl App {
                         });
                     });
                     if !w.text.is_empty() {
-                        ui.label(RichText::new(&w.text).color(theme::DIM));
+                        ui.label(RichText::new(&w.text).color(theme::dim()));
                     }
                     if !w.pictures.is_empty() {
                         let count = w.pictures.len();
                         let text = if count == 1 { "1 picture".to_owned() } else { format!("{count} pictures") };
-                        ui.label(RichText::new(text).small().color(theme::DIM));
+                        ui.label(RichText::new(text).small().color(theme::dim()));
                     }
                 });
             }
@@ -2418,11 +2419,11 @@ impl App {
             jarvis.exact_size(jarvis::HEIGHT).show(ui, |ui| self.jarvis(ui));
         }
         ui.add_space(6.0);
-        let name = RichText::new(name_of(&self.start.cwd)).heading().strong().color(theme::ACCENT);
+        let name = RichText::new(name_of(&self.start.cwd)).heading().strong().color(theme::accent());
         ui.add(egui::Label::new(name).truncate());
         let path = self.start.cwd.to_string_lossy();
-        ui.add(egui::Label::new(RichText::new(&*path).small().color(theme::DIM)).truncate()).on_hover_text(&*path);
-        let new = egui::Button::new(RichText::new("New chat").color(theme::ACCENT));
+        ui.add(egui::Label::new(RichText::new(&*path).small().color(theme::dim())).truncate()).on_hover_text(&*path);
+        let new = egui::Button::new(RichText::new("New chat").color(theme::accent()));
         let r = ui.add_sized([ui.available_width(), 28.0], new);
         let new = r.on_hover_text("Ctrl+N. Work that is going on here continues").clicked();
         let settings = egui::Button::new("Project settings").selected(self.page.is_some());
@@ -2461,7 +2462,7 @@ impl App {
                 // Titles repeat; the age tells them apart.
                 let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
                 let row = ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(short_ago(s.changed)).small().color(theme::DIM));
+                    ui.label(RichText::new(short_ago(s.changed)).small().color(theme::dim()));
                     ui.with_layout(Layout::left_to_right(Align::Center).with_main_justify(true), |ui| {
                         let title = egui::Button::selectable(here, (&s.title, egui::Atom::grow())).truncate();
                         ui.add_enabled(!elsewhere, title)
@@ -2488,12 +2489,12 @@ impl App {
         }
         let on = self.start.host.as_ref().is_some_and(|h| h.admin);
         let (color, about) = if on {
-            (theme::ADMIN, "Admin rights are on for this project. A click turns them off and starts Claude again")
+            (theme::admin(), "Admin rights are on for this project. A click turns them off and starts Claude again")
         } else {
             let about = "Admin rights for Claude and the terminal of this project. Windows asks you first, and Claude starts \
                          again.\nThey can then change everything on this computer, and while such a project is open, \
                          other programs of yours could use these rights too";
-            (theme::ACCENT, about)
+            (theme::accent(), about)
         };
         let mut button = egui::Button::new(RichText::new("Admin").color(color));
         if on {
@@ -2571,7 +2572,7 @@ impl App {
                 }
                 let about =
                     if room { "Shows what Claude does, in this window" } else { "This window is too low for him" };
-                if switch(ui, room, self.jarvis_on, "J.A.R.V.I.S", about) {
+                if switch(ui, room, self.jarvis_on, theme::jarvis(), about) {
                     self.jarvis_on = !self.jarvis_on;
                 }
             });
@@ -2587,7 +2588,7 @@ impl App {
             State { good: None, .. } => "Not checked yet".into(),
             _ => "New versions are checked before the app uses them".into(),
         };
-        let text = RichText::new(format!("Claude {}", self.version())).small().color(theme::DIM);
+        let text = RichText::new(format!("Claude {}", self.version())).small().color(theme::dim());
         let line = egui::UiBuilder::new().max_rect(version).layout(Layout::left_to_right(Align::Center));
         ui.scope_builder(line, |ui| ui.add(egui::Label::new(text).truncate()).on_hover_text(about));
     }
@@ -2655,9 +2656,9 @@ impl App {
         let on = self.wants().remote.unwrap_or(self.start.remote);
         let Some((state, why)) = self.chat.remote.as_ref().filter(|_| on) else { return };
         let (text, color) = match state.as_str() {
-            "connected" => ("phone: on".to_owned(), theme::ACCENT),
-            "failed" | "disconnected" => (format!("phone: {state}"), theme::WARN),
-            _ => (format!("phone: {state}"), theme::DIM),
+            "connected" => ("phone: on".to_owned(), theme::accent()),
+            "failed" | "disconnected" => (format!("phone: {state}"), theme::warn()),
+            _ => (format!("phone: {state}"), theme::dim()),
         };
         let about = "Remote Control: this conversation is in the Claude app on your phone, under Code. \
                      On and off: Project settings";
@@ -2669,7 +2670,7 @@ impl App {
         let model = self.chat.model.as_deref().map(|m| m.trim_start_matches("claude-").to_owned());
         let mode = self.chat.mode.as_ref().map(|m| format!("permissions: {m}"));
         let text = [model, mode].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
-        let r = ui.add(egui::Label::new(RichText::new(text).small().color(theme::DIM)).truncate());
+        let r = ui.add(egui::Label::new(RichText::new(text).small().color(theme::dim())).truncate());
         r.on_hover_text(
             "The model, and what Claude may do without asking. Shift+Tab in the message field changes it here",
         );
@@ -2973,7 +2974,7 @@ impl App {
         }
         if let Some(problem) = self.voice_problem.clone() {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(problem.text()).color(theme::WARN));
+                ui.label(RichText::new(problem.text()).color(theme::warn()));
                 if let Some(page) = problem.page()
                     && ui.button("Open Windows settings").clicked()
                 {
@@ -2992,7 +2993,7 @@ impl App {
         }
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                send |= ui.button(RichText::new("Send").color(theme::ACCENT)).clicked();
+                send |= ui.button(RichText::new("Send").color(theme::accent())).clicked();
                 let about = "Send a picture along or mention a file. You can also drop it here, or paste a picture";
                 if ui.button("Add file").on_hover_text(about).clicked() {
                     let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), self.start.cwd.clone());
@@ -3004,8 +3005,10 @@ impl App {
                     });
                 }
                 let (about, color) = match self.voice {
-                    Some(_) => ("Stop listening (Esc)", theme::BAD),
-                    None => ("Speak your message. Windows writes it down with Microsoft's speech service", theme::DIM),
+                    Some(_) => ("Stop listening (Esc)", theme::bad()),
+                    None => {
+                        ("Speak your message. Windows writes it down with Microsoft's speech service", theme::dim())
+                    }
                 };
                 let r = ui.button(RichText::new("🎤").color(color));
                 let name = if self.voice.is_some() { "Stop listening" } else { "Speak" };
@@ -3020,7 +3023,7 @@ impl App {
                     && !self.chat.busy
                     && let Some(s) = &self.session
                     && ui
-                        .button(RichText::new("Continue").color(theme::ACCENT))
+                        .button(RichText::new("Continue").color(theme::accent()))
                         .on_hover_text("Auto-Run stands still here. This lets it go on with the next step")
                         .clicked()
                 {
@@ -3029,7 +3032,7 @@ impl App {
                 }
                 if self.chat.busy {
                     let about = if self.chat.waiting.is_empty() { "Esc" } else { "Esc. Claude then reads what waits" };
-                    let stop = ui.button(RichText::new("Stop").color(theme::BAD)).on_hover_text(about).clicked();
+                    let stop = ui.button(RichText::new("Stop").color(theme::bad())).on_hover_text(about).clicked();
                     if stop || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                         self.session.as_ref().map(Session::interrupt);
                         self.want_focus = true;
@@ -3037,7 +3040,7 @@ impl App {
                 }
                 if self.voice.is_some() {
                     let text = if self.guess.is_empty() { "Listening…" } else { &self.guess };
-                    ui.add(egui::Label::new(RichText::new(text).color(theme::DIM)).truncate());
+                    ui.add(egui::Label::new(RichText::new(text).color(theme::dim())).truncate());
                 }
             });
         });
@@ -3082,7 +3085,7 @@ impl App {
         let below = shown.content_size.y - shown.state.clamped_offset().y - shown.inner_rect.height();
         if below > 60.0 {
             let place = shown.inner_rect.center_bottom() - egui::vec2(0.0, 22.0);
-            let latest = egui::Button::new(RichText::new("Latest").color(theme::ACCENT));
+            let latest = egui::Button::new(RichText::new("Latest").color(theme::accent()));
             let rect = egui::Rect::from_center_size(place, egui::vec2(84.0, 28.0));
             if ui.put(rect, latest).on_hover_text("Ctrl+End").clicked() {
                 self.to_end = true;
@@ -3122,7 +3125,7 @@ impl App {
                 let done = self.copied.is_some_and(|c| c.0 == unit.start && c.1.elapsed() < COPIED);
                 let place = egui::Rect::from_min_size(rect.right_top() + egui::vec2(1.0, 0.0), egui::vec2(18.0, 18.0));
                 let mut over = ui.new_child(egui::UiBuilder::new().id_salt(("copy", unit.start)).max_rect(place));
-                let (mark, color) = if done { ("✔", theme::GOOD) } else { ("🗐", theme::DIM) };
+                let (mark, color) = if done { ("✔", theme::good()) } else { ("🗐", theme::dim()) };
                 let r = over.put(place, egui::Button::new(RichText::new(mark).small().color(color)).frame(false));
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Copy this reply"));
                 if r.on_hover_text(if done { "Copied" } else { "Copy this reply" }).clicked() {
@@ -3136,7 +3139,7 @@ impl App {
                 let place = egui::Rect::from_min_size(rect.right_top() + egui::vec2(-size.x - 5.0, 5.0), size);
                 // On top of the card, so nothing moves when the mouse passes.
                 let mut over = ui.new_child(egui::UiBuilder::new().id_salt(("back", unit.start)).max_rect(place));
-                let button = egui::Button::new(RichText::new("Go back to here").small().color(theme::ACCENT));
+                let button = egui::Button::new(RichText::new("Go back to here").small().color(theme::accent()));
                 let about = "Undo what came after: the conversation, the files or both. You choose next";
                 if over.put(place, button).on_hover_text(about).clicked() {
                     back = Some(unit.start);
@@ -3149,7 +3152,7 @@ impl App {
         if !self.chat.live_thinking.is_empty() && self.start.detail != Detail::Normal {
             let tail: Vec<&str> = self.chat.live_thinking.lines().rev().take(4).collect();
             let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
-            ui.label(RichText::new(tail).color(theme::DIM));
+            ui.label(RichText::new(tail).color(theme::dim()));
         }
         if !self.chat.live_text.is_empty() {
             ui.push_id("live", |ui| view::markdown(ui, &mut self.cache.md, &self.chat.live_text));
@@ -3161,7 +3164,7 @@ impl App {
         ui.add_space((ui.available_height() * 0.3).min(220.0));
         let folder = name_of(&self.start.cwd);
         ui.label(RichText::new(format!("What should Claude do in {folder}?")).heading());
-        ui.label(RichText::new(self.start.cwd.to_string_lossy()).small().color(theme::DIM));
+        ui.label(RichText::new(self.start.cwd.to_string_lossy()).small().color(theme::dim()));
         ui.add_space(8.0);
         let last = self.sessions.iter().find(|s| !s.open_elsewhere);
         let last =
@@ -3171,21 +3174,21 @@ impl App {
         {
             self.resume(id, file);
         }
-        ui.label(RichText::new("/ or Ctrl+Shift+P for commands, Ctrl+/ for all keys").small().color(theme::DIM));
+        ui.label(RichText::new("/ or Ctrl+Shift+P for commands, Ctrl+/ for all keys").small().color(theme::dim()));
     }
 
     fn shell_status(&mut self, ui: &mut Ui) {
         if self.shell.is_some() {
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(14.0));
-                ui.label(RichText::new("Your command is running").color(theme::DIM));
-                if ui.button(RichText::new("Stop command").color(theme::BAD)).clicked() {
+                ui.label(RichText::new("Your command is running").color(theme::dim()));
+                if ui.button(RichText::new("Stop command").color(theme::bad())).clicked() {
                     self.stop_shell();
                 }
             });
         } else if self.input.starts_with('!') {
             let about = "Runs in PowerShell. Claude gets the result with your next message";
-            ui.label(RichText::new(about).small().color(theme::ACCENT));
+            ui.label(RichText::new(about).small().color(theme::accent()));
         }
     }
 
@@ -3194,8 +3197,8 @@ impl App {
         let s = self.busy_since.map_or(0, |t| t.elapsed().as_secs());
         ui.horizontal(|ui| {
             ui.add(egui::Spinner::new().size(14.0));
-            ui.label(RichText::new(format!("{}:{:02}", s / 60, s % 60)).monospace().color(theme::DIM));
-            ui.add(egui::Label::new(RichText::new(self.chat.doing()).color(theme::DIM)).truncate());
+            ui.label(RichText::new(format!("{}:{:02}", s / 60, s % 60)).monospace().color(theme::dim()));
+            ui.add(egui::Label::new(RichText::new(self.chat.doing()).color(theme::dim())).truncate());
         });
     }
 

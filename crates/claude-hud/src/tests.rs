@@ -1911,6 +1911,29 @@ fn a_tab_tells_a_command_that_still_runs_from_an_agent() {
 }
 
 #[test]
+fn the_look_changes_at_once_and_stays() {
+    use crate::theme::{self, Look};
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), None);
+    let panel = |w: &Harness<'static, Window>| w.ctx.global_style().visuals.panel_fill;
+    let (before, accent) = (panel(&w), theme::accent());
+    w.state_mut().pane.settings = true;
+    w.run_steps(12);
+    w.get_by_label("Claude terminal").click();
+    w.run_steps(12);
+    let mut kept = Saved::default();
+    eframe::App::save(w.state_mut(), &mut kept);
+    assert_eq!(Look::read(&kept.0["look"]), Look::Terminal, "for the next start");
+    assert!(panel(&w) != before && theme::accent() != accent);
+    w.get_by_label("JARVIS").click();
+    w.run_steps(12);
+    assert!(panel(&w) == before && theme::accent() == accent);
+    for (look, ..) in Look::ALL {
+        assert_eq!(Look::read(look.written()), look);
+    }
+    assert_eq!(Look::read(""), Look::Jarvis);
+}
+
+#[test]
 fn a_tab_gets_another_name() {
     let (dir, [one, two]) = folders(["one", "two"]);
     let store = Store(Some(dir.path().join("kept")));
@@ -3785,8 +3808,8 @@ fn the_eye_of_the_start_is_that_of_jarvis() {
         });
         runs.filter(|r| r.0).map(|r| r.1).collect::<Vec<_>>()
     };
-    assert!(!colors('@').is_empty() && colors('@').iter().all(|c| *c == crate::theme::EYE));
-    assert!(colors('#').iter().all(|c| *c == crate::theme::ACCENT));
+    assert!(!colors('@').is_empty() && colors('@').iter().all(|c| *c == crate::theme::eye()));
+    assert!(colors('#').iter().all(|c| *c == crate::theme::accent()));
 }
 
 #[test]
@@ -4177,7 +4200,7 @@ fn the_log_wraps_to_the_window() {
         let mut themed = false;
         let mut w = Harness::builder().with_size([900.0, 700.0]).build_ui(move |ui| {
             if !std::mem::replace(&mut themed, true) {
-                crate::theme::apply(ui.ctx());
+                crate::theme::apply(ui.ctx(), Default::default());
                 return;
             }
             let left = ui.max_rect().left();
@@ -4450,7 +4473,7 @@ fn what_is_inside_wraps_too() {
         let mut themed = false;
         let mut w = Harness::builder().with_size([900.0, 900.0]).build_ui(move |ui| {
             if !std::mem::replace(&mut themed, true) {
-                crate::theme::apply(ui.ctx());
+                crate::theme::apply(ui.ctx(), Default::default());
                 return;
             }
             crate::view::unit(ui, &mut cache, std::slice::from_ref(&item), Detail::Normal);

@@ -80,7 +80,7 @@ pub fn show(ui: &mut Ui, since: Instant) -> bool {
         let size = (ui.available_height() / 42.0).min(ui.available_width() / 40.0).clamp(5.0, 16.0);
         let font = FontId::monospace(size);
         // Measured, for the ring to be round in any font.
-        let line = ui.painter().layout_no_wrap("#".repeat(COLUMNS), font.clone(), theme::ACCENT);
+        let line = ui.painter().layout_no_wrap("#".repeat(COLUMNS), font.clone(), theme::accent());
         let wide = line.size().x / COLUMNS as f32;
         // Lines are whole pixels high, so the rest goes between the characters.
         let pixel = ui.ctx().pixels_per_point();
@@ -88,9 +88,9 @@ pub fn show(ui: &mut Ui, since: Instant) -> bool {
         let mut job = LayoutJob::default();
         let format = |light, eye| {
             let color = match light {
-                Light::Off => theme::DIM.gamma_multiply(0.35),
-                Light::On if eye => theme::EYE,
-                Light::On => theme::ACCENT,
+                Light::Off => theme::dim().gamma_multiply(0.35),
+                Light::On if eye => theme::eye(),
+                Light::On => theme::accent(),
                 Light::New => Color32::WHITE,
             };
             let format = TextFormat::simple(font.clone(), color.gamma_multiply(strength));
@@ -105,7 +105,7 @@ pub fn show(ui: &mut Ui, since: Instant) -> bool {
         }
         let picture = ui.painter().layout_job(job);
         let place = ui.max_rect().center() - picture.size() / 2.0;
-        ui.painter().galley(place, picture, theme::ACCENT);
+        ui.painter().galley(place, picture, theme::accent());
     });
     ui.ctx().request_repaint();
     true

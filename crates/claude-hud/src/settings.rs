@@ -544,10 +544,10 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
         choices.remote = remote.and_then(|on| on.parse().ok());
     });
     if now.mode.as_deref() == Some("bypassPermissions") {
-        ui.label(RichText::new("In this mode Claude does everything without asking you.").color(theme::WARN));
+        ui.label(RichText::new("In this mode Claude does everything without asking you.").color(theme::warn()));
     }
     ui.add_space(10.0);
-    ui.label(RichText::new("WORKING BY ITSELF").color(theme::ACCENT));
+    ui.label(RichText::new("WORKING BY ITSELF").color(theme::accent()));
     egui::Grid::new("by itself").num_columns(2).min_col_width(115.0).spacing([24.0, 8.0]).show(ui, |ui| {
         let modes: Vec<_> = Mode::ALL.iter().map(|m| (m.key().into(), m.name().into(), m.about().into())).collect();
         let preset = defaults.and_then(|d| d.auto).unwrap_or_default().name().to_owned();
@@ -602,7 +602,7 @@ fn on_off(on: bool) -> &'static str {
 
 /// A long part of the page: closed until it is wanted.
 fn section<R>(ui: &mut Ui, id: &str, title: String, open: Option<bool>, body: impl FnOnce(&mut Ui) -> R) -> Option<R> {
-    let title = RichText::new(title).color(theme::ACCENT);
+    let title = RichText::new(title).color(theme::accent());
     egui::CollapsingHeader::new(title).id_salt(id).open(open).show_unindented(ui, body).body_returned
 }
 
@@ -637,16 +637,16 @@ fn skills(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<
     let title = "SKILLS";
     let known = match &page.known {
         None => {
-            ui.label(RichText::new(title).color(theme::ACCENT));
+            ui.label(RichText::new(title).color(theme::accent()));
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(RichText::new("Asking Claude which there are…").color(theme::DIM));
+                ui.label(RichText::new("Asking Claude which there are…").color(theme::dim()));
             });
             return None;
         }
         Some(Err(e)) => {
-            ui.label(RichText::new(title).color(theme::ACCENT));
-            ui.label(RichText::new(format!("The skills could not be read: {e}")).color(theme::BAD));
+            ui.label(RichText::new(title).color(theme::accent()));
+            ui.label(RichText::new(format!("The skills could not be read: {e}")).color(theme::bad()));
             return ui.button("Try again").clicked().then_some(Click::Look);
         }
         Some(Ok(known)) => known,
@@ -674,12 +674,12 @@ fn skill_list(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Opt
     let on: Vec<&Skill> = known.skills.iter().filter(|s| has(choices, s)).collect();
     let tokens: u64 = on.iter().filter_map(|s| s.tokens).sum();
     let text = format!("The list of those that are on takes about {tokens} tokens of each conversation.");
-    ui.label(RichText::new(text).color(theme::DIM));
+    ui.label(RichText::new(text).color(theme::dim()));
     ui.horizontal(|ui| {
         if defaults.is_some() {
             let about = "A small Claude (Haiku) looks at the file names, CLAUDE.md and README.md of this project. \
                          It changes nothing by itself. Uses a little of your plan";
-            let button = egui::Button::new(RichText::new("Ask Claude which to keep on").color(theme::ACCENT));
+            let button = egui::Button::new(RichText::new("Ask Claude which to keep on").color(theme::accent()));
             if ui.add_enabled(!page.asking, button).on_hover_text(about).clicked() {
                 click = Some(Click::Advise);
             }
@@ -692,24 +692,24 @@ fn skill_list(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Opt
     if page.asking {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(RichText::new("Claude is looking at the project…").color(theme::DIM));
+            ui.label(RichText::new("Claude is looking at the project…").color(theme::dim()));
         });
     }
     match &page.advice {
         Some(Err(e)) => {
-            ui.label(RichText::new(format!("No advice: {e}")).color(theme::BAD));
+            ui.label(RichText::new(format!("No advice: {e}")).color(theme::bad()));
         }
         Some(Ok(advice)) => {
             let advised = || known.skills.iter().filter_map(|s| Some((s, advice.get(&s.name)?.keep)));
             let differs = advised().filter(|(s, keep)| has(choices, s) != *keep).count();
             ui.horizontal(|ui| {
                 if differs == 0 {
-                    ui.label(RichText::new("The skills are as Claude advises.").color(theme::GOOD));
-                } else if ui.button(RichText::new("Use the advice").color(theme::ACCENT)).clicked() {
+                    ui.label(RichText::new("The skills are as Claude advises.").color(theme::good()));
+                } else if ui.button(RichText::new("Use the advice").color(theme::accent())).clicked() {
                     advised().for_each(|(s, keep)| set(choices, s, keep));
                 } else {
                     let many = if differs == 1 { "1 skill".into() } else { format!("{differs} skills") };
-                    ui.label(RichText::new(format!("changes {many}")).color(theme::DIM));
+                    ui.label(RichText::new(format!("changes {many}")).color(theme::dim()));
                 }
             });
         }
@@ -735,12 +735,12 @@ fn skill_list(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Opt
                         set(choices, s, on);
                     }
                     let cost = s.tokens.map_or_else(|| "only when you type it".into(), |t| format!("{t} tokens"));
-                    ui.label(RichText::new(cost).small().color(theme::DIM));
+                    ui.label(RichText::new(cost).small().color(theme::dim()));
                     let advice = page.advice.as_ref().and_then(|a| a.as_ref().ok()).and_then(|a| a.get(&s.name));
                     let (text, color) = match advice {
-                        Some(a) if a.keep => (format!("Keep: {}", a.why), theme::GOOD),
-                        Some(a) => (format!("Turn off: {}", a.why), theme::WARN),
-                        None => (s.about.lines().next().unwrap_or_default().to_owned(), theme::DIM),
+                        Some(a) if a.keep => (format!("Keep: {}", a.why), theme::good()),
+                        Some(a) => (format!("Turn off: {}", a.why), theme::warn()),
+                        None => (s.about.lines().next().unwrap_or_default().to_owned(), theme::dim()),
                     };
                     ui.add(egui::Label::new(RichText::new(text).small().color(color)).truncate());
                 });

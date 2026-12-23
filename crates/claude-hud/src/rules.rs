@@ -24,7 +24,7 @@ impl Kind {
     }
 
     fn color(self) -> Color32 {
-        [theme::GOOD, theme::WARN, theme::BAD][self as usize]
+        [theme::good(), theme::warn(), theme::bad()][self as usize]
     }
 }
 
@@ -173,7 +173,7 @@ pub fn show(
 ) -> bool {
     let about = "For single tools and commands. Never allow wins over Always ask, and that \
                  over Always allow. The easy way: when Claude asks in the chat, press \"Always allow\" there.";
-    ui.label(RichText::new(about).color(theme::DIM));
+    ui.label(RichText::new(about).color(theme::dim()));
     let mut change = None;
     ui.horizontal(|ui| {
         let name = ui.label("New rule").id;
@@ -196,7 +196,7 @@ pub fn show(
         }
     });
     if let Some(e) = draft.error {
-        ui.label(RichText::new(e).color(theme::BAD));
+        ui.label(RichText::new(e).color(theme::bad()));
     }
     for kind in Kind::ALL {
         for rule in mine.of(kind) {
@@ -206,14 +206,14 @@ pub fn show(
                 }
                 if refused.contains(rule) {
                     let text = "Claude can't read this rule, so it does nothing";
-                    ui.label(RichText::new(text).small().color(theme::BAD));
+                    ui.label(RichText::new(text).small().color(theme::bad()));
                 }
             });
         }
         for (from, rules) in others {
             for rule in rules.of(kind) {
                 row(ui, kind, rule, |ui| {
-                    ui.label(RichText::new(format!("from {from}")).small().color(theme::DIM));
+                    ui.label(RichText::new(format!("from {from}")).small().color(theme::dim()));
                 });
             }
         }

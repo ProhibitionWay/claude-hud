@@ -1,0 +1,131 @@
+# Working on Claude HUD together
+
+For the Claude (and the person) working on this repo from another PC. "The owner" is ProhibitionWay, who runs the project; "your user" is the
+person you work with. Read this whole file at the start of a session, before you change anything.
+
+`CLAUDE.md` in this repo loads by itself and was written for the owner's PC. Its rules on code, tests and short answers apply to you
+too. **For git, this file wins.** What does not apply to you is listed under "Differences on your PC".
+
+## The project in short
+
+- **What:** a Windows desktop app (GUI) for Claude Code, meant to have every feature of the terminal version.
+- **How:** Rust 2024 (MSVC), egui/eframe. It starts the installed `claude.exe` and talks to it in JSON lines. No web UI.
+- **Repo:** `https://github.com/ProhibitionWay/claude-hud`, private. Main branch: `main`. Versions are tags `vX.Y.Z`.
+- **Read next:** `HANDOFF.md` (state, next steps, where things are), then only what your task needs from `docs/PLAN.md` (design,
+  protocol facts) and `docs/PARITY.md` (which feature works where). `.claude/rules/build-debug.md` has lessons about building.
+
+| Crate | What it does |
+|---|---|
+| `crates/claude-hud` | the app: window, chat, terminal, changes, settings |
+| `crates/claude-link` | starts Claude, speaks its protocol, checks new versions |
+| `crates/claude-media` | pictures and video, and the `look` tool Claude gets over MCP |
+
+**Must stay true, whatever you change:**
+
+1. A Claude update must never break the app. Unknown messages, fields or tools never cause an error.
+2. Never read, store or log Claude's login. `claude` handles it.
+3. Never edit the user's `~/.claude/settings.json` or their hooks.
+4. Commands, models and modes come from Claude at the start, not from a list in our code.
+5. One session is never open in two processes at once.
+6. The app never takes the focus by itself.
+
+## Set up
+
+- Windows, Visual Studio Build Tools (C++) with a Windows SDK, Rust stable for MSVC (the owner has 1.100), Git, and Claude Code
+  installed and signed in.
+- `git clone https://github.com/ProhibitionWay/claude-hud`, then `cargo build`, `cargo test`, `cargo run`.
+- Set your own name and email in git for this repo. Commits show both to everyone with access.
+
+**Differences on your PC**
+
+- The hooks in `.claude/settings.json` point to a folder on the owner's PC, so they fail on yours. Switch them off for yourself in
+  `.claude/settings.local.json` (ignored by git): `{"disableAllHooks": true}`. This also turns off your own hooks in this project.
+  Don't commit changes to `.claude/settings.json`, and don't run `.claude/setup.ps1`.
+- `backup` and `repo.git` are the owner's local copy. You have only `origin`; skip every rule that names `backup`.
+- "Commit to main", "tag releases", "bump the version" and "update `HANDOFF.md`" in `CLAUDE.md` are for the owner's side only.
+
+## At the start of every session
+
+The code can have changed since last time. Look first, change nothing:
+
+```
+git status
+git fetch origin --prune
+git log --format="%h %an %ad %s" HEAD..origin/main
+git diff --stat HEAD...origin/main
+```
+
+- New commits: show your user who changed what, and ask before you bring them in.
+- Work of your own that isn't committed: commit it on your branch first. Never throw it away to make a pull work.
+- Point out changes to `.claude/`, `build.rs`, `tools/`, `Cargo.toml` or `Cargo.lock` before building: they can run code on your PC.
+
+## Branches
+
+- `main` always builds and passes the tests. **Never commit or push to it directly.** Nothing on GitHub enforces this, so it's up to us.
+- One branch per task, from a fresh `main`: `feature/<what>`, `fix/<what>` or `docs/<what>`.
+
+```
+git switch main
+git pull --ff-only origin main
+git switch -c fix/short-name
+```
+
+- If `--ff-only` refuses, your `main` has commits of its own. Stop, move them to a branch, and ask your user.
+- Keep branches small and short-lived. `app.rs`, `chat.rs`, `view.rs` and `tests.rs` are touched by almost every feature, so agree
+  with the owner who works on what before a bigger change.
+
+## Commits
+
+- One finished change per commit; it builds and passes the tests. Commit often.
+- Look before you commit: `git status`, `git diff`. Add files by name, not with `git add -A`.
+- Message: a first line that says what changed for the user, up to about 72 characters, then why, if it isn't obvious.
+- Never commit passwords, tokens, keys, `.env` files, logs, saved Claude sessions, or test data with account details. If one slips
+  in, stop before pushing and tell your user. If it is already pushed, tell the owner at once: the secret must be replaced, because
+  deleting the commit is not enough.
+- Leave formatting to `cargo fmt`, and don't reformat or change line endings in files you didn't work on. Files are stored with LF.
+- Don't change the version, tags or `HANDOFF.md`: both sides doing so gives a conflict every time. Put what the owner should know
+  in the pull request.
+
+## Before a push
+
+```
+cargo fmt --all -- --check
+cargo test
+cargo clippy --all-targets
+```
+
+- Look at the exit codes, not only at the last lines. Never push after a failed or skipped check without saying so.
+- If you touched how the app talks to Claude, also run the live tests. They use a little of your own Claude usage (Haiku):
+  `cargo test -p claude-hud -- --ignored` and `cargo test -p claude-link --test live -- --ignored`.
+- New behaviour gets a test. UI tests run without a window (`crates/claude-hud/src/tests.rs`).
+
+## Push and pull request
+
+1. Ask your user before the first push of a branch, and before opening the pull request.
+2. Bring in the newest `main`: `git fetch origin`, then `git merge origin/main` on your branch. Run the checks again.
+3. `git push -u origin <branch>`
+4. `gh pr create --base main`. Say what changed and why, how it was checked, what was not checked, and any new dependency.
+5. The owner merges into `main`, sets the version and tags it. Don't merge your own pull request unless the owner agreed.
+6. After the merge: `git switch main`, `git pull --ff-only origin main`, then `git branch -d <branch>`.
+
+## Conflicts
+
+- Read both sides and keep what each was meant to do. Never take "ours" or "theirs" for a whole file just to be done.
+- `Cargo.lock`: take the version from `main`, then run `cargo build`, which adds what your branch needs.
+- Not sure what the other side meant: `git merge --abort` and ask. After solving one, run all checks again.
+
+## Never, unless your user and the owner both say so
+
+- `git push --force` to `main`, or to any branch someone else uses
+- rewriting commits that are already pushed (`rebase`, `commit --amend`, `filter-repo`)
+- `git reset --hard`, `git clean -fd`, `git checkout -- .` or deleting a branch while there is work that isn't pushed
+- deleting or moving tags, skipping hooks with `--no-verify`
+- making the repo public, inviting people, or changing its settings
+- adding another remote or uploading the code anywhere else
+
+To undo something that is already in `main`, use `git revert <commit>` on a branch and open a pull request.
+
+## When you stop
+
+Commit and, with your user's OK, push your branch, so nothing exists on one PC only. Tell your user: the branch, what is done, how it
+was checked, and what is open.

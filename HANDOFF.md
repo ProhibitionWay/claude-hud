@@ -32,7 +32,7 @@ without breaking. For the owner's own use.
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- GitHub has everything up to `v0.18.0` (2026-12-23, owner's OK); v0.19.0 is only in `backup`.
+- GitHub has everything up to `v0.19.0` and this handoff (2026-12-23, owner's OK).
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
@@ -54,5 +54,4 @@ without breaking. For the owner's own use.
 - The version check does not try `--resume`. A chat with a timer or background work stays on its old version until it ends.
 
 ## Open questions (for the owner)
-- Push v0.19.0 to GitHub?
-- `.claude/settings.json` (hooks) has this PC's path in it, so the hooks fail for the collaborator. Use `$CLAUDE_PROJECT_DIR`?
+- None. (Hooks taken out of `.claude/settings.json` on 2026-12-23, owner's wish; scripts are still in `.claude/hooks/`.)

@@ -9,7 +9,7 @@ without breaking.
 keeper we did not start, nor replace the exe it runs from; a change shows for the owner only after they update and restart the app.
 
 ## Next steps
-1. **Work on the app itself** with the owner: what they saw while using it comes first.
+1. **Work on the app itself** with the owner: what they saw while using it comes first; ask how the phone worked ("Not checked").
 2. Questions from MCP servers: the app refuses them now (`docs/PARITY.md`, "Missing").
 3. Movable panes (3d in the plan), more native screens ("Tab" in `docs/PARITY.md`).
 
@@ -35,8 +35,8 @@ keeper we did not start, nor replace the exe it runs from; a change shows for th
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.27.1`; `v0.28.0` and `v0.29.0` are only in `backup` (ask before pushing). Tell the collaborator that Remote Control is on by default.
-- News for the collaborator's Claude: `docs/NOTE-FOR-OMICRONVEGA.md` (up to v0.27.1); write it anew when there is more to tell.
+- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.29.0` (2026-12-23).
+- News for the collaborator's Claude: `docs/NOTE-FOR-OMICRONVEGA.md` (up to v0.29.0); write it anew when there is more to tell.
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
@@ -55,4 +55,5 @@ keeper we did not start, nor replace the exe it runs from; a change shows for th
 - Smaller gaps: `docs/archive/2026-12-23.md`, "Handoff, v0.19.0".
 
 ## Open questions (for the owner)
+- Claude's to-do list: turn its tools on (`docs/PARITY.md`) and show it? An off switch for suggestions?
 - A project with only a terminal in the keeper also starts a Claude (about 250 MB): change that?

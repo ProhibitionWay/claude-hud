@@ -1,0 +1,33 @@
+//! Pictures and videos. `look` makes the small images Claude asks for, `server` offers it to Claude over MCP.
+
+mod look;
+mod server;
+mod video;
+
+pub use look::{Look, Seen, look};
+pub use server::serve;
+pub use video::Video;
+
+use image::{DynamicImage, ImageDecoder, ImageReader};
+use std::path::Path;
+
+/// Told by the name, like Windows does.
+pub fn is_video(path: &Path) -> bool {
+    has_ending(path, &["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "mpg", "mpeg", "ts", "m2ts", "3gp"])
+}
+
+fn has_ending(path: &Path, list: &[&str]) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| list.contains(&e.to_lowercase().as_str()))
+}
+
+/// The upright picture: cameras only note which way they were held.
+pub fn picture(path: &Path) -> Result<DynamicImage, String> {
+    let open = || {
+        let mut from = ImageReader::open(path)?.with_guessed_format()?.into_decoder()?;
+        let turned = from.orientation()?;
+        let mut image = DynamicImage::from_decoder(from)?;
+        image.apply_orientation(turned);
+        Ok(image)
+    };
+    open().map_err(|e: image::ImageError| format!("{}: {e}", path.display()))
+}

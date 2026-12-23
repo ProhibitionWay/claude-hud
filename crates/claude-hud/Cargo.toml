@@ -8,6 +8,7 @@ default-run = "claude-hud"
 
 [dependencies]
 claude-link = { path = "../claude-link" }
+claude-media = { path = "../claude-media" }
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "persistence", "system_fonts"] }
 egui_commonmark = { version = "0.27.0", default-features = false, features = ["pulldown_cmark"] }
 rfd = { version = "0.18.0", default-features = false }

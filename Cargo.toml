@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/claude-link", "crates/claude-hud"]
-default-members = ["crates/claude-hud", "crates/claude-link"]
+members = ["crates/claude-link", "crates/claude-media", "crates/claude-hud"]
+default-members = ["crates/claude-hud", "crates/claude-link", "crates/claude-media"]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 publish = false
 

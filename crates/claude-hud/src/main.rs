@@ -15,6 +15,11 @@ use eframe::egui;
 use std::path::PathBuf;
 
 fn main() -> eframe::Result {
+    // Claude starts us again this way, for its `look` tool.
+    if std::env::args().nth(1).as_deref() == Some("--look-server") {
+        let _ = claude_media::serve(std::io::stdin().lock(), std::io::stdout().lock());
+        return Ok(());
+    }
     // SAFETY: nothing else runs yet.
     unsafe { claude_link::leave_parent_session() };
     let mut start = Start::default();
@@ -30,6 +35,10 @@ fn main() -> eframe::Result {
             _ => folder = Some(PathBuf::from(a)),
         }
     }
+    start.tools = std::env::current_exe().ok().map(|exe| {
+        let look = serde_json::json!({"command": exe, "args": ["--look-server"], "alwaysLoad": true});
+        serde_json::json!({"mcpServers": {"hud": look}}).to_string()
+    });
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("claude-hud")

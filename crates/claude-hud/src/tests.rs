@@ -270,6 +270,40 @@ fn live_write_after_allow_then_resume() {
     assert_eq!(w.state().chat.session_id, Some(id));
 }
 
+/// As `main` gives it. The program itself comes from `cargo build`.
+fn look_tool() -> String {
+    let exe = std::path::absolute("../../target/debug/claude-hud.exe").unwrap();
+    json!({"mcpServers": {"hud": {"command": exe, "args": ["--look-server"], "alwaysLoad": true}}}).to_string()
+}
+
+/// Claude picks our tool by itself for a picture, and asks first. Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_claude_looks_at_a_picture_with_our_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let blue: Vec<u8> = [20, 40, 230].repeat(1600 * 900);
+    let mut png = png::Encoder::new(std::fs::File::create(dir.path().join("p.png")).unwrap(), 1600, 900);
+    png.set_color(png::ColorType::Rgb);
+    png.write_header().unwrap().write_image_data(&blue).unwrap();
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        say: Some("Which colour is p.png? One word.".into()),
+        tools: Some(look_tool()),
+        extra_args: ["--setting-sources", "project", "--permission-mode", "default"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
+    assert_eq!(w.state().chat.asks.first().map(|a| a.tool.as_str()), Some("mcp__hud__look"));
+    w.run_steps(12);
+    w.get_by_label("Allow").click();
+    w.run_steps(3);
+    wait(&mut w, |a| !a.chat.busy);
+    assert!(matches!(w.state().chat.items.last(), Some(Item::Text(t)) if t.to_lowercase().contains("blue")));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
 /// Uses a little Haiku.
 #[test]
 #[ignore = "runs the real Claude"]
@@ -281,6 +315,7 @@ fn live_conversation_moves_to_the_terminal_and_back() {
         cwd: std::path::absolute(dir.path()).unwrap(),
         model: Some("haiku".into()),
         say: Some("Reply with exactly: zebra-7".into()),
+        tools: Some(look_tool()),
         extra_args: ["--setting-sources", "project"].map(str::to_owned).into(),
         ..Start::default()
     };

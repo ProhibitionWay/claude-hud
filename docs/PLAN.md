@@ -64,12 +64,13 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
    **Added by the owner (2026-12-23), both required:**
    - **Terminal section:** a panel in the app to type commands by hand (PowerShell, ConPTY) and see the output. Same terminal
      code as the `claude` tab, so it comes first in phase 3. **Built 2026-12-23 (v0.3.0).**
-   - **Photo and video viewer** for the owner, that Claude can use too and that saves tokens: Claude asks for a small
-     image, a crop, or one contact sheet of video frames instead of whole files. Its own phase, 3b. Not decided: how
-     Claude calls it (small CLI or MCP server) and the video decoder (no ffmpeg on this PC; Media Foundation is built in).
+   - **Photo and video tool for Claude** (owner, 2026-12-23: no viewer window for the owner, only a tool Claude uses while it works
+     on a project). Its own phase, 3b.
 3. **Terminal tab + updater:** as above. The tab (v0.4.0) and the updater (v0.5.0) are built, 2026-12-23. Done: a faked bad version is refused and the app keeps working.
-3b. **Media viewer** (see above). Done: Claude checks a screenshot and a video with it, and the token cost is measured
-   against reading the files directly.
+3b. **`look` for Claude:** built (v0.6.0, 2026-12-23). MCP server inside `claude-hud.exe` (`--look-server`), given to the app's own
+   sessions; video through Media Foundation. Measured on Opus, 2560x1440 picture: Read 4877 tokens, `look` 570, a zoomed region 278;
+   having the tool costs about 440 per session. Ideas for more tools, not chosen by the owner yet: hidden window control (picture,
+   click, type), picture compare, OCR (built into Windows), short build/test output, code lookup.
 3c. **Command panel** (owner, 2026-12-23): all commands and options clickable, grouped, with short tooltips. Done: every
    command Claude reports is in it, and a made-up new one appears under "Other".
 4. **Full features:** checked one by one in `docs/PARITY.md` (native / terminal tab / missing): @files, image paste, tasks,

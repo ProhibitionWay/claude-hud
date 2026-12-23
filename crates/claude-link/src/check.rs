@@ -19,6 +19,9 @@ pub fn check(exe: &Path, dir: &Path, patience: Duration) -> Result<(), String> {
     if modes_in(&help).is_empty() {
         return Err("it does not list its permission modes".into());
     }
+    if !help.contains("--mcp-config") {
+        return Err("it does not take the app's own tools".into());
+    }
     // Without the owner's hooks and servers, and not in the session list. Only what this version knows.
     let mut extra_args = Vec::new();
     for args in [&["--no-session-persistence"][..], &["--strict-mcp-config"], &["--setting-sources", "project"]] {

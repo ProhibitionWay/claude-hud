@@ -51,6 +51,8 @@ pub struct Start {
     /// Saves a picture of the window here once Claude is done or asks something, then quits. For checking the look.
     pub shot: Option<PathBuf>,
     pub extra_args: Vec<String>,
+    /// Our own tools for Claude, as `--mcp-config` takes them.
+    pub tools: Option<String>,
     /// Opens the terminal section and runs this in it.
     pub terminal: Option<String>,
     /// Commands that work only in the terminal, from the last run: Claude names them only after the first message.
@@ -421,6 +423,8 @@ impl App {
         self.outdated = false;
         let mut args = Vec::new();
         for (flag, value) in [
+            // First: it takes every word up to the next option, so also the command at the end.
+            ("--mcp-config", &self.start.tools),
             ("--resume", &saved),
             ("--model", &self.start.model),
             ("--effort", &self.effort),
@@ -431,7 +435,9 @@ impl App {
             }
         }
         args.extend(self.start.extra_args.iter().map(String::as_str));
-        args.extend(command);
+        if let Some(c) = command {
+            args.extend(["--", c]);
+        }
         let env = [("DISABLE_AUTOUPDATER", "1")];
         match Terminal::start(&self.ctx, &exe, &args, &self.start.cwd, &env) {
             Ok(t) => self.tab = Tab::Open(t),
@@ -521,6 +527,7 @@ impl App {
 
     fn launch(&mut self, resume: Option<String>) {
         self.outdated = false;
+        let tools = self.start.tools.iter().flat_map(|t| ["--mcp-config".to_owned(), t.clone()]);
         let options = Options {
             exe: self.start.exe.clone(),
             cwd: self.start.cwd.clone(),
@@ -528,7 +535,7 @@ impl App {
             model: self.start.model.clone(),
             permission_mode: self.chat.mode.clone(),
             effort: self.effort.clone(),
-            extra_args: self.start.extra_args.clone(),
+            extra_args: tools.chain(self.start.extra_args.iter().cloned()).collect(),
             ..Options::default()
         };
         match Session::start(&options) {

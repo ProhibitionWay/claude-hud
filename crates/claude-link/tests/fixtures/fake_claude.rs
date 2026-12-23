@@ -11,7 +11,7 @@ fn main() {
         std::process::exit(3);
     }
     if std::env::args().any(|a| a == "--help") {
-        println!("  --permission-mode <mode>  Mode (choices: \"default\", \"plan\")");
+        println!("  --permission-mode <mode>  Mode (choices: \"default\", \"plan\")\n  --mcp-config <c>");
         return;
     }
     let say = |v: Value| println!("{v}");

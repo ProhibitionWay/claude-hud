@@ -9,7 +9,7 @@ without breaking.
 keeper we did not start, nor replace the exe it runs from; a change shows for the owner only after they update and restart the app.
 
 ## Next steps
-1. **Work on the app itself** with the owner: what they saw while using it comes first; ask how the phone worked ("Not checked").
+1. **Work on the app itself** with the owner: what they saw while using it comes first; the rest of the phone test is under "Not checked".
 2. Questions from MCP servers: the app refuses them now (`docs/PARITY.md`, "Missing").
 3. Movable panes (3d in the plan), more native screens ("Tab" in `docs/PARITY.md`).
 
@@ -47,7 +47,8 @@ keeper we did not start, nor replace the exe it runs from; a change shows for th
 - Closing the real app (keeper, setting, icon): `pwsh -File tools/close.ps1`; its own `--home`, so the owner's chats are safe.
 
 ## Not checked
-- Remote Control from a real phone: writing, answering a permission, the same after closing the window (`Session::remote`, `Chat::remote`).
+- Remote Control from a real phone: allowing or denying a command, and the phone after closing the window (`Session::remote`, `Chat::remote`).
+  Works (owner, 2026-12-23): writing from the phone, answering a multiple-choice question there; it then disappears on the PC.
 - More to try by hand: `docs/archive/2026-12-23.md`, "Not checked, v0.21.0"; the keeper: end of `docs/KEEPER.md`.
 
 ## Known gaps

@@ -1250,7 +1250,7 @@ fn live_always_allow_asks_only_once() {
     wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
     w.run_steps(12);
     println!("offered: {:?}", w.state().chat.asks[0].suggestions);
-    w.get_by_label_contains("Allow + ").click();
+    w.get_by_label("Allow, and all file edits in this conversation").click();
     w.run_steps(3);
     wait(&mut w, |a| !a.chat.busy);
     w.state_mut().say("Now use the Write tool to create b.txt containing hi, then reply done.".into());
@@ -1846,6 +1846,13 @@ fn rules_are_added_and_removed_on_the_page() {
     let mut w = window(Start { cwd: one.clone(), store: store.clone(), defaults, ..no_claude() });
     w.run_steps(12);
     w.state_mut().say("/permissions".into());
+    // The look for a Claude that isn't there must not come in later.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while w.state().page.as_ref().unwrap().known.is_none() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+        w.step();
+    }
     w.state_mut().page.as_mut().unwrap().known = Some(Ok(known()));
     w.run_steps(12);
     w.get_by_label("from your Claude settings");
@@ -1871,6 +1878,63 @@ fn rules_are_added_and_removed_on_the_page() {
     w.get_by_label("Remove").click();
     w.run_steps(12);
     assert!(w.state().mine.rules.is_empty() && store.project(&one).rules.is_empty());
+}
+
+#[test]
+fn claudes_offers_are_in_plain_words() {
+    let offer = |rules: serde_json::Value| {
+        rules::offer(&json!({"type": "addRules", "behavior": "allow", "destination": "localSettings", "rules": rules}))
+    };
+    let two = offer(
+        json!([{"toolName": "Bash", "ruleContent": "mkdir b *"}, {"toolName": "Bash", "ruleContent": "git init:*"}]),
+    );
+    let two = two.unwrap();
+    assert_eq!(two.rules, ["Bash(mkdir b *)", "Bash(git init:*)"]);
+    assert_eq!(two.plain, "commands that start with \"mkdir b\" and commands that start with \"git init\"");
+    for (tool, content, plain) in [
+        ("Bash", Some("curl -s x.com"), "\"curl -s x.com\""),
+        ("Bash", Some("a * b *"), "\"a * b *\""),
+        ("WebFetch", Some("domain:x.com"), "reading pages of x.com"),
+        ("Read", Some("//c/x/**"), "Read for //c/x/**"),
+        ("mcp__hud__look", None, "look from hud"),
+        ("WebSearch", None, "the tool WebSearch"),
+    ] {
+        assert_eq!(offer(json!([{"toolName": tool, "ruleContent": content}])).unwrap().plain, plain);
+    }
+    assert_eq!(offer(json!([])), None);
+    assert_eq!(offer(json!([{"ruleContent": "x"}])), None, "nothing we don't understand is kept");
+    assert_eq!(rules::offer(&json!({"type": "addRules", "behavior": "deny", "rules": [{"toolName": "Bash"}]})), None);
+    assert_eq!(rules::offer(&json!({"type": "setMode", "mode": "acceptEdits"})), None);
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_rule_from_the_question_is_kept_for_the_project() {
+    let (dir, [one]) = folders(["one"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: one.clone(),
+        store: store.clone(),
+        model: Some("haiku".into()),
+        say: Some("Run exactly this with the Bash tool: `git init first`. Then reply done.".into()),
+        extra_args: ["--setting-sources", "project", "--permission-mode", "default"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
+    w.run_steps(12);
+    w.get_by_label_contains("Always allow commands that start with \"git init").click();
+    w.run_steps(3);
+    wait(&mut w, |a| !a.chat.busy);
+    assert!(one.join("first/.git").exists(), "{:?}", texts(&w.state().chat));
+    assert!(store.project(&one).rules.of(Kind::Allow).iter().any(|r| r.starts_with("Bash(git init")));
+    assert!(!one.join(".claude").exists(), "Claude's own files stay as they are");
+    w.state_mut().say("Run exactly this with the Bash tool: `git init second`. Then reply done.".into());
+    wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
+    assert!(w.state().chat.asks.is_empty(), "asked again");
+    assert!(one.join("second/.git").exists() && w.state().refused_rules.is_empty());
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 
 /// Uses no tokens.

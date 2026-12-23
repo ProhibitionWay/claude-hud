@@ -9,7 +9,7 @@ use crate::{
     notify::Notify,
     parked::{self, Parked},
     rewind::{self, Choice, Files, Rewind},
-    rules::Rules,
+    rules::{Kind, Rules},
     settings::{self, Advice, Choices, Known, MODE, Page, Skill, Store},
     shell,
     terminal::Terminal,
@@ -1679,6 +1679,12 @@ impl App {
                     s.send(reply);
                 }
                 self.chat.answered(&id);
+                let keep = std::mem::take(&mut self.draft.keep);
+                if !keep.is_empty() {
+                    let mut mine = self.mine.clone();
+                    keep.iter().for_each(|rule| mine.rules.set(rule, Some(Kind::Allow)));
+                    self.choose(mine);
+                }
             }
         }
         if let Some(r) = &self.rewind

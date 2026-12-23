@@ -98,6 +98,46 @@ pub fn in_files(settings: &Value) -> Vec<(String, Rules)> {
     sources.filter_map(one).collect()
 }
 
+/// A rule Claude offers when it asks: as it is written, and in plain words.
+#[derive(Debug, PartialEq)]
+pub struct Offer {
+    pub rules: Vec<String>,
+    pub plain: String,
+}
+
+/// `None`: this suggestion is something else than rules that allow.
+pub fn offer(suggestion: &Value) -> Option<Offer> {
+    if suggestion["type"] != "addRules" || suggestion["behavior"] != "allow" {
+        return None;
+    }
+    let (mut rules, mut plain) = (Vec::new(), Vec::new());
+    for r in suggestion["rules"].as_array()? {
+        let tool = r["toolName"].as_str()?;
+        let content = r["ruleContent"].as_str();
+        rules.push(content.map_or_else(|| tool.to_owned(), |c| format!("{tool}({c})")));
+        plain.push(spoken(tool, content));
+    }
+    (!rules.is_empty()).then(|| Offer { rules, plain: plain.join(" and ") })
+}
+
+fn spoken(tool: &str, content: Option<&str>) -> String {
+    let Some(content) = content else {
+        let mcp = tool.strip_prefix("mcp__").and_then(|t| t.split_once("__"));
+        return mcp.map_or_else(|| format!("the tool {tool}"), |(server, tool)| format!("{tool} from {server}"));
+    };
+    match tool {
+        "Bash" | "PowerShell" => match content.strip_suffix(":*").or(content.strip_suffix(" *")) {
+            Some(start) if !start.contains('*') => format!("commands that start with \"{start}\""),
+            _ => format!("\"{content}\""),
+        },
+        "WebFetch" => match content.strip_prefix("domain:") {
+            Some(site) => format!("reading pages of {site}"),
+            None => format!("{tool} for {content}"),
+        },
+        _ => format!("{tool} for {content}"),
+    }
+}
+
 /// What is plainly wrong. The rest is up to Claude, see [`Rules::dropped`].
 fn wrong(rule: &str) -> Option<&'static str> {
     let (tool, inner) = rule.split_once('(').map_or((rule, None), |(tool, rest)| (tool, Some(rest)));
@@ -129,7 +169,7 @@ pub fn show(
 ) -> bool {
     ui.label(RichText::new("PERMISSION RULES").color(theme::ACCENT));
     let about = "For single tools and commands. Never allow wins over Always ask, and that \
-                 over Always allow.";
+                 over Always allow. The easy way: when Claude asks in the chat, press \"Always allow\" there.";
     ui.label(RichText::new(about).color(theme::DIM));
     let mut change = None;
     ui.horizontal(|ui| {

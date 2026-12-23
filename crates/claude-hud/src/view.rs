@@ -2,7 +2,7 @@
 
 use crate::{
     chat::{Detail, Item, Shell, Tool, images, summary},
-    theme,
+    rules, theme,
 };
 use claude_link::{Ask, request};
 use eframe::egui::{self, Color32, Frame, Label, RichText, ScrollArea, Stroke, TextEdit, Ui};
@@ -274,6 +274,8 @@ pub struct Draft {
     pub reason: String,
     pub picks: Vec<Vec<bool>>,
     pub other: Vec<String>,
+    /// Rules to keep for the project: always allow.
+    pub keep: Vec<String>,
 }
 
 /// Draws a waiting ask. Gives the reply once the user has decided.
@@ -314,7 +316,18 @@ fn permission(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draf
             reply = Some(request::allow(ask, &[]));
         }
         for s in &ask.suggestions {
-            if ui.button(always(s)).on_hover_text(s.to_string()).clicked() {
+            // Kept by the app, not by Claude in its own file: there they can be seen and removed on the settings page.
+            if let Some(offer) = rules::offer(s) {
+                let text: String = format!("Always allow {}", offer.plain).chars().take(110).collect();
+                let tip = format!(
+                    "Claude does not ask about this again in this project. To take it back: Project settings (Ctrl+,)\n\n{}",
+                    offer.rules.join("\n")
+                );
+                if ui.button(text).on_hover_text(tip).clicked() {
+                    draft.keep = offer.rules;
+                    reply = Some(request::allow(ask, &[]));
+                }
+            } else if ui.button(also(s)).on_hover_text(s.to_string()).clicked() {
                 reply = Some(request::allow(ask, std::slice::from_ref(s)));
             }
         }
@@ -331,29 +344,31 @@ fn permission(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draf
     reply
 }
 
-/// Button text for one "always allow" choice. New kinds show as they come.
-fn always(s: &Value) -> String {
+/// Button text for a choice that allows this and changes something else too. New kinds show as they come.
+fn also(s: &Value) -> String {
     let scope = match s["destination"].as_str() {
-        Some("session") | None => String::new(),
+        Some("session") => " in this conversation".into(),
+        None => String::new(),
         Some(d) => format!(" ({d})"),
     };
     let what = match s["type"].as_str() {
+        Some("setMode") if s["mode"] == "acceptEdits" => "all file edits".into(),
         Some("setMode") => format!("mode {}", s["mode"].as_str().unwrap_or("?")),
         Some("addRules") => {
             let rules = s["rules"].as_array().into_iter().flatten().map(|r| {
                 let tool = r["toolName"].as_str().unwrap_or("?");
                 r["ruleContent"].as_str().map_or(tool.to_owned(), |c| format!("{tool}({c})"))
             });
-            format!("always {}", rules.collect::<Vec<_>>().join(", "))
+            format!("rule {}", rules.collect::<Vec<_>>().join(", "))
         }
         Some("addDirectories") => {
             let dirs = s["directories"].as_array().into_iter().flatten().filter_map(Value::as_str);
-            format!("folder {}", dirs.collect::<Vec<_>>().join(", "))
+            format!("work in the folder {}", dirs.collect::<Vec<_>>().join(", "))
         }
         _ => s.to_string(),
     };
     let short: String = what.chars().take(90).collect();
-    format!("Allow + {short}{scope}")
+    format!("Allow, and {short}{scope}")
 }
 
 fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft) -> Option<Value> {

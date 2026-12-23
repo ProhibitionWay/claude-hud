@@ -8,7 +8,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 |---|---|---|---|
 | Chat, streaming, stop | Native | T L | Stop button itself by hand: open |
 | Tool cards, diffs, folded steps | Native | T | |
-| Permissions: allow, deny, always | Native | T L | "always" tried with `setMode`; a rule for a tool: not checked |
+| Permissions: allow, deny, always | Native | T L | "Always allow" keeps a rule for the project in the app; edits: for the conversation |
 | Questions, plan mode | Native | T L | |
 | Model, effort, permission mode | Native | T L | on the Project settings page (Ctrl+,), defaults under Settings; Shift+Tab for one conversation |
 | Skills on and off | Native | T L | per project, with advice from a small Claude; `/skills` in the tab changes Claude's own files |

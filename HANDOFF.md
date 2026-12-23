@@ -3,7 +3,7 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking. For the owner's own use.
 
-**Phase:** 1 to 5 and hidden window control (3e) are built, settings per project (v0.19.0) and permission rules (v0.20.1, also from a question in the chat). Auto modes: compacting, Auto-Run, Auto-Restart, going on after a reset (v0.23.0). Tabs can be dragged into windows of their own (v0.24.0). What is not native works in the `claude` tab: `docs/PARITY.md`.
+**Phase:** 1 to 5 and hidden window control (3e) are built, settings per project (v0.19.0) and permission rules (v0.20.1, also from a question in the chat). Auto modes: compacting, Auto-Run, Auto-Restart, going on after a reset (v0.23.0). Tabs can be dragged into windows of their own (v0.24.0). Jarvis shows what Claude does (v0.25.0). What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 ## Next steps
 1. **Work on the app itself** with the owner: what they saw while using it comes first (files: `view.rs`, `app.rs`, `window.rs`).
@@ -18,6 +18,7 @@ without breaking. For the owner's own use.
   `App::choose`, `apply`, `show_page`; defaults and "New project" in `window.rs`. Given to Claude by `--settings`, never written to its files.
 - `rules.rs` permission rules (in `Choices`), drawn on the same page; `give_rules`, `rules_answer` in `app.rs` send them and check what Claude took.
 - `autorun.rs` compacting at a limit, Auto-Run, "Get it done"; `Chat::steer`, `Choices::tune` (settings). `App::act`, `take_over`; `saved.rs` asks git. `docs/AUTORUN.md`.
+- `jarvis.rs` the orb in the side panel: `Mood` from `Chat::mood` (`follow` reads the signals), `cell` draws; on or off per window (`Pane::jarvis`).
 - `gauges.rs` the bars left of the message field (`App::below`, `Foot`).
 - `chat.rs` events to items (no drawing), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
 - `parked.rs` conversations at work off screen: `App::park`, `unpark`. Each has its own `generation`, used once.
@@ -34,7 +35,7 @@ without breaking. For the owner's own use.
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.24.1`; v0.24.2 (animation) waits for the owner's test (2026-12-23, owner's OK).
+- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.24.1`; v0.24.2 (animation) and v0.25.0 wait for the owner's test (2026-12-23, owner's OK).
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
@@ -43,13 +44,11 @@ without breaking. For the owner's own use.
   `--page` opens the project settings, `--settings` those of the app; `--terminal "command"` opens the terminal section and runs it; `--file F` puts a file in the message; several folders open several tabs; `--say /diff` shows the changes.
 
 ## Not checked
-- A real conversation at 400k, a long Auto-Run, a real usage reset, the phone notification from inside the app.
 - More to try by hand: `docs/archive/2026-12-23.md`, "Not checked, v0.21.0".
 
 ## Known gaps
 - After a restart all projects are tabs of the main window again.
 - Smaller gaps: `docs/archive/2026-12-23.md`, "Handoff, v0.19.0".
-- The version check does not try `--resume`. A chat with a timer or background work stays on its old version until it ends.
 
 ## Open questions (for the owner)
 - None. (Hooks taken out of `.claude/settings.json` on 2026-12-23, owner's wish; scripts are still in `.claude/hooks/`.)

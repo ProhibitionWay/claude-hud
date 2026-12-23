@@ -11,6 +11,7 @@ mod gauges;
 mod history;
 mod icon;
 mod intro;
+mod jarvis;
 mod notify;
 mod parked;
 mod rewind;
@@ -104,6 +105,7 @@ fn main() -> eframe::Result {
             let quick = start.shot.is_some() || start.say.is_some();
             start.intro = cc.storage.and_then(|s| s.get_string("intro")).as_deref() != Some("false");
             start.skip_intro = quick;
+            start.jarvis = cc.storage.and_then(|s| s.get_string("jarvis")).as_deref() != Some("false");
             let notify = cc.storage.and_then(|s| s.get_string("notify"));
             start.notify = notify.map(|n| notify::Notify::read(&n)).unwrap_or_default();
             start.commands |= cc.storage.and_then(|s| s.get_string("commands")).as_deref() == Some("true");

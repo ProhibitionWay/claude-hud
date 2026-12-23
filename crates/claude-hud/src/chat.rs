@@ -2,6 +2,7 @@
 
 use crate::{
     autorun::{self, Auto, Moment, Step},
+    jarvis::Mood,
     shell::{self, Output},
 };
 use claude_link::{Ask, Block, Event, ToolResult};
@@ -130,6 +131,11 @@ pub struct Chat {
     pub live_thinking: String,
     pub asks: Vec<Ask>,
     pub busy: bool,
+    /// What Claude has started to write, before it is there.
+    pub now: Option<Mood>,
+    pub compacting: bool,
+    /// The request failed and is sent again: what to say about it.
+    pub retry: Option<String>,
     /// Commands and agents that still run in the background.
     pub tasks: Vec<Task>,
     pub ended: bool,
@@ -282,16 +288,77 @@ impl Chat {
 
     /// What Claude does right now, in a few words.
     pub fn doing(&self) -> String {
-        let running = self.items.iter().rev().take(20).find_map(|i| match i {
-            Item::Tool(t) if t.result.is_none() => Some(format!("{}  {}", t.name, summary(&t.input))),
-            _ => None,
-        });
-        match running {
-            _ if !self.asks.is_empty() => "Waiting for your answer".into(),
-            Some(tool) => tool,
-            None if !self.live_text.is_empty() => "Writing".into(),
-            None => "Thinking".into(),
+        match (self.mood(), self.running_tool()) {
+            (Mood::Asking, _) => "Waiting for your answer".into(),
+            (Mood::Compacting, _) => "Compacting the conversation".into(),
+            (Mood::Retrying, _) => self.retry.clone().unwrap_or_default(),
+            (_, Some(t)) => format!("{}  {}", t.name, summary(&t.input)),
+            (mood, None) => mood.name().into(),
         }
+    }
+
+    fn running_tool(&self) -> Option<&Tool> {
+        self.items.iter().rev().take(20).find_map(|i| match i {
+            Item::Tool(t) if t.result.is_none() => Some(t),
+            _ => None,
+        })
+    }
+
+    pub fn mood(&self) -> Mood {
+        match () {
+            () if self.ended => Mood::Offline,
+            () if !self.asks.is_empty() => Mood::Asking,
+            () if !self.busy && self.auto.waits().is_some() => Mood::Limit,
+            () if !self.busy && !self.tasks.is_empty() => Mood::Background,
+            () if !self.busy => Mood::Idle,
+            () if self.retry.is_some() => Mood::Retrying,
+            () if self.compacting => Mood::Compacting,
+            () => match self.running_tool() {
+                Some(t) => Mood::of_tool(&t.name),
+                None => self.now.unwrap_or(Mood::Waiting),
+            },
+        }
+    }
+
+    /// Follows what Claude is at. Agents have their own line.
+    fn follow(&mut self, event: &Event) {
+        match event {
+            Event::Thinking { parent: None, .. } => self.now = Some(Mood::Thinking),
+            Event::Text { parent: None, .. } => self.now = Some(Mood::Writing),
+            Event::Stream(v) if v["parent_tool_use_id"].is_null() => {
+                let block = &v["event"]["content_block"];
+                match block["type"].as_str() {
+                    Some("thinking" | "redacted_thinking") => self.now = Some(Mood::Thinking),
+                    Some("text") => self.now = Some(Mood::Writing),
+                    Some("tool_use") => self.now = Some(Mood::of_tool(block["name"].as_str().unwrap_or_default())),
+                    _ => {}
+                }
+            }
+            Event::System { subtype, raw } if subtype == "status" => {
+                self.compacting = raw["status"] == "compacting";
+                if raw["status"] == "requesting" {
+                    self.now = None;
+                }
+                return;
+            }
+            Event::System { subtype, raw } if subtype == "api_retry" => {
+                let count = match (raw["attempt"].as_u64(), raw["max_retries"].as_u64()) {
+                    (Some(n), Some(of)) => format!(" ({n} of {of})"),
+                    _ => String::new(),
+                };
+                let why = raw["error_status"].as_u64().map(|e| format!(", error {e}")).unwrap_or_default();
+                self.retry = Some(format!("Claude can't be reached{why}. Trying again{count}"));
+                return;
+            }
+            Event::System { subtype, .. } if subtype == "compact_boundary" => self.compacting = false,
+            Event::Assistant { parent: None, .. } => {}
+            Event::Init(_) | Event::TurnEnd(_) | Event::Exited { .. } => {
+                (self.now, self.compacting) = (None, false);
+            }
+            _ => return,
+        }
+        // Something came through.
+        self.retry = None;
     }
 
     pub fn doing_or(&self, idle: &str) -> String {
@@ -325,6 +392,7 @@ impl Chat {
 
     pub fn apply(&mut self, event: Event) {
         self.auto.see(&event, self.model.as_deref());
+        self.follow(&event);
         match event {
             Event::Init(v) => {
                 self.busy = true;

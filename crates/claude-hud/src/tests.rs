@@ -5,6 +5,7 @@ use crate::{
     changes,
     chat::{Chat, Detail, Do, Item, Limit, summary},
     gauges, history, icon, intro,
+    jarvis::{self, Mood},
     notify::Notify,
     rewind::{Choice, Files},
     rules::{self, Kind, Rules},
@@ -575,7 +576,7 @@ fn live_conversation_moves_to_the_terminal_and_back() {
     let pid = |a: &App| if let Tab::Open(t) = &a.tab { t.pid.unwrap() } else { 0 };
 
     w.run_steps(12);
-    w.get_by_label("Claude CLI").click();
+    w.state_mut().open_tab(None);
     w.run_steps(3);
     wait(&mut w, |a| screen(a).matches("zebra-7").count() >= 2);
     assert!(w.state().session.is_none(), "never open twice");
@@ -1096,6 +1097,83 @@ fn changes_are_read_from_git_and_a_line_goes_to_the_message() {
     w.get_by_label("Back to chat").click();
     w.run_steps(3);
     assert!(w.state().changes.is_none());
+}
+
+#[test]
+fn every_state_of_claude_has_its_own_name() {
+    let mut chat = Chat::default();
+    let feed = |chat: &mut Chat, v: serde_json::Value| chat.apply(Event::parse(&v.to_string()));
+    let stream = |block: serde_json::Value| json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_start","content_block":block}});
+    let status = |s: serde_json::Value| json!({"type":"system","subtype":"status","status":s});
+    assert_eq!(chat.mood(), Mood::Idle);
+    chat.said("go", vec![], None);
+    feed(&mut chat, status(json!("requesting")));
+    assert_eq!((chat.mood(), chat.doing().as_str()), (Mood::Waiting, "Waiting for Claude"));
+    feed(&mut chat, json!({"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"error_status":529}));
+    assert_eq!(chat.mood(), Mood::Retrying);
+    assert_eq!(chat.doing(), "Claude can't be reached, error 529. Trying again (2 of 10)");
+    feed(&mut chat, stream(json!({"type":"thinking"})));
+    assert_eq!(chat.mood(), Mood::Thinking, "it came through");
+    feed(&mut chat, stream(json!({"type":"text"})));
+    assert_eq!(chat.mood(), Mood::Writing);
+    feed(&mut chat, stream(json!({"type":"tool_use","name":"Edit"})));
+    assert_eq!(chat.mood(), Mood::Editing, "already while it writes the step");
+    let tool = json!({"type":"tool_use","id":"t","name":"Bash","input":{"command":"slow"}});
+    feed(&mut chat, json!({"type":"assistant","message":{"id":"m","content":[tool]}}));
+    assert_eq!((chat.mood(), chat.doing().as_str()), (Mood::Running, "Bash  slow"));
+    let inner = json!({"type":"stream_event","parent_tool_use_id":"t","event":{"type":"content_block_start","content_block":{"type":"text"}}});
+    feed(&mut chat, inner);
+    let result = json!({"type":"tool_result","tool_use_id":"t","content":"ok"});
+    feed(&mut chat, json!({"type":"user","message":{"content":[result]}}));
+    feed(&mut chat, status(json!("compacting")));
+    assert_eq!(chat.mood(), Mood::Compacting);
+    feed(&mut chat, status(json!(null)));
+    feed(&mut chat, status(json!("requesting")));
+    assert_eq!(chat.mood(), Mood::Waiting);
+    feed(&mut chat, json!({"type":"result"}));
+    assert_eq!(chat.mood(), Mood::Idle);
+    chat.apply(Event::Exited { stderr: String::new() });
+    assert_eq!(chat.mood(), Mood::Offline);
+}
+
+#[test]
+fn jarvis_moves_differently_in_every_state() {
+    let picture = |mood, t| {
+        let rows = jarvis::frame(mood, t);
+        rows.iter().flatten().map(|c| (c.0, (c.1 * 10.0) as u8)).collect::<Vec<_>>()
+    };
+    for (n, mood) in Mood::ALL.into_iter().enumerate() {
+        let times = [0.3, 0.9, 1.4, 2.2];
+        let moves = times.windows(2).any(|t| picture(mood, t[0]) != picture(mood, t[1]));
+        assert_eq!(moves, mood != Mood::Offline, "{mood:?}");
+        for other in &Mood::ALL[..n] {
+            assert_ne!(times.map(|t| picture(mood, t)), times.map(|t| picture(*other, t)), "{mood:?} {other:?}");
+            assert_ne!(mood.name(), other.name());
+        }
+    }
+    assert_eq!(picture(Mood::Idle, 3.0), picture(Mood::Idle, 8.0), "at rest it is still");
+    assert!(jarvis::pause(Mood::Idle, 3.0).unwrap() > Duration::from_secs(5), "and costs nothing");
+}
+
+#[test]
+fn jarvis_is_switched_for_each_window() {
+    let (_dir, [one, two]) = folders(["one", "two"]);
+    let mut w = windows(Start { jarvis: true, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one));
+    w.state_mut().open_folder(two);
+    w.run_steps(12);
+    w.get_by_label("Not running"); // there is no Claude in this test
+    w.get_by_label("J.A.R.V.I.S").click();
+    w.run_steps(12);
+    assert!(!w.state().pane.jarvis && w.query_by_label("Not running").is_none());
+    w.get_by_label("one").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("Not running").is_none(), "in all tabs of the window");
+    let key = w.state().pane.open[1].key;
+    w.state_mut().detach(key, None);
+    assert!(!w.state().others[0].jarvis, "a new window takes it over");
+    w.state_mut().pane.jarvis = true;
+    w.run_steps(12);
+    assert!(w.state().pane.jarvis && !w.state().others[0].jarvis, "from then on each has its own");
 }
 
 #[test]
@@ -2698,12 +2776,12 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
                 let pace = w.get_by_label("Pace: –").rect();
                 assert!(pace.max.y < add.min.y && (mode.center().y - add.center().y).abs() < 4.0, "in line at {width}");
                 assert!(add.max.y > height - 20.0, "no empty space below at {width}");
-                let (first, last) = (w.get_by_label("Terminal").rect(), w.get_by_label("Claude CLI").rect());
+                let (first, last) = (w.get_by_label("Terminal").rect(), w.get_by_label("J.A.R.V.I.S").rect());
                 let near = |a: f32, b: f32| (a - b).abs() < 1.0;
                 assert!(near(context.min.y - first.min.y, last.max.y - pace.max.y), "as high as the card at {width}");
                 assert!(near(context.min.y - first.min.y, 7.0), "{context:?} {first:?}");
             }
-            let buttons = ["Terminal", "Changes", "Commands", "Claude CLI"].map(|n| w.get_by_label(n).rect().size());
+            let buttons = ["Terminal", "Changes", "Commands", "J.A.R.V.I.S"].map(|n| w.get_by_label(n).rect().size());
             assert!(buttons.iter().all(|s| (*s - buttons[0]).length() < 1.0), "of one size: {buttons:?}");
         }
     }

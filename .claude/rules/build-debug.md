@@ -30,3 +30,5 @@ paths:
   on a missing glyph or an unnamed dropdown; the real app only draws a box. egui 0.38 names differ from older ones: grep the crate source.
 - 2026-12-23: Ctrl+C does nothing in a child? "Ignore Ctrl+C" is inherited from the parent (tool shells set it): call
   `claude_link::allow_ctrl_c()` before starting it.
+- 2026-12-23: Never take the focus from the owner: run the app for checks with `tools/hidden.ps1` (own invisible desktop).
+  `with_active(false)` and an off-screen position did not stop eframe from taking it. Git Bash turns a `/color` argument into a path.

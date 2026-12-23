@@ -27,7 +27,8 @@ do a real task in it. Phase 1 (core) done.
 
 ## Checked
 - `cargo test`. Live (a little Haiku): `cargo test -p claude-hud -- --ignored`, `cargo test --test live -- --ignored`.
-- Picture of the window: `target/debug/claude-hud.exe <folder> --model haiku --say "..." --shot out.png` (quits by itself);
+- Picture of the window, always hidden (the owner may be in a game; never open the app unasked):
+  `pwsh -File tools/hidden.ps1 '"<folder>" --model haiku --say "..." --shot "out.png"'` (quits by itself);
   `--terminal "command"` opens the terminal section and runs it.
 - Terminal: typing, Ctrl+C, hide/show, End, `exit`, colours, wide characters; nothing left after End or a hard kill of the app.
 - `claude` tab: a conversation moves there and back with the same id, `/color` opens it, `/exit` returns, never open twice.

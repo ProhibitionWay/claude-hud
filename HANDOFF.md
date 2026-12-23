@@ -30,7 +30,7 @@ without breaking. For the owner's own use.
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- Pushed up to `f877858` with the tags up to `v0.17.0` (2026-12-23, owner's OK). Not on GitHub yet: all after it (v0.18.0).
+- GitHub has everything up to `v0.18.0` and this handoff (2026-12-23, owner's OK).
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.

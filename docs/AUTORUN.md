@@ -49,9 +49,11 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 - The summary after a compaction is no longer shown as a message of the user (`chat.rs`, `Event::User`).
 - A typed `/compact` also gets the nine points for a good summary; the owner's own words come first.
 - What the app tells Claude starts with `[Claude HUD]` and shows as a note.
-- Fail on this PC on `main` as well (seen on v0.18.0), not looked into: `desk.rs` `a_picture_shows_the_window_or_one_control` (26 instead of 25
-  pixels) and the live tests `always_allow`, `looks_at_a_picture`, `hidden_program`, `command_panel`, `going_back`, `moves_to_the_terminal`.
-  `moves_to_the_terminal` waits forever because the terminal asks "Trust this repository?" for a folder never trusted on this PC. A
-  guess for some others: the temp folder has a short name here, and Claude asks before it writes there.
+- Fail on this PC on `main` v0.20.1 as well, none of it from the auto modes:
+  - `always_allow`, `looks_at_a_picture`, `going_back`: only because %TEMP% has a short name here (`SHORTN~1`) and Claude asks before it
+    writes there. With a long name in TEMP and TMP they pass. `canonicalize` in the tests would do the same (see `haiku` in `tests.rs`).
+  - `command_panel`, `moves_to_the_terminal`: the terminal asks "Trust this repository?" for a folder never trusted on this PC.
+  - `a_rule_from_the_question`: Haiku ran `git init` without the name it was told. Not looked into.
+  - `desk.rs` `a_picture_shows_the_window_or_one_control`: 26 instead of 25 pixels. Not looked into.
 - Seen, not changed: closing the window freezes it for up to 5 seconds when Claude is slow to end (`on_exit` waits).
 - Not checked: the phone notification from inside the app, a real long Auto-Run, a real conversation at 400k.

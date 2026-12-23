@@ -41,6 +41,9 @@ paths:
 - 2026-12-23: egui: two scroll areas under one parent need different ids (`push_id`), else red boxes and shared scrolling. egui saves
   `warn_on_id_clash` with its settings, so `main.rs` sets it at each start. The owner may run `target/release`: check before a release build.
 - 2026-12-23: Claude's `apply_flag_settings` merges maps: `null` clears `effortLevel`, but in `skillOverrides` it is refused (name "on"/"off").
+  `permissions` is replaced whole (send all three lists), rules in `--settings` stay until the end, and a rule it can't read is
+  dropped with "success": ask `get_settings` (`sources`, `flagSettings`) what it took.
   Skills that settings files turn off are in no list; `get_settings` names them (`settings.rs`, `look`).
 - 2026-12-23: hidden desktop: a program without DPI support draws small there (measure in its own DPI context); a classic combo box
   forgets a choice made by UI Automation (use `CB_SETCURSEL` and tell the parent).
+- 2026-12-23: `cargo test` does not renew `target/debug/claude-hud.exe`: `cargo build` before `tools/hidden.ps1`, or the picture is old.

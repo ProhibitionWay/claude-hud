@@ -13,6 +13,7 @@ mod intro;
 mod notify;
 mod parked;
 mod rewind;
+mod rules;
 mod saved;
 mod settings;
 mod shell;

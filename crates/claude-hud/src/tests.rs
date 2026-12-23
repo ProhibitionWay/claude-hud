@@ -7,6 +7,7 @@ use crate::{
     history, icon, intro,
     notify::Notify,
     rewind::{Choice, Files},
+    rules::{self, Kind, Rules},
     saved,
     settings::{self, Advice, Choices, Known, Skill, Store},
     window::{Kept, Restart, Window, make, usual_place},
@@ -630,6 +631,10 @@ fn live_command_panel_runs_and_opens_screens() {
     wait(&mut w, |a| !a.chat.busy && a.chat.session_id != old);
     assert_eq!(w.state().chat.items.len(), 1, "only /clear itself is left");
     w.state_mut().say("/permissions".into());
+    w.run_steps(12);
+    assert!(w.state().page.is_some() && matches!(w.state().tab, Tab::Closed), "our own page comes first");
+    w.get_by_label("Change the rules in Claude's files").click();
+    w.run_steps(3);
     // The way back is closed as long as Claude says it is busy, also while it starts.
     let there = |a: &App| if let Tab::Open(t) = &a.tab { t.text().contains("Allow") && !a.tab_busy } else { false };
     wait(&mut w, there);
@@ -1248,7 +1253,7 @@ fn live_always_allow_asks_only_once() {
     wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
     w.run_steps(12);
     println!("offered: {:?}", w.state().chat.asks[0].suggestions);
-    w.get_by_label_contains("Allow + ").click();
+    w.get_by_label("Allow, and all file edits in this conversation").click();
     w.run_steps(3);
     wait(&mut w, |a| !a.chat.busy);
     w.state_mut().say("Now use the Write tool to create b.txt containing hi, then reply done.".into());
@@ -1662,6 +1667,7 @@ fn known() -> Known {
         models: vec![model("default"), model("small")],
         modes: vec!["default".into(), "plan".into()],
         skills: vec![skill("loop", true), skill("run", true), skill("docx", false), skill("hidden", true)],
+        rules: vec![("your Claude settings".into(), Rules::read(&json!({"deny": ["Read(./secret)"]})))],
     }
 }
 
@@ -1809,6 +1815,169 @@ fn a_new_project_is_made_and_stays_in_the_list() {
     let fresh = code.join("fresh");
     assert!(fresh.is_dir() && w.state().creating.is_none() && on_screen(&w) == fresh);
     assert_eq!(store.folders(), [fresh]);
+}
+
+#[test]
+fn rules_add_up_and_a_dropped_one_is_noticed() {
+    let mut mine = Rules::default();
+    mine.set("Edit", Some(Kind::Allow));
+    mine.set("Bash(rm:*)", Some(Kind::Deny));
+    mine.set("Edit", Some(Kind::Ask));
+    assert_eq!(mine.written(), json!({"allow": [], "ask": ["Edit"], "deny": ["Bash(rm:*)"]}));
+    let defaults = Rules::read(&json!({"allow": ["Read"], "deny": ["Bash(rm:*)", "WebFetch"], "other": 1}));
+    let (dir, [one]) = folders(["one"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let choices = Choices { rules: mine.clone(), ..Choices::default() };
+    store.keep_project(&one, &choices).unwrap();
+    assert_eq!(store.project(&one), choices);
+    let all = choices.over(&Choices { rules: defaults, ..Choices::default() });
+    let both = json!({"allow": ["Read"], "ask": ["Edit"], "deny": ["Bash(rm:*)", "WebFetch"]});
+    assert_eq!(all.all_settings(), Some(json!({"permissions": both})));
+    assert_eq!(Choices::default().all_settings(), None);
+
+    let answer = |ours: serde_json::Value| {
+        json!({"sources": [
+            {"source": "userSettings", "settings": {"permissions": {"deny": ["WebFetch"]}}},
+            {"source": "projectSettings", "settings": {}},
+            {"source": "flagSettings", "settings": {"permissions": ours}}]})
+    };
+    assert_eq!(all.rules.dropped(&answer(both)), Some(vec![]));
+    let some = answer(json!({"allow": ["Read", "Edit"], "deny": ["Bash(rm:*)"]}));
+    assert_eq!(all.rules.dropped(&some), Some(vec!["Edit".into(), "WebFetch".into()]), "elsewhere does not count");
+    assert_eq!(all.rules.dropped(&json!({})), None);
+    let files = rules::in_files(&some);
+    assert!(files.len() == 1 && files[0].1.of(Kind::Deny) == ["WebFetch"]);
+}
+
+#[test]
+fn rules_are_added_and_removed_on_the_page() {
+    let (dir, [one]) = folders(["one"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let defaults = Choices { rules: Rules::read(&json!({"ask": ["WebFetch"]})), ..Choices::default() };
+    let mut w = window(Start { cwd: one.clone(), store: store.clone(), defaults, ..no_claude() });
+    w.run_steps(12);
+    w.state_mut().say("/permissions".into());
+    // The look for a Claude that isn't there must not come in later.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while w.state().page.as_ref().unwrap().known.is_none() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+        w.step();
+    }
+    w.state_mut().page.as_mut().unwrap().known = Some(Ok(known()));
+    w.run_steps(12);
+    w.get_by_label("from your Claude settings");
+    w.get_by_label("from the app's defaults");
+    let add = |w: &mut Harness<'static, Window>, rule: &str| {
+        let field = egui::accesskit::Role::TextInput;
+        w.get_by_role_and_label(field, "New rule").focus();
+        w.run_steps(3);
+        w.get_by_role_and_label(field, "New rule").type_text(rule);
+        w.run_steps(3);
+        w.get_by_role_and_label(egui::accesskit::Role::Button, "Never allow").click();
+        w.run_steps(12);
+    };
+    add(&mut w, "Bash(rm:*");
+    w.get_by_label("The bracket at the end is missing");
+    assert!(w.state().mine.rules.is_empty());
+    add(&mut w, ")");
+    assert_eq!(w.state().mine.rules.of(Kind::Deny), ["Bash(rm:*)"]);
+    assert_eq!(store.project(&one), w.state().mine, "saved at once");
+    w.state_mut().refused_rules = vec!["Bash(rm:*)".into()];
+    w.run_steps(3);
+    w.get_by_label("Claude can't read this rule, so it does nothing");
+    w.get_by_label("Remove").click();
+    w.run_steps(12);
+    assert!(w.state().mine.rules.is_empty() && store.project(&one).rules.is_empty());
+}
+
+#[test]
+fn claudes_offers_are_in_plain_words() {
+    let offer = |rules: serde_json::Value| {
+        rules::offer(&json!({"type": "addRules", "behavior": "allow", "destination": "localSettings", "rules": rules}))
+    };
+    let two = offer(
+        json!([{"toolName": "Bash", "ruleContent": "mkdir b *"}, {"toolName": "Bash", "ruleContent": "git init:*"}]),
+    );
+    let two = two.unwrap();
+    assert_eq!(two.rules, ["Bash(mkdir b *)", "Bash(git init:*)"]);
+    assert_eq!(two.plain, "commands that start with \"mkdir b\" and commands that start with \"git init\"");
+    for (tool, content, plain) in [
+        ("Bash", Some("curl -s x.com"), "\"curl -s x.com\""),
+        ("Bash", Some("a * b *"), "\"a * b *\""),
+        ("WebFetch", Some("domain:x.com"), "reading pages of x.com"),
+        ("Read", Some("//c/x/**"), "Read for //c/x/**"),
+        ("mcp__hud__look", None, "look from hud"),
+        ("WebSearch", None, "the tool WebSearch"),
+    ] {
+        assert_eq!(offer(json!([{"toolName": tool, "ruleContent": content}])).unwrap().plain, plain);
+    }
+    assert_eq!(offer(json!([])), None);
+    assert_eq!(offer(json!([{"ruleContent": "x"}])), None, "nothing we don't understand is kept");
+    assert_eq!(rules::offer(&json!({"type": "addRules", "behavior": "deny", "rules": [{"toolName": "Bash"}]})), None);
+    assert_eq!(rules::offer(&json!({"type": "setMode", "mode": "acceptEdits"})), None);
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_rule_from_the_question_is_kept_for_the_project() {
+    let (dir, [one]) = folders(["one"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: one.clone(),
+        store: store.clone(),
+        model: Some("haiku".into()),
+        say: Some("Run exactly this with the Bash tool: `git init first`. Then reply done.".into()),
+        extra_args: ["--setting-sources", "project", "--permission-mode", "default"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
+    w.run_steps(12);
+    w.get_by_label_contains("Always allow commands that start with \"git init").click();
+    w.run_steps(3);
+    wait(&mut w, |a| !a.chat.busy);
+    assert!(one.join("first/.git").exists(), "{:?}", texts(&w.state().chat));
+    assert!(store.project(&one).rules.of(Kind::Allow).iter().any(|r| r.starts_with("Bash(git init")));
+    assert!(!one.join(".claude").exists(), "Claude's own files stay as they are");
+    w.state_mut().say("Run exactly this with the Bash tool: `git init second`. Then reply done.".into());
+    wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
+    assert!(w.state().chat.asks.is_empty(), "asked again");
+    assert!(one.join("second/.git").exists() && w.state().refused_rules.is_empty());
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses no tokens.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_rules_reach_claude_and_can_be_taken_back() {
+    let (dir, [one]) = folders(["one"]);
+    std::fs::create_dir(one.join(".claude")).unwrap();
+    std::fs::write(one.join(".claude/settings.json"), r#"{"permissions":{"deny":["Read(./secret)"]}}"#).unwrap();
+    let exe = claude_link::newest().unwrap().exe;
+    let known = settings::look(&exe, &one).unwrap();
+    let project = known.rules.iter().find(|(from, _)| from.contains("settings.json"));
+    assert_eq!(project.unwrap().1.of(Kind::Deny), ["Read(./secret)"]);
+
+    let store = Store(Some(dir.path().join("kept")));
+    let with = |rules| Choices { rules: Rules::read(&rules), ..Choices::default() };
+    store.keep_project(&one, &with(json!({"allow": ["Bash(ls:*)"], "deny": ["WebFetch"]}))).unwrap();
+    let mut w = window(Start { exe, cwd: one, store, ..Start::default() });
+    let refused = |w: &Harness<'static, Window>| {
+        let notes = w.state().chat.items.iter().filter(|i| matches!(i, Item::Note { error: true, .. })).count();
+        (notes, w.state().refused_rules.clone())
+    };
+    assert!(w.state().rules_id.is_some(), "given at the start");
+    wait(&mut w, |a| a.rules_id.is_none());
+    assert_eq!(refused(&w), (0, vec![]));
+    w.state_mut().choose(with(json!({"allow": ["Bad(("], "deny": ["WebFetch"]})));
+    wait(&mut w, |a| a.rules_id.is_none());
+    assert_eq!(refused(&w), (1, vec!["Bad((".to_owned()]));
+    // Taken back: Claude has none of ours any more.
+    w.state_mut().choose(Choices::default());
+    wait(&mut w, |a| a.rules_id.is_none());
+    assert_eq!(refused(&w), (1, vec![]));
 }
 
 /// Uses no tokens.

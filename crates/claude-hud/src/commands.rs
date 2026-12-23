@@ -68,7 +68,7 @@ const GROUPS: &[Group] = &[
 const SCREENS: &[(&str, &str, bool)] = &[
     ("config", "All settings on one screen", true),
     ("status", "Version, model, account and connection", true),
-    ("permissions", "What Claude may do without asking", true),
+    ("permissions", "What Claude may do without asking, here in the app", true),
     ("memory", "Edit CLAUDE.md files and automatic memory", true),
     ("hooks", "Show your hooks", true),
     ("mcp", "MCP servers: state, sign in, on and off", true),

@@ -8,9 +8,9 @@ real task in the app (end of phase 2).
 
 ## Next steps
 0. The owner tries the project tabs (v0.17.0); their comments come first.
-1. Which tool for Claude comes next: the owner wants to talk about it (ideas: 3b in `docs/PLAN.md`). Also their comments after use.
+1. **Build hidden window control** (owner's choice): design, results of the probes and order in `docs/PLAN.md` 3e. Files:
+   `crates/claude-media/src/server.rs`, `look.rs`, `claude-link/src/job.rs`, `claude-hud/src/main.rs`, `tools/hidden.ps1`.
 2. Movable panes (3d in the plan), more native screens (the "Tab" lines in `docs/PARITY.md`: MCP, permissions, memory).
-3. A new tool for Claude goes next to `look` in `crates/claude-media/src/server.rs`.
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the window: a tab per project, start page, settings, keys, updater, `--shot`, what opens at the start (`Kept`, `Restart`).
@@ -30,7 +30,7 @@ real task in the app (end of phase 2).
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- Pushed up to `6e6f6e2` (2026-12-23, owner's OK). Not on GitHub yet: the tags `v0.16.0`, `v0.17.0` and all commits after it.
+- Pushed up to `f877858` with the tags up to `v0.17.0` (2026-12-23, owner's OK). Not on GitHub yet: the plan for 3e and this handoff.
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
@@ -57,4 +57,4 @@ real task in the app (end of phase 2).
 - If `claude` fails at once in its tab, the tab closes without showing why.
 
 ## Open questions (for the owner)
-- Which tool for Claude comes next (step 1)?
+- None.

@@ -87,8 +87,7 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
 3. **Terminal tab + updater:** as above. The tab (v0.4.0) and the updater (v0.5.0) are built, 2026-12-23. Done: a faked bad version is refused and the app keeps working.
 3b. **`look` for Claude:** built (v0.6.0, 2026-12-23). MCP server inside `claude-hud.exe` (`--look-server`), given to the app's own
    sessions; video through Media Foundation. Measured on Opus, 2560x1440 picture: Read 4877 tokens, `look` 570, a zoomed region 278;
-   having the tool costs about 440 per session. Ideas for more tools, not chosen by the owner yet: hidden window control (picture,
-   click, type), picture compare, OCR (built into Windows), short build/test output, code lookup.
+   having the tool costs about 440 per session. Next: 3e. Ideas for more tools, not chosen by the owner yet: picture compare, OCR (built into Windows), short build/test output, code lookup.
 3c. **Command panel** (owner, 2026-12-23): all commands and options clickable, grouped, with short tooltips. Done: every
    command Claude reports is in it, and a made-up new one appears under "Other".
    Built (v0.7.0, 2026-12-23). Start options of `claude` (`--worktree`, `--add-dir`, ...) are not in it.
@@ -97,6 +96,25 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
    all changed files with a click on a line: v0.13.0. Several
    conversations at work at once: v0.14.0 (`parked.rs`). Project tabs (owner, 2026-12-23: one tab per project, below the
    normal title bar, what opens at the start is a setting, by default nothing): v0.17.0 (`window.rs`). Left: movable panes.
+3e. **Hidden window control for Claude** (owner's choice, 2026-12-23): Claude starts a program on an invisible desktop, reads, presses,
+   types and looks, while the owner keeps the focus. Not built yet.
+   **Tried 2026-12-23** (PowerShell probes; UI Automation from a process that itself runs on the hidden desktop):
+   - Reading all controls by name and pressing them (`InvokePattern`) works in our own app and in Edge, web page included.
+   - `PrintWindow` with flag 2 gives a right picture of a classic program (charmap); of Edge it had content (136 colours, not looked at).
+     **Our own app comes out white** (OpenGL): Windows does not compose there. Say so in the answer instead of sending a white picture.
+   - Not tried: typing. Posted clicks and `WM_CHAR` were sent to our app, but the white picture showed nothing. `SendInput` works only on
+     the desktop in use, so don't plan on it.
+   **Design:** text first (cheap), a picture only when asked.
+   - One helper process per hidden desktop, `claude-hud.exe --desk-helper`, started with `lpDesktop` (as `tools/hidden.ps1` does). The
+     `--look-server` process starts it when first needed and talks to it in JSON lines. All of it in a job object, so nothing stays behind.
+   - Tools next to `look` in `server.rs`: `window_open` (program, arguments, folder), `window_read` (controls as short numbered lines,
+     with a filter and a limit), `window_do` (press, set text, choose, scroll, key, by number; a click at a place as the way out),
+     `window_look` (small picture through `look.rs`, with `region`), `window_close`. Fewer tools if the descriptions cost too much:
+     measure it (`look` costs 440 tokens per session).
+   - They are not read-only: Claude's normal permission question must come. Only programs it started itself, never the owner's windows.
+   - Our own app: see whether a picture can come another way (its `--shot` works there, so drawing does).
+   **Order:** 1. helper, desktop and job with a test that nothing is left; 2. read and press; 3. text and keys; 4. picture;
+   5. the tools and a live test in which Haiku uses a small program. Done: Claude tests a real program while the owner's focus never moves.
 4. **Full features:** checked one by one in `docs/PARITY.md` (native / terminal tab / missing): @files, image paste, tasks,
    agents, MCP, plugins, hooks, memory, plan mode, rewind, compact, usage bars, voice, Remote Control, shortcuts, several tabs.
 5. **Finish:** startup animation (under 2 s, skippable, off switch, own artwork: a reactor ring powering up in ASCII),

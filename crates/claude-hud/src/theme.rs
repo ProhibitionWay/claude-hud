@@ -42,6 +42,11 @@ struct Palette {
     good: Color32,
     card: Color32,
     text: Color32,
+    strong: Color32,
+    /// Behind the tabs.
+    strip: Color32,
+    /// Around buttons.
+    edge: Color32,
     deep: Color32,
     back: Color32,
     line: Color32,
@@ -76,6 +81,9 @@ const JARVIS: Palette = Palette {
     good: rgb(95, 225, 160),
     card: rgb(11, 24, 34),
     text: rgb(208, 228, 238),
+    strong: rgb(208, 228, 238),
+    strip: rgb(5, 12, 18),
+    edge: rgb(28, 66, 84),
     deep: rgb(3, 8, 12),
     back: rgb(5, 12, 18),
     line: rgb(28, 66, 84),
@@ -116,14 +124,17 @@ const TERMINAL: Palette = Palette {
     bad: rgb(255, 107, 128),
     good: rgb(78, 186, 101),
     card: rgb(28, 28, 28),
-    text: rgb(255, 255, 255),
+    text: rgb(204, 204, 204),
+    strong: rgb(255, 255, 255),
+    strip: rgb(46, 46, 46),
+    edge: rgb(50, 50, 50),
     deep: rgb(12, 12, 12),
     back: rgb(12, 12, 12),
     line: rgb(80, 80, 80),
     marked: rgb(38, 79, 120),
     chosen: rgb(255, 255, 255),
-    fill: rgb(177, 185, 249),
-    buttons: [rgb(38, 38, 38), rgb(55, 55, 55), rgb(75, 75, 75), rgb(50, 50, 50)],
+    fill: rgb(19, 161, 14),
+    buttons: [rgb(26, 26, 26), rgb(55, 55, 55), rgb(75, 75, 75), rgb(50, 50, 50)],
     letters: rgb(204, 204, 204),
     cursor: rgb(255, 255, 255),
     ansi: [
@@ -157,7 +168,7 @@ fn now() -> &'static Palette {
 
 /// His name, as wide as his button has room for.
 pub fn jarvis() -> &'static str {
-    if LOOK.get() == Look::Terminal { "JARVIS" } else { "J.A.R.V.I.S" }
+    if terminal() { "JARVIS" } else { "J.A.R.V.I.S" }
 }
 
 /// The eye of Jarvis.
@@ -188,6 +199,26 @@ pub fn card() -> Color32 {
 }
 pub fn text() -> Color32 {
     now().text
+}
+pub fn strong() -> Color32 {
+    now().strong
+}
+pub fn strip() -> Color32 {
+    now().strip
+}
+/// Whether the conversation is drawn as in a terminal, see `plain.rs`.
+pub fn terminal() -> bool {
+    LOOK.get() == Look::Terminal
+}
+/// Only for that look, from Claude Code: behind what the owner said, the lines around the field, and `!`.
+pub fn said() -> Color32 {
+    rgb(55, 55, 55)
+}
+pub fn rule() -> Color32 {
+    rgb(136, 136, 136)
+}
+pub fn bash() -> Color32 {
+    rgb(253, 93, 177)
 }
 /// Inside fields and bars, and behind the terminal.
 pub fn deep() -> Color32 {
@@ -229,9 +260,6 @@ pub fn apply(ctx: &egui::Context, look: Look) {
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(9.0, 4.0);
-        for size in s.text_styles.values_mut() {
-            size.size *= 1.08;
-        }
     });
     wear(ctx, look);
 }
@@ -242,6 +270,16 @@ pub fn wear(ctx: &egui::Context, look: Look) {
     ctx.set_fonts(fonts(look));
     let p = look.palette();
     ctx.all_styles_mut(|s| {
+        s.text_styles = egui::Style::default().text_styles;
+        for (style, font) in &mut s.text_styles {
+            font.size *= match (look, style) {
+                (Look::Jarvis, _) => 1.08,
+                // A terminal has one size; only what is beside the conversation is a little smaller.
+                (_, egui::TextStyle::Heading) => 0.85,
+                (_, egui::TextStyle::Small) => 1.3,
+                _ => 1.08,
+            };
+        }
         let mut v = Visuals::dark();
         v.panel_fill = p.back;
         v.window_fill = p.card;
@@ -257,10 +295,10 @@ pub fn wear(ctx: &egui::Context, look: Look) {
         w.noninteractive.bg_stroke = Stroke::new(1.0, p.line);
         w.noninteractive.fg_stroke = Stroke::new(1.0, p.text);
         for (state, fill, line) in [
-            (&mut w.inactive, p.buttons[0], p.line),
+            (&mut w.inactive, p.buttons[0], p.edge),
             (&mut w.hovered, p.buttons[1], p.accent),
             (&mut w.active, p.buttons[2], p.accent),
-            (&mut w.open, p.buttons[3], p.line),
+            (&mut w.open, p.buttons[3], p.edge),
         ] {
             state.bg_fill = fill;
             state.weak_bg_fill = fill;
@@ -268,6 +306,8 @@ pub fn wear(ctx: &egui::Context, look: Look) {
             state.fg_stroke = Stroke::new(1.0, p.text);
             state.corner_radius = CornerRadius::same(3);
         }
+        // What egui takes for strong text.
+        v.widgets.active.fg_stroke.color = p.strong;
         s.visuals = v;
     });
 }

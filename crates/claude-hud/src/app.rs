@@ -12,6 +12,7 @@ use crate::{
     notify::Notify,
     options,
     parked::{self, Base, Parked},
+    plain,
     rewind::{self, Choice, Files, Rewind},
     rules::{Kind, Rules},
     saved,
@@ -38,6 +39,9 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+const MODE_AND_MODEL: &str =
+    "The model, and what Claude may do without asking. Shift+Tab in the message field changes it here";
 
 /// What background threads tell the window. The number says which session it is about; old ones are dropped.
 enum Msg {
@@ -311,6 +315,8 @@ pub struct App {
     /// Something happened that is worth a sign.
     alert: bool,
     busy_since: Option<Instant>,
+    /// How long the last turn took, and in which conversation.
+    worked: Option<(u64, Duration)>,
     /// How many of our messages back the message field shows.
     recalled: usize,
     /// The next frame shows the end of the conversation.
@@ -475,6 +481,7 @@ impl App {
             session_search: String::new(),
             alert: false,
             busy_since: None,
+            worked: None,
             recalled: 0,
             to_end: false,
             draft: view::Draft::default(),
@@ -2608,6 +2615,10 @@ impl App {
         let rows = gauges::rows(auto.tokens, auto.limit(), self.context, &self.chat.limits, now);
         ui.ctx().request_repaint_after(Duration::from_secs(30));
 
+        if theme::terminal() {
+            view::column(ui, |ui| self.below_plain(ui, &rows));
+            return None;
+        }
         let all = ui.available_rect_before_wrap();
         // The margin of the conversation, or less if the bars would lose their place beside the field.
         let spare = all.width() - gauges::WIDTH - GAP - FIELD;
@@ -2643,6 +2654,46 @@ impl App {
         Some(place)
     }
 
+    /// As in a terminal: the bars under the message field, and the buttons at their right.
+    fn below_plain(&mut self, ui: &mut Ui, rows: &[gauges::Row]) {
+        const BUTTONS: f32 = 290.0;
+        self.bottom(ui, 0.0);
+        let row = ui.min_rect().bottom() - 4.0 - ui.spacing().interact_size.y;
+        let left = ui.max_rect().left() + plain::indent(ui);
+        let size = egui::vec2((ui.max_rect().right() - BUTTONS - left).max(120.0), ui.max_rect().bottom() - row);
+        let place = egui::Rect::from_min_size(egui::pos2(left, row), size);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            plain::gauges(ui, rows);
+            self.state_plain(ui);
+        });
+        ui.add_space(4.0);
+    }
+
+    fn state_plain(&self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let mut parts: Vec<(String, egui::Color32)> = self.chat.mode.iter().map(|m| plain::mode(m)).collect();
+            let shells = self.chat.tasks.iter().filter(|t| !t.kind.contains("agent")).count();
+            if shells > 0 {
+                parts.push((format!("{shells} shell{}", if shells == 1 { "" } else { "s" }), theme::ansi(14)));
+            }
+            if self.chat.busy {
+                parts.push(("esc to interrupt".into(), theme::dim()));
+            }
+            let model = self.chat.model.as_deref().map(|m| m.trim_start_matches("claude-").to_owned());
+            parts.extend(model.map(|m| (m, theme::dim())));
+            let mut job = egui::text::LayoutJob::default();
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            for (n, (text, color)) in parts.iter().enumerate() {
+                let dot = if n > 0 { " · " } else { "" };
+                job.append(dot, 0.0, egui::TextFormat::simple(font.clone(), theme::dim()));
+                job.append(text, 0.0, egui::TextFormat::simple(font.clone(), *color));
+            }
+            ui.add(egui::Label::new(job).truncate()).on_hover_text(MODE_AND_MODEL);
+            self.remote(ui);
+        });
+    }
+
     /// Only to read: the settings are on their own page.
     fn state(&self, ui: &mut Ui) {
         ui.horizontal(|ui| {
@@ -2671,9 +2722,7 @@ impl App {
         let mode = self.chat.mode.as_ref().map(|m| format!("permissions: {m}"));
         let text = [model, mode].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
         let r = ui.add(egui::Label::new(RichText::new(text).small().color(theme::dim())).truncate());
-        r.on_hover_text(
-            "The model, and what Claude may do without asking. Shift+Tab in the message field changes it here",
-        );
+        r.on_hover_text(MODE_AND_MODEL);
     }
 
     /// What fits the command or the `@file` being typed.
@@ -2728,10 +2777,12 @@ impl App {
         if self.chat.busy {
             self.busy_since.get_or_insert_with(Instant::now);
         } else {
-            self.busy_since = None;
+            if let Some(since) = self.busy_since.take() {
+                self.worked = Some((self.generation, since.elapsed()));
+            }
         }
         // Jarvis says it already.
-        let status = self.chat.busy && !self.jarvis_shown;
+        let status = self.chat.busy && (!self.jarvis_shown || theme::terminal());
         let quiet = self.chat.asks.is_empty() && self.rewind.is_none() && self.chat.tasks.is_empty();
         if quiet && !status && self.shell.is_none() && !self.input.starts_with('!') {
             return;
@@ -2945,7 +2996,8 @@ impl App {
         }
         self.waiting(ui);
         self.attached(ui);
-        let rows = self.input.lines().count().clamp(2, 10);
+        let look = theme::terminal();
+        let rows = self.input.lines().count().clamp(if look { 1 } else { 2 }, 10);
         let hint = match suggestion {
             Some(s) => format!("{s}   (Tab)"),
             None if !self.chat.waiting.is_empty() && self.chat.asks.is_empty() => {
@@ -2957,7 +3009,11 @@ impl App {
                     .into()
             }
         };
-        let edit = egui::TextEdit::multiline(&mut self.input)
+        if look {
+            plain::rule(ui, Some(&self.name()));
+        }
+        let before = plain::indent(ui);
+        let mut edit = egui::TextEdit::multiline(&mut self.input)
             .id(field)
             .hint_text(hint)
             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
@@ -2965,9 +3021,18 @@ impl App {
             .desired_rows(rows)
             .min_size(egui::vec2(0.0, tall))
             .desired_width(f32::INFINITY);
+        if look {
+            let margin = egui::Margin { left: before as i8, ..egui::Margin::ZERO };
+            edit = edit.frame(egui::Frame::NONE.inner_margin(margin));
+        }
         let area = ScrollArea::vertical().id_salt("input").max_height(220.0).show(ui, |ui| ui.add(edit));
         // A long text is cut off by the area, and the area knows its size only before it shrinks.
         let shown = area.inner.rect.intersect(area.inner_rect);
+        if look {
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            ui.painter().text(shown.min, egui::Align2::LEFT_TOP, "❯", font, theme::text());
+            plain::rule(ui, None);
+        }
         // Behind the field: it gives the focus away when the click was on something else, like the menu.
         if std::mem::take(&mut self.want_focus) {
             ui.memory_mut(|m| m.request_focus(field));
@@ -3154,7 +3219,15 @@ impl App {
             let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
             ui.label(RichText::new(tail).color(theme::dim()));
         }
-        if !self.chat.live_text.is_empty() {
+        if theme::terminal() {
+            if !self.chat.live_text.is_empty() {
+                ui.add_space(plain::LINE);
+                ui.push_id("live", |ui| plain::reply(ui, &mut self.cache, &self.chat.live_text));
+            }
+            if let Some((_, time)) = self.worked.filter(|w| w.0 == self.generation && !self.chat.busy) {
+                plain::worked(ui, time);
+            }
+        } else if !self.chat.live_text.is_empty() {
             ui.push_id("live", |ui| view::markdown(ui, &mut self.cache.md, &self.chat.live_text));
         }
     }
@@ -3194,6 +3267,10 @@ impl App {
 
     /// What Claude is doing and for how long.
     fn status(&mut self, ui: &mut Ui) {
+        if theme::terminal() {
+            let time = self.busy_since.map_or(Duration::ZERO, |t| t.elapsed());
+            return plain::status(ui, self.chat.mood().name(), time);
+        }
         let s = self.busy_since.map_or(0, |t| t.elapsed().as_secs());
         ui.horizontal(|ui| {
             ui.add(egui::Spinner::new().size(14.0));
@@ -3299,7 +3376,7 @@ impl App {
         // Before the message field, which would take Escape to stop Claude.
         self.terminal(ui);
         if !self.tab(ui) {
-            let shown = Panel::bottom("bottom").show(ui, |ui| self.below(ui));
+            let shown = Panel::bottom("bottom").show_separator_line(!theme::terminal()).show(ui, |ui| self.below(ui));
             let area = shown.response.rect;
             let (top, bottom) = shown.inner.map_or((Foot::default().top, Foot::default().bottom), |card| {
                 (area.max.y - card.min.y, area.max.y - card.max.y)

@@ -1933,6 +1933,47 @@ fn the_look_changes_at_once_and_stays() {
     assert_eq!(Look::read(""), Look::Jarvis);
 }
 
+/// The harness also fails on a character that no font has.
+#[test]
+fn a_conversation_is_drawn_as_in_a_terminal() {
+    let look = crate::theme::Look::Terminal;
+    let (_dir, [one]) = folders(["one"]);
+    let mut w = windows(Start { look, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one));
+    w.run_steps(12);
+    w.state_mut().chat = Chat::default();
+    w.state_mut().chat.said("do it", vec![], None);
+    let call = |id: &str, name: &str, input: serde_json::Value| json!({"type":"assistant","message":{"id":id,"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}});
+    let result = |id: &str, text: &str, bad: bool| json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":id,"content":text,"is_error":bad}]}});
+    for line in [
+        call("a", "Bash", json!({"command":"ls","description":"List files"})),
+        result("a", "x", false),
+        call("b", "Read", json!({"file_path":"a.txt"})),
+        result("b", "y", false),
+        call("c", "Bash", json!({"command":"cat no","description":"Read what is not there"})),
+        result("c", "No such file", true),
+        call("d", "Bash", json!({"command":"sleep 9","description":"Wait a little"})),
+        json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"t","task_type":"local_bash"}]}),
+    ] {
+        w.state_mut().event(Event::parse(&line.to_string()));
+    }
+    w.state_mut().chat.busy = true;
+    for mode in ["auto", "acceptEdits", "plan", "bypassPermissions", "default"] {
+        w.state_mut().chat.mode = Some(mode.into());
+        w.run_steps(12);
+    }
+    for text in ["Ran 1 shell command, read 1 file", "Read what is not there", "Wait a little", "$ sleep 9"] {
+        w.get_by_label(text);
+    }
+    w.get_by_label_contains("1 shell · esc to interrupt");
+    w.get_by_label("Ran 1 shell command, read 1 file").click();
+    w.run_steps(12);
+    w.get_by_label("List files");
+
+    w.state_mut().event(Event::parse(r#"{"type":"result"}"#));
+    w.run_steps(12);
+    w.get_by_label_contains("Worked for");
+}
+
 #[test]
 fn a_tab_gets_another_name() {
     let (dir, [one, two]) = folders(["one", "two"]);

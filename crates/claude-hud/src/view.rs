@@ -30,7 +30,7 @@ const LARGE: u32 = 640;
 const SMALL: f32 = 150.0;
 
 impl Cache {
-    fn pictures<'a>(&mut self, ui: &mut Ui, all: impl Iterator<Item = &'a str>) {
+    pub fn pictures<'a>(&mut self, ui: &mut Ui, all: impl Iterator<Item = &'a str>) {
         let all: Vec<&str> = all.collect();
         if all.is_empty() {
             return;
@@ -107,6 +107,9 @@ fn one_line(ui: &Ui, mut title: egui::text::LayoutJob) -> std::sync::Arc<egui::G
 
 /// One item, or several quiet steps folded into one line.
 pub fn unit(ui: &mut Ui, cache: &mut Cache, items: &[Item], detail: Detail) {
+    if theme::terminal() {
+        return crate::plain::unit(ui, cache, items, detail);
+    }
     let steps = items.iter().filter(|i| matches!(i, Item::Tool(_))).count();
     match items {
         _ if steps > 1 => {
@@ -224,12 +227,12 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
     });
 }
 
-fn is_edit(input: &Value) -> bool {
+pub fn is_edit(input: &Value) -> bool {
     input["old_string"].is_string() && input["new_string"].is_string()
 }
 
 /// What a tool is asked to do, in the form that is easiest to check.
-fn input(ui: &mut Ui, name: &str, v: &Value) {
+pub fn input(ui: &mut Ui, name: &str, v: &Value) {
     if let Some(path) = v["file_path"].as_str() {
         ui.label(RichText::new(path).monospace().color(theme::dim()));
     }
@@ -254,7 +257,7 @@ fn input(ui: &mut Ui, name: &str, v: &Value) {
     }
 }
 
-fn output(ui: &mut Ui, text: &str, error: bool) {
+pub fn output(ui: &mut Ui, text: &str, error: bool) {
     let shown: String = text.chars().take(MAX_SHOWN).collect();
     let cut = shown.len() < text.len();
     let color = if error { theme::bad() } else { ui.visuals().text_color() };

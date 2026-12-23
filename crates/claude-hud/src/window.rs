@@ -1347,7 +1347,8 @@ impl Window {
     }
 
     fn strip(&mut self, ui: &mut Ui) {
-        Panel::top("projects").show(ui, |ui| {
+        let frame = egui::Frame::side_top_panel(ui.style()).fill(theme::strip());
+        Panel::top("projects").frame(frame).show(ui, |ui| {
             ui.spacing_mut().interact_size.y = TAB.y;
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -2213,8 +2214,12 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
     let style = if hovered { ui.visuals().widgets.hovered } else { ui.visuals().widgets.inactive };
     let fill = if on || hovered { style.bg_fill } else { theme::card() };
     let paint = ui.painter();
-    paint.rect_filled(rect, 3.0, fill);
-    if on {
+    if theme::terminal() {
+        crate::plain::tab(paint, rect, on, hovered);
+    } else {
+        paint.rect_filled(rect, 3.0, fill);
+    }
+    if on && !theme::terminal() {
         paint.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(2.0, theme::accent()));
     }
     let sign = Window::sign(p);

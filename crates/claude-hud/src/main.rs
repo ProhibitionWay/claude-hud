@@ -17,6 +17,7 @@ mod jarvis;
 mod notify;
 mod options;
 mod parked;
+mod plain;
 mod rewind;
 mod rules;
 mod saved;

@@ -51,4 +51,4 @@ without breaking. For the owner's own use.
 - Smaller gaps: `docs/archive/2026-12-23.md`, "Handoff, v0.19.0".
 
 ## Open questions (for the owner)
-- None. (Hooks taken out of `.claude/settings.json` on 2026-12-23, owner's wish; scripts are still in `.claude/hooks/`.)
+- Branch `origin/feature/chats-survive` (collaborator): review and merge? (Hooks taken out of `.claude/settings.json` on 2026-12-23, owner's wish; scripts are still in `.claude/hooks/`.)

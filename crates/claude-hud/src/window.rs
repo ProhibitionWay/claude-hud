@@ -145,8 +145,6 @@ pub struct Creating {
 pub struct Renaming {
     key: u64,
     pub name: String,
-    /// All that the tab says now.
-    was: String,
     asked: bool,
 }
 
@@ -1177,18 +1175,18 @@ impl Window {
         if !save && !cancel {
             return;
         }
-        let Some(Renaming { key, name, was, .. }) = self.pane.renaming.take() else { return };
-        if save && name != was {
+        let Some(Renaming { key, name, .. }) = self.pane.renaming.take() else { return };
+        if save {
             self.call(key, &name);
         }
         self.focus();
     }
 
-    /// Gives a project another name, which is then all that its tab says. An empty one is none, and so is what it says anyway.
+    /// Gives a project another name. An empty one or that of its folder is none.
     pub fn call(&mut self, key: u64, name: &str) {
         let Some(at) = self.at(key) else { return };
         let p = &mut self.pane.open[at];
-        let name = Some(name.trim().to_owned()).filter(|n| !n.is_empty() && (p.admin || *n != name_of(&p.cwd)));
+        let name = Some(name.trim().to_owned()).filter(|n| !n.is_empty() && *n != name_of(&p.cwd));
         p.called.clone_from(&name);
         if let Some(app) = &mut p.app {
             return app.choose(Choices { name, ..app.mine.clone() });
@@ -1283,9 +1281,9 @@ impl Window {
             _ if p.blank() => NEW_TAB.into(),
             _ => name.clone(),
         };
-        let marked = |both: (&Project, &String)| {
-            if both.0.admin && both.0.called().is_none() { format!("Admin: {}", full(both)) } else { full(both) }
-        };
+        // Also before a name of the owner's: these rights must be seen.
+        let marked =
+            |both: (&Project, &String)| if both.0.admin { format!("Admin: {}", full(both)) } else { full(both) };
         self.pane.open.iter().zip(&plain).map(marked).collect()
     }
 
@@ -1428,8 +1426,7 @@ impl Window {
                     if count > 1.0 || !windows.is_empty() || !p.blank() {
                         r.context_menu(|ui| {
                             if !p.blank() && ui.button("Rename…").clicked() {
-                                rename =
-                                    Some(Renaming { key: p.key, name: name.clone(), was: name.clone(), asked: false });
+                                rename = Some(Renaming { key: p.key, name: p.name(), asked: false });
                             }
                             if count > 1.0 && ui.button("Move to a new window").clicked() {
                                 to_window = Some((p.key, None));

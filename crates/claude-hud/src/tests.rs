@@ -1952,7 +1952,11 @@ fn a_tab_tells_a_command_that_still_runs_from_an_agent() {
     assert_eq!(sign(false, &["local_bash"]), Sign::Shell);
     assert_eq!(sign(true, &["local_bash"]), Sign::Working);
     assert_eq!(sign(false, &["local_bash", "local_agent"]), Sign::Working);
-    assert_eq!(sign(false, &[]), Sign::Quiet);
+    assert_eq!(sign(false, &["local_bash"]), Sign::Shell);
+    w.state_mut().news = true;
+    assert_eq!(w.state().sign(), Sign::Done, "until the owner has seen it");
+    w.run_steps(3);
+    assert_eq!(w.state().sign(), Sign::Shell, "seen");
 }
 
 #[test]
@@ -1986,15 +1990,17 @@ fn a_tab_gets_another_name() {
     w.run_steps(12);
     assert_eq!(w.state().name(), "Main game", "what the phone is told");
     let key = w.state().pane.open[w.state().active().unwrap()].key;
-    // It is all that the tab says, also with admin rights.
+    // Admin rights stay in sight, and are no part of the name that is changed.
     let at = w.state().active().unwrap();
     w.state_mut().pane.open[at].admin = true;
     w.run_steps(3);
-    w.get_by_role_and_label(egui::Role::Button, "Main game");
-    w.state_mut().call(key, "one");
+    w.get_by_role_and_label(egui::Role::Button, "Admin: Main game").click_secondary();
+    w.run_steps(12);
+    w.get_by_label("Rename…").click();
     w.run_steps(3);
-    w.get_by_role_and_label(egui::Role::Button, "one");
-    w.state_mut().call(key, "");
+    assert_eq!(w.state().pane.renaming.as_ref().unwrap().name, "Main game");
+    w.state_mut().pane.renaming = None;
+    w.state_mut().call(key, "one");
     w.run_steps(3);
     w.get_by_role_and_label(egui::Role::Button, "Admin: one");
     w.state_mut().pane.open[at].admin = false;

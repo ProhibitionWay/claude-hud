@@ -1,4 +1,4 @@
-//! Claude HUD: `claude-hud [folder] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--commands] [--shot FILE.png] [-- options for claude]`.
+//! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--commands] [--shot FILE.png] [-- options for claude]`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
@@ -18,10 +18,12 @@ mod terminal;
 mod tests;
 mod theme;
 mod view;
+mod window;
 
-use app::{App, Start};
+use app::Start;
 use eframe::egui;
 use std::path::PathBuf;
+use window::{Kept, Restart, Window};
 
 fn main() -> eframe::Result {
     // Claude starts us again this way, for its `look` tool.
@@ -32,7 +34,7 @@ fn main() -> eframe::Result {
     // SAFETY: nothing else runs yet.
     unsafe { claude_link::leave_parent_session() };
     let mut start = Start::default();
-    let mut folder = None;
+    let mut folders = Vec::new();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
@@ -43,7 +45,7 @@ fn main() -> eframe::Result {
             "--commands" => start.commands = true,
             "--shot" => start.shot = args.next().map(PathBuf::from),
             "--" => start.extra_args = args.by_ref().collect(),
-            _ => folder = Some(PathBuf::from(a)),
+            _ => folders.push(PathBuf::from(a)),
         }
     }
     start.tools = std::env::current_exe().ok().map(|exe| {
@@ -68,13 +70,16 @@ fn main() -> eframe::Result {
             start.updater = claude_link::Updater::of_this_user();
             let good = claude_link::Updater::of_this_user().and_then(|u| u.known().good);
             start.exe = good.or_else(claude_link::newest).map_or_else(|| "claude.exe".into(), |c| c.exe);
-            let last = || cc.storage?.get_string("folder").map(PathBuf::from);
-            start.cwd = folder
-                .or_else(last)
-                .filter(|d| d.is_dir())
-                .or_else(|| history::projects().into_iter().next())
-                .or_else(std::env::home_dir)
-                .unwrap_or_default();
+            let text = |key| cc.storage.and_then(|s| s.get_string(key)).unwrap_or_default();
+            let (restart, last) = (Restart::read(&text("restart")), Kept::read(&text("projects")));
+            // A first message needs a project: the last one, if none was named.
+            let needed = start.say.is_some() || start.terminal.is_some() || !start.files.is_empty();
+            let before = last.projects.get(last.active).map(|p| p.0.clone());
+            folders.retain(|d| d.is_dir());
+            if folders.is_empty() && needed {
+                let before = before.filter(|d| d.is_dir()).or_else(|| history::projects().into_iter().next());
+                folders.extend(before.or_else(std::env::home_dir));
+            }
             let known = cc.storage.and_then(|s| s.get_string("terminal_commands")).unwrap_or_default();
             start.terminal_commands = known.split_whitespace().map(str::to_owned).collect();
             let detail = cc.storage.and_then(|s| s.get_string("detail")).unwrap_or_default();
@@ -86,8 +91,7 @@ fn main() -> eframe::Result {
             let notify = cc.storage.and_then(|s| s.get_string("notify"));
             start.notify = notify.map(|n| notify::Notify::read(&n)).unwrap_or_default();
             start.commands |= cc.storage.and_then(|s| s.get_string("commands")).as_deref() == Some("true");
-            start.cwd = std::path::absolute(&start.cwd).unwrap_or(start.cwd);
-            Ok(Box::new(App::new(&cc.egui_ctx, start)))
+            Ok(Box::new(Window::new(&cc.egui_ctx, start, restart, last, folders)))
         }),
     )
 }

@@ -1,16 +1,20 @@
 use crate::{
-    app::{App, Start, Tab},
+    app::{App, Sign, Start, Tab},
     attach, changes,
     chat::{Chat, Detail, Item, summary},
     history, icon, intro,
     notify::Notify,
     rewind::{Choice, Files},
+    window::{Kept, Restart, Window},
 };
 use claude_link::{Event, State, Updater};
 use eframe::egui;
 use egui_kittest::{Harness, kittest::Queryable};
 use serde_json::json;
-use std::time::{Duration, Instant};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 const RECORDED: &str = include_str!("../../claude-link/tests/fixtures/2.1.357.jsonl");
 
@@ -82,8 +86,30 @@ fn saved_session_loads_without_private_lines() {
     assert!(matches!(&chat.items[1], Item::Text(t) if t == "hi"));
 }
 
-fn window(start: Start) -> Harness<'static, App> {
-    Harness::builder().with_size([1200.0, 800.0]).build_eframe(move |cc| App::new(&cc.egui_ctx, start))
+fn window(start: Start) -> Harness<'static, Window> {
+    let folder = start.cwd.clone();
+    windows(start, Restart::Nothing, Kept::default(), Some(folder))
+}
+
+fn windows(start: Start, restart: Restart, last: Kept, folder: Option<PathBuf>) -> Harness<'static, Window> {
+    let make = move |cc: &mut eframe::CreationContext<'_>| {
+        Window::new(&cc.egui_ctx, start, restart, last, folder.into_iter().collect())
+    };
+    Harness::builder().with_size([1200.0, 800.0]).build_eframe(make)
+}
+
+/// Most tests are about the project on screen.
+impl std::ops::Deref for Window {
+    type Target = App;
+    fn deref(&self) -> &App {
+        self.app().expect("a project on screen")
+    }
+}
+
+impl std::ops::DerefMut for Window {
+    fn deref_mut(&mut self) -> &mut App {
+        self.app_mut().expect("a project on screen")
+    }
 }
 
 /// No Claude, but every recorded item, ask and the command menu on screen.
@@ -137,7 +163,7 @@ fn keyboard_sends_and_picks_commands() {
     let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
     w.state_mut().event(Event::parse(&RECORDED.lines().next().unwrap().replacen("\"c1\"", "\"hud-0\"", 1)));
     w.run_steps(12);
-    let typed = |w: &mut Harness<'static, App>, text: &str| {
+    let typed = |w: &mut Harness<'static, Window>, text: &str| {
         w.event(egui::Event::Text(text.into()));
         w.run_steps(3);
     };
@@ -250,7 +276,7 @@ fn keys_do_the_everyday_things() {
     w.state_mut().chat.said("first", vec![], None);
     w.state_mut().chat.said("second", vec![], None);
     w.run_steps(3);
-    let press = |w: &mut Harness<'static, App>, m, k| {
+    let press = |w: &mut Harness<'static, Window>, m, k| {
         w.key_press_modifiers(m, k);
         w.run_steps(3);
         w.state().input.clone()
@@ -300,7 +326,7 @@ fn terminal_runs_commands_and_leaves_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
     w.run_steps(3);
-    w.get_by_label("Show terminal").click();
+    w.get_by_label("Terminal").click();
     w.run_steps(12);
     // Typed as by hand, with the program that must end later still running.
     w.event(egui::Event::Text("'one' + 'two'; (Get-Location).Path; ping -t 127.0.0.1".into()));
@@ -322,10 +348,10 @@ fn terminal_runs_commands_and_leaves_nothing() {
     w.key_press(egui::Key::Enter);
     wait(&mut w, |_| !claude_link::children(shell).is_empty());
     let ping = claude_link::children(shell);
-    w.get_by_label("Hide terminal").click();
+    w.get_by_role_and_label(egui::Role::Button, "Terminal").click();
     w.run_steps(12);
     assert!(claude_link::is_running(shell), "hidden, it goes on");
-    w.get_by_label("Show terminal").click();
+    w.get_by_label("Terminal").click();
     w.run_steps(12);
     w.get_by_label("End").click();
     w.run_steps(3);
@@ -342,7 +368,7 @@ fn exit_closes_the_terminal_section() {
     assert!(w.state().terminal.is_some());
     wait(&mut w, |a| a.terminal.is_none());
     w.run_steps(12);
-    w.get_by_label("Show terminal");
+    w.get_by_label("Terminal");
 }
 
 /// Reads the owner's own files, so it only prints numbers: `cargo test big -- --ignored --nocapture`.
@@ -677,7 +703,7 @@ fn a_file_is_picked_and_escape_closes_the_menu() {
     assert_eq!(w.state().input, "", "sent as written");
 }
 
-fn paste(w: &mut Harness<'static, App>, color: egui::Color32) {
+fn paste(w: &mut Harness<'static, Window>, color: egui::Color32) {
     w.event(egui::Event::PasteImage(egui::ColorImage::filled([2000, 1000], color).into()));
     w.run_steps(1);
 }
@@ -1014,9 +1040,12 @@ fn the_start_powers_up_and_the_first_letter_is_kept() {
     w.run_steps(2);
     assert_eq!(w.state().input, "hi");
     let mut w = window(start());
-    wait(&mut w, |a| a.intro.is_none());
-    w.run_steps(2);
-    w.get_by_label("New chat");
+    let end = Instant::now() + Duration::from_secs(10);
+    while w.query_by_label("New chat").is_none() {
+        assert!(Instant::now() < end, "it does not end by itself");
+        std::thread::sleep(Duration::from_millis(30));
+        w.step();
+    }
 }
 
 #[test]
@@ -1030,7 +1059,7 @@ fn a_sign_comes_only_when_wanted_and_the_window_is_not_in_use() {
     let dir = tempfile::tempdir().unwrap();
     let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
     w.run_steps(12);
-    let flashes = |w: &mut Harness<'static, App>, in_use: bool, event: &str| {
+    let flashes = |w: &mut Harness<'static, Window>, in_use: bool, event: &str| {
         w.input_mut().viewports.get_mut(&ViewportId::ROOT).unwrap().focused = Some(in_use);
         w.state_mut().event(Event::parse(event));
         w.step();
@@ -1145,13 +1174,20 @@ fn live_two_conversations_work_at_once() {
     w.run_steps(3);
     w.get_by_label("asks you");
 
-    // From another folder back to the one that asks.
-    w.state_mut().enter_for_test(other.path().into());
+    // To another project and back to the one that asks.
+    w.state_mut().open_folder(other.path().into());
     w.run_steps(12);
-    assert_eq!(w.state().parked.len(), 1, "the second one had nothing to do");
+    assert_eq!(w.state().open.len(), 2);
+    assert!(w.state().parked.is_empty() && w.state().session.is_some());
+    assert_eq!(w.state().open[0].app.as_ref().unwrap().sign(), Sign::Asks);
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Tab);
+    w.run_steps(12);
+    assert_eq!(w.state().parked.len(), 1, "as it was left");
+    let second = texts(&w.state().chat);
+    assert!(second.len() == 2 && w.state().session.is_some(), "the idle one is still open too: {second:?}");
     w.get_by_label("Use the Write tool to create a.txt containing hi, then reply finished.").click();
     w.run_steps(12);
-    assert!(w.state().parked.is_empty() && w.state().start.cwd == dir.path());
+    assert!(w.state().parked.is_empty());
     w.get_by_label("Allow").click();
     w.run_steps(3);
     wait(&mut w, |a| !a.chat.busy);
@@ -1213,7 +1249,7 @@ fn live_going_back_undoes_files_and_talk() {
         extra_args: ["--setting-sources", "project", "--permission-mode", "acceptEdits"].map(str::to_owned).into(),
         ..Start::default()
     });
-    let turn = |w: &mut Harness<'static, App>, text: &str| {
+    let turn = |w: &mut Harness<'static, Window>, text: &str| {
         w.state_mut().say(text.into());
         wait(w, |a| !a.chat.busy);
         let Some(Item::Text(t)) = w.state().chat.items.last() else { panic!("{:?}", texts(&w.state().chat)) };
@@ -1283,7 +1319,7 @@ fn live_background_work_is_stopped_from_the_list() {
 }
 
 #[track_caller]
-fn wait(w: &mut Harness<'static, App>, done: impl Fn(&App) -> bool) {
+fn wait(w: &mut Harness<'static, Window>, done: impl Fn(&App) -> bool) {
     // Only Claude needs long.
     let seconds = if w.state().terminal.is_some() || matches!(w.state().tab, Tab::Open(_)) { 20 } else { 60 };
     let end = Instant::now() + Duration::from_secs(seconds);
@@ -1294,4 +1330,206 @@ fn wait(w: &mut Harness<'static, App>, done: impl Fn(&App) -> bool) {
         std::thread::sleep(Duration::from_millis(30));
         w.step();
     }
+}
+
+fn folders<const N: usize>(names: [&str; N]) -> (tempfile::TempDir, [PathBuf; N]) {
+    let dir = tempfile::tempdir().unwrap();
+    let made = names.map(|n| dir.path().join(n));
+    made.iter().for_each(|d| std::fs::create_dir_all(d).unwrap());
+    (dir, made)
+}
+
+fn no_claude() -> Start {
+    Start { exe: "no-such.exe".into(), ..Start::default() }
+}
+
+fn open(w: &Harness<'static, Window>) -> Vec<String> {
+    w.state().open.iter().map(|p| p.cwd.file_name().unwrap().to_string_lossy().into_owned()).collect()
+}
+
+fn on_screen<'a>(w: &'a Harness<'static, Window>) -> &'a Path {
+    &w.state().start.cwd
+}
+
+#[test]
+fn projects_are_tabs_that_keep_what_is_in_them() {
+    let (_dir, [one, two, three]) = folders(["one", "two", "three"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), None);
+    w.run_steps(12);
+    assert!(w.state().open.is_empty() && w.state().active().is_none());
+    w.get_by_label("Open folder…");
+    for folder in [&one, &two, &three] {
+        w.state_mut().open_folder(folder.clone());
+        w.run_steps(12);
+    }
+    let press = |w: &mut Harness<'static, Window>, m, k| {
+        w.key_press_modifiers(m, k);
+        w.run_steps(12);
+    };
+    let (none, ctrl) = (egui::Modifiers::NONE, egui::Modifiers::CTRL);
+    let both = ctrl | egui::Modifiers::SHIFT;
+    assert_eq!(on_screen(&w), three);
+
+    // What was typed and said stays with its project.
+    w.event(egui::Event::Text("for three".into()));
+    w.run_steps(3);
+    w.get_by_label("one").click();
+    w.run_steps(12);
+    assert!(on_screen(&w) == one && w.state().input.is_empty());
+    w.event(egui::Event::Text("for one".into()));
+    w.run_steps(3);
+    assert_eq!(w.state().input, "for one", "a click on a tab leads to the message field");
+    press(&mut w, both, egui::Key::Tab);
+    assert!(on_screen(&w) == three && w.state().input == "for three");
+    press(&mut w, ctrl, egui::Key::Tab);
+    assert_eq!(on_screen(&w), one, "round and round");
+    press(&mut w, ctrl, egui::Key::Num2);
+    assert_eq!(on_screen(&w), two);
+    press(&mut w, ctrl, egui::Key::Num9);
+    assert_eq!(on_screen(&w), three);
+
+    // The same folder is never open twice.
+    w.state_mut().open_folder(one.to_string_lossy().to_uppercase().into());
+    w.run_steps(3);
+    assert!(on_screen(&w) == one && w.state().open.len() == 3);
+
+    // The start page and back.
+    press(&mut w, ctrl, egui::Key::T);
+    assert!(w.state().active().is_none() && w.query_by_label("New chat").is_none());
+    press(&mut w, none, egui::Key::Escape);
+    assert_eq!(on_screen(&w), one);
+
+    // Closed and brought back.
+    press(&mut w, ctrl, egui::Key::W);
+    assert!(open(&w) == ["two", "three"] && on_screen(&w) == two, "the neighbour");
+    press(&mut w, both, egui::Key::T);
+    assert!(open(&w) == ["two", "three", "one"] && on_screen(&w) == one);
+    w.get_by_label("Close three").click();
+    w.run_steps(12);
+    assert!(open(&w) == ["two", "one"] && on_screen(&w) == one);
+    press(&mut w, ctrl, egui::Key::W);
+    press(&mut w, ctrl, egui::Key::W);
+    w.get_by_label("Open folder…");
+}
+
+#[test]
+fn a_tab_shows_its_state_and_asks_before_it_stops_something() {
+    let (_dir, [one, two]) = folders(["one", "two"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
+    w.run_steps(12);
+    w.state_mut().chat = Chat::default();
+    w.state_mut().chat.said("go", vec![], None);
+    w.state_mut().chat.busy = true;
+    w.state_mut().open_folder(two.clone());
+    w.run_steps(12);
+    let sign = |w: &Harness<'static, Window>| w.state().open[0].app.as_ref().unwrap().sign();
+    assert_eq!(sign(&w), Sign::Working);
+    w.state_mut().open[0].app.as_mut().unwrap().event(Event::parse(r#"{"type":"result"}"#));
+    w.run_steps(3);
+    assert_eq!(sign(&w), Sign::Done);
+    w.get_by_label("one").click();
+    w.run_steps(12);
+    assert_eq!(sign(&w), Sign::Quiet, "seen");
+
+    w.state_mut().chat.busy = true;
+    w.get_by_label("Close one").click();
+    w.run_steps(12);
+    assert_eq!(w.state().open.len(), 2);
+    w.get_by_label("Keep it open").click();
+    w.run_steps(12);
+    assert!(w.state().asked.is_none() && w.state().open.len() == 2);
+    w.get_by_label("Close one").click();
+    w.run_steps(12);
+    w.get_by_label("Stop and close").click();
+    w.run_steps(12);
+    assert!(open(&w) == ["two"] && on_screen(&w) == two);
+}
+
+#[test]
+fn tabs_move_by_dragging_and_same_names_are_told_apart() {
+    let (_dir, [a, b, c]) = folders(["left/app", "right/app", "other"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(a));
+    w.state_mut().open_folder(b);
+    w.state_mut().open_folder(c.clone());
+    w.run_steps(12);
+    w.get_by_label("app (right)");
+    let (from, to) = (
+        w.get_by_role_and_label(egui::Role::Button, "other").rect().center(),
+        w.get_by_label("app (left)").rect().center(),
+    );
+    w.drag_at(from);
+    w.run_steps(2);
+    for part in [0.3, 0.7, 1.0] {
+        w.hover_at(from + (to - from) * part);
+        w.run_steps(2);
+    }
+    w.drop_at(to);
+    w.run_steps(3);
+    assert_eq!(open(&w), ["other", "app", "app"]);
+    assert_eq!(on_screen(&w), c);
+}
+
+#[test]
+fn the_start_opens_what_the_owner_chose() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let gone = dir.path().join("gone");
+    let last = Kept { projects: vec![(gone, None), (one.clone(), Some("id".into())), (two.clone(), None)], active: 2 };
+    assert_eq!(Kept::read(&last.written()), last);
+    assert_eq!(Kept::read("no json"), Kept::default());
+    assert_eq!(Restart::read(""), Restart::Nothing);
+    for r in [Restart::Nothing, Restart::Projects, Restart::Conversations] {
+        assert_eq!(Restart::read(r.written()), r);
+    }
+
+    // Nothing by itself, but one click away; and not forgotten if it stays closed.
+    let mut w = windows(no_claude(), Restart::Nothing, last.clone(), None);
+    w.run_steps(12);
+    assert!(w.state().open.is_empty() && w.state().kept() == last);
+    w.get_by_label("Reopen the last 2").click();
+    w.run_steps(12);
+    assert!(open(&w) == ["one", "two"] && on_screen(&w) == two);
+
+    let mut w = windows(no_claude(), Restart::Conversations, last.clone(), None);
+    w.run_steps(12);
+    assert!(open(&w) == ["one", "two"] && on_screen(&w) == two);
+    assert!(w.state().open[0].app.is_none(), "it starts only when it is opened");
+    assert_eq!(w.state().kept().projects, last.projects[1..], "its conversation is kept until then");
+
+    let w = windows(no_claude(), Restart::Projects, last, Some(one.clone()));
+    assert!(open(&w) == ["one", "two"] && on_screen(&w) == one, "the folder that was asked for");
+    assert_eq!(w.state().kept().projects[0].1, None);
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_closed_project_comes_back_with_its_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        say: Some("Remember the word pineapple. Reply ok.".into()),
+        extra_args: ["--setting-sources", "project"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    wait(&mut w, |a| !a.chat.busy && a.chat.session_id.is_some());
+    let id = w.state().chat.session_id.clone();
+    w.run_steps(3);
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::W);
+    w.run_steps(3);
+    assert!(w.state().open.is_empty());
+    w.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::T);
+    // Its old Claude has to end first.
+    let end = Instant::now() + Duration::from_secs(20);
+    while w.state().app().is_none_or(|a| a.session.is_none()) {
+        assert!(Instant::now() < end, "it did not come back");
+        std::thread::sleep(Duration::from_millis(30));
+        w.step();
+    }
+    assert_eq!(w.state().chat.session_id, id);
+    w.state_mut().say("Which word did I ask you to remember? Only the word.".into());
+    wait(&mut w, |a| !a.chat.busy);
+    assert!(texts(&w.state().chat).last().unwrap().to_lowercase().contains("pineapple"));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }

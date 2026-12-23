@@ -1,4 +1,4 @@
-//! The window: session list on the left, conversation in the middle, input below.
+//! One open project: session list on the left, conversation in the middle, input below. `window.rs` holds the open ones.
 
 use crate::{
     attach::{self, Pick, Picture},
@@ -6,7 +6,6 @@ use crate::{
     chat::{Chat, Detail, Item, Shell},
     commands::{self, Action},
     history::{self, Saved},
-    intro,
     notify::Notify,
     parked::{self, Parked},
     rewind::{self, Choice, Files, Rewind},
@@ -35,9 +34,7 @@ enum Msg {
     Claude(u64, Box<Event>),
     Loaded(u64, String, std::io::Result<Chat>),
     Sessions(PathBuf, Vec<Saved>),
-    Projects(Vec<PathBuf>),
     Modes(Vec<String>),
-    Folder(PathBuf),
     /// Files of this folder, for `@`.
     Files(PathBuf, Vec<String>),
     /// Files to give to Claude.
@@ -56,22 +53,17 @@ enum Msg {
     Changes(PathBuf, Result<Vec<changes::File>, String>),
     /// A `!command` has ended.
     Shell(u64, shell::Output),
-    /// News about Claude's versions.
-    Update(State),
 }
 
-/// How often the app lets Claude update itself, and looks for a version that another window installed.
-const UPDATE: Duration = Duration::from_secs(6 * 3600);
 /// The list of files for `@` is read again after this.
 const FILES: Duration = Duration::from_secs(10);
-const LOOK: Duration = Duration::from_secs(60);
-/// After a check that could not decide or an update that failed.
-const RETRY: Duration = Duration::from_secs(3600);
 
 #[derive(Default)]
 pub struct Start {
     pub exe: PathBuf,
     pub cwd: PathBuf,
+    /// This conversation instead of a new one.
+    pub resume: Option<String>,
     pub model: Option<String>,
     /// First message, sent at once.
     pub say: Option<String>,
@@ -97,6 +89,49 @@ pub struct Start {
     pub updater: Option<Updater>,
 }
 
+impl Start {
+    /// The start of one project. What was given for the first one is used up.
+    pub fn project(&mut self, cwd: PathBuf, resume: Option<String>) -> Start {
+        Start {
+            exe: self.exe.clone(),
+            cwd,
+            resume,
+            model: self.model.clone(),
+            say: self.say.take(),
+            files: std::mem::take(&mut self.files),
+            extra_args: self.extra_args.clone(),
+            tools: self.tools.clone(),
+            terminal: self.terminal.take(),
+            terminal_commands: self.terminal_commands.clone(),
+            commands: self.commands,
+            notify: self.notify,
+            detail: self.detail,
+            ..Start::default()
+        }
+    }
+}
+
+/// What the owner chose in one project and counts in all.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Shared {
+    pub notify: Notify,
+    pub detail: Detail,
+    pub commands: bool,
+    pub hide_refused: bool,
+    /// The refused version the owner chose anyway; it stays until the app closes.
+    pub trying: Option<PathBuf>,
+}
+
+/// What a project shows on its tab, the most urgent last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Sign {
+    Quiet,
+    /// Something ended since the project was last on screen.
+    Done,
+    Working,
+    Asks,
+}
+
 /// The same conversation in the real `claude`. A session is never open in both: one process ends before the other starts.
 #[derive(Default)]
 pub enum Tab {
@@ -115,9 +150,10 @@ pub struct App {
     /// The conversation on screen, for messages from threads. Each number is used once.
     generation: u64,
     last_generation: u64,
-    /// The animation is on screen since then.
-    pub intro: Option<Instant>,
-    title: String,
+    /// Apart from all other open projects, for what egui remembers about our widgets.
+    key: u64,
+    /// Something ended; the window takes it back while the project is on screen.
+    pub news: bool,
     /// Still at work, but not on screen.
     pub parked: Vec<Parked>,
     closing: Vec<JoinHandle<()>>,
@@ -148,9 +184,6 @@ pub struct App {
     cursor_to: Option<usize>,
     command_search: String,
     session_search: String,
-    /// The list of keys is on screen.
-    keys: bool,
-    settings: bool,
     /// Something happened that is worth a sign.
     alert: bool,
     busy_since: Option<Instant>,
@@ -164,8 +197,6 @@ pub struct App {
     heights: HashMap<usize, f32>,
     width: f32,
     sessions: Vec<Saved>,
-    projects: Vec<PathBuf>,
-    frames_until_shot: u32,
     pub terminal: Option<Terminal>,
     /// Hidden, the shell goes on.
     terminal_open: bool,
@@ -176,8 +207,7 @@ pub struct App {
     tab_exe: Option<PathBuf>,
     pub versions: State,
     hide_refused: bool,
-    /// The owner chose a refused version; it stays until the app closes.
-    trying: bool,
+    trying: Option<PathBuf>,
     /// The version the open conversation runs in.
     session_exe: PathBuf,
     /// The open conversation still runs in the old version.
@@ -195,8 +225,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, start: Start) -> App {
-        theme::apply(ctx);
+    pub fn new(ctx: &egui::Context, key: u64, start: Start) -> App {
         let (tx, rx) = channel();
         let mut app = App {
             ctx: ctx.clone(),
@@ -205,8 +234,8 @@ impl App {
             session: None,
             generation: 0,
             last_generation: 0,
-            intro: (start.intro && !start.skip_intro).then(Instant::now),
-            title: String::new(),
+            key,
+            news: false,
             parked: Vec::new(),
             closing: Vec::new(),
             chat: Chat::default(),
@@ -228,8 +257,6 @@ impl App {
             cursor_to: None,
             command_search: String::new(),
             session_search: String::new(),
-            keys: false,
-            settings: false,
             alert: false,
             busy_since: None,
             recalled: 0,
@@ -239,8 +266,6 @@ impl App {
             heights: HashMap::new(),
             width: 0.0,
             sessions: Vec::new(),
-            projects: Vec::new(),
-            frames_until_shot: 60,
             terminal: None,
             terminal_open: false,
             tab: Tab::Closed,
@@ -249,7 +274,7 @@ impl App {
             tab_exe: None,
             versions: State::default(),
             hide_refused: false,
-            trying: false,
+            trying: None,
             session_exe: PathBuf::new(),
             outdated: false,
             switching: None,
@@ -260,13 +285,18 @@ impl App {
             resume_at: None,
             start,
         };
-        if let Some(updater) = app.start.updater.take() {
-            app.versions = updater.known();
-            app.watch_versions(updater);
-        }
         app.read_modes();
-        app.background(|| Msg::Projects(history::projects()));
-        app.open_folder(app.start.cwd.clone());
+        match app.start.resume.take().and_then(|id| Some((history::file_of(&app.start.cwd, &id)?, id))) {
+            Some((_, id)) if history::is_open(&id) => {
+                app.new_chat();
+                app.chat.note("The last conversation is open in another window, so this is a new one.", false);
+            }
+            Some((file, id)) => {
+                app.resume(id, file);
+                app.list_sessions();
+            }
+            None => app.new_chat(),
+        }
         let files = std::mem::take(&mut app.start.files);
         if let Some(text) = app.start.say.take() {
             if files.is_empty() {
@@ -301,33 +331,6 @@ impl App {
         self.background(move || Msg::Modes(claude_link::permission_modes(&exe)));
     }
 
-    fn watch_versions(&self, updater: Updater) {
-        let (tx, ctx, mut last) = (self.tx.clone(), self.ctx.clone(), self.versions.clone());
-        thread::spawn(move || {
-            let mut update_at = Instant::now();
-            loop {
-                let now = updater.look();
-                let wait = if now.unclear.is_some() { RETRY } else { LOOK };
-                if now != last {
-                    last = now.clone();
-                    if tx.send(Msg::Update(now)).is_err() {
-                        return;
-                    }
-                    ctx.request_repaint();
-                }
-                if Instant::now() >= update_at {
-                    // Without a network it fails; that is no news for the owner.
-                    let done = updater.update().is_ok();
-                    update_at = Instant::now() + if done { UPDATE } else { RETRY };
-                    if done && wait == LOOK {
-                        continue;
-                    }
-                }
-                thread::sleep(wait);
-            }
-        });
-    }
-
     /// New sessions use the good version at once, the open one moves over when it is idle.
     pub fn update(&mut self, now: State) {
         if now.refused != self.versions.refused {
@@ -335,7 +338,7 @@ impl App {
         }
         if let Some(good) = &now.good
             && good.exe != self.start.exe
-            && !self.trying
+            && self.trying.is_none()
         {
             self.use_version(good.exe.clone());
         }
@@ -484,13 +487,14 @@ impl App {
     }
 
     /// Id of the open conversation, if it has been saved: only then it can be resumed.
-    fn saved(&self) -> Option<String> {
+    pub fn saved(&self) -> Option<String> {
         self.chat.session_id.clone().filter(|id| history::file_of(&self.start.cwd, id).is_some())
     }
 
     /// A new version failed the check: say so and let the owner choose.
     fn refused(&mut self, ui: &mut Ui) {
-        let Some((bad, why)) = self.versions.refused.clone().filter(|_| !self.hide_refused && !self.trying) else {
+        let Some((bad, why)) = self.versions.refused.clone().filter(|_| !self.hide_refused && self.trying.is_none())
+        else {
             return;
         };
         Panel::top("refused").show(ui, |ui| {
@@ -508,7 +512,7 @@ impl App {
                 }
                 let hover = "Uses the new version until you close the app. Something may not work";
                 if ui.button("Try anyway").on_hover_text(hover).clicked() {
-                    self.trying = true;
+                    self.trying = Some(bad.exe.clone());
                     self.use_version(bad.exe.clone());
                 }
                 if ui.button("Hide").on_hover_text("Shows again at the next start").clicked() {
@@ -516,6 +520,87 @@ impl App {
                 }
             });
         });
+    }
+
+    pub fn shared(&self) -> Shared {
+        Shared {
+            notify: self.start.notify,
+            detail: self.start.detail,
+            commands: self.start.commands,
+            hide_refused: self.hide_refused,
+            trying: self.trying.clone(),
+        }
+    }
+
+    pub fn share(&mut self, now: &Shared) {
+        self.start.notify = now.notify;
+        self.start.commands = now.commands;
+        self.hide_refused = now.hide_refused;
+        if self.start.detail != now.detail {
+            self.show_detail(now.detail);
+        }
+        if self.trying != now.trying {
+            self.trying.clone_from(&now.trying);
+            if let Some(exe) = now.trying.clone().filter(|exe| *exe != self.start.exe) {
+                self.use_version(exe);
+            }
+        }
+    }
+
+    pub fn sign(&self) -> Sign {
+        let all = || std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat));
+        match () {
+            () if all().any(|c| !c.asks.is_empty()) => Sign::Asks,
+            () if all().any(|c| c.busy) || self.tab_busy && matches!(self.tab, Tab::Open(_)) => Sign::Working,
+            () if self.news => Sign::Done,
+            () => Sign::Quiet,
+        }
+    }
+
+    /// Closing the project now would stop something.
+    pub fn at_work(&self) -> bool {
+        let shell = self.terminal.as_ref().and_then(|t| t.pid);
+        self.sign() >= Sign::Working
+            || self.shell.is_some()
+            || self.loading > 0
+            || matches!(self.tab, Tab::Moving)
+            || std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat)).any(|c| !c.ended && !c.idle())
+            || shell.is_some_and(|pid| !claude_link::children(pid).is_empty())
+    }
+
+    /// The project is on screen again: the keys go where they went before.
+    pub fn shown(&mut self) {
+        match (&mut self.tab, &mut self.terminal) {
+            (Tab::Open(t), _) => t.focus(),
+            (_, Some(t)) if self.terminal_open && t.focused => t.focus(),
+            _ => self.want_focus = true,
+        }
+    }
+
+    /// A terminal has the focus and gets every key.
+    pub fn in_terminal(&self) -> bool {
+        !matches!(self.tab, Tab::Closed) || self.terminal_open && self.terminal.as_ref().is_some_and(|t| t.focused)
+    }
+
+    pub fn write(&mut self, text: &str) {
+        self.input += text;
+        self.cursor_to = Some(usize::MAX);
+    }
+
+    /// There is something to look at, for `--shot`.
+    pub fn settled(&self) -> bool {
+        matches!(self.tab, Tab::Open(_)) || !self.info.is_null() && (!self.chat.busy || !self.chat.asks.is_empty())
+    }
+
+    /// Ends all that runs here. The threads end once Claude has.
+    pub fn finish(mut self) -> Vec<JoinHandle<()>> {
+        self.stop_shell();
+        for p in std::mem::take(&mut self.parked) {
+            self.end(p.session);
+        }
+        let last = self.session.take();
+        self.end(last);
+        std::mem::take(&mut self.closing)
     }
 
     fn version(&self) -> String {
@@ -578,29 +663,6 @@ impl App {
         self.background(move || Msg::Sessions(cwd.clone(), history::sessions(&cwd)));
     }
 
-    fn open_folder(&mut self, cwd: PathBuf) {
-        self.enter(cwd);
-        self.new_chat();
-    }
-
-    #[cfg(test)]
-    pub fn enter_for_test(&mut self, cwd: PathBuf) {
-        self.open_folder(cwd);
-    }
-
-    /// Leaves the conversation on screen and goes to this folder.
-    fn enter(&mut self, cwd: PathBuf) {
-        self.show(Chat::default());
-        self.projects.retain(|p| *p != cwd);
-        self.projects.insert(0, cwd.clone());
-        self.start.cwd = cwd;
-        self.sessions.clear();
-        self.files.clear();
-        self.files_read = None;
-        self.found = None;
-        self.changes = None;
-    }
-
     /// Shows or hides the changes in the project.
     pub fn toggle_changes(&mut self) {
         self.want_focus = true;
@@ -653,7 +715,6 @@ impl App {
         self.keep_commands();
         self.parked.push(Parked {
             generation: self.generation,
-            cwd: self.start.cwd.clone(),
             exe: self.session_exe.clone(),
             model: self.start.model.clone(),
             effort: self.effort.clone(),
@@ -668,11 +729,7 @@ impl App {
     /// Brings one back on screen, as it is now.
     pub fn unpark(&mut self, index: usize) {
         let p = self.parked.remove(index);
-        if p.cwd != self.start.cwd {
-            self.enter(p.cwd);
-        } else {
-            self.show(Chat::default());
-        }
+        self.show(Chat::default());
         self.generation = p.generation;
         self.outdated = p.exe != self.start.exe;
         self.session_exe = p.exe;
@@ -814,6 +871,22 @@ impl App {
         }
     }
 
+    /// `/clear` or `/resume` in the terminal changes the session, so keep looking which one it is.
+    fn look_at_tab(&mut self) {
+        let Tab::Open(t) = &self.tab else { return };
+        if self.tab_checked.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
+            self.tab_checked = Some(Instant::now());
+            let now = t.pid.and_then(history::running);
+            let busy = now.as_ref().is_some_and(|n| n.1);
+            self.news |= self.tab_busy && !busy;
+            self.tab_busy = busy;
+            if let Some((id, _)) = now {
+                self.chat.session_id = Some(id);
+            }
+        }
+        self.ctx.request_repaint_after(Duration::from_secs(1));
+    }
+
     /// The real `claude` in place of the conversation. `false`: it isn't open.
     fn tab(&mut self, ui: &mut Ui) -> bool {
         let t = match &mut self.tab {
@@ -824,16 +897,6 @@ impl App {
             }
             Tab::Open(t) => t,
         };
-        // `/clear` or `/resume` in the terminal changes the session, so keep looking which one it is.
-        if self.tab_checked.is_none_or(|at| at.elapsed() > Duration::from_secs(1)) {
-            self.tab_checked = Some(Instant::now());
-            let now = t.pid.and_then(history::running);
-            self.tab_busy = now.as_ref().is_some_and(|n| n.1);
-            if let Some((id, _)) = now {
-                self.chat.session_id = Some(id);
-            }
-        }
-        ui.ctx().request_repaint_after(Duration::from_secs(1));
         let mut back = t.ended();
         egui::CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -903,6 +966,7 @@ impl App {
                 Msg::Claude(g, event) if self.parked.iter().any(|p| p.generation == g) => {
                     self.alert |= self.start.notify.wants(&event);
                     if matches!(*event, Event::TurnEnd(_)) {
+                        self.news = true;
                         self.list_sessions();
                     }
                     self.parked.iter_mut().filter(|p| p.generation == g).for_each(|p| p.apply((*event).clone()));
@@ -937,16 +1001,9 @@ impl App {
                     self.shell.take_if(|s| s.0 == id);
                     self.chat.shell_done(id, output);
                 }
-                Msg::Update(now) => self.update(now),
                 Msg::Sessions(cwd, list) if cwd == self.start.cwd => self.sessions = list,
                 Msg::Sessions(..) => {}
-                Msg::Projects(mut list) => {
-                    list.retain(|p| *p != self.start.cwd);
-                    list.insert(0, self.start.cwd.clone());
-                    self.projects = list;
-                }
                 Msg::Modes(modes) => self.modes = modes,
-                Msg::Folder(cwd) => self.open_folder(cwd),
                 Msg::Files(cwd, list) if cwd == self.start.cwd => {
                     self.files = list;
                     self.found = None;
@@ -1006,6 +1063,7 @@ impl App {
             self.rewind = None; // Claude began a turn by itself
         }
         if turn_end {
+            self.news = true;
             self.context_id = self.session.as_ref().map(|s| s.control("get_context_usage", json!({})));
             self.list_sessions();
             self.read_changes();
@@ -1013,7 +1071,7 @@ impl App {
     }
 
     /// Commands that Claude says work only in the terminal.
-    fn terminal_commands(&self) -> &[String] {
+    pub fn terminal_commands(&self) -> &[String] {
         match self.chat.terminal_commands.as_slice() {
             [] => &self.start.terminal_commands,
             now => now,
@@ -1212,76 +1270,16 @@ impl App {
     }
 
     fn side(&mut self, ui: &mut Ui) {
+        Panel::bottom("tools").resizable(false).frame(egui::Frame::NONE).show(ui, |ui| self.tools(ui));
         ui.add_space(6.0);
-        ui.label(RichText::new("CLAUDE HUD").heading().strong().color(theme::ACCENT));
-        let about = match &self.versions {
-            State { unclear: Some(why), .. } => format!("A newer version could not be checked yet: {why}"),
-            State { good: None, .. } => "Not checked yet".into(),
-            _ => "New versions are checked before the app uses them".into(),
-        };
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(format!("Claude {}", self.version())).small().color(theme::DIM))
-                .on_hover_text(about);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.small_button("Keys").on_hover_text("Keyboard shortcuts (Ctrl+/)").clicked() {
-                    self.keys = !self.keys;
-                }
-                if ui.small_button("Settings").on_hover_text("Notifications and more").clicked() {
-                    self.settings = !self.settings;
-                }
-            });
-        });
-        let mut folder = None;
-        let name = |p: &PathBuf| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned();
-        let r = ComboBox::from_id_salt("folder")
-            .width(ui.available_width())
-            .selected_text(name(&self.start.cwd))
-            .show_ui(ui, |ui| {
-                for p in &self.projects {
-                    let here = *p == self.start.cwd;
-                    if ui.selectable_label(here, name(p)).on_hover_text(p.to_string_lossy()).clicked() && !here {
-                        folder = Some(p.clone());
-                    }
-                }
-            });
-        named(&r.response, "Folder");
-        ui.horizontal(|ui| {
-            if ui.button("Open folder…").clicked() {
-                let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), self.start.cwd.clone());
-                thread::spawn(move || {
-                    if let Some(dir) = rfd::FileDialog::new().set_directory(from).pick_folder() {
-                        let _ = tx.send(Msg::Folder(dir));
-                        ctx.request_repaint();
-                    }
-                });
-            }
-            if ui
-                .button(RichText::new("New chat").color(theme::ACCENT))
-                .on_hover_text("Ctrl+N. Work that is going on here continues")
-                .clicked()
-            {
-                folder = Some(self.start.cwd.clone());
-            }
-        });
-        let r = ui.add_enabled(matches!(self.tab, Tab::Closed), egui::Button::new("Claude in the terminal"));
-        if r.on_hover_text("This conversation in the real claude, with everything it can do").clicked() {
-            self.open_tab(None);
-        }
-        let label = if self.terminal_open { "Hide terminal" } else { "Show terminal" };
-        if ui.button(label).on_hover_text("PowerShell in this folder (Ctrl+`)").clicked() {
-            self.toggle_terminal();
-        }
-        let label = if self.changes.is_some() { "Hide changes" } else { "Show changes" };
-        let r = ui.add_enabled(matches!(self.tab, Tab::Closed), egui::Button::new(label));
-        if r.on_hover_text("All changed files since the last commit (Ctrl+D)").clicked() {
-            self.toggle_changes();
-        }
-        let label = if self.start.commands { "Hide commands" } else { "Show commands" };
-        let r = ui.add_enabled(matches!(self.tab, Tab::Closed), egui::Button::new(label));
-        if r.on_hover_text("Every command of Claude, by a click (Ctrl+Shift+P)").clicked() {
-            self.start.commands = !self.start.commands;
-        }
-        ui.separator();
+        let name = RichText::new(name_of(&self.start.cwd)).heading().strong().color(theme::ACCENT);
+        ui.add(egui::Label::new(name).truncate());
+        let path = self.start.cwd.to_string_lossy();
+        ui.add(egui::Label::new(RichText::new(&*path).small().color(theme::DIM)).truncate()).on_hover_text(&*path);
+        let new = egui::Button::new(RichText::new("New chat").color(theme::ACCENT));
+        let r = ui.add_sized([ui.available_width(), 28.0], new);
+        let new = r.on_hover_text("Ctrl+N. Work that is going on here continues").clicked();
+        ui.add_space(4.0);
         match parked::list(ui, &self.parked) {
             Some(parked::Click::Open(i)) => self.unpark(i),
             Some(parked::Click::End(i)) => {
@@ -1298,9 +1296,11 @@ impl App {
         }
         let wanted = self.session_search.trim().to_lowercase();
         let mut open = None;
-        let limits = 24.0 * self.chat.limits.len() as f32 + 10.0;
-        ScrollArea::vertical().max_height(ui.available_height() - limits).auto_shrink(false).show(ui, |ui| {
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for s in self.sessions.iter().filter(|s| s.title.to_lowercase().contains(&wanted)) {
+                if self.parked.iter().any(|p| p.is(&s.id)) {
+                    continue; // it is above, at work
+                }
                 let here = self.chat.session_id.as_ref() == Some(&s.id);
                 let elsewhere = s.open_elsewhere && !self.is_ours(s);
                 // Titles repeat; the age tells them apart.
@@ -1319,16 +1319,54 @@ impl App {
                 }
             }
         });
+        if new {
+            self.new_chat();
+        } else if let Some((id, file)) = open {
+            self.resume(id, file);
+        }
+    }
+
+    /// Below the conversations: what else can be on screen, and how much is used.
+    fn tools(&mut self, ui: &mut Ui) {
+        ui.add_space(6.0);
+        let chat = matches!(self.tab, Tab::Closed);
+        let (mut terminal, mut changes, mut claude) = (false, false, false);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let mut switch = |usable, on, name, about| {
+                ui.add_enabled(usable, egui::Button::new(name).selected(on)).on_hover_text(about).clicked()
+            };
+            terminal = switch(true, self.terminal_open, "Terminal", "PowerShell in this folder (Ctrl+`)");
+            let about = "All changed files since the last commit (Ctrl+D)";
+            changes = switch(chat, self.changes.is_some(), "Changes", about);
+            let about = "Every command of Claude, by a click (Ctrl+Shift+P)";
+            if switch(chat, self.start.commands, "Commands", about) {
+                self.start.commands = !self.start.commands;
+            }
+            let about = "This conversation in the real claude, with everything it can do";
+            claude = switch(chat, false, "Claude in the terminal", about);
+        });
+        if terminal {
+            self.toggle_terminal();
+        }
+        if changes {
+            self.toggle_changes();
+        }
+        if claude {
+            self.open_tab(None);
+        }
         for (name, used) in &self.chat.limits {
             let color = if *used > 0.9 { theme::BAD } else { theme::ACCENT.gamma_multiply(0.4) };
             let text = format!("{name}: {:.0}%", used * 100.0);
             ui.add(egui::ProgressBar::new(*used as f32).fill(color).text(text).desired_height(16.0));
         }
-        if let Some(cwd) = folder {
-            self.open_folder(cwd);
-        } else if let Some((id, file)) = open {
-            self.resume(id, file);
-        }
+        let about = match &self.versions {
+            State { unclear: Some(why), .. } => format!("A newer version could not be checked yet: {why}"),
+            State { good: None, .. } => "Not checked yet".into(),
+            _ => "New versions are checked before the app uses them".into(),
+        };
+        ui.label(RichText::new(format!("Claude {}", self.version())).small().color(theme::DIM)).on_hover_text(about);
+        ui.add_space(4.0);
     }
 
     fn pickers(&mut self, ui: &mut Ui) {
@@ -1455,7 +1493,7 @@ impl App {
         self.take_given(ui);
         self.shell_status(ui);
         self.status(ui);
-        let field = ui.make_persistent_id("message");
+        let field = egui::Id::unique(("message", self.key));
         let focused = ui.memory(|m| m.has_focus(field));
         let cursor = egui::TextEdit::load_state(ui.ctx(), field).and_then(|s| s.cursor.char_range());
         let mut menu = self.menu(cursor.map(|c| c.primary.index.into()));
@@ -1616,7 +1654,7 @@ impl App {
             return;
         }
         let units = self.chat.units(self.start.detail);
-        let area = ScrollArea::vertical().id_salt(self.generation).auto_shrink(false).stick_to_bottom(true);
+        let area = ScrollArea::vertical().id_salt((self.key, self.generation)).auto_shrink(false).stick_to_bottom(true);
         let shown = area.show(ui, |ui| {
             view::column(ui, |ui| self.items(ui, &units));
             if std::mem::take(&mut self.to_end) {
@@ -1682,7 +1720,7 @@ impl App {
     /// An empty conversation: where we are, and the ways to go on.
     fn welcome(&mut self, ui: &mut Ui) {
         ui.add_space((ui.available_height() * 0.3).min(220.0));
-        let folder = self.start.cwd.file_name().unwrap_or(self.start.cwd.as_os_str()).to_string_lossy();
+        let folder = name_of(&self.start.cwd);
         ui.label(RichText::new(format!("What should Claude do in {folder}?")).heading());
         ui.label(RichText::new(self.start.cwd.to_string_lossy()).small().color(theme::DIM));
         ui.add_space(8.0);
@@ -1695,20 +1733,6 @@ impl App {
             self.resume(id, file);
         }
         ui.label(RichText::new("/ or Ctrl+Shift+P for commands, Ctrl+/ for all keys").small().color(theme::DIM));
-    }
-
-    /// The title tells it in the taskbar, without a sound or taking the focus.
-    fn set_title(&mut self, ctx: &egui::Context) {
-        let all = || std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat));
-        let title = match () {
-            () if all().any(|c| !c.asks.is_empty()) => "Asks you - Claude HUD",
-            () if all().any(|c| c.busy) => "Working - Claude HUD",
-            () => "Claude HUD",
-        };
-        if self.title != title {
-            self.title = title.into();
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.into()));
-        }
     }
 
     fn shell_status(&mut self, ui: &mut Ui) {
@@ -1746,8 +1770,7 @@ impl App {
     }
 
     fn shortcuts(&mut self, ui: &mut Ui) {
-        // A terminal that has the focus gets every key.
-        if !matches!(self.tab, Tab::Closed) || self.terminal_open && self.terminal.as_ref().is_some_and(|t| t.focused) {
+        if self.in_terminal() {
             return;
         }
         let ctrl = Modifiers::CTRL;
@@ -1755,10 +1778,6 @@ impl App {
         let key = |m, k| ui.input_mut(|i| i.consume_key(m, k));
         if key(both, Key::P) {
             self.start.commands = !self.start.commands;
-        }
-        if key(ctrl, Key::Slash) || self.keys && key(Modifiers::NONE, Key::Escape) {
-            self.keys = !self.keys;
-            self.want_focus = true;
         }
         if key(ctrl, Key::O) {
             self.show_detail(self.start.detail.next());
@@ -1770,8 +1789,7 @@ impl App {
         if key(ctrl, Key::End) {
             self.to_end = true;
         }
-        // The longer one first: a pattern without Shift also takes the key with it.
-        let step = if key(both, Key::Tab) { -1 } else { key(ctrl, Key::Tab).into() };
+        let step = if key(Modifiers::ALT, Key::ArrowUp) { -1 } else { key(Modifiers::ALT, Key::ArrowDown).into() };
         let new = key(ctrl, Key::N);
         if changes {
             self.toggle_changes();
@@ -1812,104 +1830,25 @@ impl App {
             s.set_permission_mode(modes[at % modes.len()]);
         }
     }
-
-    fn settings(&mut self, ui: &mut Ui) {
-        if self.settings && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-            self.settings = false;
-            self.want_focus = true;
-        }
-        let window = egui::Window::new("Settings of the app").open(&mut self.settings).collapsible(false);
-        window.resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
-            self.start.notify.settings(ui);
-            ui.separator();
-            ui.checkbox(&mut self.start.intro, "Animation at the start");
-        });
-    }
-
-    fn key_list(&mut self, ui: &mut Ui) {
-        const KEYS: &[(&str, &str)] = &[
-            ("Enter", "Send"),
-            ("Shift+Enter", "New line"),
-            ("@", "Mention a file, which Claude reads, or an agent"),
-            ("!", "Run a command; Claude gets the result with your next message"),
-            ("Ctrl+V", "Paste text or a picture"),
-            ("Up / Down", "Earlier messages, in an empty field"),
-            ("Esc", "Stop Claude"),
-            ("Alt+Y / Alt+N", "Allow or deny what Claude asks"),
-            ("Shift+Tab", "Next permission mode"),
-            ("Ctrl+O", "More or less detail"),
-            ("Ctrl+D", "Changes in the project"),
-            ("Ctrl+N", "New chat"),
-            ("Ctrl+Tab", "Next conversation, with Shift the one before"),
-            ("Ctrl+L", "To the message field"),
-            ("Ctrl+End", "To the end of the conversation"),
-            ("Ctrl+Shift+P", "Commands"),
-            ("Ctrl+`", "Terminal"),
-            ("Ctrl+Plus / Minus / 0", "Larger, smaller, normal size"),
-            ("Ctrl+/", "This list"),
-        ];
-        let window = egui::Window::new("Keys").open(&mut self.keys).collapsible(false).resizable(false);
-        window.anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
-            egui::Grid::new("keys").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
-                for (key, what) in KEYS {
-                    ui.label(RichText::new(*key).monospace().color(theme::ACCENT));
-                    ui.label(*what);
-                    ui.end_row();
-                }
-            });
-        });
-    }
-
-    /// `--shot`: waits for something to look at, takes the picture, saves it, quits.
-    fn shoot(&mut self, ui: &Ui) {
-        let Some(path) = &self.start.shot else { return };
-        ui.ctx().request_repaint_after(Duration::from_millis(30));
-        let settled =
-            matches!(self.tab, Tab::Open(_)) || !self.info.is_null() && (!self.chat.busy || !self.chat.asks.is_empty());
-        if settled && self.frames_until_shot > 0 {
-            self.frames_until_shot -= 1;
-            if self.frames_until_shot == 0 {
-                let (path, ctx) = (path.clone(), ui.ctx().clone());
-                ui.ctx().request_screenshot(move |image| {
-                    if let Err(e) = save_png(&path, &image) {
-                        eprintln!("no picture: {e}");
-                    }
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                });
-            }
-        }
-    }
 }
 
-impl eframe::App for App {
-    /// Runs also while the window is hidden.
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+impl App {
+    /// Runs also while the project or the window is not on screen.
+    pub fn logic(&mut self, ctx: &egui::Context) {
         self.receive();
         self.move_over();
-        self.set_title(ctx);
+        self.look_at_tab();
         if std::mem::take(&mut self.alert) {
             self.start.notify.give(ctx);
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        if let Some(since) = self.intro {
-            if intro::show(ui, since) {
-                return;
-            }
-            self.intro = None;
-            // What ended it may be the start of a message: the field gets its first letters only now.
-            let typed = |e: &egui::Event| if let egui::Event::Text(t) = e { Some(t.clone()) } else { None };
-            self.input.extend(ui.input(|i| i.events.iter().filter_map(typed).collect::<Vec<_>>()));
-            self.cursor_to = Some(usize::MAX);
-        }
+    pub fn ui(&mut self, ui: &mut Ui) {
         Panel::left("side").default_size(230.0).size_range(160.0..=420.0).show(ui, |ui| self.side(ui));
         if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Backtick)) {
             self.toggle_terminal();
         }
         self.shortcuts(ui);
-        self.key_list(ui);
-        self.settings(ui);
         self.refused(ui);
         self.commands(ui);
         // Before the message field, which would take Escape to stop Claude.
@@ -1922,31 +1861,12 @@ impl eframe::App for App {
                 }
             });
         }
-        self.shoot(ui);
     }
+}
 
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        self.keep_commands();
-        storage.set_string("folder", self.start.cwd.to_string_lossy().into_owned());
-        storage.set_string("detail", self.start.detail.name().into());
-        storage.set_string("notify", self.start.notify.written());
-        storage.set_string("intro", self.start.intro.to_string());
-        storage.set_string("commands", self.start.commands.to_string());
-        storage.set_string("terminal_commands", self.start.terminal_commands.join(" "));
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.stop_shell();
-        for p in std::mem::take(&mut self.parked) {
-            self.end(p.session);
-        }
-        if let Some(s) = self.session.take() {
-            s.close(Duration::from_secs(5));
-        }
-        for t in self.closing.drain(..) {
-            let _ = t.join();
-        }
-    }
+/// The name of a folder, for the screen.
+pub fn name_of(folder: &std::path::Path) -> String {
+    folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned()
 }
 
 /// A random UUID (version 4).
@@ -1983,7 +1903,7 @@ fn ago(t: std::time::SystemTime) -> String {
     }
 }
 
-fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), Box<dyn std::error::Error>> {
+pub fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), Box<dyn std::error::Error>> {
     let file = std::io::BufWriter::new(std::fs::File::create(path)?);
     let mut png = png::Encoder::new(file, image.width() as u32, image.height() as u32);
     png.set_color(png::ColorType::Rgba);

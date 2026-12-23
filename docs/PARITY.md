@@ -23,7 +23,8 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Conversations: list, resume, search, new | Native | T L | |
 | `/clear`, `/compact`, `/context`, `/usage` | Native | T | |
 | Usage limits, context share, cost | Native | T | |
-| Several conversations at work at once | Native | T L | one that works goes on when another is opened: "At work", also across folders |
+| Several conversations at work at once | Native | T L | one that works goes on when another is opened: "At work" |
+| Several projects open | Native | T L | a tab each, with its own Claude, message and terminal; the tab shows asks, working, done |
 | Rewind | Native | T L | "Go back to here" on a message; not past a compaction. Text and pictures of that message come back to the field |
 | Branch | Tab | - | |
 | Background tasks | Native | T L | list with time and Stop; their output: Tab |

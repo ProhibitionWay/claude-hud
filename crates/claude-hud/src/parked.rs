@@ -11,7 +11,6 @@ use std::{path::PathBuf, time::Instant};
 pub struct Parked {
     /// The number its events carry.
     pub generation: u64,
-    pub cwd: PathBuf,
     /// The version it runs in.
     pub exe: PathBuf,
     pub model: Option<String>,
@@ -79,7 +78,7 @@ pub fn list(ui: &mut Ui, parked: &[Parked]) -> Option<Click> {
                 ui.label(RichText::new(state).small().color(color));
                 ui.with_layout(Layout::left_to_right(Align::Center).with_main_justify(true), |ui| {
                     let r = ui.add(egui::Button::selectable(false, (&title, egui::Atom::grow())).truncate());
-                    if r.on_hover_text(format!("{title}\n{}\n{}", p.cwd.display(), p.chat.doing_or(state))).clicked() {
+                    if r.on_hover_text(format!("{title}\n{}", p.chat.doing_or(state))).clicked() {
                         click = Some(Click::Open(i));
                     }
                 });

@@ -41,6 +41,11 @@ pub fn running(pid: u32) -> Option<(String, bool)> {
     Some((v["sessionId"].as_str()?.to_owned(), v["status"] == "busy"))
 }
 
+/// Whether a Claude that runs now has this session open.
+pub fn is_open(id: &str) -> bool {
+    claude_dir().is_some_and(|d| open_ids(&d.join("sessions")).iter().any(|open| open == id))
+}
+
 /// Sessions of one project, newest first.
 pub fn sessions(cwd: &Path) -> Vec<Saved> {
     let Some(claude) = claude_dir() else { return Vec::new() };

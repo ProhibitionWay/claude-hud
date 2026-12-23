@@ -53,8 +53,9 @@ Every turn re-reads the whole context, so cost = turns x context size. Never sav
   default answers.
 - Git is automatic: commit each clean change (builds + tests pass after the last edit) without asking, then `git push backup main --tags`
   (local `repo.git`). Tag releases vX.Y.Z and bump the version. Every version
-  also goes on GitHub's Releases page as an exe (owner, 2026-12-23): once its tag is on `origin`, `pwsh -File tools/release.ps1`. Roll back with `git revert` or by checking out a tag.
-  `origin` is the private GitHub repo the collaborator sees: never push there, or add another online remote, without asking.
+  also goes on GitHub's Releases page as an exe (owner, 2026-12-23): fetch, `git push origin main vX.Y.Z` (standing yes, for
+  releases only; new commits of the collaborator: show them first), then `pwsh -File tools/release.ps1`. Roll back with `git revert` or by checking out a tag.
+  `origin` is the private GitHub repo the collaborator sees: never push there except for a release, or add another online remote, without asking.
 - Stop only processes we started; check the parent first.
 - Secrets (passwords, tokens): never print them; move them as files.
 

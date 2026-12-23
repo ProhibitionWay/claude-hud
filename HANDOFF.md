@@ -33,8 +33,8 @@ keeper we did not start, nor replace the exe it runs from; a change shows for th
 
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
-  collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.30.0` (2026-12-23); `v0.30.1` waits for the owner's yes to push, then `tools/release.ps1` publishes its exe (the first release).
+  collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Pushing: only for a release.
+- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to the newest release; `v0.30.1` is the first with an exe.
 - News for the collaborator's Claude: `docs/NOTE-FOR-OMICRONVEGA.md` (up to v0.29.0); write it anew when there is more to tell.
 
 ## Checked

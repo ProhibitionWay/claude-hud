@@ -1,7 +1,7 @@
 //! Draws one part of a conversation.
 
 use crate::{
-    chat::{Detail, Item, Tool, summary},
+    chat::{Detail, Item, Shell, Tool, summary},
     theme,
 };
 use claude_link::{Ask, request};
@@ -85,10 +85,34 @@ fn item(ui: &mut Ui, md: &mut CommonMarkCache, item: &Item, detail: Detail) {
                 .show(ui, |ui| ui.label(RichText::new(text).color(theme::DIM)));
         }
         Item::Tool(t) => tool(ui, t, all),
+        Item::Shell(s) => shell(ui, s),
         Item::Note { text, error } => {
             ui.label(RichText::new(text).small().color(if *error { theme::BAD } else { theme::DIM }));
         }
     }
+}
+
+fn shell(ui: &mut Ui, s: &Shell) {
+    let failed = s.output.as_ref().is_some_and(|o| o.failed);
+    card(if failed { theme::BAD.gamma_multiply(0.6) } else { theme::ACCENT.gamma_multiply(0.3) }).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(format!("! {}", s.command)).monospace().color(theme::ACCENT));
+        let Some(o) = &s.output else {
+            ui.label(RichText::new("Running").small().color(theme::DIM));
+            return;
+        };
+        for (n, (text, error)) in [(&o.out, false), (&o.err, true)].into_iter().enumerate() {
+            if !text.is_empty() {
+                ui.push_id(n, |ui| output(ui, text, error));
+            }
+        }
+        if o.out.is_empty() && o.err.is_empty() {
+            ui.label(RichText::new("No output").small().color(theme::DIM));
+        }
+        if !s.sent {
+            ui.label(RichText::new("Claude gets this with your next message").small().color(theme::DIM));
+        }
+    });
 }
 
 fn tool(ui: &mut Ui, t: &Tool, all: bool) {

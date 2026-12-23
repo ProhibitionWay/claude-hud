@@ -36,7 +36,7 @@ fn recorded_session_becomes_a_chat() {
 #[test]
 fn echo_completes_our_message_instead_of_repeating_it() {
     let mut chat = Chat::default();
-    chat.said("hi", 0);
+    chat.said("hi", 0, None);
     let echo = json!({"type":"user","uuid":"u1","isReplay":true,"message":{"role":"user","content":"hi"}});
     chat.apply(Event::parse(&echo.to_string()));
     assert_eq!(chat.items.len(), 1);
@@ -246,8 +246,8 @@ fn keys_do_the_everyday_things() {
     let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
     w.run_steps(12);
     w.state_mut().chat = Chat::default();
-    w.state_mut().chat.said("first", 0);
-    w.state_mut().chat.said("second", 0);
+    w.state_mut().chat.said("first", 0, None);
+    w.state_mut().chat.said("second", 0, None);
     w.run_steps(3);
     let press = |w: &mut Harness<'static, App>, m, k| {
         w.key_press_modifiers(m, k);
@@ -286,7 +286,7 @@ fn keys_do_the_everyday_things() {
 fn clear_empties_the_screen_but_keeps_what_waits() {
     let mut chat = Chat::default();
     for text in ["one", "/clear", "two"] {
-        chat.said(text, 0);
+        chat.said(text, 0, None);
     }
     chat.apply(Event::parse(r#"{"type":"conversation_reset","trigger":"clear"}"#));
     let left: Vec<_> =
@@ -412,7 +412,8 @@ fn look_tool() -> String {
     json!({"mcpServers": {"hud": {"command": exe, "args": ["--look-server"], "alwaysLoad": true}}}).to_string()
 }
 
-/// Claude picks our tool by itself for a picture, and asks first. Uses a little Haiku.
+/// Claude sees a picture through our tool, and asks first. Without `Read`, which Haiku takes instead about one time in
+/// four. Uses a little Haiku.
 #[test]
 #[ignore = "runs the real Claude"]
 fn live_claude_looks_at_a_picture_with_our_tool() {
@@ -427,11 +428,16 @@ fn live_claude_looks_at_a_picture_with_our_tool() {
         model: Some("haiku".into()),
         say: Some("Which colour is p.png? One word.".into()),
         tools: Some(look_tool()),
-        extra_args: ["--setting-sources", "project", "--permission-mode", "default"].map(str::to_owned).into(),
+        extra_args: ["--setting-sources", "project", "--permission-mode", "default", "--disallowedTools", "Read"]
+            .map(str::to_owned)
+            .into(),
         ..Start::default()
     });
     wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
-    assert_eq!(w.state().chat.asks.first().map(|a| a.tool.as_str()), Some("mcp__hud__look"));
+    let asked = w.state().chat.asks.first().map(|a| a.tool.as_str());
+    let tools = |i: &Item| if let Item::Tool(t) = i { Some(t.name.clone()) } else { None };
+    let used: Vec<_> = w.state().chat.items.iter().filter_map(tools).collect();
+    assert_eq!(asked, Some("mcp__hud__look"), "used {used:?}, said {:?}", texts(&w.state().chat));
     w.run_steps(12);
     w.get_by_label("Allow").click();
     w.run_steps(3);
@@ -682,9 +688,9 @@ fn pictures_are_pasted_dropped_and_removed() {
     paste(&mut w, egui::Color32::BLUE);
     wait(&mut w, |a| a.pictures.len() == 1);
     w.run_steps(3);
-    let content = attach::content("", &w.state().pictures);
+    let content = attach::content("", &w.state().pictures, &[]);
     assert_eq!((content.as_array().unwrap().len(), &content[0]["type"]), (1, &json!("image")), "no empty text");
-    assert_eq!(attach::content("hi", &w.state().pictures)[1], json!({"type":"text","text":"hi"}));
+    assert_eq!(attach::content("hi", &w.state().pictures, &[])[1], json!({"type":"text","text":"hi"}));
     w.get_by_label("Remove Pasted picture").click();
     w.run_steps(3);
     assert!(w.state().pictures.is_empty());
@@ -701,14 +707,18 @@ fn a_picture_belongs_to_its_message() {
         json!({"type":"user","uuid":"u1","isReplay":true,"message":{"role":"user","content":content}}).to_string()
     };
     let with_text = line(json!([image, {"type":"text","text":"what?"}]));
-    let alone = line(json!([image, image]));
+    let alone = line(json!([image, image])).replace("u1", "u2");
     let mut chat = Chat::default();
-    chat.said("what?", 1);
-    chat.said("", 2);
+    chat.said("what?", 1, None);
+    chat.said("", 2, None);
     chat.apply(Event::parse(&with_text));
     chat.apply(Event::parse(&alone));
     assert_eq!(chat.items.len(), 2, "the echo adds nothing");
     assert!(chat.items.iter().all(|i| matches!(i, Item::User { uuid: Some(_), .. })));
+    chat.said("so?", 0, Some("ours".into()));
+    chat.apply(Event::parse(&line(json!("so?")).replace("u1", "ours")));
+    chat.apply(Event::parse(r#"{"type":"command_lifecycle","state":"started"}"#));
+    assert_eq!(chat.items.len(), 3, "known by its id");
     let mut saved = Chat::default();
     saved.apply_saved(&with_text);
     saved.apply_saved(&alone);
@@ -757,6 +767,7 @@ fn texts(chat: &Chat) -> Vec<String> {
         Item::User { text, .. } | Item::Text(text) | Item::Note { text, .. } => text.clone(),
         Item::Tool(t) => format!("{} {}", t.id, t.result.as_ref().map_or("open", |r| &r.text)),
         Item::Thinking(_) => "thinking".into(),
+        Item::Shell(s) => format!("! {} {:?}", s.command, s.output.as_ref().map(|o| &o.out)),
     };
     chat.items.iter().map(text).collect()
 }
@@ -803,14 +814,14 @@ fn branches_left_by_a_rewind_are_hidden_and_parallel_results_stay() {
 fn going_back_is_offered_only_when_it_can_work() {
     let mut chat = Chat::default();
     let echo = |t: &str| saved(t, None, "user", json!(t)).replacen('{', "{\"isReplay\":true,", 1);
-    chat.said("one", 0);
+    chat.said("one", 0, None);
     chat.apply(Event::parse(&echo("one")));
     assert_eq!(chat.way_back(0), None, "Claude works");
     chat.apply(Event::parse(r#"{"type":"result"}"#));
     assert_eq!(chat.way_back(0), Some(("one", "one")));
     chat.apply(Event::parse(r#"{"type":"system","subtype":"compact_boundary"}"#));
     assert_eq!(chat.way_back(0), None, "compacted");
-    chat.said("two", 0);
+    chat.said("two", 0, None);
     chat.busy = false;
     assert_eq!(chat.way_back(2), None, "Claude has not read it");
     let none = |v| matches!(Files::read(&v), Files::None(_));
@@ -847,6 +858,96 @@ fn background_work_is_listed_and_the_way_back_opens_from_the_message() {
     w.key_press(egui::Key::Escape);
     w.run_steps(3);
     assert!(w.state().rewind.is_none());
+}
+
+fn shell(a: &App) -> Option<&crate::chat::Shell> {
+    a.chat.items.iter().rev().find_map(|i| if let Item::Shell(s) = i { Some(s) } else { None })
+}
+
+/// Runs the real PowerShell.
+#[test]
+fn a_command_runs_and_waits_for_the_next_message() {
+    let dir = project();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(3);
+    w.state_mut()
+        .say(r#"!Get-Content note.txt; "é `"quoted`""; [Console]::Error.WriteLine('bad'); cmd /c exit 3"#.into());
+    wait(&mut w, |a| shell(a).unwrap().output.is_some());
+    let o = shell(w.state()).unwrap().output.clone().unwrap();
+    assert_eq!((o.out.as_str(), o.err.as_str(), o.failed), ("The secret word is PELICAN.\né \"quoted\"", "bad", true));
+    w.run_steps(3);
+    w.get_by_label("Claude gets this with your next message");
+    let sent = w.state_mut().chat.take_shells();
+    assert!(sent[0].contains("PELICAN") && sent[0].starts_with("<bash-input>Get-Content"));
+    assert!(w.state_mut().chat.take_shells().is_empty(), "once");
+    let content = attach::content("so?", &[], &sent);
+    assert_eq!(content.as_array().unwrap().len(), 2);
+
+    // Read back from a saved session, ours and the terminal's way.
+    let mut chat = Chat::default();
+    chat.apply_saved(&saved("u", None, "user", content));
+    chat.apply_saved(&saved("v", None, "user", json!("<bash-input>dir</bash-input>")));
+    chat.apply_saved(&saved("w", None, "user", json!("<bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>")));
+    let all = texts(&chat);
+    assert!(all[0].contains("PELICAN") && all[1] == "so?" && all[2] == "! dir Some(\"a.txt\")", "{all:?}");
+}
+
+#[test]
+fn a_command_is_stopped_with_all_it_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.state_mut().say("!cmd /c \"echo x > started & ping -n 60 127.0.0.1\"".into());
+    let started = dir.path().join("started");
+    wait(&mut w, |_| started.exists());
+    w.run_steps(12);
+    w.get_by_label("Stop command").click();
+    w.run_steps(2);
+    let t = Instant::now();
+    wait(&mut w, |a| shell(a).unwrap().output.is_some());
+    assert!(t.elapsed() < Duration::from_secs(5));
+    assert!(shell(w.state()).unwrap().output.as_ref().unwrap().err.contains("Stopped by the user"));
+    drop(w);
+    // Windows refuses this while a program still has the folder as its own.
+    let gone = (0..50).any(|_| {
+        std::thread::sleep(Duration::from_millis(40));
+        std::fs::remove_dir_all(dir.path()).is_ok()
+    });
+    assert!(gone, "something still runs there");
+}
+
+#[test]
+fn agents_are_in_the_menu() {
+    let info = json!({"agents":[{"name":"Explore","description":"Looks\nmore"},{"name":"my:one"}]});
+    assert_eq!(attach::agents(&info, "expl"), [("agent-Explore".into(), "Looks".into())]);
+    assert_eq!(attach::agents(&info, "").len(), 2);
+    assert!(attach::agents(&json!(null), "").is_empty());
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_claude_gets_the_command() {
+    let dir = project();
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        extra_args: ["--setting-sources", "project", "--tools", ""].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    w.state_mut().say("!Get-Content note.txt".into());
+    wait(&mut w, |a| shell(a).unwrap().output.is_some());
+    w.state_mut().say("Which secret word did my command print? Only the word.".into());
+    wait(&mut w, |a| !a.chat.busy);
+    let all = texts(&w.state().chat);
+    assert!(all.len() == 3 && all[2].contains("PELICAN"), "{all:?}");
+    assert!(w.state().chat.way_back(1).is_some(), "the echo is recognised");
+    let id = w.state().chat.session_id.clone().unwrap();
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+    let listed = history::sessions(dir.path());
+    let s = listed.iter().find(|s| s.id == id).unwrap();
+    assert!(!s.title.contains("bash-input"), "{}", s.title);
+    assert_eq!(texts(&history::load(&s.file).unwrap()), all);
 }
 
 /// Uses a little Haiku.

@@ -55,6 +55,10 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
   real files 1201 results of parallel tool calls sat beside it, so only what follows a user message off the chain is dropped. A
   `compact_boundary` has no parent; `logicalParentUuid` can name a line that isn't there.
 
+**Commands and mentions, tried on 2.1.357 (2026-12-23):** `!x` in a message is plain text for the model, so the app runs it and sends
+`<bash-input>`, `<bash-stdout>`, `<bash-stderr>` as the terminal does. A message with these tags is not echoed, unless we give it our own
+`uuid` (next to `message`); then the echo and `command_lifecycle` lines come, and a rewind works with that id. `@agent-Name` works as text.
+
 ## Updates that can't break the app
 
 - The app always starts an exact, checked version, not whatever `claude.exe` is today. Children get the auto-updater

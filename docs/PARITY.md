@@ -13,11 +13,13 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Model, effort, permission mode | Native | L | Shift+Tab for the everyday modes |
 | Slash commands, skills | Native | T L | reported by Claude, new ones appear by themselves |
 | `@files` and folders | Native | T L | menu from `git ls-files`, else the folder; Claude reads the file |
-| `@` for agents and MCP resources | Missing | - | the menu lists files only; typed by hand: not checked |
+| `@agent-Name` | Native | T | in the `@` menu; Claude notes it as `agent_mention` (tried by hand over the protocol) |
+| `@` for MCP resources | Missing | - | the protocol does not list them |
 | Paste, drop, pick a picture | Native | T L | longest side 1568 px; a file copied in Explorer can't be pasted, drop it |
 | Pictures in the chat | Native | T | as a count, not drawn |
 | PDF | Native | - | mention it with `@` |
-| `!command` and `#` | Missing | - | the terminal section runs commands, but Claude does not see them |
+| `!command` | Native | T L | runs in PowerShell; Claude gets the result with the next message, not at once |
+| `#` | Native | - | no special key: Claude reads it as a message and saves the memory itself (tried over the protocol) |
 | Conversations: list, resume, search, new | Native | T L | |
 | `/clear`, `/compact`, `/context`, `/usage` | Native | T | |
 | Usage limits, context share, cost | Native | T | |
@@ -38,5 +40,4 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 
 ## Next, in this order
 
-1. `!command`, `@agent`: first find out what the protocol does with them.
-2. Pictures drawn in the chat, "always allow".
+1. Pictures drawn in the chat, "always allow".

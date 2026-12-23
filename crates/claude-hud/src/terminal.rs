@@ -115,10 +115,7 @@ impl Drop for Terminal {
 impl Terminal {
     /// PowerShell 7 if it is installed, else the one that comes with Windows.
     pub fn shell(ctx: &egui::Context, cwd: &Path) -> io::Result<Terminal> {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        // The Store build is an app alias: it can be started, but `is_file` says no.
-        let pwsh = std::env::split_paths(&path).map(|d| d.join("pwsh.exe")).find(|p| p.symlink_metadata().is_ok());
-        Terminal::start(ctx, &pwsh.unwrap_or_else(|| "powershell.exe".into()), &["-NoLogo"], cwd, &[])
+        Terminal::start(ctx, &crate::shell::powershell(), &["-NoLogo"], cwd, &[])
     }
 
     pub fn start(

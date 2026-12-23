@@ -228,7 +228,7 @@ fn title(file: &Path) -> Option<String> {
             // Pictures come before the text.
             let text = content
                 .as_str()
-                .or_else(|| blocks().find_map(|b| b["text"].as_str()))
+                .or_else(|| blocks().filter_map(|b| b["text"].as_str()).find(|t| !t.starts_with("<bash-")))
                 .or_else(|| blocks().any(|b| b["type"] == "image").then_some("Picture"))?;
             let plain = v["type"] == "user" && v["isMeta"] != true && !text.trim_start().starts_with('<');
             plain.then(|| text.trim().lines().next().unwrap_or_default().chars().take(80).collect())

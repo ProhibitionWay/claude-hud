@@ -42,13 +42,15 @@ impl Picture {
     }
 }
 
-/// The message as Claude takes it.
-pub fn content(text: &str, pictures: &[Picture]) -> Value {
-    if pictures.is_empty() {
+/// The message as Claude takes it. `shells`: commands the owner ran before it. They come last, so that the
+/// conversation gets its title from what the owner wrote.
+pub fn content(text: &str, pictures: &[Picture], shells: &[String]) -> Value {
+    if pictures.is_empty() && shells.is_empty() {
         return json!(text);
     }
-    let text = (!text.is_empty()).then(|| json!({"type": "text", "text": text}));
-    pictures.iter().map(|p| p.block.clone()).chain(text).collect()
+    let block = |text: &str| json!({"type": "text", "text": text});
+    let text = (!text.is_empty()).then(|| block(text));
+    pictures.iter().map(|p| p.block.clone()).chain(text).chain(shells.iter().map(|s| block(s))).collect()
 }
 
 /// How a file is mentioned.
@@ -73,6 +75,16 @@ pub fn mention(text: &str, cursor: Option<usize>) -> Option<(Range<usize>, Strin
         let over = |c: char| if quoted { c == '"' || c == '\n' } else { c.is_whitespace() };
         (!typed.contains(over)).then(|| (at..end, typed.replace('\\', "/")))
     })
+}
+
+/// Agents that fit, as they are mentioned (`agent-Explore`), and what they do.
+pub fn agents(info: &Value, query: &str) -> Vec<(String, String)> {
+    let query = query.to_lowercase();
+    let all = info["agents"].as_array().into_iter().flatten().filter_map(|a| {
+        let about = a["description"].as_str().unwrap_or_default().lines().next().unwrap_or_default();
+        Some((format!("agent-{}", a["name"].as_str()?), about.to_owned()))
+    });
+    all.filter(|a| a.0.to_lowercase().contains(&query)).collect()
 }
 
 /// The best ones first: the name counts more than the folders, near more than deep.

@@ -7,6 +7,7 @@ mod chat;
 mod commands;
 mod history;
 mod rewind;
+mod shell;
 mod terminal;
 #[cfg(test)]
 mod tests;

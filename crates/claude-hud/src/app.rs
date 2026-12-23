@@ -2,10 +2,11 @@
 
 use crate::{
     attach::{self, Pick, Picture},
-    chat::{Chat, Detail, Item},
+    chat::{Chat, Detail, Item, Shell},
     commands::{self, Action},
     history::{self, Saved},
     rewind::{self, Choice, Files, Rewind},
+    shell,
     terminal::Terminal,
     theme, view,
 };
@@ -17,7 +18,11 @@ use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, Sender, channel},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -44,6 +49,8 @@ enum Msg {
     Switched(u64),
     /// The process has ended for a rewind to before this message, and this is the line to go on from.
     Rewound(u64, usize, Result<Option<String>, String>),
+    /// A `!command` has ended.
+    Shell(u64, shell::Output),
     /// News about Claude's versions.
     Update(State),
 }
@@ -157,6 +164,9 @@ pub struct App {
     /// The old process is ending; messages wait here for the new one.
     switching: Option<Vec<Value>>,
     pub rewind: Option<Rewind>,
+    /// The `!command` that runs now: its number, and how to stop it.
+    shell: Option<(u64, Arc<AtomicBool>)>,
+    shells: u64,
     /// Claude goes on from this line of the saved file. It counts until something new is said: only that makes the new branch.
     resume_at: Option<String>,
 }
@@ -214,6 +224,8 @@ impl App {
             outdated: false,
             switching: None,
             rewind: None,
+            shell: None,
+            shells: 0,
             resume_at: None,
             start,
         };
@@ -323,9 +335,9 @@ impl App {
 
     fn switched(&mut self) {
         self.launch(self.saved());
-        for content in self.switching.take().unwrap_or_default() {
+        for message in self.switching.take().unwrap_or_default() {
             if let Some(s) = &self.session {
-                s.send(request::user_content(content));
+                s.send(message);
             }
         }
     }
@@ -420,6 +432,11 @@ impl App {
             self.cursor_to = Some(usize::MAX);
         }
         drop(gone);
+        // Commands that went with the message are unknown to Claude again.
+        for i in self.chat.items[..index].iter_mut().rev() {
+            let Item::Shell(s) = i else { break };
+            s.sent = false;
+        }
         self.heights.clear();
         self.context = None;
         self.chat.ended = false;
@@ -551,6 +568,7 @@ impl App {
         self.tab = Tab::Closed;
         self.switching = None;
         self.rewind = None;
+        self.stop_shell();
         self.resume_at = None;
         self.keep_commands();
         self.chat = chat;
@@ -766,6 +784,10 @@ impl App {
                 | Msg::Back(..)
                 | Msg::Switched(..)
                 | Msg::Rewound(..) => {}
+                Msg::Shell(id, output) => {
+                    self.shell.take_if(|s| s.0 == id);
+                    self.chat.shell_done(id, output);
+                }
                 Msg::Update(now) => self.update(now),
                 Msg::Sessions(cwd, list) if cwd == self.start.cwd => self.sessions = list,
                 Msg::Sessions(..) => {}
@@ -887,6 +909,10 @@ impl App {
     }
 
     fn tell(&mut self, text: String, pictures: Vec<Picture>) {
+        if let Some(command) = text.strip_prefix('!').map(str::trim).filter(|c| !c.is_empty()) {
+            self.pictures.extend(pictures);
+            return self.run(command.to_owned());
+        }
         let command = text.strip_prefix('/').and_then(|t| t.split_whitespace().next());
         let reported = |c: &str| self.info["commands"].as_array().is_some_and(|all| all.iter().any(|r| r["name"] == c));
         let in_terminal =
@@ -897,10 +923,17 @@ impl App {
             return;
         }
         self.rewind = None;
-        let content = attach::content(&text, &pictures);
+        // A command has to stand alone to be one.
+        let shells = if command.is_some() { Vec::new() } else { self.chat.take_shells() };
+        let mut message = request::user_content(attach::content(&text, &pictures, &shells));
+        // Claude echoes a message with commands in it only if it has an id from us, and a rewind needs one.
+        let uuid = (!shells.is_empty()).then(new_uuid);
+        if let Some(id) = &uuid {
+            message["uuid"] = json!(id);
+        }
         if let Some(waiting) = &mut self.switching {
-            self.chat.said(&text, pictures.len());
-            waiting.push(content);
+            self.chat.said(&text, pictures.len(), uuid);
+            waiting.push(message);
             return;
         }
         if self.chat.ended || self.session.is_none() {
@@ -909,8 +942,33 @@ impl App {
             self.launch(self.chat.session_id.clone());
         }
         if let Some(s) = &self.session {
-            s.send(request::user_content(content));
-            self.chat.said(&text, pictures.len());
+            s.send(message);
+            self.chat.said(&text, pictures.len(), uuid);
+        }
+    }
+
+    fn run(&mut self, command: String) {
+        if self.shell.is_some() {
+            self.chat.note("A command is still running. Stop it first, or use the terminal (Ctrl+`).", true);
+            self.input = format!("!{command}");
+            return;
+        }
+        self.shells += 1;
+        let (id, stop) = (self.shells, Arc::new(AtomicBool::new(false)));
+        self.shell = Some((id, stop.clone()));
+        self.chat.items.push(Item::Shell(Shell { id, command: command.clone(), output: None, sent: false }));
+        let (tx, ctx, cwd) = (self.tx.clone(), self.ctx.clone(), self.start.cwd.clone());
+        self.closing.retain(|t| !t.is_finished());
+        // The app waits for it at the end, so nothing keeps running.
+        self.closing.push(thread::spawn(move || {
+            let _ = tx.send(Msg::Shell(id, shell::run(&command, &cwd, &stop)));
+            ctx.request_repaint();
+        }));
+    }
+
+    fn stop_shell(&mut self) {
+        if let Some((_, stop)) = &self.shell {
+            stop.store(true, Ordering::Relaxed);
         }
     }
 
@@ -1162,8 +1220,20 @@ impl App {
                 let found = attach::matching(&self.files, &query);
                 self.found = Some((query, found));
             }
-            let found = self.found.iter().flat_map(|f| &f.1);
-            return found.map(|f| Pick { line: f.clone(), put: attach::written(f), over: range.clone() }).collect();
+            let (query, found) = self.found.as_ref().map_or(("", &[][..]), |f| (&f.0, &f.1));
+            let files = found.iter().map(|f| Pick { line: f.clone(), put: attach::written(f), over: range.clone() });
+            let agents = attach::agents(&self.info, query).into_iter();
+            let agents = agents.map(|(name, about)| Pick {
+                line: format!("{name}   {about}"),
+                put: format!("@{name}"),
+                over: range.clone(),
+            });
+            // A file with just that name comes first, else what was typed looks like an agent.
+            return if query.to_lowercase().starts_with("agent") {
+                agents.chain(files).collect()
+            } else {
+                files.chain(agents).collect()
+            };
         }
         let Some(typed) = self.input.strip_prefix('/').filter(|t| !t.contains(char::is_whitespace)) else {
             return Vec::new();
@@ -1203,6 +1273,7 @@ impl App {
             self.chat.tasks.iter_mut().filter(|t| t.id == id).for_each(|t| t.stopping = true);
         }
         self.take_given(ui);
+        self.shell_status(ui);
         self.status(ui);
         let field = ui.make_persistent_id("message");
         let focused = ui.memory(|m| m.has_focus(field));
@@ -1242,12 +1313,13 @@ impl App {
                 }
                 // Up in an empty field brings back earlier messages, as in the terminal.
                 let ours = self.chat.items.iter().rev().filter_map(|i| match i {
-                    Item::User { text, .. } if !text.is_empty() => Some(text),
+                    Item::User { text, .. } if !text.is_empty() => Some(text.clone()),
+                    Item::Shell(s) => Some(format!("!{}", s.command)),
                     _ => None,
                 });
-                let ours: Vec<&String> = ours.collect();
+                let ours: Vec<String> = ours.collect();
                 let recalled = self.recalled.checked_sub(1).and_then(|n| ours.get(n));
-                if recalled.is_none_or(|t| **t != self.input) {
+                if recalled.is_none_or(|t| *t != self.input) {
                     self.recalled = 0;
                 }
                 if self.input.is_empty() || self.recalled > 0 {
@@ -1309,7 +1381,7 @@ impl App {
             .hint_text(if self.chat.busy {
                 "Add something. Claude reads it after the current step"
             } else {
-                "Message Claude. Enter sends, Shift+Enter makes a new line, / shows commands, @ files"
+                "Message Claude. Enter sends, Shift+Enter makes a new line, / shows commands, @ files, ! runs a command"
             })
             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
             .lock_focus(true)
@@ -1445,6 +1517,21 @@ impl App {
         ui.label(RichText::new("/ or Ctrl+Shift+P for commands, Ctrl+/ for all keys").small().color(theme::DIM));
     }
 
+    fn shell_status(&mut self, ui: &mut Ui) {
+        if self.shell.is_some() {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(14.0));
+                ui.label(RichText::new("Your command is running").color(theme::DIM));
+                if ui.button(RichText::new("Stop command").color(theme::BAD)).clicked() {
+                    self.stop_shell();
+                }
+            });
+        } else if self.input.starts_with('!') {
+            let about = "Runs in PowerShell. Claude gets the result with your next message";
+            ui.label(RichText::new(about).small().color(theme::ACCENT));
+        }
+    }
+
     /// What Claude is doing and for how long.
     fn status(&mut self, ui: &mut Ui) {
         if !self.chat.busy {
@@ -1536,7 +1623,8 @@ impl App {
         const KEYS: &[(&str, &str)] = &[
             ("Enter", "Send"),
             ("Shift+Enter", "New line"),
-            ("@", "Mention a file; Claude reads it"),
+            ("@", "Mention a file, which Claude reads, or an agent"),
+            ("!", "Run a command; Claude gets the result with your next message"),
             ("Ctrl+V", "Paste text or a picture"),
             ("Up / Down", "Earlier messages, in an empty field"),
             ("Esc", "Stop Claude"),
@@ -1618,6 +1706,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.stop_shell();
         if let Some(s) = self.session.take() {
             s.close(Duration::from_secs(5));
         }
@@ -1625,6 +1714,16 @@ impl eframe::App for App {
             let _ = t.join();
         }
     }
+}
+
+/// A random UUID (version 4).
+fn new_uuid() -> String {
+    use std::hash::{BuildHasher, RandomState};
+    // Each `RandomState` has its own random keys.
+    let random = || RandomState::new().hash_one(Instant::now());
+    let (a, b) = (random(), random());
+    let (c, d) = (a & 0xfff, b >> 48 & 0x3fff | 0x8000);
+    format!("{:08x}-{:04x}-4{c:03x}-{d:04x}-{:012x}", a >> 32, a >> 16 & 0xffff, b & 0xffff_ffff_ffff)
 }
 
 fn lower(v: &Value) -> String {

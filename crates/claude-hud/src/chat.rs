@@ -1,5 +1,6 @@
 //! What one conversation looks like. No drawing here, so it can be tested with recorded lines.
 
+use crate::shell::{self, Output};
 use claude_link::{Ask, Block, Event, ToolResult};
 use serde_json::Value;
 
@@ -18,6 +19,17 @@ pub enum Item {
         text: String,
         error: bool,
     },
+    Shell(Shell),
+}
+
+/// A `!command` of the owner.
+pub struct Shell {
+    pub id: u64,
+    pub command: String,
+    /// `None`: it still runs.
+    pub output: Option<Output>,
+    /// Claude has it.
+    pub sent: bool,
 }
 
 pub struct Tool {
@@ -112,6 +124,43 @@ impl Chat {
         free.then_some((uuid, text))
     }
 
+    pub fn shell_done(&mut self, id: u64, output: Output) {
+        let shell = self.items.iter_mut().rev().find_map(|i| match i {
+            Item::Shell(s) if s.id == id && s.output.is_none() => Some(s),
+            _ => None,
+        });
+        if let Some(s) = shell {
+            s.output = Some(output);
+        }
+    }
+
+    /// Commands Claude does not know of yet, as they go with a message.
+    pub fn take_shells(&mut self) -> Vec<String> {
+        let mut found = Vec::new();
+        for i in &mut self.items {
+            if let Item::Shell(s @ Shell { sent: false, output: Some(_), .. }) = i {
+                s.sent = true;
+                found.extend(s.output.as_ref().map(|o| shell::written(&s.command, o)));
+            }
+        }
+        found
+    }
+
+    /// A saved or echoed command. `false`: the text is something else.
+    fn shell_text(&mut self, text: &str, replay: bool) -> bool {
+        let Some((command, output)) = shell::read(text) else { return false };
+        match command {
+            _ if replay => {}
+            Some(command) => self.items.push(Item::Shell(Shell { id: 0, command, output: Some(output), sent: true })),
+            None => {
+                if let Some(Item::Shell(s)) = self.items.last_mut() {
+                    s.output = Some(output);
+                }
+            }
+        }
+        true
+    }
+
     fn running(&mut self, now: &Value) {
         let old = std::mem::take(&mut self.tasks);
         let text = |t: &Value, key: &str| t[key].as_str().unwrap_or_default().to_owned();
@@ -128,8 +177,9 @@ impl Chat {
             .collect();
     }
 
-    pub fn said(&mut self, text: &str, pictures: usize) {
-        self.items.push(Item::User { text: text.to_owned(), pictures, uuid: None });
+    /// `uuid`: only if we gave it one.
+    pub fn said(&mut self, text: &str, pictures: usize, uuid: Option<String>) {
+        self.items.push(Item::User { text: text.to_owned(), pictures, uuid });
         self.busy = true;
     }
 
@@ -191,12 +241,15 @@ impl Chat {
                     self.assistant(b, parent.as_deref());
                 }
             }
-            Event::User { blocks, uuid, replay, parent: None, .. } => {
+            Event::User { mut blocks, uuid, replay, parent: None, .. } => {
+                // They ran before the message was written.
+                blocks.sort_by_key(|b| !matches!(b, Block::Text(t) if shell::read(t).is_some()));
                 let mut pictures =
                     blocks.iter().filter(|b| matches!(b, Block::Other(v) if v["type"] == "image")).count();
                 for b in blocks {
                     match b {
                         Block::ToolResult(r) => self.result(r),
+                        Block::Text(text) if self.shell_text(&text, replay) => {}
                         Block::Text(text) => {
                             self.user_text(text, std::mem::take(&mut pictures), uuid.clone(), replay);
                         }
@@ -259,6 +312,8 @@ impl Chat {
                 self.live_text.clear();
                 self.live_thinking.clear();
             }
+            // Steps of a message that carries our own id.
+            Event::Unknown(v) if v["type"] == "command_lifecycle" => {}
             Event::Unknown(v) if v["type"] != "control_request" => {
                 self.note(format!("Unknown message: {}", v["type"].as_str().unwrap_or("?")), false);
             }
@@ -321,6 +376,9 @@ impl Chat {
     fn user_text(&mut self, text: String, pictures: usize, uuid: Option<String>, replay: bool) {
         if replay {
             // The echo of what we already show.
+            if uuid.is_some() && self.items.iter().any(|i| matches!(i, Item::User { uuid: u, .. } if *u == uuid)) {
+                return;
+            }
             let ours = self.items.iter_mut().find_map(|i| match i {
                 Item::User { text: t, uuid: u @ None, .. } if *t == text => Some(u),
                 _ => None,

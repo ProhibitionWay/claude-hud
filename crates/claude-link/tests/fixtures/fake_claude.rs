@@ -29,7 +29,8 @@ fn main() {
         };
         match (v["type"].as_str().unwrap(), v["request"]["subtype"].as_str().unwrap_or_default()) {
             ("control_request", "initialize") => {
-                let models = if is("9.0.2") { json!("moved") } else { json!([{"value":"haiku","displayName":"Haiku"}]) };
+                let models =
+                    if is("9.0.2") { json!("moved") } else { json!([{"value":"haiku","displayName":"Haiku"}]) };
                 reply(json!({"models": models, "commands": [{"name":"clear","description":"x"}]}));
             }
             ("control_request", "get_context_usage") => reply(json!({"percentage": 1})),

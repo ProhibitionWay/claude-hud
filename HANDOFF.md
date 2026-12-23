@@ -7,8 +7,7 @@ without breaking. For the owner's own use.
 still has to do a real task in it. Phase 1 (core) done. Phase 4 has begun (v0.9.0): `docs/PARITY.md`, `@files`, pictures.
 
 ## In progress
-- Uncommitted: line breaks only (`cargo fmt`) in `claude-link` (`update.rs`, `fake_claude.rs`) and `claude-media` (`server.rs`, `look.rs`). Undoing them was
-  blocked; the owner says commit or undo. Use `cargo fmt -p claude-hud` until then.
+- Nothing. `cargo fmt` is safe for the whole workspace again.
 
 ## Next steps
 1. If the owner picks one: more tools for Claude (list under 3b in `docs/PLAN.md`), next to `look` in `crates/claude-media/src/server.rs`.

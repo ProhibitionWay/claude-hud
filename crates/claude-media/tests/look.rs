@@ -93,7 +93,10 @@ fn a_look_is_small_and_a_region_is_sharp() {
     let all = look(&file, &Look::default()).unwrap();
     assert_eq!((all.size, all.about.as_str()), ((768, 384), "2000x1000 original, shown 2.6x smaller"));
     let part = look(&file, &Look { region: Some([0.75, 0.5, 0.25, 0.5]), ..Look::default() }).unwrap();
-    assert_eq!((part.size, part.about.as_str()), ((500, 500), "2000x1000 original, region of 500x500, shown in full detail"));
+    assert_eq!(
+        (part.size, part.about.as_str()),
+        ((500, 500), "2000x1000 original, region of 500x500, shown in full detail")
+    );
     let s = image::load_from_memory(&part.bytes).unwrap().into_rgb8();
     assert!(near(&s[(0, 0)].0, BLUE));
     for bad in [[0.0, 0.0, 0.0, 1.0], [1.0, 0.0, 0.5, 0.5], [0.0, 0.0, 500.0, 500.0], [f64::NAN, 0.0, 1.0, 1.0]] {

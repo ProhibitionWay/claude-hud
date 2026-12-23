@@ -86,7 +86,11 @@ impl Updater {
         let exe = own.or_else(|| installed(&self.versions).pop().map(|v| v.exe));
         let exe = exe.ok_or_else(|| io::Error::other("Claude is not installed"))?;
         let out = Command::new(exe).arg("update").creation_flags(CREATE_NO_WINDOW).output()?;
-        if out.status.success() { Ok(()) } else { Err(io::Error::other(String::from_utf8_lossy(&out.stderr).into_owned())) }
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other(String::from_utf8_lossy(&out.stderr).into_owned()))
+        }
     }
 
     /// Newest first.

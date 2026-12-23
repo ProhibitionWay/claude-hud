@@ -30,9 +30,8 @@ pub fn serve(from: impl BufRead, mut to: impl Write) -> io::Result<()> {
             Some("ping") => reply["result"] = json!({}),
             Some("tools/list") => reply["result"] = json!({"tools": [tool()]}),
             Some("tools/call") if v["params"]["name"] == "look" => {
-                reply["result"] = call(&v["params"]["arguments"]).unwrap_or_else(
-                    |e| json!({"isError": true, "content": [{"type": "text", "text": e}]}),
-                );
+                reply["result"] = call(&v["params"]["arguments"])
+                    .unwrap_or_else(|e| json!({"isError": true, "content": [{"type": "text", "text": e}]}));
             }
             Some(_) => reply["error"] = json!({"code": -32601, "message": "unknown method or tool"}),
             None => continue,

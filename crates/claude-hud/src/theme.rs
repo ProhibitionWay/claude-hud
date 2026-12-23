@@ -22,7 +22,7 @@ pub fn window() -> egui::ViewportBuilder {
     egui::ViewportBuilder::default()
         .with_app_id("claude-hud")
         .with_icon(ICON.clone())
-        .with_min_inner_size([640.0, 400.0])
+        .with_min_inner_size([480.0, 300.0])
 }
 
 pub fn apply(ctx: &egui::Context) {

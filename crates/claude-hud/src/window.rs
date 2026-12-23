@@ -7,7 +7,10 @@ use crate::{
     settings::{self, Choices, Known, Page},
     theme, view,
 };
-use claude_link::{State, Updater};
+use claude_link::{
+    State, Updater,
+    place::{self, Area, Handle},
+};
 use eframe::egui::{
     self, Align, Align2, Key, Layout, Modifiers, Panel, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextStyle, Ui,
     ViewportCommand, ViewportId, vec2,
@@ -31,6 +34,9 @@ const GAP: f32 = 3.0;
 const AWAY: f32 = 30.0;
 /// The top of a window that takes a tab dropped on it.
 const STRIP: f32 = 44.0;
+/// So long a window is held at its new place: on a screen of another scaling Windows changes its size afterwards.
+const FRAMES: u8 = 12;
+const CARRIED: &str = "Claude HUD tab";
 const NEW_TAB: &str = "New tab";
 
 enum Msg {
@@ -126,9 +132,10 @@ impl Project {
 /// One window on the screen: its tabs, and what is open on top of them.
 pub struct Pane {
     id: ViewportId,
-    /// Where it opens, and how large. Not for the main window.
-    place: Option<Pos2>,
-    size: egui::Vec2,
+    /// `None`: not made yet.
+    handle: Option<Handle>,
+    /// Where it opens. Not for the main window.
+    area: Option<Area>,
     pub open: Vec<Project>,
     /// The key of the tab on screen. `None`: no tab is open.
     active: Option<u64>,
@@ -155,8 +162,8 @@ impl Pane {
     fn new(id: ViewportId) -> Pane {
         Pane {
             id,
-            place: None,
-            size: vec2(1200.0, 800.0),
+            handle: None,
+            area: None,
             open: Vec::new(),
             active: None,
             before: None,
@@ -206,8 +213,8 @@ impl Pane {
 pub struct Carry {
     key: u64,
     name: String,
-    /// The mouse, in pixels of the whole screen.
-    at: Option<Pos2>,
+    /// Where its window would be.
+    area: Option<Area>,
     /// The window that takes it if it is let go now, and its place among the tabs there.
     pub over: Option<(ViewportId, usize)>,
     /// What letting go does otherwise.
@@ -228,6 +235,8 @@ pub struct Window {
     /// Windows made by dragging a tab out.
     pub others: Vec<Pane>,
     pub carry: Option<Carry>,
+    /// Windows on their way to a place, for so many frames more.
+    moving: Vec<(Handle, Area, u8)>,
     last_key: u64,
     /// Closed ones, the last at the end.
     closed: Vec<Project>,
@@ -266,6 +275,7 @@ impl Window {
             pane: Pane { settings: base.settings, ..Pane::new(ViewportId::ROOT) },
             others: Vec::new(),
             carry: None,
+            moving: Vec::new(),
             last_key: 0,
             closed: Vec::new(),
             closing: Vec::new(),
@@ -528,15 +538,13 @@ impl Window {
     }
 
     /// Gives a tab its own window. What runs in it goes on.
-    pub fn detach(&mut self, key: u64, place: Option<Pos2>) {
+    pub fn detach(&mut self, key: u64, area: Option<Area>) {
         let Some(at) = self.at(key).filter(|_| self.pane.open.len() > 1) else { return };
         let p = self.take_out(at);
-        let size = self.ctx.input(|i| i.viewport().inner_rect.map(|r| r.size()));
         let mut pane = Pane::new(ViewportId::from_hash_of(("window", self.last_key)));
         // Used once, like the keys of projects.
         self.last_key += 1;
-        pane.place = place;
-        pane.size = size.unwrap_or(pane.size);
+        pane.area = area;
         pane.open.push(p);
         self.others.push(pane);
         self.within(self.others.len() - 1, |w| w.go(key));
@@ -558,45 +566,48 @@ impl Window {
         }
     }
 
-    /// A point of the window being drawn, in pixels of the whole screen: windows can differ in scale.
-    fn on_screen(&self, at: Pos2) -> Option<Pos2> {
+    /// A point of the window being drawn, in pixels of the whole screen.
+    fn on_screen(&self, at: Pos2) -> Option<(i32, i32)> {
         self.ctx.input(|i| {
-            let corner = i.viewport().inner_rect?.min;
-            Some(((corner + at.to_vec2()).to_vec2() * i.pixels_per_point()).to_pos2())
+            let at = (i.viewport().inner_rect?.min + at.to_vec2()).to_vec2() * i.pixels_per_point();
+            Some((at.x.round() as i32, at.y.round() as i32))
         })
     }
 
     /// The other window whose tabs are at this point, and the place there that a tab would get.
     fn over(&self, at: Pos2) -> Option<(ViewportId, usize)> {
-        // This window lies on top of the others, so inside it none of them is meant.
-        if self.ctx.content_rect().contains(at) {
-            return None;
-        }
-        let there = self.on_screen(at)?;
-        self.others.iter().find_map(|p| {
-            self.ctx.input_for(p.id, |i| {
-                let (v, at) = (i.viewport(), there / i.pixels_per_point());
-                let inner = v.inner_rect.filter(|_| v.minimized != Some(true))?;
-                let top = v.outer_rect.map_or(inner.min.y, |r| r.min.y);
-                let hit = inner.x_range().contains(at.x) && (top..inner.min.y + STRIP).contains(&at.y);
-                hit.then(|| (p.id, p.slot(at.x - inner.min.x)))
-            })
+        let (x, y) = self.on_screen(at)?;
+        let top = place::window_at(x, y);
+        let p = self.others.iter().find(|p| p.handle == Some(top))?;
+        self.ctx.input_for(p.id, |i| {
+            let inner = i.viewport().inner_rect?.min.to_vec2();
+            let at = vec2(x as f32, y as f32) / i.pixels_per_point() - inner;
+            // The title above the tabs counts too.
+            (at.y < STRIP).then(|| (p.id, p.slot(at.x)))
         })
+    }
+
+    /// Where the window of a tab goes that is let go at this point: a quarter of that screen, or the size it has.
+    fn landing(&self, at: Pos2) -> Option<Area> {
+        let (x, y) = self.on_screen(at)?;
+        if self.pane.open.len() > 1 {
+            return place::quarter(x, y);
+        }
+        Some(place::seen(self.pane.handle?)?.held(x, y))
     }
 
     /// A tab was dropped at this point of the window, away from the tabs.
     fn dropped(&mut self, key: u64, at: Pos2) {
         self.carry = None;
-        // The tab stays under the mouse.
-        let corner = self.ctx.input(|i| i.viewport().inner_rect).map(|r| r.min);
-        let place = corner.map(|c| c + at.to_vec2() - vec2(TAB.x / 2.0, STRIP));
+        let area = self.landing(at);
         if let Some((id, slot)) = self.over(at) {
             self.move_to(key, id, slot);
         } else if self.pane.open.len() > 1 {
-            self.detach(key, place);
-        } else if let Some(place) = place.filter(|_| !self.ctx.content_rect().contains(at)) {
+            self.detach(key, area);
+        } else if let (Some(area), Some(handle)) = (area, self.pane.handle) {
             // Its only tab: the window itself moves.
-            self.ctx.send_viewport_cmd(ViewportCommand::OuterPosition(place));
+            self.ctx.send_viewport_cmd(ViewportCommand::Maximized(false));
+            self.moving.push((handle, area, FRAMES));
         }
     }
 
@@ -612,20 +623,18 @@ impl Window {
         let next = self.others.remove(0);
         let info = self.ctx.input_for(next.id, |i| i.viewport().clone());
         let tell = |c| self.ctx.send_viewport_cmd_to(ViewportId::ROOT, c);
-        // First: Windows does not move a minimized window.
+        // A minimized window can not be moved.
         tell(ViewportCommand::Minimized(false));
         tell(ViewportCommand::Maximized(false));
-        if let (Some(outer), Some(inner)) = (info.outer_rect, info.inner_rect) {
-            tell(ViewportCommand::OuterPosition(outer.min));
-            tell(ViewportCommand::InnerSize(inner.size()));
-        }
+        let handle = self.pane.handle;
         if info.maximized == Some(true) {
             tell(ViewportCommand::Maximized(true));
-        }
-        if info.minimized == Some(true) {
+        } else if info.minimized == Some(true) {
             tell(ViewportCommand::Minimized(true));
+        } else if let (Some(handle), Some(area)) = (handle, next.handle.and_then(place::seen)) {
+            self.moving.push((handle, area, FRAMES));
         }
-        self.pane = Pane { id: ViewportId::ROOT, title: String::new(), ..next };
+        self.pane = Pane { id: ViewportId::ROOT, handle, title: String::new(), ..next };
         self.focus();
         self.ctx.request_repaint();
     }
@@ -948,7 +957,7 @@ impl Window {
         if let Some((key, name, at)) = carried {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             let alone = self.pane.open.len() == 1;
-            self.carry = Some(Carry { key, name, at: self.on_screen(at), over: self.over(at), alone });
+            self.carry = Some(Carry { key, name, area: self.landing(at), over: self.over(at), alone });
             ui.ctx().request_repaint();
         } else if self.carry.as_ref().is_some_and(|c| self.at(c.key).is_some()) {
             // Back among its own tabs, or let go.
@@ -969,7 +978,7 @@ impl Window {
         }
         match to_window {
             Some((key, Some(id))) => self.move_to(key, id, usize::MAX),
-            Some((key, None)) => self.detach(key, None),
+            Some((key, None)) => self.detach(key, self.landing(ui.ctx().content_rect().center())),
             None => {}
         }
     }
@@ -1279,59 +1288,77 @@ impl Window {
         let ctx = self.ctx.clone();
         for i in 0..self.others.len() {
             let p = &self.others[i];
-            let mut builder = theme::window().with_title(&p.title).with_inner_size(p.size);
-            if let Some(place) = p.place {
-                builder = builder.with_position(place);
-            }
             let id = p.id;
+            // It stays hidden until it is in its place. Until then its title is one that no other window has.
+            let new = p.handle.is_none().then(|| format!("Claude HUD {id:?}"));
+            let title = new.as_ref().unwrap_or(&p.title);
+            let builder =
+                theme::window().with_title(title).with_inner_size([1000.0, 640.0]).with_visible(new.is_none());
             self.within(i, |w| {
                 ctx.show_viewport_immediate(id, builder, |ui, _| {
                     w.leave();
                     w.draw(ui);
                 });
             });
+            if let Some(handle) = new.and_then(|title| place::titled(&title)) {
+                let p = &mut self.others[i];
+                p.handle = Some(handle);
+                self.moving.extend(p.area.map(|area| (handle, area, FRAMES)));
+                ctx.request_repaint();
+            }
         }
         self.others.retain(|p| !p.open.is_empty());
         self.draw_carried();
+        for (handle, area, left) in &mut self.moving {
+            place::place(*handle, *area);
+            *left -= 1;
+            ctx.request_repaint();
+        }
+        self.moving.retain(|m| m.2 > 0);
     }
 
-    /// The tab on its way, beside the mouse, also outside of all windows: a small window that takes no clicks and no focus.
+    /// The window that a tab on its way would get, at its place and in its size, see-through. It takes no clicks and no focus.
     fn draw_carried(&self) {
         let Some(carry) = &self.carry else { return };
-        let Some(at) = carry.at.filter(|_| !self.ctx.embed_viewports()) else { return };
-        let id = ViewportId::from_hash_of("carried tab");
-        let own = self.ctx.input_for(id, |i| i.viewport().native_pixels_per_point.map(|_| i.pixels_per_point()));
-        let scale = own.unwrap_or_else(|| self.ctx.pixels_per_point());
-        let what = match (carry.over, carry.alone) {
-            (Some(_), _) => "Let go to put it here",
-            (None, true) => "Let go to move the window here",
-            (None, false) => "Let go for its own window",
-        };
+        let Some(area) = carry.area.filter(|_| !self.ctx.embed_viewports()) else { return };
+        let what = if carry.alone { "Let go to move the window here" } else { "Let go for its own window here" };
         let builder = egui::ViewportBuilder::default()
-            .with_title("Claude HUD tab")
+            .with_title(CARRIED)
             .with_decorations(false)
             .with_resizable(false)
             .with_taskbar(false)
             .with_active(false)
             .with_always_on_top()
-            .with_mouse_passthrough(true)
-            .with_inner_size([230.0, 50.0])
-            .with_position(at / scale + vec2(14.0, 18.0));
-        self.ctx.show_viewport_immediate(id, builder, |ui, _| {
+            .with_mouse_passthrough(true);
+        self.ctx.show_viewport_immediate(ViewportId::from_hash_of(CARRIED), builder, |ui, _| {
             let all = ui.ctx().content_rect();
-            ui.painter().rect(all, 0.0, theme::CARD, Stroke::new(1.5, theme::ACCENT), egui::StrokeKind::Inside);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(all.shrink2(vec2(10.0, 6.0))), |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add(egui::Label::new(RichText::new(&carry.name).strong()).truncate());
-                ui.add(egui::Label::new(RichText::new(what).small().color(theme::ACCENT)).truncate());
-            });
+            let paint = ui.painter();
+            paint.rect(all, 0.0, theme::CARD, Stroke::new(3.0, theme::ACCENT), egui::StrokeKind::Inside);
+            paint.hline(all.x_range(), all.top() + STRIP, Stroke::new(1.0, theme::LINE));
+            let tab = Rect::from_min_size(all.min + vec2(8.0, 8.0), TAB);
+            paint.rect_filled(tab, 3.0, theme::LINE);
+            paint.hline(tab.x_range(), tab.top() + 1.0, Stroke::new(2.0, theme::ACCENT));
+            let font = TextStyle::Button.resolve(ui.style());
+            let inside = paint.with_clip_rect(tab.shrink(4.0));
+            inside.text(tab.left_center() + vec2(12.0, 0.0), Align2::LEFT_CENTER, &carry.name, font, theme::TEXT);
+            let font = TextStyle::Heading.resolve(ui.style());
+            paint.text(all.center(), Align2::CENTER_CENTER, what, font, theme::ACCENT);
         });
+        if let Some(handle) = place::titled(CARRIED) {
+            place::place(handle, area);
+            // Over the tabs of another window the place among them is shown there.
+            place::fade(handle, if carry.over.is_some() { 0 } else { 150 });
+        }
     }
 }
 
 impl eframe::App for Window {
     /// Runs also while the window is hidden.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // At the start it is the only one, with the title of `main`.
+        if self.pane.handle.is_none() && self.others.is_empty() {
+            self.pane.handle = place::titled("Claude HUD");
+        }
         self.receive();
         self.wake();
         self.set_title();

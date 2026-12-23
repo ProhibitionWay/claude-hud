@@ -11,7 +11,7 @@ without breaking. For the owner's own use.
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of
-  `others` (egui immediate viewports, same process). `Carry`, `over`, `dropped`: a tab on its way. Settings, updater, `--shot`, `Kept`.
+  `others` (egui immediate viewports, same process). `Carry`, `over`, `dropped`: a tab on its way; `claude-link/src/place.rs` puts windows, in pixels. Settings, updater, `--shot`, `Kept`.
   `Shared` (in `app.rs`) goes to all projects in `sync`. A project not opened yet has `app: None`.
 - `app.rs` one project: pickers, input, sessions. `launch` starts Claude, `receive` and `event` take what it says, `tell` sends.
 - `settings.rs` choices per project (`Store`: `%APPDATA%\claude-hud\projects\*.json`, `defaults.json`), skills (`look`, `advise`), the page;
@@ -34,7 +34,7 @@ without breaking. For the owner's own use.
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.23.0`, not v0.24.0 (2026-12-23, owner's OK).
+- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.23.0`; v0.24.1 waits for the owner's test (2026-12-23, owner's OK).
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
@@ -47,7 +47,7 @@ without breaking. For the owner's own use.
 - More to try by hand: `docs/archive/2026-12-23.md`, "Not checked, v0.21.0".
 
 ## Known gaps
-- After a restart all projects are tabs of the main window again. Between two overlapping windows a dropped tab may take the lower one.
+- After a restart all projects are tabs of the main window again.
 - Smaller gaps: `docs/archive/2026-12-23.md`, "Handoff, v0.19.0".
 - The version check does not try `--resume`. A chat with a timer or background work stays on its old version until it ends.
 

@@ -2659,7 +2659,9 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
     for commands in [true, false] {
         w.state_mut().start.commands = commands;
         // The two in the middle: a quarter of a 4K screen at 200 % and at 175 %, without the title and the taskbar.
-        for (width, height) in [(640.0, 800.0), (960.0, 480.0), (1083.0, 553.0), (1200.0, 800.0), (1900.0, 800.0)] {
+        for (width, height) in
+            [(640.0, 310.0), (640.0, 800.0), (960.0, 480.0), (1083.0, 553.0), (1200.0, 800.0), (1900.0, 800.0)]
+        {
             w.set_size(egui::vec2(width, height));
             w.run_steps(12);
             let context = w.get_by_label("Context: 126k / 400k (32%)").rect();

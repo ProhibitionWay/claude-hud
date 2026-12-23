@@ -62,6 +62,13 @@ pub fn sessions(cwd: &Path) -> Vec<Saved> {
     found
 }
 
+/// Not made by a program for a short time: such folders lie in the temp folder, or are called `.tmp4LCUXl` elsewhere.
+pub fn is_project(folder: &Path, temp: &Path) -> bool {
+    let parts = |p: &Path| p.components().map(|c| c.as_os_str().to_string_lossy().to_lowercase()).collect::<Vec<_>>();
+    let folder = parts(folder);
+    !folder.starts_with(&parts(temp)) && !folder.iter().any(|part| part.starts_with(".tmp"))
+}
+
 /// Folders Claude was used in and that still exist, last used first. Temp folders are left out.
 pub fn projects() -> Vec<PathBuf> {
     let Some(dir) = claude_dir().map(|d| d.join("projects")) else { return Vec::new() };
@@ -73,7 +80,7 @@ pub fn projects() -> Vec<PathBuf> {
         .filter_map(|d| {
             let (file, changed) = jsonl(&d.path()).into_iter().max_by_key(|f| f.1)?;
             let cwd = PathBuf::from(first(&file, |v| v["cwd"].as_str().map(str::to_owned))?);
-            (cwd.is_dir() && !cwd.starts_with(&temp)).then_some((changed, cwd))
+            (is_project(&cwd, &temp) && cwd.is_dir()).then_some((changed, cwd))
         })
         .collect();
     found.sort_by(|a, b| b.cmp(a));

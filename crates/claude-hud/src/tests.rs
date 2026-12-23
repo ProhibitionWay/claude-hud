@@ -2321,6 +2321,31 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
 }
 
 #[test]
+fn folders_of_programs_are_no_projects() {
+    let is = |folder: &str| history::is_project(Path::new(folder), Path::new(r"C:\Users\N\AppData\Local\Temp\"));
+    for project in [r"C:\code\hud", r"C:\code\tmp", r"C:\Users\N\AppData\Local\Temporal", r"D:\Temp\mine", r"C:\"] {
+        assert!(is(project), "{project}");
+    }
+    for other in [
+        r"C:\Users\N\AppData\Local\Temp\claude\demo",
+        r"c:\users\n\appdata\local\temp\x",
+        r"C:\code\hud\target\.tmp4LCUXl",
+        r"C:\code\hud\target\.tmp4LCUXl\one",
+    ] {
+        assert!(!is(other), "{other}");
+    }
+}
+
+/// Reads the owner's own list: `cargo test real_projects -- --ignored --nocapture`.
+#[test]
+#[ignore = "reads the owner's files"]
+fn big_real_projects_have_no_temp_folders() {
+    let all = history::projects();
+    println!("{all:#?}");
+    assert!(all.iter().all(|p| !p.to_string_lossy().contains(".tmp")));
+}
+
+#[test]
 fn after_going_back_claude_is_told_again() {
     let mut a = Auto::at(Mode::Run, 500_000);
     a.wanted = 200_000;

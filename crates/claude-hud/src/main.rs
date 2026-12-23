@@ -32,7 +32,10 @@ mod view;
 mod window;
 
 use app::Start;
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Arc, atomic::AtomicBool},
+};
 use window::{Kept, Restart, Window};
 
 fn main() -> eframe::Result {
@@ -100,6 +103,8 @@ fn main() -> eframe::Result {
         let name: String = home.to_string_lossy().chars().filter(char::is_ascii_alphanumeric).collect();
         host.pipe = format!("{}-{name}", host.pipe);
     }
+    // With admin rights ourselves all projects have them, and there is nothing to ask.
+    start.admin = start.host.as_ref().filter(|_| !claude_link::elevated()).map(claude_link::Host::admin);
     // From the keeper's copy: a conversation that goes on would keep our own exe from being replaced.
     let exe = start.host.as_ref().map(|h| h.exe.clone()).or_else(|| std::env::current_exe().ok());
     start.tools = exe.map(|exe| {
@@ -111,6 +116,8 @@ fn main() -> eframe::Result {
     // Without a keeper the conversations would end with the window.
     start.own = own.clone().filter(|_| start.host.is_some());
     let (next, host, to_icon) = (start.next.clone(), start.host.clone(), same.clone());
+    let hosts: Vec<_> = start.host.iter().chain(&start.admin).cloned().collect();
+    let host_here = host.clone();
     let front = again.as_ref().is_none_or(|a| a.front);
     let options = eframe::NativeOptions {
         persistence_path: home.as_ref().map(|d| d.join("app.ron")),
@@ -163,21 +170,21 @@ fn main() -> eframe::Result {
             start.commands |= cc.storage.and_then(|s| s.get_string("commands")).as_deref() == Some("true");
             // Saved with the settings: a debug run would leave its red boxes to the release build.
             cc.egui_ctx.options_mut(|o| o.warn_on_id_clash = cfg!(debug_assertions));
-            let host = start.host.clone();
+            let host = host_here.clone();
             let window = Window::new(&cc.egui_ctx, start, restart, last, folders);
             if let (Some(host), Ok(exe)) = (host, std::env::current_exe()) {
-                host.here(exe, to_icon, window.on_click());
+                host.here(exe, to_icon, Arc::new(AtomicBool::new(true)), window.on_click());
             }
             Ok(Box::new(window))
         }),
     );
     // All is saved and the window is gone.
     let next = next.lock().ok().and_then(|mut n| n.take());
-    if let (Some(next), Some(exe), Some(host)) = (next, own, host) {
+    if let (Some(next), Some(exe), true) = (next, own, host.is_some()) {
         // The keeper needs a moment to see that we let go.
         let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
         while std::time::Instant::now() < end
-            && (host.list().iter().any(|k| k.taken) || host.consoles().iter().any(|k| k.taken))
+            && hosts.iter().any(|h| h.list().iter().any(|k| k.taken) || h.consoles().iter().any(|k| k.taken))
         {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }

@@ -59,7 +59,7 @@ fn host(name: &str) -> (Host, JoinHandle<()>) {
     while claude_link::pipe::connect(&there).is_err() {
         thread::sleep(Duration::from_millis(5));
     }
-    (Host { pipe, exe: "none".into() }, t)
+    (Host { pipe, exe: "none".into(), admin: false }, t)
 }
 
 fn options(dir: &tempfile::TempDir) -> Options {
@@ -234,7 +234,7 @@ fn the_icon_knows_what_runs_and_brings_the_app() {
     while claude_link::pipe::connect(&pipe).is_err() {
         thread::sleep(Duration::from_millis(5));
     }
-    let host = Host { pipe: pipe.clone(), exe: "none".into() };
+    let host = Host { pipe: pipe.clone(), exe: "none".into(), admin: false };
     let until = |what: &str, hit: &dyn Fn(&claude_link::tray::Status) -> bool| {
         let end = Instant::now() + LONG;
         while !hit(&news.recv_timeout(LONG).unwrap()) {
@@ -263,6 +263,32 @@ fn the_icon_knows_what_runs_and_brings_the_app() {
     until("closed, and it goes on", &|s| !s.open && is(s, Doing::Asks) && s.shown());
     host.end_rest().into_iter().for_each(|t| t.join().unwrap());
     until("nothing is left", &|s| !s.shown());
+    keeper.join().unwrap();
+}
+
+/// The keeper here has no admin rights; it only has the name of one that does.
+#[test]
+fn one_with_admin_rights_never_starts_by_itself_and_is_left_when_not_needed() {
+    let name = format!(r"\\.\pipe\claude-hud-test-admin-{}", std::process::id());
+    let admin = Host { pipe: name, exe: FAKE.into(), admin: false }.admin();
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!admin.runs() && admin.list().is_empty());
+    let refused = admin.start("one", &options(&dir), &json!({})).err().unwrap();
+    assert!(refused.to_string().contains("admin rights") && !admin.runs(), "{refused}");
+
+    let pipe = admin.pipe.clone();
+    let keeper = thread::spawn(move || keep(&pipe, decide, Duration::from_millis(500)).unwrap());
+    while !admin.runs() {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    admin.here("none".into(), Vec::new(), on.clone(), |_| {});
+    let (s, _events) = admin.start("one", &options(&dir), &json!({})).unwrap();
+    assert!(admin.list().iter().all(|k| k.admin && k.taken) && admin.list().len() == 1);
+    s.close(LONG);
+    thread::sleep(Duration::from_millis(2000));
+    assert!(admin.runs(), "the app still wants it");
+    on.store(false, std::sync::atomic::Ordering::Relaxed);
     keeper.join().unwrap();
 }
 

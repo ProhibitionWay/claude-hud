@@ -43,6 +43,8 @@ pub struct Status {
     pub open: bool,
     /// Projects in which something runs.
     pub projects: Vec<(PathBuf, Doing)>,
+    /// They run with admin rights.
+    pub admin: bool,
 }
 
 impl Status {
@@ -52,7 +54,12 @@ impl Status {
     }
 
     pub fn title(&self) -> &'static str {
-        if self.open { "Claude HUD is open" } else { "Claude HUD is closed" }
+        match (self.admin, self.open) {
+            (false, true) => "Claude HUD is open",
+            (false, false) => "Claude HUD is closed",
+            (true, true) => "Projects with admin rights",
+            (true, false) => "Projects with admin rights, Claude HUD is closed",
+        }
     }
 
     pub fn lines(&self) -> Vec<String> {
@@ -289,9 +296,13 @@ mod tests {
         s = Status {
             open: false,
             projects: vec![(r"C:\a\one".into(), Doing::Working), (r"C:\two".into(), Doing::Idle)],
+            admin: false,
         };
         assert!(s.shown());
         assert_eq!(s.tip(), "Claude HUD is closed\none: working\ntwo: ready");
+        s.admin = true;
+        assert_eq!(s.tip(), "Projects with admin rights, Claude HUD is closed\none: working\ntwo: ready");
+        s.admin = false;
         s.projects = (0..20).map(|n| (format!(r"C:\a-longer-name-{n}").into(), Doing::Asks)).collect();
         let tip = s.tip();
         assert!(tip.encode_utf16().count() <= 127 && tip.ends_with(" more"), "{tip}");

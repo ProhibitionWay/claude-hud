@@ -24,6 +24,25 @@ close a tab." Branch `feature/chats-survive`, made on v0.23.0, in `main` since v
   a connection (`Host::here`), on which the clicks come back.
 - `--home FOLDER`: own settings and own keeper, for checks. `tools/close.ps1` closes the real app with the setting off and on.
 
+## Projects with admin rights
+
+Asked for by OmicronVega69420 (2026-12-23). Their choices: a tab in the same window, asked each time, and after a restart it waits for a click.
+
+- Windows gives rights to a program, not to a tab. So there is a second keeper with admin rights (`Host::admin`, the pipe's name ends in
+  `-admin`), and only what runs in projects opened as admin is in it. The app itself never has them. If the app was started as admin,
+  all projects are, and nothing is asked.
+- Every way to open a project asks (`Window::open_asking`), unless it is open or something of it still runs. "Open as admin" has Windows
+  ask (`Host::raise`, verb `runas`); a second project needs no new question while that keeper runs. It ends 10 seconds after the last
+  such tab is closed and nothing runs in it.
+- **It never starts by itself**: `Host::connect` refuses for it. A project that was open as admin comes back as "Admin, not open"
+  (`Raise::Wait`) and Windows asks after a click on its tab or the button.
+- **The price, which the owner knows and chose:** while that keeper runs, any program of the same Windows user can talk to its pipe and so
+  get admin rights without a question from Windows. A window of its own with admin rights would not have this gap.
+- `!command` runs in the app and so without the rights; the chat says so. Changes and rewinding are done by the app too.
+- Its icon by the clock is a second one, "Projects with admin rights". A click with the app closed starts the app through Explorer, so
+  without the rights; `--home` is lost there.
+- Real check, with a yes for Windows: `$env:HUD_ASK=1; cargo test really_admin -- --ignored`.
+
 ## How
 
 - **Keeper:** the app's own exe with `--keep`, run from a copy (a running exe can't be replaced by an update or a build). It starts with the
@@ -63,7 +82,7 @@ close a tab." Branch `feature/chats-survive`, made on v0.23.0, in `main` since v
 - An update of the app does not replace a running keeper: it ends 10 seconds after its last conversation and terminal. So a change to
   the pipe's JSON or pieces has to work with a keeper of the version before; add fields, don't change them.
 - Each open conversation keeps its Claude, about 220 to 280 MB, also while the app is closed (measured 2026-12-23).
-- New windows-sys features in `claude-link`: Authorization, FileSystem, IO, Pipes. No new crate.
+- New windows-sys features in `claude-link`: Authorization, FileSystem, IO, Pipes, Registry (a type `ShellExecuteExW` needs). No new crate.
 - Not kept: notes of the app and results of `!command` that were only on screen. A `!command` that runs still ends with the app, so the
   cross asks then.
 - A permission question while the app is closed waits until it is open again: Claude stands still and can't send a notification itself.

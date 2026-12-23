@@ -72,8 +72,8 @@ pub struct Listener {
 impl Listener {
     /// Fails if another process has this name already.
     pub fn bind(name: &str) -> io::Result<Listener> {
-        // Full access for the user, none for anybody else.
-        let (name, access) = (wide(name), wide(&format!("D:P(A;;GA;;;{})", user()?)));
+        // Full access for the user, none for anybody else. The app without admin rights reaches a keeper that has them.
+        let (name, access) = (wide(name), wide(&format!("D:P(A;;GA;;;{})S:(ML;;NW;;;ME)", user()?)));
         let next = instance(&name, &access, true)?;
         Ok(Listener { name, access, next })
     }

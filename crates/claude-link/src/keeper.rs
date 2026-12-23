@@ -4,7 +4,7 @@
 //! second one. Once the first ends, for whatever reason, the conversation is alone and its [`Alone`] decides.
 
 use crate::{
-    Options,
+    Options, admin,
     console::{Console, Past, Piece, Program, read_env},
     pipe,
     session::{CREATE_NO_WINDOW, Process, Raw},
@@ -95,6 +95,8 @@ struct Keeper {
     apps: Mutex<BTreeMap<u64, Sender<Value>>>,
     /// How to open the app: what the last one said about itself.
     launch: Mutex<Value>,
+    /// We have admin rights, and what we hold gets them.
+    admin: bool,
 }
 
 /// The app wants it to end with the window, however that goes.
@@ -130,6 +132,7 @@ pub fn keep_shown(
         decide,
         apps: Mutex::default(),
         launch: Mutex::default(),
+        admin: admin::is_admin(name),
     });
     let server = k.clone();
     thread::spawn(move || {
@@ -187,7 +190,7 @@ impl Keeper {
             }
         }
         lock(&self.screens).values().for_each(|s| add(s.cwd.clone(), Doing::Terminal));
-        Status { open: !lock(&self.apps).is_empty(), projects: projects.into_iter().collect() }
+        Status { open: !lock(&self.apps).is_empty(), projects: projects.into_iter().collect(), admin: self.admin }
     }
 
     /// Shows the app that is open, or starts it.
@@ -199,6 +202,11 @@ impl Keeper {
         }
         let launch = lock(&self.launch).clone();
         let Some(exe) = launch["exe"].as_str() else { return };
+        if self.admin {
+            // The app itself must not get our rights. What the desktop starts has none; it takes no arguments for the app.
+            let _ = Command::new("explorer.exe").arg(exe).spawn();
+            return;
+        }
         let mut c = Command::new(exe);
         c.args(launch["args"].as_array().into_iter().flatten().filter_map(Value::as_str)).args(folder);
         c.env_clear().envs(read_env(&launch["env"])).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW);

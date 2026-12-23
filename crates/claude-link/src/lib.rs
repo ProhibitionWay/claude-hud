@@ -3,6 +3,7 @@
 //! Rule for everything that reads: a line we don't know is never an error. It becomes [`Event::Unknown`] or
 //! [`Event::Broken`], so a Claude update can add messages without breaking the app.
 
+mod admin;
 mod check;
 pub mod console;
 mod event;
@@ -18,6 +19,7 @@ pub mod tray;
 mod update;
 mod versions;
 
+pub use admin::elevated;
 pub use check::check;
 pub use event::{Ask, Block, ELICITATION, Event, ToolResult, TurnEnd};
 pub use job::{Family, Job, allow_ctrl_c, beep, children, hide_windows, is_running};

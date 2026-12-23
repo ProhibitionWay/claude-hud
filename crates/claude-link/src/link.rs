@@ -15,7 +15,11 @@ use std::{
     os::windows::process::CommandExt,
     path::PathBuf,
     process::Command,
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, Sender, channel},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -51,6 +55,8 @@ pub struct Kept {
     pub busy: bool,
     /// Another window has it.
     pub taken: bool,
+    /// It has admin rights.
+    pub admin: bool,
     app: u64,
     pid: u32,
 }
@@ -63,6 +69,7 @@ impl Kept {
             options: keeper::read_options(&v["options"]),
             busy: v["busy"] == true,
             taken: v["taken"] == true,
+            admin: false,
             app: v["app"].as_u64().unwrap_or_default(),
             pid: v["pid"].as_u64().unwrap_or_default() as u32,
         }
@@ -76,6 +83,8 @@ pub struct KeptConsole {
     pub about: Value,
     pub cwd: PathBuf,
     pub taken: bool,
+    /// It has admin rights.
+    pub admin: bool,
     pub pid: u32,
 }
 
@@ -86,6 +95,7 @@ impl KeptConsole {
             about: v["about"].clone(),
             cwd: v["cwd"].as_str().unwrap_or_default().into(),
             taken: v["taken"] == true,
+            admin: false,
             pid: v["pid"].as_u64().unwrap_or_default() as u32,
         }
     }
@@ -131,6 +141,8 @@ pub struct Host {
     pub pipe: String,
     /// Started as `exe --keep <pipe>`.
     pub exe: PathBuf,
+    /// It has admin rights, see `admin.rs`. Then only [`Host::raise`] starts it.
+    pub admin: bool,
 }
 
 impl Host {
@@ -161,12 +173,15 @@ impl Host {
                 }
             }
         }
-        Ok(Host { pipe: format!(r"\\.\pipe\claude-hud-keeper-{}", pipe::user()?), exe })
+        Ok(Host { pipe: format!(r"\\.\pipe\claude-hud-keeper-{}", pipe::user()?), exe, admin: false })
     }
 
     fn connect(&self) -> io::Result<File> {
         if let Ok(to) = pipe::connect(&self.pipe) {
             return Ok(to);
+        }
+        if self.admin {
+            return Err(io::Error::other("The part with admin rights has ended. Close the project and open it again"));
         }
         let start = |flags: u32| {
             let mut c = Command::new(&self.exe);
@@ -190,12 +205,12 @@ impl Host {
 
     /// The conversations it holds. Does not start it.
     pub fn list(&self) -> Vec<Kept> {
-        self.all("list").iter().map(Kept::read).collect()
+        self.all("list").iter().map(|v| Kept { admin: self.admin, ..Kept::read(v) }).collect()
     }
 
     /// The programs in terminals it holds. Does not start it.
     pub fn consoles(&self) -> Vec<KeptConsole> {
-        self.all("consoles").iter().map(KeptConsole::read).collect()
+        self.all("consoles").iter().map(|v| KeptConsole { admin: self.admin, ..KeptConsole::read(v) }).collect()
     }
 
     fn all(&self, what: &str) -> Vec<Value> {
@@ -207,12 +222,18 @@ impl Host {
         ask().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
     }
 
-    /// Tells the keeper that the app is open, until our process ends, and how to open it again with `args`.
+    /// Tells the keeper that the app is open, until our process ends or `on` is false, and how to open it again with `args`.
     /// `show`: the owner clicked on the icon by the clock, perhaps on a project.
-    pub fn here(&self, exe: PathBuf, args: Vec<String>, mut show: impl FnMut(Option<PathBuf>) + Send + 'static) {
+    pub fn here(
+        &self,
+        exe: PathBuf,
+        args: Vec<String>,
+        on: Arc<AtomicBool>,
+        mut show: impl FnMut(Option<PathBuf>) + Send + 'static,
+    ) {
         let host = self.clone();
         thread::spawn(move || {
-            loop {
+            while on.load(Ordering::Relaxed) {
                 let said = host.connect().and_then(|mut to| {
                     writeln!(to, "{}", json!({"do": "here", "exe": exe, "args": args, "env": our_env()}))?;
                     let mut from = BufReader::new(to);
@@ -223,7 +244,8 @@ impl Host {
                     if v["here"] != true {
                         return;
                     }
-                    for line in from.lines().map_while(Result::ok) {
+                    // It says something about twice a second.
+                    for line in from.lines().map_while(Result::ok).take_while(|_| on.load(Ordering::Relaxed)) {
                         let v: Value = serde_json::from_str(&line).unwrap_or_default();
                         if let Some(folder) = v["show"].as_str() {
                             show(Some(folder).filter(|f| !f.is_empty()).map(PathBuf::from));

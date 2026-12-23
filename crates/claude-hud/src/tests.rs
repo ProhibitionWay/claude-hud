@@ -11,7 +11,7 @@ use crate::{
     rules::{self, Kind, Rules},
     saved,
     settings::{self, Advice, Choices, Known, Skill, Store},
-    window::{Kept, Restart, Window, make, usual_place},
+    window::{Kept, Raise, Restart, Window, make, usual_place},
 };
 use claude_link::{Event, State, Updater};
 use eframe::egui;
@@ -2014,6 +2014,7 @@ fn the_start_opens_what_the_owner_chose() {
         projects: vec![(gone, None), (one.clone(), Some("id".into())), (two.clone(), None)],
         active: 2,
         behind: vec![(one.clone(), "other".into())],
+        admin: vec![two.clone()],
     };
     assert_eq!(Kept::read(&last.written()), last);
     assert_eq!(Kept::read("no json"), Kept::default());
@@ -2034,6 +2035,7 @@ fn the_start_opens_what_the_owner_chose() {
     w.run_steps(12);
     assert!(open(&w) == ["one", "two"] && on_screen(&w) == two);
     assert!(w.state().pane.open[0].app.is_none(), "it starts only when it is opened");
+    assert!(w.state().app().is_some() && !w.state().pane.open[1].admin, "without a keeper there are no admin rights");
     assert_eq!(w.state().kept().projects, last.projects[1..], "its conversation is kept until then");
 
     let w = windows(no_claude(), Restart::Projects, last, Some(one.clone()));
@@ -3242,7 +3244,7 @@ fn keeper(name: &str) -> (claude_link::Host, std::thread::JoinHandle<()>) {
     while claude_link::pipe::connect(&pipe).is_err() {
         std::thread::sleep(Duration::from_millis(5));
     }
-    (claude_link::Host { pipe, exe: "none".into() }, t)
+    (claude_link::Host { pipe, exe: "none".into(), admin: false }, t)
 }
 
 fn answers(chat: &Chat) -> Vec<String> {
@@ -3307,6 +3309,137 @@ fn conversations_outlive_the_window_and_end_with_their_tab() {
         std::thread::sleep(Duration::from_millis(5));
     }
     keeper.join().unwrap();
+}
+
+/// Keepers of this process play the one without and the one with admin rights. Windows is never asked: that needs the owner.
+#[test]
+fn the_owner_is_asked_whether_to_open_a_project_as_admin() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let exe = answering(dir.path());
+    let (host, normal) = keeper("rights");
+    let host = claude_link::Host { exe: r"C:\no-such-folder\keeper.exe".into(), ..host };
+    let admin = host.admin();
+    let start = || Start { exe: exe.clone(), host: Some(host.clone()), admin: Some(admin.clone()), ..Start::default() };
+    let raise = |w: &Harness<'static, Window>| w.state().pane.shown_raise();
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
+    w.run_steps(12);
+
+    // Enter opens it without.
+    w.state_mut().open_asking(one.clone());
+    w.run_steps(3);
+    assert!(w.state().pane.open.is_empty(), "nothing opens before the answer");
+    w.get_by_label("Open one as admin?");
+    w.key_press(egui::Key::Escape);
+    w.run_steps(12);
+    assert!(w.state().pane.rights.is_none() && w.state().pane.open.is_empty(), "Escape opens nothing");
+    w.state_mut().open_asking(one.clone());
+    w.run_steps(3);
+    w.key_press(egui::Key::Enter);
+    w.run_steps(12);
+    assert!(on_screen(&w) == one && !w.state().pane.open[0].admin);
+    assert!(!w.state().start.host.as_ref().unwrap().admin);
+    w.state_mut().open_asking(one.clone());
+    assert!(w.state().pane.rights.is_none(), "it is open already");
+
+    // Admin rights that can't be had: it says so, and nothing runs without them.
+    w.state_mut().open_asking(two.clone());
+    w.run_steps(3);
+    w.get_by_label("Open as admin").click();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !matches!(raise(&w), Some(Raise::Failed(_))) {
+        assert!(Instant::now() < end, "{:?}", raise(&w));
+        w.run_steps(3);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(w.state().app().is_none() && w.query_by_label("Admin: two").is_some());
+    assert_eq!(w.state().kept().admin, std::slice::from_ref(&two));
+
+    // With them Claude runs in the other keeper.
+    let pipe = admin.pipe.clone();
+    let idle = Duration::from_millis(500);
+    let high = std::thread::spawn(move || claude_link::keeper::keep(&pipe, crate::alone::decide, idle).unwrap());
+    while !admin.runs() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    w.get_by_label("Open as admin").click();
+    while w.state().app().is_none() {
+        assert!(Instant::now() < end + Duration::from_secs(20), "{:?}", raise(&w));
+        w.run_steps(3);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(on_screen(&w) == two && w.state().start.host.as_ref() == Some(&admin));
+    w.state_mut().say("hello".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    let ours = |h: &claude_link::Host| h.list().into_iter().map(|k| k.options.cwd).collect::<Vec<_>>();
+    assert_eq!((ours(&admin), ours(&host)), (vec![two.clone()], vec![one.clone()]));
+    std::thread::sleep(idle * 3);
+    assert!(admin.runs(), "it stays while the project is open");
+
+    // It goes on without the window, and is found there again without a question.
+    let last = w.state().kept();
+    leave(w, &admin);
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
+    wait(&mut w, |a| answers(&a.chat) == ["answer 1"]);
+    assert!(on_screen(&w) == two && w.state().pane.open[0].admin && w.state().start.host.as_ref() == Some(&admin));
+
+    // Closing its tab ends the keeper with the rights. After that nothing asks Windows by itself.
+    let key = w.state().pane.open[0].key;
+    w.state_mut().close_now(key);
+    w.run_steps(12);
+    let end = Instant::now() + Duration::from_secs(20);
+    while !high.is_finished() {
+        assert!(Instant::now() < end, "it did not end");
+        w.run_steps(3);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    leave(w, &host);
+    // Its name stays taken until the end of this process, so this is another one.
+    let gone = claude_link::Host { pipe: format!("{}-gone", host.pipe), ..host.clone() }.admin();
+    let mut w = windows(Start { admin: Some(gone), ..start() }, Restart::Conversations, last, None);
+    w.run_steps(12);
+    assert_eq!(raise(&w), Some(Raise::Wait));
+    assert!(w.state().app().is_none());
+    w.get_by_label("Admin, not open");
+    w.get_by_label("Open normally").click();
+    w.run_steps(12);
+    assert!(on_screen(&w) == two && w.state().start.host.as_ref() == Some(&host) && w.state().kept().admin.is_empty());
+    leave(w, &host);
+    normal.join().unwrap();
+}
+
+/// Windows asks, so somebody has to say yes: `$env:HUD_ASK=1; cargo test really_admin -- --ignored --nocapture` after `cargo build`.
+#[test]
+#[ignore = "Windows asks the owner"]
+fn windows_gives_a_terminal_really_admin_rights() {
+    if std::env::var_os("HUD_ASK").is_none() {
+        return;
+    }
+    let exe = Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\target\debug\claude-hud.exe").canonicalize().unwrap();
+    let exe = PathBuf::from(exe.to_string_lossy().trim_start_matches(r"\\?\"));
+    let pipe = format!(r"\\.\pipe\claude-hud-test-ask-{}", std::process::id());
+    let admin = claude_link::Host { pipe, exe, admin: false }.admin();
+    admin.raise(0).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let whoami = |host: Option<&claude_link::Host>| {
+        let args = ["/c", "whoami /groups & ping -n 3 127.0.0.1 >nul"];
+        let ctx = egui::Context::default();
+        let t = crate::terminal::Terminal::start(&ctx, host, Path::new("cmd.exe"), &args, dir.path(), &[]).unwrap();
+        let end = Instant::now() + Duration::from_secs(10);
+        while !t.text().contains("Mandatory Label") && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let text = t.text();
+        println!("{text}");
+        // High, and medium.
+        (text.contains("S-1-16-12288") || text.contains("High Mandatory"), text.contains("Medium Mandatory"))
+    };
+    assert_eq!(whoami(Some(&admin)), (true, false));
+    assert_eq!(whoami(None), (false, true), "we ourselves have none");
+    let end = Instant::now() + Duration::from_secs(30);
+    while admin.runs() {
+        assert!(Instant::now() < end, "it ends once it holds nothing");
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }
 
 #[test]

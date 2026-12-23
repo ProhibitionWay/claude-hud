@@ -129,6 +129,8 @@ pub struct Start {
     pub no_suggestions: bool,
     /// Holds the conversations, so that they outlive the window. Without it they end with it.
     pub host: Option<Host>,
+    /// The one with admin rights, for projects the owner opens that way. `None`: there is nothing to ask.
+    pub admin: Option<Host>,
     /// What it holds of this project from before.
     pub kept: Vec<Kept>,
     /// The programs in terminals it holds of this project.
@@ -2106,6 +2108,10 @@ impl App {
         let (id, stop) = (self.shells, Arc::new(AtomicBool::new(false)));
         self.shell = Some((id, stop.clone()));
         self.chat.items.push(Item::Shell(Shell { id, command: command.clone(), output: None, sent: false }));
+        if self.start.host.as_ref().is_some_and(|h| h.admin) {
+            self.chat
+                .note("Commands with ! run without admin rights. The terminal (Ctrl+`) and Claude have them.", false);
+        }
         let (tx, ctx, cwd) = (self.tx.clone(), self.ctx.clone(), self.start.cwd.clone());
         self.closing.retain(|t| !t.is_finished());
         // The app waits for it at the end, so nothing keeps running.

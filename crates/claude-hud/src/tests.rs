@@ -2993,7 +2993,7 @@ fn live_a_fresh_conversation_goes_on_from_the_handoff() {
     w.state_mut().choose(Choices { auto: Some(Mode::Fresh), ..Choices::default() });
     let work = "This is a test of handing over, you have no tool to commit. Do exactly this: write one.txt containing 1. Then write \
         HANDOFF.md anew: '# Start here' and 'Next and last step: write two.txt containing the word PELICAN, then all work is done \
-        (AUTO-RUN DONE).' Then end your reply with these two lines:\nUNCOMMITTED-OK: test\nAUTO-RUN WRAPPED";
+        (AUTO-RUN DONE). Nothing is to be committed, there is no tool for it.' Then end your reply with these two lines:\nUNCOMMITTED-OK: test\nAUTO-RUN WRAPPED";
     w.state_mut().say(work.into());
     wait(&mut w, |a| a.chat.session_id.is_some());
     let first = w.state().chat.session_id.clone();
@@ -3316,7 +3316,7 @@ fn live_auto_run_goes_on_and_hands_over_without_a_window() {
     w.state_mut().choose(Choices { auto: Some(Mode::Fresh), ..Choices::default() });
     let work = "This is a test of handing over, you have no tool to commit. Do exactly this: write one.txt containing 1. Then write \
         HANDOFF.md anew: '# Start here' and 'Next and last step: write two.txt containing the word PELICAN, then all work is done \
-        (AUTO-RUN DONE).' Then end your reply with these two lines:\nUNCOMMITTED-OK: test\nAUTO-RUN WRAPPED";
+        (AUTO-RUN DONE). Nothing is to be committed, there is no tool for it.' Then end your reply with these two lines:\nUNCOMMITTED-OK: test\nAUTO-RUN WRAPPED";
     w.state_mut().say(work.into());
     wait(&mut w, |a| a.chat.busy && a.chat.session_id.is_some());
     let first = w.state().session.as_ref().unwrap().pid();

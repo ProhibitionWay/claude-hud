@@ -1,7 +1,7 @@
 # Conversations that outlive the window
 
 Asked for by OmicronVega69420 (2026-12-23): "I don't want to lose a terminal chat if Claude HUD closes. It only stops a terminal if I
-close a tab." Branch `feature/chats-survive`, made on v0.23.0, merged with v0.24.1. The owner decides whether it goes into `main`.
+close a tab." Branch `feature/chats-survive`, made on v0.23.0, merged with v0.25.2. The owner decides whether it goes into `main`.
 
 ## Decided (OmicronVega69420, 2026-12-23)
 
@@ -59,7 +59,7 @@ close a tab." Branch `feature/chats-survive`, made on v0.23.0, merged with v0.24
 - A permission question while the app is closed waits until it is open again: Claude stands still and can't send a notification itself.
 - Two windows of the app: what one has, the other does not get.
 
-## Checked (2026-12-23, on v0.24.1)
+## Checked (2026-12-23, on v0.25.2)
 
 - `claude-link/tests/keeper.rs` (fake Claude, `cmd`), `tests.rs`: `outlive`, `without_a_window`, live: `live_after_a_restart`,
   `live_auto_run_goes_on_and_hands_over_without_a_window` (Haiku; a fresh conversation takes over while no window is there).

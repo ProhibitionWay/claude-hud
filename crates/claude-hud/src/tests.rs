@@ -384,6 +384,8 @@ fn terminal_runs_commands_and_leaves_nothing() {
     w.event(egui::Event::Copy); // Ctrl+C without a selection
     w.run_steps(3);
     wait(&mut w, |_| !claude_link::is_running(ping[0]));
+    // Keys that come before the prompt are lost.
+    wait(&mut w, |a| text(a).trim_end().ends_with('>'));
 
     w.event(egui::Event::Text("ping -t 127.0.0.1".into()));
     w.key_press(egui::Key::Enter);
@@ -3432,9 +3434,9 @@ fn the_owner_chooses_whether_claude_goes_on_without_a_window() {
 
 #[test]
 fn the_eye_of_the_start_is_that_of_jarvis() {
-    let since = Instant::now().checked_sub(intro::LENGTH.mul_f32(0.85)).unwrap();
+    // Always the same moment, however slow the computer is.
     let mut w = Harness::builder().with_size([1200.0, 800.0]).build_ui(move |ui| {
-        intro::show(ui, since);
+        intro::show(ui, Instant::now().checked_sub(intro::LENGTH.mul_f32(0.85)).unwrap());
     });
     w.step();
     let colors = |c: char| {
@@ -3555,4 +3557,115 @@ fn the_status_line_is_there_only_without_jarvis() {
     w.set_size((1200.0, 420.0).into());
     w.run_steps(12);
     assert!(line(&w), "no room for him");
+}
+
+#[test]
+fn typed_options_go_to_claude_but_not_those_of_the_app() {
+    let typed = |line: &str| {
+        let (good, refused) = crate::options::typed(line);
+        (good.join("|"), refused.join("|"))
+    };
+    let both = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(
+        typed(r#"--append-system-prompt "Be brief" --verbose"#),
+        both("--append-system-prompt|Be brief|--verbose", "")
+    );
+    assert_eq!(typed(r#"--add-dir "C:\my docs\" --x="""#), both(r"--add-dir|C:\my docs\|--x=", ""));
+    assert_eq!(typed("hello --output-format text --brief"), both("--brief", "hello|--output-format|text"));
+    assert_eq!(typed("--resume=x --brief -- more"), both("--brief", "--resume=x|--|more"));
+}
+
+#[test]
+fn start_options_are_chosen_in_the_panel_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().join("store")));
+    let cwd = dir.path().join("p");
+    std::fs::create_dir(&cwd).unwrap();
+    let mut w = window(Start { cwd: cwd.clone(), commands: true, store: store.clone(), ..no_claude() });
+    w.run_steps(12);
+    w.get_by_label("--chrome").click();
+    w.run_steps(12);
+    w.get_by_label("On").click();
+    w.run_steps(12);
+    w.get_by_label("Other options").click();
+    w.run_steps(12);
+    w.get_by_label("Options, as in a terminal").focus();
+    w.run_steps(3);
+    w.event(egui::Event::Text("--brief -p".into()));
+    w.run_steps(3);
+    assert_eq!(store.project(&cwd).options.other, "", "not while it is typed");
+    w.get_by_label_contains("Not passed on");
+    w.get_by_label("Use them").click();
+    w.run_steps(12);
+    assert_eq!(store.project(&cwd).options.args(), ["--chrome", "--brief"]);
+    assert_eq!(w.state().wants().options.args(), ["--chrome", "--brief"]);
+}
+
+#[test]
+fn a_worktree_opens_as_a_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+        let out = std::process::Command::new("git").args(who).args(args).current_dir(dir.path()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    assert!(crate::options::worktree(dir.path(), "x").is_err(), "no git project");
+    git(&["init", "-q"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "x"]);
+    let mut w = window(Start { cwd: dir.path().into(), commands: true, ..no_claude() });
+    w.run_steps(12);
+    w.get_by_label("--worktree").click();
+    w.run_steps(12);
+    w.get_by_label("Name of the worktree and its branch").focus();
+    w.run_steps(3);
+    w.event(egui::Event::Text("my idea".into()));
+    w.run_steps(3);
+    w.get_by_label("Open in a new tab").click();
+    w.run_steps(3);
+    let end = Instant::now() + Duration::from_secs(20);
+    while open(&w).len() < 2 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+        w.run_steps(1);
+    }
+    assert_eq!(open(&w)[1..], ["my-idea"]);
+    let made = dir.path().join(".claude/worktrees/my-idea");
+    assert!(made.join(".git").is_file());
+    let again = crate::options::worktree(&made, "my idea").unwrap();
+    assert!(
+        again.is_dir() && again.ends_with(".claude/worktrees/my-idea"),
+        "the same one, also from inside it: {again:?}"
+    );
+}
+
+/// With a start option of the project, so also that it runs with one.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_claude_suggests_the_next_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("p");
+    std::fs::create_dir(&cwd).unwrap();
+    let store = Store(Some(dir.path().join("store")));
+    let options = crate::options::Options { folders: vec![dir.path().to_string_lossy().into()], ..Default::default() };
+    store.keep_project(&cwd, &Choices { options, ..Choices::default() }).unwrap();
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd,
+        store,
+        model: Some("haiku".into()),
+        extra_args: ["--setting-sources", "project", "--tools", ""].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    for text in [
+        "Write a two-line python add function, in chat only. Then offer to add tests.",
+        "Yes, add the tests, in chat only. Then ask if I want one for negative numbers.",
+    ] {
+        w.state_mut().say(text.into());
+        w.run_steps(2);
+        let ends = |a: &App| a.chat.cost_usd > 0.0 && !a.chat.busy;
+        wait(&mut w, ends);
+        w.state_mut().chat.cost_usd = 0.0;
+    }
+    wait(&mut w, |a| a.chat.suggestion.is_some());
+    w.run_steps(3);
+    assert!(!w.state().chat.items.iter().any(|i| matches!(i, Item::Note { error: true, .. })));
 }

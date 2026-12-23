@@ -14,6 +14,7 @@ mod icon;
 mod intro;
 mod jarvis;
 mod notify;
+mod options;
 mod parked;
 mod rewind;
 mod rules;

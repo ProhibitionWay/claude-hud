@@ -2,7 +2,10 @@
 //!
 //! The commands come from Claude itself. The tables here only sort them; one they don't know goes under "Other".
 
-use crate::theme;
+use crate::{
+    options::{self, Draft, Options},
+    theme,
+};
 use eframe::egui::{self, Align, Layout, RichText, ScrollArea, Ui};
 use serde_json::Value;
 
@@ -17,6 +20,7 @@ pub enum Action {
     Terminal(String),
     Model(String),
     Effort(String),
+    Start(options::Click),
 }
 
 struct Group {
@@ -215,7 +219,32 @@ fn short(about: &str) -> String {
     if line.chars().count() <= 160 { line.to_owned() } else { line.chars().take(159).chain(['…']).collect() }
 }
 
-pub fn panel(ui: &mut Ui, info: &Value, terminal: &[String], search: &mut String) -> Option<Action> {
+/// Buttons of one width, in as many columns as fit.
+pub fn tiles<T>(ui: &mut Ui, all: &[T], mut draw: impl FnMut(&mut Ui, &T)) {
+    let gap = 6.0;
+    ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+    let columns = ((ui.available_width() + gap) / (TILE + gap)).floor().max(1.0);
+    let size = egui::vec2((ui.available_width() + gap) / columns - gap, 26.0);
+    for row in all.chunks(columns as usize) {
+        ui.horizontal(|ui| {
+            for one in row {
+                ui.allocate_ui_with_layout(size, Layout::top_down_justified(Align::Min), |ui| {
+                    ui.set_min_size(size);
+                    draw(ui, one);
+                });
+            }
+        });
+    }
+}
+
+pub fn panel(
+    ui: &mut Ui,
+    info: &Value,
+    terminal: &[String],
+    search: &mut String,
+    start: &Options,
+    draft: &mut Draft,
+) -> Option<Action> {
     let mut action = None;
     ui.add_space(6.0);
     ui.label(RichText::new("COMMANDS").color(theme::ACCENT));
@@ -228,32 +257,25 @@ pub fn panel(ui: &mut Ui, info: &Value, terminal: &[String], search: &mut String
         if info.is_null() {
             ui.label(RichText::new("Claude's own list comes when it has started.").color(theme::DIM));
         }
+        let open = (!wanted.is_empty()).then_some(true);
+        if options::fits(&wanted) {
+            none = false;
+            egui::CollapsingHeader::new("Start options").default_open(true).open(open).show(ui, |ui| {
+                action = options::show(ui, info, start, draft, &wanted).map(Action::Start);
+            });
+        }
         for (title, entries) in groups(info, terminal) {
             let shown: Vec<_> = entries.iter().filter(|e| fits(e)).collect();
             if shown.is_empty() {
                 continue;
             }
             none = false;
-            let open = (!wanted.is_empty()).then_some(true);
             egui::CollapsingHeader::new(title).default_open(true).open(open).show(ui, |ui| {
-                // All of one width, in as many columns as fit.
-                let gap = 6.0;
-                ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-                let columns = ((ui.available_width() + gap) / (TILE + gap)).floor().max(1.0);
-                let size = egui::vec2((ui.available_width() + gap) / columns - gap, 26.0);
-                for row in shown.chunks(columns as usize) {
-                    ui.horizontal(|ui| {
-                        for e in row {
-                            let tile = ui.allocate_ui_with_layout(size, Layout::top_down_justified(Align::Min), |ui| {
-                                ui.set_min_size(size);
-                                tile(ui, e)
-                            });
-                            if let Some(a) = tile.inner {
-                                action = Some(a);
-                            }
-                        }
-                    });
-                }
+                tiles(ui, &shown, |ui, e| {
+                    if let Some(a) = tile(ui, e) {
+                        action = Some(a);
+                    }
+                });
             });
         }
         if none {

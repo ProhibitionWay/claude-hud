@@ -1422,8 +1422,12 @@ impl Window {
         if let Some(app) = self.app_mut() {
             app.jarvis_on = jarvis;
             app.ui(ui);
-            self.pane.jarvis = app.jarvis_on;
+            let (jarvis, folder) = (app.jarvis_on, app.wants_folder.take());
+            self.pane.jarvis = jarvis;
             self.sync();
+            if let Some(folder) = folder {
+                self.open_folder(folder);
+            }
         } else if self.pane.shown().is_some_and(|p| !p.blank()) {
             egui::CentralPanel::default().show(ui, |ui| ui.centered_and_justified(|ui| ui.spinner()));
         } else {

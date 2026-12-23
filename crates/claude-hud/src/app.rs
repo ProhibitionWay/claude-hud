@@ -10,6 +10,7 @@ use crate::{
     history::{self, Saved},
     jarvis::{self, Mood},
     notify::Notify,
+    options,
     parked::{self, Base, Parked},
     rewind::{self, Choice, Files, Rewind},
     rules::{Kind, Rules},
@@ -37,6 +38,9 @@ use std::{
 
 /// What background threads tell the window. The number says which session it is about; old ones are dropped.
 enum Msg {
+    /// One more for `--add-dir`.
+    MoreRoom(PathBuf),
+    Worktree(Result<PathBuf, String>),
     Claude(u64, Box<Event>),
     Loaded(u64, String, std::io::Result<Box<Chat>>),
     /// The same for one that only waits in the list.
@@ -272,6 +276,9 @@ pub struct App {
     terminal_open: bool,
     /// Jarvis is on. The window tells it and looks after drawing whether it was changed: each has its own choice.
     pub jarvis_on: bool,
+    draft_options: options::Draft,
+    /// To be opened as a project, by the window.
+    pub wants_folder: Option<PathBuf>,
     /// He is on screen: a low window has no room for him.
     jarvis_shown: bool,
     demo_since: Option<Instant>,
@@ -415,6 +422,8 @@ impl App {
             terminal: None,
             terminal_open: false,
             jarvis_on: false,
+            draft_options: options::Draft::default(),
+            wants_folder: None,
             jarvis_shown: false,
             demo_since: None,
             tab: Tab::Closed,
@@ -1036,6 +1045,8 @@ impl App {
                 args.extend([flag, v]);
             }
         }
+        let chosen = wants.options.args();
+        args.extend(chosen.iter().map(String::as_str));
         args.extend(self.start.extra_args.iter().map(String::as_str));
         if let Some(c) = command {
             args.extend(["--", c]);
@@ -1173,7 +1184,11 @@ impl App {
             permission_mode: mode.or(wants.mode),
             effort: wants.effort,
             suggest: true,
-            extra_args: tools.chain(skills).chain(self.start.extra_args.iter().cloned()).collect(),
+            extra_args: tools
+                .chain(skills)
+                .chain(wants.options.args())
+                .chain(self.start.extra_args.iter().cloned())
+                .collect(),
             ..Options::default()
         };
         let (session, events) = match &self.start.host {
@@ -1472,6 +1487,16 @@ impl App {
     fn receive(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
+                Msg::MoreRoom(folder) => {
+                    let folder = folder.to_string_lossy().into_owned();
+                    let mut mine = self.mine.clone();
+                    if !mine.options.folders.contains(&folder) {
+                        mine.options.folders.push(folder);
+                        self.choose(mine);
+                    }
+                }
+                Msg::Worktree(Ok(folder)) => self.wants_folder = Some(folder),
+                Msg::Worktree(Err(e)) => self.chat.note(format!("There is no new worktree: {e}"), true),
                 Msg::Claude(g, event) if g == self.generation => self.event(*event),
                 Msg::Claude(g, event) if self.parked.iter().any(|p| p.generation == g) => {
                     let (wanted, turn_end) = (self.start.notify.wants(&event), matches!(*event, Event::TurnEnd(_)));
@@ -1735,6 +1760,12 @@ impl App {
             }
             self.rules_id = self.session.as_ref().map(|s| (self.generation, give_rules(s, &now.rules)));
         }
+        if now.options != was.options {
+            // Claude takes them only when it starts. One that has ended does so with the next message.
+            self.outdated |= self.session.is_some() && !self.chat.ended;
+            // As if they ran in another version: they start again once they are on screen.
+            self.parked.iter_mut().for_each(|p| p.exe = PathBuf::new());
+        }
         if self.session.is_none() && now.mode != was.mode {
             self.chat.mode.clone_from(&now.mode);
         }
@@ -1854,10 +1885,27 @@ impl App {
         let action = Panel::right("commands")
             .default_size(290.0)
             .size_range(180.0..=520.0)
-            .show(ui, |ui| commands::panel(ui, &self.info, &terminal, &mut self.command_search))
+            .show(ui, |ui| {
+                let draft = &mut self.draft_options;
+                commands::panel(ui, &self.info, &terminal, &mut self.command_search, &self.mine.options, draft)
+            })
             .inner;
         match action {
             Some(Action::Run(text)) => self.say(text),
+            Some(Action::Start(options::Click::Set(options))) => self.choose(Choices { options, ..self.mine.clone() }),
+            Some(Action::Start(options::Click::Folder)) => {
+                let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), self.start.cwd.clone());
+                thread::spawn(move || {
+                    if let Some(folder) = rfd::FileDialog::new().set_directory(from).pick_folder() {
+                        let _ = tx.send(Msg::MoreRoom(folder));
+                        ctx.request_repaint();
+                    }
+                });
+            }
+            Some(Action::Start(options::Click::Worktree(name))) => {
+                let cwd = self.start.cwd.clone();
+                self.background(move || Msg::Worktree(options::worktree(&cwd, &name)));
+            }
             Some(Action::Terminal(text)) if text == "/diff" => self.toggle_changes(),
             Some(Action::Terminal(text)) if text == "/permissions" => self.open_rules(),
             Some(Action::Terminal(text)) => self.open_tab(Some(text)),

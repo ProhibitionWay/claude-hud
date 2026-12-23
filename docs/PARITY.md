@@ -41,7 +41,11 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Remote Control, teleport, desktop, mobile | Tab | - | |
 | Login, logout, plan | Tab | - | the app never touches the login |
 | Status line, themes, vim keys, own key bindings | Tab | - | our own look and keys instead |
-| Start options (`--worktree`, `--add-dir`, ...) | Missing | - | `claude-hud ... -- <options>` passes them on |
+| Start options (`--add-dir`, `--chrome`, `--fallback-model`, `--agent`, others typed) | Native | T L | "Start options" in the command panel, per project; `claude-hud ... -- <options>` for all |
+| `--worktree` | Native | T | in the same place; made once and opened as a project tab. Removing one: `git worktree remove` |
+| Suggested next message | Native | T L | in the empty message field, Tab or Right takes it; a small request after each turn |
+| Questions from MCP servers (elicitation) | Missing | - | the app refuses them (`session.rs`, `unsupported`) |
+| To-do list | Missing | - | 2.1.357 does not give Claude those tools (`TaskCreate`...) unless `CLAUDE_CODE_ENABLE_TODO_TOOLS`/`_TASKS` is set |
 | Updates | Native | T L | checked before use |
 
 ## Next, in this order

@@ -7,10 +7,11 @@ use crate::{
     attach,
     autorun::{self, Auto, Mode},
     chat::Detail,
+    options::Options,
     rules::{self, Rules},
     theme,
 };
-use claude_link::{Event, Options, Session};
+use claude_link::{Event, Session};
 use eframe::egui::{self, Align, ComboBox, Layout, RichText, Ui};
 use serde_json::{Map, Value, json};
 use std::{
@@ -40,6 +41,8 @@ pub struct Choices {
     pub skills: BTreeMap<String, bool>,
     /// Added to those of the defaults and of Claude's own settings.
     pub rules: Rules,
+    /// Only the project's own: they are chosen beside its chat.
+    pub options: Options,
 }
 
 impl Choices {
@@ -57,13 +60,15 @@ impl Choices {
             agents: v["get_it_done"].as_bool(),
             skills: skills.filter_map(|(name, on)| Some((name.clone(), on.as_bool()?))).collect(),
             rules: Rules::read(&v["rules"]),
+            options: Options::read(&v["options"]),
         }
     }
 
     fn written(&self) -> Value {
         let detail = self.detail.map(Detail::name);
         json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail,
-            "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents, "skills": self.skills, "rules": self.rules.written()})
+            "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents, "skills": self.skills, "rules": self.rules.written(),
+            "options": self.options.written()})
     }
 
     /// These, and the defaults where nothing was chosen.
@@ -81,6 +86,7 @@ impl Choices {
             agents: self.agents.or(defaults.agents),
             skills,
             rules: self.rules.and(&defaults.rules),
+            options: self.options.clone(),
         }
     }
 
@@ -286,7 +292,7 @@ pub fn look(exe: &Path, cwd: &Path) -> Result<Known, String> {
 
 /// A short-lived Claude that leaves no conversation behind.
 fn helper(exe: &Path, cwd: &Path, model: Option<&str>, args: &[&str]) -> Result<(Session, Receiver<Event>), String> {
-    let options = Options {
+    let options = claude_link::Options {
         exe: exe.into(),
         cwd: cwd.into(),
         model: model.map(str::to_owned),
@@ -294,7 +300,7 @@ fn helper(exe: &Path, cwd: &Path, model: Option<&str>, args: &[&str]) -> Result<
             .chain(args.iter().copied())
             .map(str::to_owned)
             .collect(),
-        ..Options::default()
+        ..claude_link::Options::default()
     };
     Session::start(&options).map_err(|e| format!("Claude did not start: {e}"))
 }

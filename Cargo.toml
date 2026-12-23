@@ -4,7 +4,7 @@ members = ["crates/claude-link", "crates/claude-media", "crates/claude-hud"]
 default-members = ["crates/claude-hud", "crates/claude-link", "crates/claude-media"]
 
 [workspace.package]
-version = "0.19.0"
+version = "0.19.1"
 edition = "2024"
 publish = false
 

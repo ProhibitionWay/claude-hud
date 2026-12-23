@@ -1198,6 +1198,37 @@ fn pictures_are_drawn_in_the_chat_and_come_back() {
     w.get_by_label("A picture that can't be shown");
 }
 
+/// Uses a little Haiku and Sonnet.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_new_chat_works_without_asking() {
+    for model in ["haiku", "sonnet"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = window(Start {
+            exe: claude_link::newest().unwrap().exe,
+            cwd: dir.path().into(),
+            model: Some(model.into()),
+            say: Some(
+                "Create a.txt containing hi with the Write tool. Then run `mkdir made` with the Bash tool. Reply done."
+                    .into(),
+            ),
+            extra_args: ["--setting-sources", "project"].map(str::to_owned).into(),
+            ..Start::default()
+        });
+        wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
+        println!(
+            "{model}: mode {:?}, asks {:?}, {:?}",
+            w.state().chat.mode,
+            w.state().chat.asks,
+            texts(&w.state().chat)
+        );
+        assert!(w.state().chat.asks.is_empty(), "{model} asked");
+        assert_eq!(w.state().chat.mode.as_deref(), Some(crate::settings::MODE));
+        assert!(dir.path().join("a.txt").exists() && dir.path().join("made").exists());
+        w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+    }
+}
+
 /// Uses a little Haiku.
 #[test]
 #[ignore = "runs the real Claude"]

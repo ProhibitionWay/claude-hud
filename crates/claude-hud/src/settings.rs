@@ -14,6 +14,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The permission mode if none is chosen, as in the terminal. Claude itself takes "default" when an app starts it, and
+/// that asks about nearly every step.
+pub const MODE: &str = "auto";
+
 /// What was chosen. `None`, or a skill that is not named: not chosen here.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Choices {
@@ -388,7 +392,11 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
         pick(ui, "Model", "", &mut choices.model, &models, &none);
         pick(ui, "Effort", "How long Claude thinks", &mut choices.effort, &levels, &open(of(|d| d.effort.clone())));
         let about = "What Claude may do without asking. Shift+Tab changes it for one conversation";
-        pick(ui, "Permission mode", about, &mut choices.mode, &modes, &open(of(|d| d.mode.clone())));
+        let none = match defaults {
+            Some(d) => open(Some(d.mode.clone().unwrap_or_else(|| MODE.into()))),
+            None => MODE.into(),
+        };
+        pick(ui, "Permission mode", about, &mut choices.mode, &modes, &none);
         let mut detail = choices.detail.map(|d| d.name().to_owned());
         let none = match defaults {
             Some(d) => open(Some(d.detail.unwrap_or_default().name().into())),

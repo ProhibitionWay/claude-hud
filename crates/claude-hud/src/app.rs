@@ -9,7 +9,7 @@ use crate::{
     notify::Notify,
     parked::{self, Parked},
     rewind::{self, Choice, Files, Rewind},
-    settings::{self, Advice, Choices, Known, Page, Skill, Store},
+    settings::{self, Advice, Choices, Known, MODE, Page, Skill, Store},
     shell,
     terminal::Terminal,
     theme, view,
@@ -977,6 +977,11 @@ impl App {
         };
         match Session::start(&options) {
             Ok((session, events)) => {
+                // A request, not an option: a Claude that no longer knows the mode says no, but starts.
+                let given = options.extra_args.iter().any(|a| a == "--permission-mode");
+                if options.permission_mode.is_none() && !given {
+                    session.set_permission_mode(MODE);
+                }
                 self.session = Some(session);
                 let (tx, ctx, generation) = (self.tx.clone(), self.ctx.clone(), self.generation);
                 thread::spawn(move || {
@@ -1159,8 +1164,8 @@ impl App {
             if now.effort != was.effort {
                 s.control("apply_flag_settings", json!({"settings": {"effortLevel": now.effort}}));
             }
-            if let Some(mode) = now.mode.as_ref().filter(|_| now.mode != was.mode) {
-                s.set_permission_mode(mode);
+            if now.mode != was.mode {
+                s.set_permission_mode(now.mode.as_deref().unwrap_or(MODE));
             }
             if let Some(skills) = &skills {
                 s.control("apply_flag_settings", json!({"settings": skills}));
@@ -1960,10 +1965,10 @@ impl App {
         self.chat.session_id.as_ref() == Some(&s.id)
     }
 
-    /// The next of the everyday permission modes, as Shift+Tab does in the terminal. Never one that asks nothing.
+    /// The next of the everyday permission modes, as Shift+Tab does in the terminal. Never one that checks nothing.
     fn next_mode(&mut self) {
         let same = |a: &str, b: &str| a == b || [a, b].iter().all(|m| ["manual", "default"].contains(m));
-        let safe = |m: &&String| ["manual", "default", "acceptEdits", "plan"].contains(&m.as_str());
+        let safe = |m: &&String| ["manual", "default", "acceptEdits", "plan", MODE].contains(&m.as_str());
         let modes: Vec<&String> = self.modes.iter().filter(safe).collect();
         let now = self.chat.mode.as_deref().unwrap_or("default");
         let at = modes.iter().position(|m| same(m, now)).map_or(0, |at| at + 1);

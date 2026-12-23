@@ -32,7 +32,7 @@ without breaking. For the owner's own use.
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- GitHub has everything up to `v0.19.0` and this handoff (2026-12-23, owner's OK).
+- v0.19.1 (new chats start in `auto` mode, `settings::MODE`) is not on GitHub yet: ask. GitHub has everything up to `v0.19.0` and this handoff (2026-12-23, owner's OK).
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
@@ -43,6 +43,7 @@ without breaking. For the owner's own use.
   conversations at once, two projects, a closed project brought back, `@file` with a picture, `look`, updater, `claude` tab and back.
 
 ## Not checked
+- `live_command_panel...` failed once in 7 runs (`tab_busy` stayed on) while the other live suite ran beside it; cause not found.
 - By hand: dragging tabs with a real mouse, many tabs (they shrink, then scroll), a restart with "conversations" in the real app.
 - By hand: Browse in "New project", the defaults in Settings (same drawing code as the tested page).
 - By hand: Ctrl+V of a real screenshot, dropping files on the window, Add file and folder dialogs, Stop.
@@ -50,7 +51,7 @@ without breaking. For the owner's own use.
 - Terminal by hand: mouse selection, clicks passed to programs, wheel, copy and paste, full-screen programs.
 
 ## Known gaps
-- Smaller gaps and unchecked things: `docs/archive/2026-12-23.md`, "Handoff, v0.19.0" (read only if one matters).
+- Smaller gaps: `docs/archive/2026-12-23.md`, "Handoff, v0.19.0".
 - The version check does not try `--resume`. A chat with a timer or background work stays on its old version until it ends.
 
 ## Open questions (for the owner)

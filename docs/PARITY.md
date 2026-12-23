@@ -35,10 +35,12 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Background tasks | Native | T L | list with time and Stop; their output: Tab |
 | Agents | Native | T | their steps are in their card; managing them: Tab |
 | Permission rules | Native | T L | on the Project settings page (`/permissions`), per project and as defaults; those in Claude's files are shown, changing them: Tab |
-| MCP, plugins, hooks, memory, settings | Tab | - | hooks of the owner run in our sessions too |
+| MCP servers | Native | T L | on or off per project and as defaults, how each is doing, reconnect (`servers.rs`); adding, removing, sign-in: Tab |
+| Plugins, hooks, memory, settings | Tab | - | hooks of the owner run in our sessions too |
 | Review of all changes (`/diff`) | Native | T | since the last commit, from git; a click on a line writes about it. Changes per turn: missing |
-| Export, copy the last answer | Tab | - | |
-| Voice | Tab | - | |
+| Copy an answer | Native | T | a button beside each reply |
+| Export | Tab | - | |
+| Voice | Native | T | microphone button; the dictation of Windows (`claude-media/src/voice.rs`), not Claude's own. Real speech: by hand, open |
 | Remote Control | Native | T L | on for every conversation at work, also without the window; a setting per project and for all. Writing from a real phone: by hand, open |
 | Teleport, desktop, mobile | Tab | - | |
 | Login, logout, plan | Tab | - | the app never touches the login |

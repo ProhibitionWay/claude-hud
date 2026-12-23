@@ -9,7 +9,7 @@ use crate::{
     notify::Notify,
     rewind::{Choice, Files},
     rules::{self, Kind, Rules},
-    saved,
+    saved, servers,
     settings::{self, Advice, Choices, Known, Skill, Store},
     window::{Kept, Raise, Restart, Window, make, usual_place},
 };
@@ -2178,6 +2178,8 @@ fn project_settings_are_on_their_own_page_and_change_only_that_project() {
     assert!(w.query_by_label("loop").is_none(), "the long list is folded up");
     w.get_by_label("SKILLS  ·  3 of 4 on").click();
     w.run_steps(12);
+    w.get_by_label("loop").scroll_to_me();
+    w.run_steps(12);
     w.get_by_label("loop").click();
     w.run_steps(12);
     let mine = w.state().mine.clone();
@@ -4292,11 +4294,8 @@ fn suggestions_can_be_turned_off() {
     w.state_mut().session.take().unwrap().close(Duration::from_secs(5));
 }
 
-/// Uses a little Haiku. A real MCP server, in PowerShell.
-#[test]
-#[ignore = "runs the real Claude"]
-fn live_an_mcp_server_gets_the_answer() {
-    const SERVER: &str = r#"
+/// An MCP server with one tool, which asks the user something.
+const SERVER: &str = r#"
 function Send($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Depth 12 -Compress)); [Console]::Out.Flush() }
 while ($null -ne ($l = [Console]::In.ReadLine())) {
   $v = $l | ConvertFrom-Json
@@ -4311,6 +4310,11 @@ while ($null -ne ($l = [Console]::In.ReadLine())) {
     Send @{jsonrpc='2.0'; id=$call; result=@{content=@(@{type='text'; text="$($v.result.action): $($v.result.content.town)"})}}
   } elseif ($null -ne $v.id) { Send @{jsonrpc='2.0'; id=$v.id; result=@{}} }
 }"#;
+
+/// Uses a little Haiku. A real MCP server, in PowerShell.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_an_mcp_server_gets_the_answer() {
     let dir = project();
     let file = dir.path().join("server.ps1");
     std::fs::write(&file, SERVER).unwrap();
@@ -4377,4 +4381,189 @@ fn what_is_inside_wraps_too() {
             assert!(r.x1 <= 451.0, "{name}: {:?} ends at {:.0}: {text}", n.role(), r.x1);
         }
     }
+}
+
+/// The button is in the margin, only while the mouse is on the reply, and copies it as Claude wrote it.
+#[test]
+fn a_reply_is_copied_as_it_was_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { cwd: dir.path().into(), ..no_claude() });
+    w.run_steps(12);
+    let reply = "Some **bold** words\n\n- one\n- two";
+    w.state_mut().chat = Chat::default();
+    w.state_mut().chat.items.push(Item::User { text: "question".into(), pictures: vec![], uuid: None });
+    w.state_mut().chat.items.push(Item::Text(reply.into()));
+    w.run_steps(12);
+    assert!(w.query_by_label("Copy this reply").is_none());
+    let at = w.get_by_label("one").rect().center();
+    w.hover_at(at);
+    w.run_steps(3);
+    let button = w.get_by_label("Copy this reply").rect();
+    assert!(button.right() <= 1200.0);
+    w.hover_at(button.center());
+    w.run_steps(3);
+    w.get_by_label("Copy this reply").click();
+    let mut copied = Vec::new();
+    for _ in 0..4 {
+        w.step();
+        copied.extend(w.output().platform_output.commands.iter().filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        }));
+    }
+    assert_eq!(copied, [reply]);
+}
+
+fn servers_in(w: &Harness<'static, Window>) -> Vec<(String, servers::Status)> {
+    let page = w.state().page.as_ref().unwrap();
+    page.servers.list.iter().flatten().flatten().map(|s| (s.name.clone(), s.status)).collect()
+}
+
+#[test]
+fn servers_are_turned_off_for_all_projects_or_for_one() {
+    use servers::Status;
+    let answer = json!({"mcpServers": [
+        {"name": "files", "status": "connected", "scope": "project", "tools": [{"name": "open"}, {"name": "save"}]},
+        {"name": "broken", "status": "failed", "error": "Connection closed", "scope": "user", "config": {"command": "secret"}},
+        {"name": "claude.ai Mail", "status": "needs-auth", "scope": "claudeai"},
+        {"name": "old", "status": "disabled"}]});
+    let list = servers::read(&answer);
+    assert!(list[0].status == Status::Connected && list[0].tools == ["open", "save"]);
+    assert!(!format!("{list:?}").contains("secret"));
+
+    let (dir, [one]) = folders(["one"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let defaults = Choices { servers: [("elsewhere".into(), false)].into(), ..Choices::default() };
+    let mut w = window(Start { cwd: one.clone(), store: store.clone(), defaults, ..no_claude() });
+    w.run_steps(12);
+    w.state_mut().toggle_page();
+    wait(&mut w, |a| a.page.as_ref().unwrap().known.is_some());
+    let page = w.state_mut().page.as_mut().unwrap();
+    page.known = Some(Ok(known()));
+    page.servers.fill(Ok(list));
+    w.run_steps(12);
+    let click = |w: &mut Harness<'static, Window>, label: &str| {
+        w.get_by_label(label).click();
+        w.run_steps(12);
+    };
+    click(&mut w, "MCP SERVERS  ·  3 of 5 on  ·  2 not connected");
+    for label in ["connected  ·  2 tools", "failed: Connection closed", "needs you to sign in", "off in Claude itself"]
+    {
+        w.get_by_label(label);
+    }
+    w.get_by_label("Sign in to claude.ai Mail");
+    assert!(w.query_by_label("Reconnect broken").is_none(), "there is no conversation to connect it in");
+    click(&mut w, "broken");
+    click(&mut w, "elsewhere");
+    let kept = store.project(&one);
+    assert_eq!(kept.servers, [("broken".to_owned(), false), ("elsewhere".to_owned(), true)].into());
+    let wants = w.state().wants();
+    assert_eq!(wants.start_settings(), Some(json!({"deniedMcpServers": [{"serverName": "broken"}]})));
+    // As the default has it is not a choice of the project.
+    click(&mut w, "broken");
+    click(&mut w, "elsewhere");
+    assert_eq!(store.project(&one), Choices::default());
+    // One that was turned off is missing in the next answer, but not on the page.
+    w.state_mut().page.as_mut().unwrap().servers.fill(Ok(vec![]));
+    assert_eq!(servers_in(&w).len(), 4);
+}
+
+/// In the settings of the app, for all projects. Without a Claude those we turned off are still there.
+#[test]
+fn servers_are_turned_on_again_in_the_defaults() {
+    let (dir, [one]) = folders(["one"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let defaults = Choices { servers: [("elsewhere".into(), false)].into(), ..Choices::default() };
+    let mut w = window(Start { cwd: one, store: store.clone(), defaults, ..no_claude() });
+    w.run_steps(12);
+    for label in ["Settings", "MCP SERVERS", "elsewhere"] {
+        w.get_by_label(label).scroll_to_me();
+        w.run_steps(12);
+        w.get_by_label(label).click();
+        w.run_steps(12);
+    }
+    assert!(store.defaults().unwrap().servers.is_empty(), "on is how it is without a choice");
+    assert!(w.state().wants().serves("elsewhere"), "the open project hears of it");
+}
+
+/// Uses no tokens.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_servers_are_listed_and_turned_off() {
+    use servers::Status;
+    let dir = project();
+    let file = dir.path().join("server.ps1");
+    std::fs::write(&file, SERVER).unwrap();
+    let args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &file.to_string_lossy()].map(str::to_owned);
+    let set = json!({"mcpServers": {"asker": {"command": "powershell.exe", "args": args}, "broken": {"command": "no-such-program"}}});
+    std::fs::write(dir.path().join(".mcp.json"), set.to_string()).unwrap();
+    let exe = claude_link::newest().unwrap().exe;
+    let looked = settings::look_servers(&exe, dir.path(), None).unwrap();
+    let of = |name: &str| looked.iter().find(|s| s.name == name).unwrap();
+    assert!(of("asker").status == Status::Connected && of("asker").tools == ["ask"], "{looked:?}");
+    assert!(of("broken").status == Status::Failed && !of("broken").error.is_empty(), "{looked:?}");
+
+    let store = Store(Some(dir.path().join("kept")));
+    let extra = ["--setting-sources", "project"].map(str::to_owned).into();
+    let mut w = window(Start { exe, cwd: dir.path().into(), store, extra_args: extra, ..Start::default() });
+    wait(&mut w, |a| !a.command_names().is_empty());
+    w.state_mut().toggle_page();
+    wait(&mut w, |a| a.page.as_ref().unwrap().known.is_some());
+    w.run_steps(12);
+    w.get_by_label("MCP SERVERS").click();
+    w.run_steps(12);
+    let until = |w: &mut Harness<'static, Window>, name: &str, status: Status| {
+        let end = Instant::now() + Duration::from_secs(40);
+        while !servers_in(w).iter().any(|s| s.0 == name && s.1 == status) {
+            assert!(Instant::now() < end, "{name} is not {status:?}: {:?}", servers_in(w));
+            std::thread::sleep(Duration::from_millis(30));
+            w.step();
+        }
+        w.run_steps(12);
+    };
+    until(&mut w, "asker", Status::Connected);
+    until(&mut w, "broken", Status::Failed);
+    w.get_by_label("Reconnect broken").click();
+    w.run_steps(3);
+    until(&mut w, "broken", Status::Failed);
+    w.get_by_label("asker").click();
+    until(&mut w, "asker", Status::Unnamed);
+    w.get_by_label("asker").click();
+    until(&mut w, "asker", Status::Connected);
+    assert!(!w.state().chat.items.iter().any(|i| matches!(i, Item::Note { error: true, .. })), "nothing was refused");
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+#[test]
+fn spoken_words_go_where_the_cursor_is() {
+    use claude_media::{Heard, Problem};
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { cwd: dir.path().into(), ..no_claude() });
+    w.run_steps(12);
+    w.get_by_label("Speak");
+    let hear = |w: &mut Harness<'static, Window>, heard: Heard| {
+        let id = w.state().voice_id;
+        w.state_mut().heard(id, heard);
+        w.run_steps(3);
+    };
+    hear(&mut w, Heard::Guess("fix the".into()));
+    assert_eq!(w.state().input, "", "a guess is not written yet");
+    hear(&mut w, Heard::Text("Fix the bug. ".into()));
+    hear(&mut w, Heard::Text("Then test.".into()));
+    assert_eq!(w.state().input, "Fix the bug. Then test.");
+    // Two at once, and in the middle of what is there.
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Home);
+    w.run_steps(3);
+    let id = w.state().voice_id;
+    w.state_mut().heard(id, Heard::Text("Now".into()));
+    w.state_mut().heard(id, Heard::Text("please".into()));
+    w.run_steps(3);
+    assert_eq!(w.state().input, "Now please Fix the bug. Then test.");
+    w.state_mut().heard(id + 1, Heard::Text("late".into()));
+    assert!(!w.state().input.contains("late"));
+    hear(&mut w, Heard::Ended(Some(Problem::SpeechOff)));
+    w.get_by_label("Open Windows settings");
+    w.get_by_label("Close").click();
+    w.run_steps(3);
+    assert!(w.query_by_label("Open Windows settings").is_none());
 }

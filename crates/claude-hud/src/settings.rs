@@ -9,6 +9,7 @@ use crate::{
     chat::Detail,
     options::Options,
     rules::{self, Rules},
+    servers::{self, Server},
     theme,
 };
 use claude_link::{Event, Session};
@@ -39,6 +40,8 @@ pub struct Choices {
     /// "Get it done".
     pub agents: Option<bool>,
     pub skills: BTreeMap<String, bool>,
+    /// MCP servers, by name.
+    pub servers: BTreeMap<String, bool>,
     /// Added to those of the defaults and of Claude's own settings.
     pub rules: Rules,
     /// Remote Control: answering from the phone.
@@ -51,7 +54,10 @@ impl Choices {
     fn read(v: &Value) -> Choices {
         let text = |key: &str| v[key].as_str().map(str::to_owned);
         let detail = v["detail"].as_str().and_then(|name| Detail::ALL.into_iter().find(|d| d.name() == name));
-        let skills = v["skills"].as_object().into_iter().flatten();
+        let switches = |key: &str| {
+            let all = v[key].as_object().into_iter().flatten();
+            all.filter_map(|(name, on)| Some((name.clone(), on.as_bool()?))).collect()
+        };
         Choices {
             model: text("model"),
             effort: text("effort"),
@@ -60,7 +66,8 @@ impl Choices {
             limit: v["context_limit"].as_u64().map(|n| n.clamp(*autorun::LIMITS.start(), *autorun::LIMITS.end())),
             auto: v["auto_mode"].as_str().and_then(Mode::read),
             agents: v["get_it_done"].as_bool(),
-            skills: skills.filter_map(|(name, on)| Some((name.clone(), on.as_bool()?))).collect(),
+            skills: switches("skills"),
+            servers: switches("mcp_servers"),
             rules: Rules::read(&v["rules"]),
             remote: v["remote_control"].as_bool(),
             options: Options::read(&v["options"]),
@@ -70,7 +77,7 @@ impl Choices {
     fn written(&self) -> Value {
         let detail = self.detail.map(Detail::name);
         json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail,
-            "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents, "skills": self.skills, "rules": self.rules.written(),
+            "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents, "skills": self.skills, "mcp_servers": self.servers, "rules": self.rules.written(),
             "remote_control": self.remote, "options": self.options.written()})
     }
 
@@ -78,6 +85,8 @@ impl Choices {
     pub fn over(&self, defaults: &Choices) -> Choices {
         let mut skills = defaults.skills.clone();
         skills.extend(self.skills.clone());
+        let mut servers = defaults.servers.clone();
+        servers.extend(self.servers.clone());
         let or = |a: &Option<String>, b: &Option<String>| a.clone().or_else(|| b.clone());
         Choices {
             model: or(&self.model, &defaults.model),
@@ -88,6 +97,7 @@ impl Choices {
             auto: self.auto.or(defaults.auto),
             agents: self.agents.or(defaults.agents),
             skills,
+            servers,
             rules: self.rules.and(&defaults.rules),
             remote: self.remote.or(defaults.remote),
             options: self.options.clone(),
@@ -111,13 +121,35 @@ impl Choices {
         self.skills.get(&skill.name).copied().unwrap_or(skill.on)
     }
 
-    /// Skills and rules, for a Claude that nothing can be changed in later: it never forgets a rule given like this.
-    pub fn all_settings(&self) -> Option<Value> {
+    /// The same for an MCP server.
+    pub fn serves(&self, server: &str) -> bool {
+        self.servers.get(server) != Some(&false)
+    }
+
+    /// The MCP servers that are off.
+    pub fn off(&self) -> Vec<&str> {
+        self.servers.iter().filter(|s| !s.1).map(|s| s.0.as_str()).collect()
+    }
+
+    /// Skills and MCP servers, for a Claude that starts.
+    pub fn start_settings(&self) -> Option<Value> {
+        let off: Vec<Value> = self.off().iter().map(|name| json!({"serverName": name})).collect();
         let skills = self.skill_settings();
-        if self.rules.is_empty() {
+        if off.is_empty() {
             return skills;
         }
         let mut all = skills.unwrap_or_else(|| json!({}));
+        all["deniedMcpServers"] = off.into();
+        Some(all)
+    }
+
+    /// Those and the rules, for a Claude that nothing can be changed in later: it never forgets a rule given like this.
+    pub fn all_settings(&self) -> Option<Value> {
+        let start = self.start_settings();
+        if self.rules.is_empty() {
+            return start;
+        }
+        let mut all = start.unwrap_or_else(|| json!({}));
         all["permissions"] = self.rules.written();
         Some(all)
     }
@@ -299,6 +331,25 @@ pub fn look(exe: &Path, cwd: &Path) -> Result<Known, String> {
     Ok(Known { models: list(&info["models"]), modes: claude_link::permission_modes(exe), skills, rules })
 }
 
+/// The MCP servers a Claude in this folder has, with none of them off. `tools`: our own, as `--mcp-config` takes them.
+pub fn look_servers(exe: &Path, cwd: &Path, tools: Option<&str>) -> Result<Vec<Server>, String> {
+    let mut args = vec!["--settings", r#"{"disableAllHooks":true}"#];
+    args.extend(tools.into_iter().flat_map(|t| ["--mcp-config", t]));
+    let (session, events) = helper(exe, cwd, None, &args)?;
+    reply(&events, "hud-0")?;
+    // It starts them meanwhile. One that takes too long is shown as it is.
+    let end = Instant::now() + Duration::from_secs(15);
+    let all = loop {
+        let all = servers::read(&reply(&events, &session.control("mcp_status", json!({})))?);
+        if Instant::now() > end || all.iter().all(|s| s.status != servers::Status::Pending) {
+            break all;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    session.close(Duration::from_secs(5));
+    Ok(all)
+}
+
 /// A short-lived Claude that leaves no conversation behind.
 fn helper(exe: &Path, cwd: &Path, model: Option<&str>, args: &[&str]) -> Result<(Session, Receiver<Event>), String> {
     let options = claude_link::Options {
@@ -411,6 +462,7 @@ pub struct Page {
     pub refused: Vec<String>,
     /// Unfolds the rules, once.
     pub show_rules: bool,
+    pub servers: servers::Pane,
     rule: rules::Draft,
     search: String,
 }
@@ -422,6 +474,7 @@ pub enum Click {
     Look,
     /// Open Claude's own screen for the rules in its files.
     Rules,
+    Servers(servers::Ask),
 }
 
 /// The context limits to choose from, in thousand tokens.
@@ -527,7 +580,12 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
     });
     let files = files.unwrap_or_default();
     ui.add_space(10.0);
-    skills(ui, page, choices, defaults).or(files.then_some(Click::Rules))
+    let title = servers::title(&page.servers, choices, defaults);
+    let ask = section(ui, "servers", title, None, |ui| servers::show(ui, &page.servers, choices, defaults));
+    page.servers.seen = ask.is_some();
+    ui.add_space(10.0);
+    let click = skills(ui, page, choices, defaults).or(files.then_some(Click::Rules));
+    click.or(ask.flatten().map(Click::Servers))
 }
 
 fn on_off(on: bool) -> &'static str {

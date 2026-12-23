@@ -64,8 +64,17 @@ unsafe impl Sync for Process {}
 
 impl Process {
     fn open(pid: u32) -> Option<Process> {
+        Process::with(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, pid)
+    }
+
+    /// Only to ask about it.
+    fn look(pid: u32) -> Option<Process> {
+        Process::with(PROCESS_QUERY_LIMITED_INFORMATION, pid)
+    }
+
+    fn with(rights: u32, pid: u32) -> Option<Process> {
         // SAFETY: no pointers involved; the handle is owned by `Process`.
-        let h = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        let h = unsafe { OpenProcess(rights, 0, pid) };
         (!h.is_null()).then_some(Process(h))
     }
 }
@@ -139,9 +148,12 @@ pub fn hide_windows() {
     unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(hide), 0) };
 }
 
-/// Processes that name `pid` as their parent.
+/// What `pid` started and still runs. A process older than `pid` only names it because the id was used again.
 pub fn children(pid: u32) -> Vec<u32> {
-    all_processes().into_iter().filter(|p| p.1 == pid).map(|p| p.0).collect()
+    let born = |pid| Process::look(pid).and_then(|p| created(p.0));
+    let parent = born(pid);
+    let older = |child| matches!((born(child), parent), (Some(c), Some(p)) if c < p);
+    all_processes().into_iter().filter(|p| p.1 == pid && !older(p.0)).map(|p| p.0).collect()
 }
 
 /// How long ago `root` or something below it started a process, the last one that still runs.

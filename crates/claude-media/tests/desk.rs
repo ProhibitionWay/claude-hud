@@ -4,7 +4,7 @@ use base64::{Engine, prelude::BASE64_STANDARD};
 use claude_media::Desk;
 use serde_json::{Value, json};
 use std::path::Path;
-use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 const EXE: &str = env!("CARGO_BIN_EXE_desk-fixture");
 
@@ -39,8 +39,6 @@ impl Use {
 #[test]
 fn a_program_is_read_and_used() {
     // SAFETY: only asks.
-    let front = || unsafe { GetForegroundWindow() }.0 as usize;
-    let before = front();
     let (mut u, list) = Use::open(&[]);
     println!("{list}");
     for part in
@@ -99,7 +97,18 @@ fn a_program_is_read_and_used() {
         let v = u.call("window_do", json!({"steps": [bad]}));
         assert_eq!(v["isError"], true, "{v}");
     }
-    assert_eq!(front(), before, "the focus moved (or you changed the window during the test)");
+    // The user may change the window meanwhile, but it must never be one of ours.
+    let mut ours = vec![std::process::id()];
+    let mut i = 0;
+    while i < ours.len() {
+        ours.extend(claude_link::children(ours[i]));
+        i += 1;
+    }
+    assert!(ours.len() >= 3, "{ours:?}");
+    let mut front = 0;
+    // SAFETY: only asks; `front` is a valid place to write to.
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front)) };
+    assert!(!ours.contains(&front), "a hidden program took the focus");
 }
 
 #[test]

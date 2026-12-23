@@ -139,7 +139,7 @@ fn alone_it_goes_on_and_a_new_conversation_can_take_over() {
     s.set_permission_mode("plan");
     s.say("hi");
     drop(s);
-    sees(&host, |k| k.about["allow"] == true && !k.busy && !k.taken);
+    sees(&host, |k| k.about["turns"].as_u64() >= Some(1) && !k.busy && !k.taken);
     // The second process has had its turn too.
     let end = Instant::now() + LONG;
     while is_running(first) && Instant::now() < end {

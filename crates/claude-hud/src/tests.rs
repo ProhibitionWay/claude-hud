@@ -2920,9 +2920,13 @@ fn after_going_back_claude_is_told_again() {
 }
 
 fn haiku(cwd: &Path, tools: &str) -> Harness<'static, Window> {
+    window(haiku_start(cwd, tools))
+}
+
+fn haiku_start(cwd: &Path, tools: &str) -> Start {
     // Claude asks before it writes to a short name like RUNNER~1.
     let cwd = PathBuf::from(cwd.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\"));
-    window(Start {
+    Start {
         exe: claude_link::newest().unwrap().exe,
         cwd,
         model: Some("haiku".into()),
@@ -2930,7 +2934,7 @@ fn haiku(cwd: &Path, tools: &str) -> Harness<'static, Window> {
             .map(str::to_owned)
             .into(),
         ..Start::default()
-    })
+    }
 }
 
 fn notes(chat: &Chat) -> Vec<&str> {
@@ -2990,7 +2994,7 @@ fn live_a_fresh_conversation_goes_on_from_the_handoff() {
     w.state_mut().choose(Choices { auto: Some(Mode::Fresh), ..Choices::default() });
     let work = "This is a test of handing over, you have no tool to commit. Do exactly this: write one.txt containing 1. Then write \
         HANDOFF.md anew: '# Start here' and 'Next and last step: write two.txt containing the word PELICAN, then all work is done \
-        (AUTO-RUN DONE).' Then end your reply with these two lines:\nUNCOMMITTED-OK: test\nAUTO-RUN WRAPPED";
+        (AUTO-RUN DONE). Nothing is to be committed, there is no tool for it.' Then end your reply with these two lines:\nUNCOMMITTED-OK: test\nAUTO-RUN WRAPPED";
     w.state_mut().say(work.into());
     wait(&mut w, |a| a.chat.session_id.is_some());
     let first = w.state().chat.session_id.clone();
@@ -3205,6 +3209,23 @@ fn without_a_window_the_same_decisions_are_made() {
     assert!(now["took_over"] == true && now["id"].is_null() && now["shown"] == true, "{now}");
     alone.line(None);
     assert_eq!(alone.tick(), []);
+
+    // The usage limit stops one while nobody is there; after the reset it goes on, once.
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let left = |about| Left { options: &options, about, lines: &lines, busy: true };
+    let mut alone = crate::alone::decide(&left(&about));
+    let limit = json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":now + 7200,"rateLimitType":"five_hour"}});
+    let failed = json!({"type":"result","is_error":true,"result":"You've hit your 5-hour limit"});
+    assert!(alone.line(Some(&limit.to_string())).is_empty() && alone.line(Some(&failed.to_string())).is_empty());
+    assert_eq!(alone.tick(), [], "not yet");
+    let mut about = alone.about();
+    assert!(about["auto"]["resume_at"].as_u64() > Some(now + 7200), "{about}");
+    about["auto"]["resume_at"] = json!(now);
+    let mut alone = crate::alone::decide(&Left { busy: false, ..left(&about) });
+    let orders = alone.tick();
+    let [Order::Send(text)] = orders.as_slice() else { panic!("{orders:?}") };
+    assert!(text.to_string().contains("has now reset"));
+    assert_eq!(alone.tick(), [], "once");
 }
 
 #[test]
@@ -3440,4 +3461,43 @@ fn the_icon_by_the_clock_looks_closed_without_the_app() {
     assert_eq!(at(&open, 16), at(&closed, 16), "the eye is lit: Claude runs");
     let ([r, _, b], [cr, _, cb]) = (at(&open, 1), at(&closed, 1));
     assert!(b > r.saturating_add(80) && cb.abs_diff(cr) < 30, "the ring is grey: {:?}", at(&closed, 1));
+}
+
+/// Closes the window during the first turn; the rest, a fresh conversation included, happens in the keeper.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_auto_run_goes_on_and_hands_over_without_a_window() {
+    let (dir, (host, keeper)) = (project(), keeper("live"));
+    std::fs::write(dir.path().join("HANDOFF.md"), "# Start here\nNext step: write one.txt.\n").unwrap();
+    assert!(run(dir.path(), "git", &["init"]) && run(dir.path(), "git", &["add", "."]));
+    run(dir.path(), "git", &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "x"]);
+    let start = || Start { host: Some(host.clone()), ..haiku_start(dir.path(), "Read,Write,Edit") };
+    let mut w = window(start());
+    w.state_mut().choose(Choices { auto: Some(Mode::Fresh), ..Choices::default() });
+    let work = "This is a test of handing over, you have no tool to commit. Do exactly this: write one.txt containing 1. Then write \
+        HANDOFF.md anew: '# Start here' and 'Next and last step: write two.txt containing the word PELICAN, then all work is done \
+        (AUTO-RUN DONE). Nothing is to be committed, there is no tool for it.' Then end your reply with these two lines:\nUNCOMMITTED-OK: test\nAUTO-RUN WRAPPED";
+    w.state_mut().say(work.into());
+    wait(&mut w, |a| a.chat.busy && a.chat.session_id.is_some());
+    let first = w.state().session.as_ref().unwrap().pid();
+    leave(w, &host);
+    assert!(!dir.path().join("one.txt").exists() && host.list()[0].busy, "it has only begun");
+
+    let end = Instant::now() + Duration::from_secs(120);
+    while host.list()[0].about["took_over"] != true || host.list()[0].busy {
+        assert!(Instant::now() < end, "{:?}", host.list());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(!claude_link::is_running(first));
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
+    wait(&mut w, |a| !a.coming_back() && !a.chat.busy);
+    let chat = &w.state().chat;
+    assert!(notes(chat)[0].starts_with("A fresh conversation took over"), "{:?}", notes(chat));
+    let two = std::fs::read_to_string(dir.path().join("two.txt")).unwrap_or_default();
+    assert!(two.contains("PELICAN"), "{:?} {:?}", texts(chat), notes(chat));
+    assert!(texts(chat).last().unwrap().contains("AUTO-RUN DONE"), "{:?}", texts(chat));
+    let window: &mut Window = w.state_mut();
+    window.close_now(window.pane.open[0].key);
+    leave(w, &host);
+    keeper.join().unwrap();
 }

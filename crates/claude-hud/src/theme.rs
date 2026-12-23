@@ -1,0 +1,70 @@
+//! Colours and fonts of the HUD look.
+
+use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
+use std::sync::Arc;
+
+pub const ACCENT: Color32 = Color32::from_rgb(80, 215, 255);
+pub const DIM: Color32 = Color32::from_rgb(110, 145, 165);
+pub const WARN: Color32 = Color32::from_rgb(255, 190, 80);
+pub const BAD: Color32 = Color32::from_rgb(255, 105, 105);
+pub const GOOD: Color32 = Color32::from_rgb(95, 225, 160);
+pub const CARD: Color32 = Color32::from_rgb(11, 24, 34);
+const TEXT: Color32 = Color32::from_rgb(208, 228, 238);
+const BACK: Color32 = Color32::from_rgb(5, 12, 18);
+const LINE: Color32 = Color32::from_rgb(28, 66, 84);
+
+pub fn apply(ctx: &egui::Context) {
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_fonts(fonts());
+    ctx.all_styles_mut(|s| {
+        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        s.spacing.button_padding = egui::vec2(9.0, 4.0);
+        for size in s.text_styles.values_mut() {
+            size.size *= 1.08;
+        }
+        let mut v = Visuals::dark();
+        v.panel_fill = BACK;
+        v.window_fill = CARD;
+        v.window_stroke = Stroke::new(1.0, LINE);
+        v.extreme_bg_color = Color32::from_rgb(3, 8, 12);
+        v.faint_bg_color = CARD;
+        v.hyperlink_color = ACCENT;
+        v.warn_fg_color = WARN;
+        v.error_fg_color = BAD;
+        v.selection.bg_fill = Color32::from_rgb(20, 85, 110);
+        v.selection.stroke = Stroke::new(1.0, ACCENT);
+        let w = &mut v.widgets;
+        w.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
+        w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
+        for (state, fill, line) in [
+            (&mut w.inactive, Color32::from_rgb(14, 34, 47), LINE),
+            (&mut w.hovered, Color32::from_rgb(20, 52, 70), ACCENT),
+            (&mut w.active, Color32::from_rgb(28, 78, 102), ACCENT),
+            (&mut w.open, Color32::from_rgb(16, 42, 58), LINE),
+        ] {
+            state.bg_fill = fill;
+            state.weak_bg_fill = fill;
+            state.bg_stroke = Stroke::new(1.0, line);
+            state.fg_stroke = Stroke::new(1.0, TEXT);
+            state.corner_radius = CornerRadius::same(3);
+        }
+        s.visuals = v;
+    });
+}
+
+/// Windows' own fonts where they exist; egui's fonts stay behind them for missing characters.
+fn fonts() -> FontDefinitions {
+    let mut f = FontDefinitions::default();
+    let mut add = |family, file: &str, first: bool| {
+        if let Ok(bytes) = std::fs::read(format!("C:/Windows/Fonts/{file}")) {
+            f.font_data.insert(file.into(), Arc::new(FontData::from_owned(bytes)));
+            let list = f.families.entry(family).or_default();
+            list.insert(if first { 0 } else { list.len() }, file.into());
+        }
+    };
+    add(FontFamily::Proportional, "segoeui.ttf", true);
+    add(FontFamily::Monospace, "consola.ttf", true);
+    add(FontFamily::Proportional, "seguisym.ttf", false);
+    add(FontFamily::Monospace, "seguisym.ttf", false);
+    f
+}

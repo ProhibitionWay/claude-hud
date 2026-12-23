@@ -1,0 +1,571 @@
+//! The window: session list on the left, conversation in the middle, input below.
+
+use crate::{
+    chat::Chat,
+    history::{self, Saved},
+    theme, view,
+};
+use claude_link::{Event, Options, Session};
+use eframe::egui::{self, Align, ComboBox, Key, KeyboardShortcut, Layout, Modifiers, Panel, RichText, ScrollArea, Ui};
+use egui_commonmark::CommonMarkCache;
+use serde_json::{Value, json};
+use std::{
+    path::PathBuf,
+    sync::mpsc::{Receiver, Sender, channel},
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+/// What background threads tell the window. The number says which session it is about; old ones are dropped.
+enum Msg {
+    Claude(u64, Box<Event>),
+    Loaded(u64, String, std::io::Result<Chat>),
+    Sessions(PathBuf, Vec<Saved>),
+    Projects(Vec<PathBuf>),
+    Modes(Vec<String>),
+    Folder(PathBuf),
+}
+
+#[derive(Default)]
+pub struct Start {
+    pub exe: PathBuf,
+    pub cwd: PathBuf,
+    pub model: Option<String>,
+    /// First message, sent at once.
+    pub say: Option<String>,
+    /// Saves a picture of the window here once Claude is done or asks something, then quits. For checking the look.
+    pub shot: Option<PathBuf>,
+    pub extra_args: Vec<String>,
+}
+
+pub struct App {
+    ctx: egui::Context,
+    tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    start: Start,
+    pub session: Option<Session>,
+    generation: u64,
+    closing: Vec<JoinHandle<()>>,
+    pub chat: Chat,
+    /// Claude's answer to `initialize`: commands, models, ...
+    info: Value,
+    modes: Vec<String>,
+    effort: Option<String>,
+    context_id: Option<String>,
+    context: Option<f64>,
+    pub input: String,
+    menu_pick: usize,
+    /// The message field gets the focus on the next frame.
+    want_focus: bool,
+    draft: view::Draft,
+    md: CommonMarkCache,
+    /// Height of each item at `width`, so items out of sight need no drawing.
+    heights: Vec<f32>,
+    width: f32,
+    sessions: Vec<Saved>,
+    projects: Vec<PathBuf>,
+    frames_until_shot: u32,
+}
+
+impl App {
+    pub fn new(ctx: &egui::Context, start: Start) -> App {
+        theme::apply(ctx);
+        let (tx, rx) = channel();
+        let mut app = App {
+            ctx: ctx.clone(),
+            tx,
+            rx,
+            session: None,
+            generation: 0,
+            closing: Vec::new(),
+            chat: Chat::default(),
+            info: Value::Null,
+            modes: Vec::new(),
+            effort: None,
+            context_id: None,
+            context: None,
+            input: String::new(),
+            menu_pick: 0,
+            want_focus: true,
+            draft: view::Draft::default(),
+            md: CommonMarkCache::default(),
+            heights: Vec::new(),
+            width: 0.0,
+            sessions: Vec::new(),
+            projects: Vec::new(),
+            frames_until_shot: 60,
+            start,
+        };
+        let exe = app.start.exe.clone();
+        app.background(move || Msg::Modes(claude_link::permission_modes(&exe)));
+        app.background(|| Msg::Projects(history::projects()));
+        app.open_folder(app.start.cwd.clone());
+        if let Some(text) = app.start.say.take() {
+            app.say(text);
+        }
+        app
+    }
+
+    fn background(&self, work: impl FnOnce() -> Msg + Send + 'static) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let _ = tx.send(work());
+            ctx.request_repaint();
+        });
+    }
+
+    fn list_sessions(&self) {
+        let cwd = self.start.cwd.clone();
+        self.background(move || Msg::Sessions(cwd.clone(), history::sessions(&cwd)));
+    }
+
+    fn open_folder(&mut self, cwd: PathBuf) {
+        self.projects.retain(|p| *p != cwd);
+        self.projects.insert(0, cwd.clone());
+        self.start.cwd = cwd;
+        self.sessions.clear();
+        self.new_chat();
+    }
+
+    fn new_chat(&mut self) {
+        self.show(Chat::default());
+        self.launch(None);
+        self.list_sessions();
+    }
+
+    /// Puts another conversation on screen and ends the process of the last one.
+    fn show(&mut self, chat: Chat) {
+        self.generation += 1;
+        self.want_focus = true;
+        self.chat = chat;
+        self.heights.clear();
+        self.md = CommonMarkCache::default();
+        self.context = None;
+        if let Some(old) = self.session.take() {
+            self.closing.retain(|t| !t.is_finished());
+            self.closing.push(thread::spawn(move || {
+                old.close(Duration::from_secs(5));
+            }));
+        }
+    }
+
+    pub fn resume(&mut self, id: String, file: PathBuf) {
+        self.show(Chat::default());
+        self.chat.note("Loading…", false);
+        let generation = self.generation;
+        self.background(move || Msg::Loaded(generation, id, history::load(&file)));
+    }
+
+    fn launch(&mut self, resume: Option<String>) {
+        let options = Options {
+            exe: self.start.exe.clone(),
+            cwd: self.start.cwd.clone(),
+            resume,
+            model: self.start.model.clone(),
+            effort: self.effort.clone(),
+            extra_args: self.start.extra_args.clone(),
+            ..Options::default()
+        };
+        match Session::start(&options) {
+            Ok((session, events)) => {
+                self.session = Some(session);
+                let (tx, ctx, generation) = (self.tx.clone(), self.ctx.clone(), self.generation);
+                thread::spawn(move || {
+                    for e in events {
+                        let _ = tx.send(Msg::Claude(generation, Box::new(e)));
+                        ctx.request_repaint();
+                    }
+                });
+            }
+            Err(e) => {
+                self.chat.ended = true;
+                self.chat.note(format!("Claude did not start: {e}"), true);
+            }
+        }
+    }
+
+    fn receive(&mut self) {
+        while let Ok(msg) = self.rx.try_recv() {
+            match msg {
+                Msg::Claude(g, event) if g == self.generation => self.event(*event),
+                Msg::Loaded(g, id, chat) if g == self.generation => {
+                    self.heights.clear();
+                    match chat {
+                        Ok(chat) => {
+                            self.chat = Chat { busy: false, session_id: Some(id.clone()), ..chat };
+                            self.launch(Some(id));
+                        }
+                        Err(e) => self.chat.note(format!("Could not read the session: {e}"), true),
+                    }
+                }
+                Msg::Claude(..) | Msg::Loaded(..) => {}
+                Msg::Sessions(cwd, list) if cwd == self.start.cwd => self.sessions = list,
+                Msg::Sessions(..) => {}
+                Msg::Projects(mut list) => {
+                    list.retain(|p| *p != self.start.cwd);
+                    list.insert(0, self.start.cwd.clone());
+                    self.projects = list;
+                }
+                Msg::Modes(modes) => self.modes = modes,
+                Msg::Folder(cwd) => self.open_folder(cwd),
+            }
+        }
+    }
+
+    pub fn event(&mut self, event: Event) {
+        match &event {
+            Event::Reply { request_id, result: Ok(v) } if request_id == "hud-0" => {
+                if self.chat.mode.is_none() {
+                    self.chat.mode = v["current_permission_mode"].as_str().map(str::to_owned);
+                }
+                self.info = v.clone();
+            }
+            Event::Reply { request_id, result: Ok(v) } if self.context_id.as_ref() == Some(request_id) => {
+                self.context = v["percentage"].as_f64();
+            }
+            Event::Reply { request_id, result: Err(e) } if request_id.starts_with("hud-") => {
+                self.chat.note(format!("Claude refused: {e}"), true);
+            }
+            _ => {}
+        }
+        let turn_end = matches!(event, Event::TurnEnd(_));
+        self.chat.apply(event);
+        if turn_end {
+            self.context_id = self.session.as_ref().map(|s| s.control("get_context_usage", json!({})));
+            self.list_sessions();
+        }
+    }
+
+    pub fn say(&mut self, text: String) {
+        let command = text.strip_prefix('/').and_then(|t| t.split_whitespace().next());
+        if let Some(c) = command.filter(|c| self.chat.terminal_commands.iter().any(|t| t == c)) {
+            self.chat.note(format!("/{c} works only in the terminal, which this app doesn't have yet"), true);
+            return;
+        }
+        if self.chat.ended || self.session.is_none() {
+            // Claude has ended: go on in a new process.
+            self.chat.ended = false;
+            self.launch(self.chat.session_id.clone());
+        }
+        if let Some(s) = &self.session {
+            s.say(&text);
+            self.chat.said(&text);
+        }
+    }
+
+    fn side(&mut self, ui: &mut Ui) {
+        ui.add_space(6.0);
+        ui.label(RichText::new("CLAUDE HUD").heading().strong().color(theme::ACCENT));
+        let mut folder = None;
+        let name = |p: &PathBuf| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned();
+        let r = ComboBox::from_id_salt("folder")
+            .width(ui.available_width())
+            .selected_text(name(&self.start.cwd))
+            .show_ui(ui, |ui| {
+                for p in &self.projects {
+                    let here = *p == self.start.cwd;
+                    if ui.selectable_label(here, name(p)).on_hover_text(p.to_string_lossy()).clicked() && !here {
+                        folder = Some(p.clone());
+                    }
+                }
+            });
+        named(&r.response, "Folder");
+        ui.horizontal(|ui| {
+            if ui.button("Open folder…").clicked() {
+                let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), self.start.cwd.clone());
+                thread::spawn(move || {
+                    if let Some(dir) = rfd::FileDialog::new().set_directory(from).pick_folder() {
+                        let _ = tx.send(Msg::Folder(dir));
+                        ctx.request_repaint();
+                    }
+                });
+            }
+            if ui.button("New chat").clicked() {
+                folder = Some(self.start.cwd.clone());
+            }
+        });
+        ui.separator();
+        let mut open = None;
+        let limits = 24.0 * self.chat.limits.len() as f32 + 10.0;
+        ScrollArea::vertical().max_height(ui.available_height() - limits).auto_shrink(false).show(ui, |ui| {
+            for s in &self.sessions {
+                let here = self.chat.session_id.as_ref() == Some(&s.id);
+                let elsewhere = s.open_elsewhere && !here;
+                let label = egui::Button::selectable(here, &s.title).truncate();
+                let r = ui.add_enabled(!elsewhere, label).on_disabled_hover_text("Open in another window");
+                if r.on_hover_text(format!("{}\n{}", s.title, ago(s.changed))).clicked() && !here {
+                    open = Some((s.id.clone(), s.file.clone()));
+                }
+            }
+        });
+        for (name, used) in &self.chat.limits {
+            let color = if *used > 0.9 { theme::BAD } else { theme::ACCENT.gamma_multiply(0.4) };
+            let text = format!("{name}: {:.0}%", used * 100.0);
+            ui.add(egui::ProgressBar::new(*used as f32).fill(color).text(text).desired_height(16.0));
+        }
+        if let Some(cwd) = folder {
+            self.open_folder(cwd);
+        } else if let Some((id, file)) = open {
+            self.resume(id, file);
+        }
+    }
+
+    fn pickers(&mut self, ui: &mut Ui) {
+        let models = self.info["models"].as_array().cloned().unwrap_or_default();
+        let current = models
+            .iter()
+            .find(|m| self.start.model.as_deref().is_some_and(|v| m["value"] == v))
+            .or_else(|| models.iter().find(|m| self.chat.model.as_deref().is_some_and(|v| m["resolvedModel"] == v)))
+            .or(models.first());
+        let shown = current.and_then(|m| m["displayName"].as_str()).or(self.chat.model.as_deref()).unwrap_or("Model");
+        let r = ComboBox::from_id_salt("model").width(150.0).selected_text(shown).show_ui(ui, |ui| {
+            for m in &models {
+                let (Some(value), Some(name)) = (m["value"].as_str(), m["displayName"].as_str()) else { continue };
+                let on = current == Some(m);
+                let r = ui.selectable_label(on, name).on_hover_text(m["description"].as_str().unwrap_or(value));
+                if r.clicked() && !on {
+                    self.start.model = Some(value.to_owned());
+                    self.session.as_ref().map(|s| s.set_model(value));
+                }
+            }
+        });
+        named(&r.response, "Model");
+        let levels = current.and_then(|m| m["supportedEffortLevels"].as_array()).cloned().unwrap_or_default();
+        if !levels.is_empty() {
+            let shown = self.effort.clone().unwrap_or_else(|| "Effort".into());
+            let r = ComboBox::from_id_salt("effort").width(80.0).selected_text(shown).show_ui(ui, |ui| {
+                for level in levels.iter().filter_map(Value::as_str) {
+                    if ui.selectable_label(self.effort.as_deref() == Some(level), level).clicked() {
+                        self.effort = Some(level.to_owned());
+                        let fields = json!({"settings": {"effortLevel": level}});
+                        self.session.as_ref().map(|s| s.control("apply_flag_settings", fields));
+                    }
+                }
+            });
+            named(&r.response, "Effort");
+        }
+        let mode = self.chat.mode.clone().unwrap_or_else(|| "Mode".into());
+        let r = ComboBox::from_id_salt("mode").width(120.0).selected_text(&mode).show_ui(ui, |ui| {
+            for m in &self.modes {
+                if ui.selectable_label(*m == mode, m).clicked() {
+                    self.session.as_ref().map(|s| s.set_permission_mode(m));
+                }
+            }
+        });
+        named(&r.response, "Permission mode");
+        if let Some(p) = self.context {
+            ui.label(RichText::new(format!("context {p:.0}%")).color(if p > 80.0 { theme::WARN } else { theme::DIM }));
+        }
+    }
+
+    /// Commands that fit what is typed: (name, description, hint).
+    fn menu(&self) -> Vec<(String, String, String)> {
+        let Some(typed) = self.input.strip_prefix('/').filter(|t| !t.contains(char::is_whitespace)) else {
+            return Vec::new();
+        };
+        let typed = typed.to_lowercase();
+        let text = |c: &Value, key: &str| c[key].as_str().unwrap_or_default().to_owned();
+        let all = self.info["commands"].as_array().into_iter().flatten();
+        let mut found: Vec<_> = all
+            .map(|c| (text(c, "name"), text(c, "description"), text(c, "argumentHint")))
+            .filter(|c| c.0.to_lowercase().contains(&typed))
+            .collect();
+        found.sort_by_key(|c| !c.0.to_lowercase().starts_with(&typed));
+        found
+    }
+
+    fn bottom(&mut self, ui: &mut Ui) {
+        ui.add_space(4.0);
+        if let Some(ask) = self.chat.asks.first() {
+            let id = ask.request_id.clone();
+            if let Some(reply) = view::ask(ui, &mut self.md, ask, &mut self.draft) {
+                self.session.as_ref().map(|s| s.send(reply));
+                self.chat.answered(&id);
+            }
+        }
+        let field = ui.make_persistent_id("message");
+        let focused = ui.memory(|m| m.has_focus(field));
+        let menu = self.menu();
+        self.menu_pick = self.menu_pick.min(menu.len().saturating_sub(1));
+        let mut pick = None;
+        let mut send = false;
+        if focused {
+            let key = |k| ui.input_mut(|i| i.modifiers.is_none() && i.consume_key(Modifiers::NONE, k));
+            if !menu.is_empty() {
+                if key(Key::ArrowDown) {
+                    self.menu_pick = (self.menu_pick + 1) % menu.len();
+                }
+                if key(Key::ArrowUp) {
+                    self.menu_pick = (self.menu_pick + menu.len() - 1) % menu.len();
+                }
+                if key(Key::Tab) {
+                    pick = Some(self.menu_pick);
+                }
+            }
+            if key(Key::Enter) {
+                let whole = menu.get(self.menu_pick).is_none_or(|c| self.input[1..] == c.0);
+                if whole {
+                    send = true;
+                } else {
+                    pick = Some(self.menu_pick);
+                }
+            }
+        }
+        if !menu.is_empty() {
+            ScrollArea::vertical().id_salt("menu").max_height(200.0).show(ui, |ui| {
+                for (i, (name, about, hint)) in menu.iter().enumerate() {
+                    let on = i == self.menu_pick;
+                    let line = format!("/{name} {hint}   {}", about.lines().next().unwrap_or_default());
+                    let r = ui.add(egui::Button::selectable(on, line).truncate());
+                    if on && focused {
+                        r.scroll_to_me(None);
+                    }
+                    if r.clicked() {
+                        pick = Some(i);
+                    }
+                }
+            });
+        }
+        if let Some((name, ..)) = pick.and_then(|p| menu.get(p)) {
+            self.input = format!("/{name} ");
+            let mut state = egui::TextEdit::load_state(ui.ctx(), field).unwrap_or_default();
+            let end = egui::text::CCursor::new(self.input.chars().count());
+            state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
+            state.store(ui.ctx(), field);
+            ui.memory_mut(|m| m.request_focus(field));
+        }
+        let rows = self.input.lines().count().clamp(2, 10);
+        let edit = egui::TextEdit::multiline(&mut self.input)
+            .id(field)
+            .hint_text("Message Claude. Enter sends, Shift+Enter makes a new line, / shows commands")
+            .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+            .lock_focus(!menu.is_empty())
+            .desired_rows(rows)
+            .desired_width(f32::INFINITY);
+        if std::mem::take(&mut self.want_focus) {
+            ui.memory_mut(|m| m.request_focus(field));
+        }
+        ScrollArea::vertical().id_salt("input").max_height(220.0).show(ui, |ui| ui.add(edit));
+        ui.horizontal(|ui| {
+            self.pickers(ui);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                send |= ui.button(RichText::new("Send").color(theme::ACCENT)).clicked();
+                if self.chat.busy {
+                    let stop = ui.button(RichText::new("Stop").color(theme::BAD)).on_hover_text("Esc").clicked();
+                    if stop || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                        self.session.as_ref().map(Session::interrupt);
+                    }
+                    ui.spinner();
+                }
+            });
+        });
+        if send && !self.input.trim().is_empty() {
+            let text = std::mem::take(&mut self.input);
+            self.say(text.trim().to_owned());
+        }
+        ui.add_space(4.0);
+    }
+
+    fn conversation(&mut self, ui: &mut Ui) {
+        ScrollArea::vertical().id_salt(self.generation).auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
+            let width = ui.available_width();
+            if width != self.width {
+                self.width = width;
+                self.heights.clear();
+            }
+            for (i, item) in self.chat.items.iter().enumerate() {
+                let top = ui.cursor().top();
+                if let Some(h) = self.heights.get(i)
+                    && !ui.clip_rect().y_range().intersects(egui::Rangef::new(top, top + h))
+                {
+                    ui.allocate_space(egui::vec2(width, *h));
+                    continue;
+                }
+                let r = ui.push_id(i, |ui| view::item(ui, &mut self.md, item)).response;
+                let h = r.rect.height();
+                match self.heights.get_mut(i) {
+                    Some(old) => *old = h,
+                    None => self.heights.push(h),
+                }
+            }
+            if !self.chat.live_thinking.is_empty() {
+                let tail: Vec<&str> = self.chat.live_thinking.lines().rev().take(4).collect();
+                let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+                ui.label(RichText::new(tail).color(theme::DIM));
+            }
+            if !self.chat.live_text.is_empty() {
+                ui.push_id("live", |ui| view::markdown(ui, &mut self.md, &self.chat.live_text));
+            }
+        });
+    }
+
+    /// `--shot`: waits for something to look at, takes the picture, saves it, quits.
+    fn shoot(&mut self, ui: &Ui) {
+        let Some(path) = &self.start.shot else { return };
+        ui.ctx().request_repaint_after(Duration::from_millis(30));
+        let settled = !self.info.is_null() && (!self.chat.busy || !self.chat.asks.is_empty());
+        if settled && self.frames_until_shot > 0 {
+            self.frames_until_shot -= 1;
+            if self.frames_until_shot == 0 {
+                let (path, ctx) = (path.clone(), ui.ctx().clone());
+                ui.ctx().request_screenshot(move |image| {
+                    if let Err(e) = save_png(&path, &image) {
+                        eprintln!("no picture: {e}");
+                    }
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                });
+            }
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.receive();
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        Panel::left("side").default_size(230.0).size_range(160.0..=420.0).show(ui, |ui| self.side(ui));
+        Panel::bottom("bottom").show(ui, |ui| self.bottom(ui));
+        egui::CentralPanel::default().show(ui, |ui| self.conversation(ui));
+        self.shoot(ui);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string("folder", self.start.cwd.to_string_lossy().into_owned());
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(s) = self.session.take() {
+            s.close(Duration::from_secs(5));
+        }
+        for t in self.closing.drain(..) {
+            let _ = t.join();
+        }
+    }
+}
+
+/// Dropdowns have no label on screen; screen readers and tests need one.
+fn named(r: &egui::Response, name: &str) {
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name));
+}
+
+fn ago(t: std::time::SystemTime) -> String {
+    let s = t.elapsed().unwrap_or_default().as_secs();
+    match s {
+        0..60 => "just now".into(),
+        60..3600 => format!("{} min ago", s / 60),
+        3600..86400 => format!("{} h ago", s / 3600),
+        _ => format!("{} days ago", s / 86400),
+    }
+}
+
+fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), Box<dyn std::error::Error>> {
+    let file = std::io::BufWriter::new(std::fs::File::create(path)?);
+    let mut png = png::Encoder::new(file, image.width() as u32, image.height() as u32);
+    png.set_color(png::ColorType::Rgba);
+    png.set_depth(png::BitDepth::Eight);
+    let bytes: Vec<u8> = image.pixels().iter().flat_map(|p| p.to_array()).collect();
+    png.write_header()?.write_image_data(&bytes)?;
+    Ok(())
+}

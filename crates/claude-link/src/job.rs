@@ -104,6 +104,10 @@ fn all_processes() -> Vec<(u32, u32)> {
     found
 }
 
+pub fn is_running(pid: u32) -> bool {
+    all_processes().iter().any(|p| p.0 == pid)
+}
+
 /// Everything a process started, directly or not. Collect it while that process is alive: Claude runs PowerShell through a
 /// `cmd` that dies together with Claude, and without `cmd` nothing links PowerShell to Claude any more.
 ///

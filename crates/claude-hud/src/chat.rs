@@ -1,0 +1,268 @@
+//! What one conversation looks like. No drawing here, so it can be tested with recorded lines.
+
+use claude_link::{Ask, Block, Event, ToolResult};
+use serde_json::Value;
+
+pub enum Item {
+    User {
+        text: String,
+        /// Known once Claude has read the message; a rewind needs it.
+        uuid: Option<String>,
+    },
+    Text(String),
+    Thinking(String),
+    Tool(Tool),
+    Note {
+        text: String,
+        error: bool,
+    },
+}
+
+pub struct Tool {
+    pub id: String,
+    pub name: String,
+    pub input: Value,
+    pub result: Option<ToolResult>,
+    /// Tool calls of the subagent this call started.
+    pub inner: Vec<String>,
+}
+
+#[derive(Default)]
+pub struct Chat {
+    pub items: Vec<Item>,
+    /// Text that is still being written; the finished block replaces it.
+    pub live_text: String,
+    pub live_thinking: String,
+    pub asks: Vec<Ask>,
+    pub busy: bool,
+    pub ended: bool,
+    pub session_id: Option<String>,
+    pub model: Option<String>,
+    pub mode: Option<String>,
+    pub terminal_commands: Vec<String>,
+    pub cost_usd: f64,
+    /// Name, share used (0 to 1).
+    pub limits: Vec<(String, f64)>,
+}
+
+impl Chat {
+    pub fn note(&mut self, text: impl Into<String>, error: bool) {
+        self.items.push(Item::Note { text: text.into(), error });
+    }
+
+    pub fn said(&mut self, text: &str) {
+        self.items.push(Item::User { text: text.to_owned(), uuid: None });
+        self.busy = true;
+    }
+
+    /// Claude waits no longer for this ask.
+    pub fn answered(&mut self, request_id: &str) {
+        self.asks.retain(|a| a.request_id != request_id);
+    }
+
+    pub fn apply(&mut self, event: Event) {
+        match event {
+            Event::Init(v) => {
+                self.busy = true;
+                let text = |key: &str| v[key].as_str().map(str::to_owned);
+                self.session_id = text("session_id").or(self.session_id.take());
+                self.model = text("model").or(self.model.take());
+                self.mode = text("permissionMode").or(self.mode.take());
+                if let Some(list) = v["terminal_slash_commands"].as_array() {
+                    self.terminal_commands = list.iter().filter_map(|c| c.as_str().map(str::to_owned)).collect();
+                }
+            }
+            Event::Text { text, parent: None } => self.live_text.push_str(&text),
+            Event::Thinking { text, parent: None } => self.live_thinking.push_str(&text),
+            Event::Assistant { blocks, parent, .. } => {
+                for b in blocks {
+                    self.assistant(b, parent.as_deref());
+                }
+            }
+            Event::User { blocks, uuid, replay, parent: None, .. } => {
+                for b in blocks {
+                    match b {
+                        Block::ToolResult(r) => self.result(r),
+                        Block::Text(text) => self.user_text(text, uuid.clone(), replay),
+                        Block::Other(v) if v["type"] == "image" => self.note("Image sent", false),
+                        _ => {}
+                    }
+                }
+            }
+            Event::Ask(ask) => self.asks.push(ask),
+            Event::AskCancelled { request_id } => self.answered(&request_id),
+            Event::TurnEnd(t) => {
+                self.flush_live();
+                self.busy = false;
+                self.cost_usd = t.cost_usd.unwrap_or(self.cost_usd);
+                match t.reason.as_deref() {
+                    Some(r) if r.starts_with("aborted") => self.note("Stopped", false),
+                    _ if t.is_error => {
+                        let text = t.text.or_else(|| t.raw["errors"][0].as_str().map(str::to_owned));
+                        self.note(text.unwrap_or_else(|| "The turn ended with an error".into()), true);
+                    }
+                    _ => {
+                        // Some slash commands answer only here.
+                        let silent = matches!(self.items.last(), Some(Item::User { .. }));
+                        if let Some(text) = t.text.filter(|t| silent && !t.is_empty()) {
+                            self.items.push(Item::Text(text));
+                        }
+                    }
+                }
+            }
+            Event::RateLimit(v) => {
+                if let Some(windows) = v["unifiedWindows"].as_object() {
+                    self.limits = windows
+                        .iter()
+                        .filter_map(|(name, w)| Some((name.replace('_', " "), w["utilization"].as_f64()?)))
+                        .collect();
+                }
+            }
+            Event::System { subtype, raw } => match subtype.as_str() {
+                "status" => {
+                    if let Some(mode) = raw["permissionMode"].as_str() {
+                        self.mode = Some(mode.to_owned());
+                    }
+                }
+                "compact_boundary" => self.note("Conversation compacted", false),
+                "task_notification" => {
+                    if let Some(s) = raw["summary"].as_str() {
+                        self.note(s, raw["status"] == "failed");
+                    }
+                }
+                _ => {}
+            },
+            Event::Unknown(v) if v["type"] != "control_request" => {
+                self.note(format!("Unknown message: {}", v["type"].as_str().unwrap_or("?")), false);
+            }
+            Event::Broken(line) => self.note(line.chars().take(300).collect::<String>(), true),
+            Event::Exited { stderr } => {
+                self.flush_live();
+                self.busy = false;
+                self.ended = true;
+                self.asks.clear();
+                self.note(format!("Claude ended. {stderr}"), !stderr.is_empty());
+            }
+            _ => {}
+        }
+    }
+
+    /// One line of a saved session. Those files hold many private line types, so unknown ones stay silent.
+    pub fn apply_saved(&mut self, line: &str) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+        if v["isSidechain"] == true || v["isMeta"] == true {
+            return;
+        }
+        if v["type"] == "system" && v["subtype"] == "compact_boundary" {
+            return self.note("Conversation compacted", false);
+        }
+        if v["type"] == "user" || v["type"] == "assistant" {
+            self.apply(Event::parse(line));
+        }
+    }
+
+    fn assistant(&mut self, block: Block, parent: Option<&str>) {
+        if let Some(parent) = parent {
+            if let Block::ToolUse { name, input, .. } = block
+                && let Some(t) = self.tool(parent)
+            {
+                t.inner.push(format!("{name}  {}", summary(&input)));
+            }
+            return;
+        }
+        match block {
+            Block::Text(text) => {
+                self.live_text.clear();
+                self.items.push(Item::Text(text));
+            }
+            Block::Thinking(text) => {
+                let live = std::mem::take(&mut self.live_thinking);
+                let text = if text.is_empty() { live } else { text };
+                if !text.trim().is_empty() {
+                    self.items.push(Item::Thinking(text));
+                }
+            }
+            Block::ToolUse { id, name, input } => {
+                self.items.push(Item::Tool(Tool { id, name, input, result: None, inner: Vec::new() }));
+            }
+            Block::Other(v) => self.note(format!("[{}]", v["type"].as_str().unwrap_or("?")), false),
+            Block::ToolResult(r) => self.result(r),
+        }
+    }
+
+    fn user_text(&mut self, text: String, uuid: Option<String>, replay: bool) {
+        if replay {
+            // The echo of what we already show.
+            let ours = self.items.iter_mut().find_map(|i| match i {
+                Item::User { text: t, uuid: u @ None } if *t == text => Some(u),
+                _ => None,
+            });
+            if let Some(ours) = ours {
+                *ours = uuid;
+                return;
+            }
+        }
+        match text.trim() {
+            t if t.starts_with("<command-name>") || t.starts_with("<command-message>") => {
+                let part = |tag: &str| between(t, tag).unwrap_or_default().trim().to_owned();
+                let command = format!("{} {}", part("command-name"), part("command-args"));
+                self.items.push(Item::User { text: command.trim().to_owned(), uuid });
+            }
+            t if t.starts_with("<local-command-stdout>") => {
+                let out = between(t, "local-command-stdout").unwrap_or_default();
+                if !out.trim().is_empty() {
+                    self.note(out.trim(), false);
+                }
+            }
+            t if t.starts_with("<task-notification>") => {
+                self.note(between(t, "summary").unwrap_or("Background task ended").trim(), false);
+            }
+            t if t.starts_with("<system-reminder>") || t.starts_with("<local-command-caveat>") || t.is_empty() => {}
+            _ => self.items.push(Item::User { text, uuid }),
+        }
+    }
+
+    fn tool(&mut self, id: &str) -> Option<&mut Tool> {
+        self.items.iter_mut().rev().find_map(|i| match i {
+            Item::Tool(t) if t.id == id => Some(t),
+            _ => None,
+        })
+    }
+
+    fn result(&mut self, r: ToolResult) {
+        if let Some(t) = self.tool(&r.tool_use_id) {
+            t.result = Some(r);
+        }
+    }
+
+    /// After a stop there is no finished block: keep what was written so far.
+    fn flush_live(&mut self) {
+        self.live_thinking.clear();
+        let text = std::mem::take(&mut self.live_text);
+        if !text.trim().is_empty() {
+            self.items.push(Item::Text(text));
+        }
+    }
+}
+
+fn between<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let rest = text.split_once(&format!("<{tag}>"))?.1;
+    Some(rest.split_once(&format!("</{tag}>"))?.0)
+}
+
+/// The one input value that tells what a tool call does. Unknown tools show their first text value.
+pub fn summary(input: &Value) -> String {
+    const TELLING: [&str; 9] =
+        ["command", "file_path", "notebook_path", "pattern", "query", "url", "skill", "description", "path"];
+    let text = TELLING
+        .iter()
+        .find_map(|k| input[*k].as_str())
+        .or_else(|| input.as_object()?.values().find_map(Value::as_str))
+        .unwrap_or_default();
+    let line = text.lines().next().unwrap_or_default();
+    let mut short: String = line.chars().take(140).collect();
+    if short.len() < text.len() {
+        short.push('…');
+    }
+    short
+}

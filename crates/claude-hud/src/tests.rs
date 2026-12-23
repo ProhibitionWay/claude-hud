@@ -1,0 +1,229 @@
+use crate::{
+    app::{App, Start},
+    chat::{Chat, Item, summary},
+    history,
+};
+use claude_link::Event;
+use eframe::egui;
+use egui_kittest::{Harness, kittest::Queryable};
+use serde_json::json;
+use std::time::{Duration, Instant};
+
+const RECORDED: &str = include_str!("../../claude-link/tests/fixtures/2.1.357.jsonl");
+
+fn recorded() -> Chat {
+    let mut chat = Chat::default();
+    RECORDED.lines().for_each(|l| chat.apply(Event::parse(l)));
+    chat
+}
+
+#[test]
+fn recorded_session_becomes_a_chat() {
+    let chat = recorded();
+    assert!(!chat.busy && !chat.ended);
+    assert!(chat.live_text.is_empty() && chat.live_thinking.is_empty());
+    assert_eq!(chat.session_id.as_deref(), Some("id-1"));
+    assert!(chat.limits.iter().any(|(name, used)| name == "five hour" && *used == 0.03));
+    let count = |f: fn(&Item) -> bool| chat.items.iter().filter(|i| f(i)).count();
+    assert!(count(|i| matches!(i, Item::Tool(t) if t.result.as_ref().is_some_and(|r| r.is_error))) >= 1, "denied");
+    assert_eq!(count(|i| matches!(i, Item::Tool(t) if t.result.is_none())), 0, "every tool got its result");
+    assert!(count(|i| matches!(i, Item::Note { text, .. } if text == "Stopped")) == 1);
+    assert_eq!(count(|i| matches!(i, Item::Note { text, .. } if text.starts_with("Unknown"))), 0);
+}
+
+#[test]
+fn echo_completes_our_message_instead_of_repeating_it() {
+    let mut chat = Chat::default();
+    chat.said("hi");
+    let echo = json!({"type":"user","uuid":"u1","isReplay":true,"message":{"role":"user","content":"hi"}});
+    chat.apply(Event::parse(&echo.to_string()));
+    assert_eq!(chat.items.len(), 1);
+    assert!(matches!(&chat.items[0], Item::User { uuid: Some(u), .. } if u == "u1"));
+}
+
+#[test]
+fn stopped_text_is_kept_and_subagents_go_into_their_card() {
+    let mut chat = Chat::default();
+    let mut feed = |v: serde_json::Value| chat.apply(Event::parse(&v.to_string()));
+    feed(json!({"type":"assistant","message":{"id":"m","content":[
+        {"type":"tool_use","id":"t1","name":"Task","input":{"description":"look"}}]}}));
+    feed(json!({"type":"assistant","parent_tool_use_id":"t1","message":{"id":"n","content":[
+        {"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"a.txt"}}]}}));
+    feed(json!({"type":"stream_event","event":{"delta":{"type":"text_delta","text":"half"}}}));
+    feed(json!({"type":"result","is_error":true,"terminal_reason":"aborted_streaming"}));
+    assert!(matches!(&chat.items[0], Item::Tool(t) if t.inner == ["Read  a.txt"]));
+    assert!(matches!(&chat.items[1], Item::Text(t) if t == "half"));
+    assert_eq!(chat.items.len(), 3);
+}
+
+#[test]
+fn unknown_tools_still_have_a_summary() {
+    assert_eq!(summary(&json!({"n": 1, "thing": "first\nsecond"})), "first…");
+    assert_eq!(summary(&json!(null)), "");
+}
+
+#[test]
+fn saved_session_loads_without_private_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("s.jsonl");
+    let lines = [
+        json!({"type":"mode","mode":"x"}).to_string(),
+        json!({"type":"user","isMeta":true,"message":{"role":"user","content":"hidden"}}).to_string(),
+        json!({"type":"user","uuid":"u","message":{"role":"user","content":"hello"}}).to_string(),
+        "half a li".into(),
+        json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"hi"}]}}).to_string(),
+    ];
+    std::fs::write(&file, lines.join("\n")).unwrap();
+    let chat = history::load(&file).unwrap();
+    assert_eq!(chat.items.len(), 2);
+    assert!(matches!(&chat.items[1], Item::Text(t) if t == "hi"));
+}
+
+fn window(start: Start) -> Harness<'static, App> {
+    Harness::builder().with_size([1200.0, 800.0]).build_eframe(move |cc| App::new(&cc.egui_ctx, start))
+}
+
+/// No Claude, but every recorded item, ask and the command menu on screen.
+#[test]
+fn draws_everything_and_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(3);
+    assert!(w.state().chat.ended);
+    w.state_mut().chat = Chat::default();
+    let asks: Vec<Event> = RECORDED.lines().map(Event::parse).filter(|e| matches!(e, Event::Ask(_))).collect();
+    let mut first = true;
+    for line in RECORDED.lines() {
+        // The recorded start reply has another id than the app's own.
+        let line = if first { line.replacen("\"c1\"", "\"hud-0\"", 1) } else { line.to_owned() };
+        first = false;
+        w.state_mut().event(Event::parse(&line));
+    }
+    w.state_mut().chat.asks.clear();
+    w.run_steps(3);
+    for ask in asks {
+        let Event::Ask(a) = &ask else { continue };
+        let button = match a.tool.as_str() {
+            "AskUserQuestion" => "Answer",
+            "ExitPlanMode" => "Approve",
+            _ => "Allow",
+        };
+        w.state_mut().event(ask.clone());
+        w.run_steps(12); // the panel needs a few frames to reach its size
+        if button == "Answer" {
+            w.get_by_label("Answer").click();
+            w.run_steps(3);
+            assert_eq!(w.state().chat.asks.len(), 1, "no answer without a choice");
+            w.get_by_label("Red").click();
+            w.run_steps(3);
+        }
+        w.get_by_label(button).click();
+        w.run_steps(3);
+        assert!(w.state().chat.asks.is_empty(), "{button}");
+    }
+    w.state_mut().input = "/comp".into();
+    w.run_steps(3);
+    w.get_by_label_contains("/compact").click();
+    w.run_steps(3);
+    assert_eq!(w.state().input, "/compact ");
+}
+
+#[test]
+fn keyboard_sends_and_picks_commands() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.state_mut().event(Event::parse(&RECORDED.lines().next().unwrap().replacen("\"c1\"", "\"hud-0\"", 1)));
+    w.run_steps(12);
+    let typed = |w: &mut Harness<'static, App>, text: &str| {
+        w.event(egui::Event::Text(text.into()));
+        w.run_steps(3);
+    };
+    typed(&mut w, "one"); // the field has the focus from the start
+    w.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Enter);
+    w.run_steps(3);
+    typed(&mut w, "two");
+    assert_eq!(w.state().input, "one\ntwo");
+    w.state_mut().input.clear();
+    w.run_steps(3);
+    typed(&mut w, "/");
+    w.key_press(egui::Key::ArrowDown);
+    w.run_steps(3);
+    w.key_press(egui::Key::Enter);
+    w.run_steps(3);
+    assert_eq!(w.state().input, "/clear ");
+    typed(&mut w, "x");
+    assert_eq!(w.state().input, "/clear x", "cursor stays at the end");
+    w.key_press(egui::Key::Enter);
+    w.run_steps(3);
+    assert_eq!(w.state().input, "", "sent");
+}
+
+/// Reads the owner's own files, so it only prints numbers: `cargo test big -- --ignored --nocapture`.
+#[test]
+#[ignore = "reads the real saved sessions"]
+fn big_saved_session_is_fast_enough() {
+    let mut all: Vec<_> = history::projects().iter().flat_map(|p| history::sessions(p)).collect();
+    all.sort_by_key(|s| std::fs::metadata(&s.file).map_or(0, |m| m.len()));
+    let Some(biggest) = all.last() else { return };
+    let t = Instant::now();
+    let chat = history::load(&biggest.file).unwrap();
+    let (items, read) = (chat.items.len(), t.elapsed());
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.state_mut().chat = chat;
+    let t = Instant::now();
+    w.step();
+    let first = t.elapsed();
+    w.run_steps(5);
+    let t = Instant::now();
+    w.run_steps(10);
+    println!(
+        "{} sessions, biggest {items} items: read {read:?}, first frame {first:?}, next {:?}",
+        all.len(),
+        t.elapsed() / 10
+    );
+}
+
+/// Uses a little Haiku: `cargo test -p claude-hud -- --ignored`.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_write_after_allow_then_resume() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = |say: Option<&str>| Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        say: say.map(str::to_owned),
+        extra_args: ["--setting-sources", "project", "--permission-mode", "default"].map(str::to_owned).into(),
+        ..Start::default()
+    };
+    let mut w = window(start(Some("Use the Write tool to create a.txt containing hi. Then say done.")));
+    wait(&mut w, |a| !a.chat.asks.is_empty());
+    assert!(!dir.path().join("a.txt").exists());
+    w.run_steps(3);
+    w.get_by_label("Allow").click();
+    w.run_steps(3);
+    wait(&mut w, |a| !a.chat.busy);
+    assert!(dir.path().join("a.txt").exists());
+    let id = w.state().chat.session_id.clone().unwrap();
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+
+    let saved = history::sessions(dir.path());
+    let saved = saved.iter().find(|s| s.id == id).expect("listed");
+    let mut w = window(start(None));
+    w.state_mut().resume(id.clone(), saved.file.clone());
+    wait(&mut w, |a| a.session.is_some() && a.chat.items.len() > 2);
+    w.state_mut().say("Which file did you create? Only its name.".into());
+    wait(&mut w, |a| !a.chat.busy);
+    assert!(matches!(w.state().chat.items.last(), Some(Item::Text(t)) if t.contains("a.txt")));
+    assert_eq!(w.state().chat.session_id, Some(id));
+}
+
+fn wait(w: &mut Harness<'static, App>, done: impl Fn(&App) -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while !done(w.state()) {
+        assert!(Instant::now() < end, "Claude took too long");
+        std::thread::sleep(Duration::from_millis(30));
+        w.step();
+    }
+}

@@ -1,0 +1,54 @@
+//! Claude HUD: `claude-hud [folder] [--model M] [--say TEXT] [--shot FILE.png] [-- options for claude]`.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod chat;
+mod history;
+#[cfg(test)]
+mod tests;
+mod theme;
+mod view;
+
+use app::{App, Start};
+use eframe::egui;
+use std::path::PathBuf;
+
+fn main() -> eframe::Result {
+    let mut start = Start::default();
+    let mut folder = None;
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--model" => start.model = args.next(),
+            "--say" => start.say = args.next(),
+            "--shot" => start.shot = args.next().map(PathBuf::from),
+            "--" => start.extra_args = args.by_ref().collect(),
+            _ => folder = Some(PathBuf::from(a)),
+        }
+    }
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_app_id("claude-hud")
+            .with_title("Claude HUD")
+            .with_inner_size([1200.0, 800.0])
+            .with_min_inner_size([640.0, 400.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "claude-hud",
+        options,
+        Box::new(move |cc| {
+            // Without an installed Claude the start fails, and the window says so.
+            start.exe = claude_link::newest().map_or_else(|| "claude.exe".into(), |c| c.exe);
+            let last = || cc.storage?.get_string("folder").map(PathBuf::from);
+            start.cwd = folder
+                .or_else(last)
+                .filter(|d| d.is_dir())
+                .or_else(|| history::projects().into_iter().next())
+                .or_else(std::env::home_dir)
+                .unwrap_or_default();
+            start.cwd = std::path::absolute(&start.cwd).unwrap_or(start.cwd);
+            Ok(Box::new(App::new(&cc.egui_ctx, start)))
+        }),
+    )
+}

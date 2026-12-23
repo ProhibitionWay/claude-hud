@@ -1,6 +1,10 @@
 //! Finds the Claude versions on this computer. They sit side by side as `~/.local/share/claude/versions/<version>`.
 
-use std::path::{Path, PathBuf};
+use std::{
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Installed {
@@ -31,4 +35,28 @@ pub fn installed(dir: &Path) -> Vec<Installed> {
 /// The newest version of this user, if there is one.
 pub fn newest() -> Option<Installed> {
     installed(&std::env::home_dir()?.join(".local/share/claude/versions")).pop()
+}
+
+/// The permission modes this version offers. Claude names them only in its help text; empty if that changes.
+pub fn permission_modes(exe: &Path) -> Vec<String> {
+    let out = Command::new(exe).arg("--help").creation_flags(crate::session::CREATE_NO_WINDOW).output();
+    out.map(|o| modes_in(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
+}
+
+fn modes_in(help: &str) -> Vec<String> {
+    let choices = help
+        .split_once("--permission-mode")
+        .and_then(|(_, rest)| rest.split_once("(choices:"))
+        .filter(|(between, _)| !between.contains(" --"))
+        .and_then(|(_, rest)| rest.split_once(')'));
+    let Some((choices, _)) = choices else { return Vec::new() };
+    choices.split(',').map(|c| c.trim().trim_matches('"').to_owned()).filter(|c| !c.is_empty()).collect()
+}
+
+#[test]
+fn reads_modes_from_help() {
+    let help = "  --permission-mode <mode>   Mode to use\n    (choices: \"acceptEdits\",\n    \"plan\")\n  --print  x";
+    assert_eq!(modes_in(help), ["acceptEdits", "plan"]);
+    assert!(modes_in("  --permission-mode <m>  Mode\n  --other <x> (choices: \"a\")").is_empty());
+    assert!(modes_in("nothing").is_empty());
 }

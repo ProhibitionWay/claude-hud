@@ -10,5 +10,6 @@ mod session;
 mod versions;
 
 pub use event::{Ask, Block, Event, ToolResult, TurnEnd};
+pub use job::is_running;
 pub use session::{Options, Session};
-pub use versions::{Installed, installed, newest, parse_version};
+pub use versions::{Installed, installed, newest, parse_version, permission_modes};

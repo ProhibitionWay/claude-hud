@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// Variables a Claude session sets for its own children. With them, our Claude would think it runs inside another one
 /// (when the app is started from a Claude session). The last three belong to the owner's autorun tool and to background jobs.

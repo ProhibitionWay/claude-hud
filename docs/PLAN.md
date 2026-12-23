@@ -61,7 +61,15 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
    leftover children; test the "not proven" list. Done: tests pass, and a small CLI chats and answers a permission request.
 2. **Usable chat:** window, streaming Markdown, tool cards, diffs, permission and question prompts, stop button, folder
    picker, resume list, model/mode/effort pickers, slash-command menu, HUD theme. Done: a real task done without the terminal.
+   **Added by the owner (2026-12-23), both required:**
+   - **Terminal section:** a panel in the app to type commands by hand (PowerShell, ConPTY) and see the output. Same terminal
+     code as the `claude` tab, so it comes first in phase 3.
+   - **Photo and video viewer** for the owner, that Claude can use too and that saves tokens: Claude asks for a small
+     image, a crop, or one contact sheet of video frames instead of whole files. Its own phase, 3b. Not decided: how
+     Claude calls it (small CLI or MCP server) and the video decoder (no ffmpeg on this PC; Media Foundation is built in).
 3. **Terminal tab + updater:** as above. Done: a faked bad version is refused and the app keeps working.
+3b. **Media viewer** (see above). Done: Claude checks a screenshot and a video with it, and the token cost is measured
+   against reading the files directly.
 4. **Full features:** checked one by one in `docs/PARITY.md` (native / terminal tab / missing): @files, image paste, tasks,
    agents, MCP, plugins, hooks, memory, plan mode, rewind, compact, usage bars, voice, Remote Control, shortcuts, several tabs.
 5. **Finish:** startup animation (under 2 s, skippable, off switch, own artwork: a reactor ring powering up in ASCII),

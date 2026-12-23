@@ -4247,3 +4247,34 @@ fn what_is_inside_wraps_too() {
         }
     }
 }
+
+/// The button is in the margin, only while the mouse is on the reply, and copies it as Claude wrote it.
+#[test]
+fn a_reply_is_copied_as_it_was_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { cwd: dir.path().into(), ..no_claude() });
+    w.run_steps(12);
+    let reply = "Some **bold** words\n\n- one\n- two";
+    w.state_mut().chat = Chat::default();
+    w.state_mut().chat.items.push(Item::User { text: "question".into(), pictures: vec![], uuid: None });
+    w.state_mut().chat.items.push(Item::Text(reply.into()));
+    w.run_steps(12);
+    assert!(w.query_by_label("Copy this reply").is_none());
+    let at = w.get_by_label("one").rect().center();
+    w.hover_at(at);
+    w.run_steps(3);
+    let button = w.get_by_label("Copy this reply").rect();
+    assert!(button.right() <= 1200.0);
+    w.hover_at(button.center());
+    w.run_steps(3);
+    w.get_by_label("Copy this reply").click();
+    let mut copied = Vec::new();
+    for _ in 0..4 {
+        w.step();
+        copied.extend(w.output().platform_output.commands.iter().filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        }));
+    }
+    assert_eq!(copied, [reply]);
+}

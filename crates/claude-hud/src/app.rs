@@ -78,6 +78,8 @@ enum Msg {
 
 /// The list of files for `@` is read again after this.
 const FILES: Duration = Duration::from_secs(10);
+/// So long a copied reply says so.
+const COPIED: Duration = Duration::from_millis(1500);
 
 #[derive(Default)]
 pub struct Start {
@@ -299,6 +301,8 @@ pub struct App {
     /// Height of each unit at `width`, by its first item, so what is out of sight needs no drawing.
     heights: HashMap<usize, f32>,
     width: f32,
+    /// The reply that was copied just now, by its first item.
+    copied: Option<(usize, Instant)>,
     sessions: Vec<Saved>,
     pub terminal: Option<Terminal>,
     /// Hidden, the shell goes on.
@@ -448,6 +452,7 @@ impl App {
             cache: view::Cache::default(),
             heights: HashMap::new(),
             width: 0.0,
+            copied: None,
             sessions: Vec::new(),
             terminal: None,
             terminal_open: false,
@@ -2854,6 +2859,23 @@ impl App {
             let size = egui::vec2(width, own.min_rect().height());
             let rect = ui.allocate_space(size).1;
             self.heights.insert(unit.start, size.y);
+            // In the free margin, so it covers no text. It stays while the mouse is on its way there.
+            let row = egui::Rect::from_min_max(rect.min, rect.max + egui::vec2(view::MARGIN, 0.0));
+            if let [Item::Text(text)] = &self.chat.items[unit.clone()]
+                && ui.rect_contains_pointer(row)
+            {
+                let done = self.copied.is_some_and(|c| c.0 == unit.start && c.1.elapsed() < COPIED);
+                let place = egui::Rect::from_min_size(rect.right_top() + egui::vec2(1.0, 0.0), egui::vec2(18.0, 18.0));
+                let mut over = ui.new_child(egui::UiBuilder::new().id_salt(("copy", unit.start)).max_rect(place));
+                let (mark, color) = if done { ("✔", theme::GOOD) } else { ("🗐", theme::DIM) };
+                let r = over.put(place, egui::Button::new(RichText::new(mark).small().color(color)).frame(false));
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Copy this reply"));
+                if r.on_hover_text(if done { "Copied" } else { "Copy this reply" }).clicked() {
+                    ui.ctx().copy_text(text.clone());
+                    self.copied = Some((unit.start, Instant::now()));
+                    ui.ctx().request_repaint_after(COPIED);
+                }
+            }
             if ui.rect_contains_pointer(rect) && self.switching.is_none() && self.chat.way_back(unit.start).is_some() {
                 let size = egui::vec2(120.0, 24.0);
                 let place = egui::Rect::from_min_size(rect.right_top() + egui::vec2(-size.x - 5.0, 5.0), size);

@@ -4,7 +4,7 @@
 
 use crate::{
     app::name_of,
-    attach,
+    attach, autorun,
     chat::Detail,
     rules::{self, Rules},
     theme,
@@ -31,6 +31,8 @@ pub struct Choices {
     pub effort: Option<String>,
     pub mode: Option<String>,
     pub detail: Option<Detail>,
+    /// How full a conversation gets before it is compacted, in tokens.
+    pub limit: Option<u64>,
     pub skills: BTreeMap<String, bool>,
     /// Added to those of the defaults and of Claude's own settings.
     pub rules: Rules,
@@ -46,6 +48,7 @@ impl Choices {
             effort: text("effort"),
             mode: text("mode"),
             detail,
+            limit: v["context_limit"].as_u64().map(|n| n.clamp(*autorun::LIMITS.start(), *autorun::LIMITS.end())),
             skills: skills.filter_map(|(name, on)| Some((name.clone(), on.as_bool()?))).collect(),
             rules: Rules::read(&v["rules"]),
         }
@@ -53,8 +56,8 @@ impl Choices {
 
     fn written(&self) -> Value {
         let detail = self.detail.map(Detail::name);
-        json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail, "skills": self.skills,
-            "rules": self.rules.written()})
+        json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail,
+            "context_limit": self.limit, "skills": self.skills, "rules": self.rules.written()})
     }
 
     /// These, and the defaults where nothing was chosen.
@@ -67,6 +70,7 @@ impl Choices {
             effort: or(&self.effort, &defaults.effort),
             mode: or(&self.mode, &defaults.mode),
             detail: self.detail.or(defaults.detail),
+            limit: self.limit.or(defaults.limit),
             skills,
             rules: self.rules.and(&defaults.rules),
         }
@@ -410,6 +414,9 @@ pub enum Click {
     Rules,
 }
 
+/// The context limits to choose from, in thousand tokens.
+const STEPS: [u64; 11] = [100, 150, 200, 250, 300, 400, 500, 600, 700, 800, 1000];
+
 /// Draws the choices. `defaults`: those of the app, if these belong to a project.
 pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&Choices>) -> Option<Click> {
     let empty = Known::default();
@@ -456,6 +463,16 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
         };
         pick(ui, "Detail", "How much of Claude's work you see (Ctrl+O)", &mut detail, &details, &none);
         choices.detail = Detail::ALL.into_iter().find(|d| detail.as_deref() == Some(d.name()));
+        let about = "How full a conversation gets before Claude compacts it by itself, in tokens. The button below a \
+                     conversation changes it for that one. A model with less room compacts earlier";
+        let limits: Vec<_> = STEPS.iter().map(|k| ((k * 1000).to_string(), format!("{k}k"), String::new())).collect();
+        let none = match defaults {
+            Some(d) => open(Some(autorun::short(d.limit.unwrap_or(autorun::LIMIT)))),
+            None => autorun::short(autorun::LIMIT),
+        };
+        let mut limit = choices.limit.map(|n| n.to_string());
+        pick(ui, "Context limit", about, &mut limit, &limits, &none);
+        choices.limit = limit.and_then(|n| n.parse().ok());
     });
     if now.mode.as_deref() == Some("bypassPermissions") {
         ui.label(RichText::new("In this mode Claude does everything without asking you.").color(theme::WARN));

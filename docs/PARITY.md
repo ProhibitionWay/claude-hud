@@ -24,7 +24,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Conversations: list, resume, search, new | Native | T L | |
 | `/clear`, `/compact`, `/context`, `/usage` | Native | T | |
 | Usage limits, context share, cost | Native | T | |
-| Compacting by itself at a limit, Auto-Run | Native | T L | per conversation; `docs/AUTORUN.md` |
+| Compacting by itself at a limit, Auto-Run | Native | T L | limit: app default, project, conversation; `docs/AUTORUN.md` |
 | Going on after the usage limit resets | Native | T | what the limit stopped; never seen with a real reset yet |
 | Several conversations at work at once | Native | T L | one that works goes on when another is opened: "At work" |
 | Several projects open | Native | T L | a tab each, with its own Claude, message and terminal; the tab shows asks, working, done |

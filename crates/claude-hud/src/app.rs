@@ -36,7 +36,7 @@ use std::{
 /// What background threads tell the window. The number says which session it is about; old ones are dropped.
 enum Msg {
     Claude(u64, Box<Event>),
-    Loaded(u64, String, Box<std::io::Result<Chat>>),
+    Loaded(u64, String, std::io::Result<Box<Chat>>),
     Sessions(PathBuf, Vec<Saved>),
     Modes(Vec<String>),
     /// Files of this folder, for `@`.
@@ -530,6 +530,7 @@ impl App {
         }
         self.heights.clear();
         self.context = None;
+        self.chat.auto.went_back();
         self.chat.ended = false;
         if to.is_none() {
             // Nothing is left of it, so a new conversation starts; the old one stays in the list.
@@ -827,6 +828,7 @@ impl App {
         self.resume_at = None;
         self.keep_commands();
         self.chat = chat;
+        self.chat.auto.preset = self.limit();
         self.heights.clear();
         self.cache = view::Cache::default();
         self.context = None;
@@ -988,7 +990,7 @@ impl App {
         self.show(Chat::default());
         self.chat.note("Loading…", false);
         let generation = self.generation;
-        self.background(move || Msg::Loaded(generation, id, Box::new(history::load(&file))));
+        self.background(move || Msg::Loaded(generation, id, history::load(&file).map(Box::new)));
     }
 
     fn launch(&mut self, resume: Option<String>) {
@@ -1179,10 +1181,11 @@ impl App {
                 }
                 Msg::Loaded(g, id, chat) if g == self.generation => {
                     self.heights.clear();
-                    match *chat {
+                    match chat {
                         Ok(chat) => {
                             let auto = Auto::read(&id, self.start.store.auto(&id));
-                            self.chat = Chat { busy: false, session_id: Some(id.clone()), auto, ..chat };
+                            self.chat = Chat { busy: false, session_id: Some(id.clone()), auto, ..*chat };
+                            self.chat.auto.preset = self.limit();
                             self.launch(Some(id));
                         }
                         Err(e) => self.chat.note(format!("Could not read the session: {e}"), true),
@@ -1337,6 +1340,11 @@ impl App {
         all
     }
 
+    /// The context limit for conversations that have none of their own.
+    fn limit(&self) -> u64 {
+        self.wants().limit.unwrap_or(autorun::LIMIT)
+    }
+
     /// New settings for this project. They count at once, also in conversations that are open.
     pub fn choose(&mut self, mine: Choices) {
         let was = self.wants();
@@ -1389,6 +1397,9 @@ impl App {
         if self.session.is_none() && now.mode != was.mode {
             self.chat.mode.clone_from(&now.mode);
         }
+        let limit = self.limit();
+        self.chat.auto.preset = limit;
+        self.parked.iter_mut().for_each(|p| p.chat.auto.preset = limit);
         if now.detail != was.detail {
             self.show_detail(now.detail.unwrap_or_default());
         }
@@ -1828,12 +1839,22 @@ impl App {
         let r = r.on_hover_text(about);
         egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.label("Limit of this conversation, in thousand tokens");
-            let mut k = auto.wanted / 1000;
+            let mut k = auto.wanted() / 1000;
             let range = autorun::LIMITS.start() / 1000..=autorun::LIMITS.end() / 1000;
             let slider = ui.add(egui::Slider::new(&mut k, range).step_by(10.0).suffix("k"));
             slider.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Limit"));
-            auto.wanted = k * 1000;
-            if auto.limit() < auto.wanted {
+            if slider.changed() {
+                auto.own = Some(k * 1000);
+            }
+            if auto.own.is_some() {
+                let text = format!("Use the project's limit ({})", autorun::short(auto.preset));
+                if ui.button(text).clicked() {
+                    auto.own = None;
+                }
+            } else {
+                ui.label(RichText::new("From the project settings").color(theme::DIM));
+            }
+            if auto.limit() < auto.wanted() {
                 let text = format!("This model has less room, so {} counts", autorun::short(auto.limit()));
                 ui.label(RichText::new(text).color(theme::WARN));
             }

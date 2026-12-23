@@ -9,7 +9,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// Starts everything the app tells Claude by itself. On screen it is a note, not a message of the owner.
 pub const TAG: &str = "[Claude HUD]";
 pub const LIMITS: std::ops::RangeInclusive<u64> = 100_000..=1_000_000;
-const LIMIT: u64 = 400_000;
+/// If none is chosen, not in the settings either.
+pub const LIMIT: u64 = 400_000;
 /// At least so much is done between two compactions, in tokens.
 const ROOM: u64 = 20_000;
 /// Asked again at most this often whether more agents could work.
@@ -196,8 +197,10 @@ pub enum Step {
 #[derive(Debug)]
 pub struct Auto {
     pub mode: Mode,
-    /// In tokens. What counts is `limit()`: a small model has less room.
-    pub wanted: u64,
+    /// The limit from the settings, in tokens. What counts is `limit()`: a small model has less room.
+    pub preset: u64,
+    /// The limit chosen for this conversation only.
+    pub own: Option<u64>,
     /// "Get it done".
     pub agents: bool,
     /// What Claude knows of the two.
@@ -239,7 +242,8 @@ impl Default for Auto {
     fn default() -> Auto {
         Auto {
             mode: Mode::default(),
-            wanted: LIMIT,
+            preset: LIMIT,
+            own: None,
             agents: false,
             told_run: false,
             told_agents: false,
@@ -267,8 +271,31 @@ impl Default for Auto {
 }
 
 impl Auto {
+    /// What was chosen, here or in the settings.
+    pub fn wanted(&self) -> u64 {
+        self.own.unwrap_or(self.preset)
+    }
+
     pub fn limit(&self) -> u64 {
-        self.window.map_or(self.wanted, |w| self.wanted.min(w / 10 * 8))
+        self.window.map_or(self.wanted(), |w| self.wanted().min(w / 10 * 8))
+    }
+
+    /// The owner went back in the conversation: what Claude was told may be gone, and the size is not known.
+    pub fn went_back(&mut self) {
+        *self = self.again();
+    }
+
+    /// What was chosen stays, what happened is forgotten.
+    fn again(&self) -> Auto {
+        Auto {
+            mode: self.mode,
+            preset: self.preset,
+            own: self.own,
+            agents: self.agents,
+            window: self.window,
+            kept: self.kept.clone(),
+            ..Auto::default()
+        }
     }
 
     fn over(&self) -> bool {
@@ -316,7 +343,7 @@ impl Auto {
                     v["resetsAt"].as_u64().filter(|_| v["status"] == "rejected" && v["isUsingOverage"] != true);
             }
             Event::Unknown(v) if v["type"] == "conversation_reset" => {
-                *self = self.fresh();
+                *self = self.again();
             }
             _ => {}
         }
@@ -335,10 +362,10 @@ impl Auto {
 
     /// What is kept for the next time this conversation is opened. `null`: nothing was changed.
     pub fn written(&self) -> Value {
-        if (self.mode, self.wanted, self.agents) == (Mode::default(), LIMIT, false) {
+        if (self.mode, self.own, self.agents) == (Mode::default(), None, false) {
             return Value::Null;
         }
-        json!({"mode": self.mode.name(), "limit": self.wanted, "agents": self.agents})
+        json!({"mode": self.mode.name(), "limit": self.own, "agents": self.agents})
     }
 
     /// The same conversation as it was left. What is missing or unknown stays as it is in a new one.
@@ -346,7 +373,7 @@ impl Auto {
         let mode = Mode::ALL.into_iter().find(|m| v["mode"] == m.name()).unwrap_or_default();
         Auto {
             mode,
-            wanted: v["limit"].as_u64().map_or(LIMIT, |l| l.clamp(*LIMITS.start(), *LIMITS.end())),
+            own: v["limit"].as_u64().map(|l| l.clamp(*LIMITS.start(), *LIMITS.end())),
             agents: v["agents"] == true,
             reopened: mode.runs(),
             kept: Some((id.to_owned(), v)),
@@ -386,14 +413,7 @@ impl Auto {
     /// The same choices for the conversation that takes over.
     pub fn fresh(&self) -> Auto {
         let short_lives = if self.born.elapsed() < SHORT { self.short_lives + 1 } else { 0 };
-        Auto {
-            mode: self.mode,
-            wanted: self.wanted,
-            agents: self.agents,
-            window: self.window,
-            short_lives,
-            ..Auto::default()
-        }
+        Auto { short_lives, ..self.again() }
     }
 
     /// What a fresh conversation starts with, if it does not wait for the owner.

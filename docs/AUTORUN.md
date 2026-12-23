@@ -6,8 +6,9 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 
 ## Decided (OmicronVega69420, 2026-12-23)
 
-- New conversations start in **Auto-Compact-Restart**, for everyone. The limit starts at 400k tokens and belongs to the conversation; a
-  click on "212k of 400k" changes it. A model with less room lowers it to 80% of what it has.
+- New conversations start in **Auto-Compact-Restart**, for everyone. The limit is 400k tokens unless the settings say
+  otherwise (owner, 2026-12-23): the app's defaults, then the project (`Choices::limit`), then the conversation; a click on
+  "212k of 400k" changes it for that one (`Auto::own`). A model with less room lowers it to 80% of what it has.
 - "Get it done" (many helper agents) is a box per conversation, off at the start, on until unticked.
 - Auto-Run works from the handoff notes, else it asks. It asks for help when the same test fails twice or something major blocks it;
   otherwise it keeps working. Signs: phone, taskbar, sound.
@@ -18,14 +19,14 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 
 ## Steps
 
-1. **Built, on `feature/auto-compact`:** the limit, Auto-Compact-Restart, Auto-Compact-AutoRun, "Get it done".
-2. **Built, on `feature/auto-restart` (starts from step 1's branch):** Auto-Run and Auto-Restart. At the limit, and in Auto-Run after a
+1. **Built, in `main` since v0.21.0:** the limit, Auto-Compact-Restart, Auto-Compact-AutoRun, "Get it done".
+2. **Built, on `feature/auto-restart`:** Auto-Run and Auto-Restart. At the limit, and in Auto-Run after a
    finished phase, Claude wraps up and ends with `AUTO-RUN WRAPPED`. `saved.rs` then asks git or Mercurial. Changed files or work that
    still runs: Claude is told, up to three times, then the conversation stays and says so. A line `UNCOMMITTED-OK: <why>` lets changes
    through. All saved: a fresh conversation takes over in the same place, on screen or in the background; Auto-Run goes on from the
    handoff notes, Auto-Restart waits.
-3. **Built, on `feature/auto-resume` (starts from step 2's branch):**
-   - Mode, limit and "Get it done" are kept per conversation in `auto.json` of the store, only where something was changed.
+3. **Built, on `feature/auto-restart` too:**
+   - Mode, "Get it done" and a limit of its own are kept per conversation in `auto.json` of the store, only where something was changed.
    - An Auto-Run conversation that is opened again, was stopped or paused shows **Continue** next to the mode and does nothing before.
    - A conversation the usage limit stopped goes on one minute after the reset, in every mode but Off. Finished ones, and Auto-Run ones
      that wait for an answer, do not. A reset more than 6 hours away (the limit of the week) is left to the owner.

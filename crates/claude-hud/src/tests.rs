@@ -469,6 +469,7 @@ fn live_a_waiting_message_is_edited_and_sent_now() {
     w.key_press(egui::Key::Enter);
     w.run_steps(3);
     assert!(w.state().input.is_empty() && w.state().chat.waiting.len() == 1, "waits again");
+    std::thread::sleep(Duration::from_millis(700)); // sooner it counts as pressed twice by mistake
     let since = Instant::now();
     w.key_press(egui::Key::Enter);
     w.run_steps(2);
@@ -3442,6 +3443,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     if ($m.type -eq 'control_request' -and $m.request.subtype -eq 'initialize') {
         [Console]::Out.WriteLine('{"type":"control_response","response":{"subtype":"success","request_id":"' + $m.request_id + '","response":{}}}')
     }
+    if ($m.request.subtype -eq 'interrupt') { Add-Content "$PSScriptRoot\interrupts" $line }
     if ($m.type -ne 'user') { continue }
     $n++
     $said = $m.message.content; if ($said -isnot [string]) { $said = $said[0].text }
@@ -3456,6 +3458,52 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     let exe = dir.join("fake.cmd");
     std::fs::write(&exe, "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0fake.ps1\"\r\n").unwrap();
     exe
+}
+
+#[test]
+fn a_held_or_doubled_enter_does_not_hurry_what_it_just_queued() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: answering(dir.path()), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(12);
+    let interrupts = || std::fs::read_to_string(dir.path().join("interrupts")).unwrap_or_default().lines().count();
+    let enter = |w: &mut Harness<'static, Window>, pressed: bool| {
+        let (key, modifiers) = (egui::Key::Enter, egui::Modifiers::NONE);
+        w.event(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+        w.run_steps(2);
+    };
+    let queue = |w: &mut Harness<'static, Window>, text: &str| {
+        w.state_mut().chat.waiting.clear();
+        w.state_mut().chat.busy = false;
+        w.state_mut().say("slowly".into());
+        w.state_mut().input = text.into();
+        w.run_steps(3);
+        enter(w, true);
+        assert!(w.state().input.is_empty() && w.state().chat.waiting.len() == 1, "{text} waits");
+    };
+    // Windows repeats a key that is held; egui sees that it was not let go.
+    queue(&mut w, "held");
+    std::thread::sleep(Duration::from_millis(700));
+    enter(&mut w, true);
+    enter(&mut w, true);
+    enter(&mut w, false);
+    wait(&mut w, |a| answers(&a.chat).len() == 2);
+    std::thread::sleep(Duration::from_millis(500)); // it reads an interrupt after that
+    assert_eq!(interrupts(), 0, "held");
+    queue(&mut w, "twice");
+    enter(&mut w, false);
+    enter(&mut w, true);
+    enter(&mut w, false);
+    wait(&mut w, |a| answers(&a.chat).len() == 4);
+    std::thread::sleep(Duration::from_millis(500)); // it reads an interrupt after that
+    assert_eq!(interrupts(), 0, "pressed twice by mistake");
+    queue(&mut w, "now");
+    enter(&mut w, false);
+    std::thread::sleep(Duration::from_millis(700));
+    enter(&mut w, true);
+    wait(&mut w, |a| answers(&a.chat).len() == 6);
+    std::thread::sleep(Duration::from_millis(500)); // it reads an interrupt after that
+    assert_eq!(interrupts(), 1, "a press of its own");
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 
 /// A keeper in this process, which ends once it holds nothing.

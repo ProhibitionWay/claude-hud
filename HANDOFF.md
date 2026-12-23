@@ -3,7 +3,7 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking. For the owner's own use.
 
-**Phase:** 1 to 5 and hidden window control (3e) are built (v0.18.0). What is not native works in the `claude` tab: `docs/PARITY.md`. The owner did real work in the app.
+**Phase:** 1 to 5 and hidden window control (3e) are built (v0.18.0). What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 ## Next steps
 0. The owner works from a terminal now. First, with the app closed: `cargo build --release -p claude-hud`

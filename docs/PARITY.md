@@ -22,8 +22,9 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | `/clear`, `/compact`, `/context`, `/usage` | Native | T | |
 | Usage limits, context share, cost | Native | T | |
 | Several conversations at work at once | Missing | - | 3d in the plan |
-| Rewind, branch | Tab | - | the protocol has `rewind_files` (L); no native view |
-| Background tasks | Tab | T | natively only a count and a note at the end |
+| Rewind | Native | T L | "Go back to here" on a message; not past a compaction. Pictures of that message are not put back |
+| Branch | Tab | - | |
+| Background tasks | Native | T L | list with time and Stop; their output: Tab |
 | Agents | Native | T | their steps are in their card; managing them: Tab |
 | MCP, plugins, hooks, memory, permissions, settings | Tab | - | hooks of the owner run in our sessions too |
 | Review of all changes (`/diff`) | Tab | - | single diffs are native |
@@ -37,6 +38,5 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 
 ## Next, in this order
 
-1. Rewind and background tasks as native views (how: "Rewind and tasks" in `PLAN.md`).
-2. `!command`, `@agent`: first find out what the protocol does with them.
-3. Pictures drawn in the chat, "always allow".
+1. `!command`, `@agent`: first find out what the protocol does with them.
+2. Pictures drawn in the chat, "always allow".

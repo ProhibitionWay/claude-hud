@@ -29,6 +29,20 @@ pub struct Tool {
     pub inner: Vec<String>,
 }
 
+/// A command or agent that runs in the background.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Task {
+    pub id: String,
+    pub kind: String,
+    pub about: String,
+    /// Milliseconds since 1970.
+    pub started: Option<u64>,
+    /// We asked Claude to stop it.
+    pub stopping: bool,
+}
+
+const COMPACTED: &str = "Conversation compacted";
+
 /// How much of Claude's work is on screen.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Detail {
@@ -66,7 +80,7 @@ pub struct Chat {
     pub asks: Vec<Ask>,
     pub busy: bool,
     /// Commands and agents that still run in the background.
-    pub tasks: usize,
+    pub tasks: Vec<Task>,
     pub ended: bool,
     pub session_id: Option<String>,
     pub model: Option<String>,
@@ -87,7 +101,31 @@ impl Chat {
         // Its timers live in the process.
         let timer =
             |i: &Item| matches!(i, Item::Tool(t) if ["CronCreate", "ScheduleWakeup"].contains(&t.name.as_str()));
-        !self.busy && self.asks.is_empty() && self.tasks == 0 && !self.items.iter().any(timer)
+        !self.busy && self.asks.is_empty() && self.tasks.is_empty() && !self.items.iter().any(timer)
+    }
+
+    /// The uuid and text of a message the conversation can go back to: Claude is idle, and has read and not compacted it.
+    pub fn way_back(&self, index: usize) -> Option<(&str, &str)> {
+        let Some(Item::User { text, uuid: Some(uuid), .. }) = self.items.get(index) else { return None };
+        let compacted = |i: &Item| matches!(i, Item::Note { text, .. } if text == COMPACTED);
+        let free = !self.busy && self.asks.is_empty() && !self.items[index..].iter().any(compacted);
+        free.then_some((uuid, text))
+    }
+
+    fn running(&mut self, now: &Value) {
+        let old = std::mem::take(&mut self.tasks);
+        let text = |t: &Value, key: &str| t[key].as_str().unwrap_or_default().to_owned();
+        self.tasks = now
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|t| {
+                let (id, kind, about) = (text(t, "task_id"), text(t, "task_type"), text(t, "description"));
+                let stopping = old.iter().any(|o| o.id == id && o.stopping);
+                let about = if about.is_empty() { id.clone() } else { about };
+                Task { id, kind, about, started: t["start_time"].as_u64(), stopping }
+            })
+            .collect();
     }
 
     pub fn said(&mut self, text: &str, pictures: usize) {
@@ -204,8 +242,8 @@ impl Chat {
                         self.mode = Some(mode.to_owned());
                     }
                 }
-                "background_tasks_changed" => self.tasks = raw["tasks"].as_array().map_or(0, Vec::len),
-                "compact_boundary" => self.note("Conversation compacted", false),
+                "background_tasks_changed" => self.running(&raw["tasks"]),
+                "compact_boundary" => self.note(COMPACTED, false),
                 "task_notification" => {
                     if let Some(s) = raw["summary"].as_str() {
                         self.note(s, raw["status"] == "failed");
@@ -230,6 +268,7 @@ impl Chat {
                 self.busy = false;
                 self.ended = true;
                 self.asks.clear();
+                self.tasks.clear();
                 self.note(format!("Claude ended. {stderr}"), !stderr.is_empty());
             }
             _ => {}
@@ -243,7 +282,7 @@ impl Chat {
             return;
         }
         if v["type"] == "system" && v["subtype"] == "compact_boundary" {
-            return self.note("Conversation compacted", false);
+            return self.note(COMPACTED, false);
         }
         if v["type"] == "user" || v["type"] == "assistant" {
             self.apply(Event::parse(line));

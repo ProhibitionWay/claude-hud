@@ -3,6 +3,7 @@ use crate::{
     attach,
     chat::{Chat, Detail, Item, summary},
     history,
+    rewind::{Choice, Files},
 };
 use claude_link::{Event, State, Updater};
 use eframe::egui;
@@ -744,6 +745,189 @@ fn live_a_file_and_a_picture_go_along() {
     let id = w.state().chat.session_id.clone().unwrap();
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
     assert!(history::sessions(dir.path()).iter().any(|s| s.id == id), "listed, though a picture comes first");
+}
+
+/// A saved line: uuid, parent, and the text of the user (`Some`) or a block of Claude.
+fn saved(uuid: &str, parent: Option<&str>, role: &str, content: serde_json::Value) -> String {
+    json!({"type":role,"uuid":uuid,"parentUuid":parent,"message":{"id":uuid,"role":role,"content":content}}).to_string()
+}
+
+fn texts(chat: &Chat) -> Vec<String> {
+    let text = |i: &Item| match i {
+        Item::User { text, .. } | Item::Text(text) | Item::Note { text, .. } => text.clone(),
+        Item::Tool(t) => format!("{} {}", t.id, t.result.as_ref().map_or("open", |r| &r.text)),
+        Item::Thinking(_) => "thinking".into(),
+    };
+    chat.items.iter().map(text).collect()
+}
+
+#[test]
+fn branches_left_by_a_rewind_are_hidden_and_parallel_results_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("s.jsonl");
+    let call = |id: &str| json!([{"type":"tool_use","id":id,"name":"Read","input":{}}]);
+    let result = |id: &str| json!([{"type":"tool_result","tool_use_id":id,"content":"done"}]);
+    let say = |t: &str| json!([{"type":"text","text":t}]);
+    let mut lines = vec![
+        json!({"type":"attachment","uuid":"h","parentUuid":null}).to_string(),
+        saved("u1", Some("h"), "user", json!("first")),
+        saved("a1", Some("u1"), "assistant", call("t1")),
+        saved("a2", Some("a1"), "assistant", call("t2")),
+        saved("r1", Some("a1"), "user", result("t1")),
+        saved("r2", Some("a2"), "user", result("t2")),
+        saved("a3", Some("r2"), "assistant", say("both read")),
+        saved("u2", Some("a3"), "user", json!("dropped")),
+        saved("a4", Some("u2"), "assistant", say("dropped too")),
+        saved("u3", Some("a3"), "user", json!("instead")),
+        saved("a5", Some("u3"), "assistant", say("fine")),
+    ];
+    let load = |lines: &[String]| {
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        texts(&history::load(&file).unwrap())
+    };
+    let live = ["first", "t1 done", "t2 done", "both read", "instead", "fine"];
+    assert_eq!(load(&lines), live);
+    assert_eq!(history::before(&file, "u3"), Ok(Some("a3".into())));
+    assert_eq!(history::before(&file, "u1"), Ok(None), "only a hook's line comes before it");
+    assert!(history::before(&file, "nobody").is_err());
+    // The chain starts anew after a compaction, whether the line it names is there or not.
+    for named in ["a5", "gone"] {
+        let mark = json!({"type":"system","subtype":"compact_boundary","uuid":"c","parentUuid":null,"logicalParentUuid":named});
+        lines.truncate(11);
+        lines.extend([mark.to_string(), saved("u4", Some("c"), "user", json!("after"))]);
+        assert_eq!(load(&lines), [&live[..], &["Conversation compacted", "after"]].concat(), "{named}");
+    }
+}
+
+#[test]
+fn going_back_is_offered_only_when_it_can_work() {
+    let mut chat = Chat::default();
+    let echo = |t: &str| saved(t, None, "user", json!(t)).replacen('{', "{\"isReplay\":true,", 1);
+    chat.said("one", 0);
+    chat.apply(Event::parse(&echo("one")));
+    assert_eq!(chat.way_back(0), None, "Claude works");
+    chat.apply(Event::parse(r#"{"type":"result"}"#));
+    assert_eq!(chat.way_back(0), Some(("one", "one")));
+    chat.apply(Event::parse(r#"{"type":"system","subtype":"compact_boundary"}"#));
+    assert_eq!(chat.way_back(0), None, "compacted");
+    chat.said("two", 0);
+    chat.busy = false;
+    assert_eq!(chat.way_back(2), None, "Claude has not read it");
+    let none = |v| matches!(Files::read(&v), Files::None(_));
+    assert!(none(Err("x".into())) && none(Ok(json!({"canRewind":false}))) && none(Ok(json!({"canRewind":true}))));
+    let some = Files::read(&Ok(json!({"canRewind":true,"filesChanged":["a"],"insertions":1,"deletions":2})));
+    assert_eq!(some, Files::Change(vec!["a".into()], 1, 2));
+}
+
+#[test]
+fn background_work_is_listed_and_the_way_back_opens_from_the_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(3);
+    w.state_mut().chat = Chat::default();
+    let task = json!({"task_id":"b1","task_type":"local_bash","description":"npm run dev","start_time":1000});
+    w.state_mut().event(Event::parse(
+        &json!({"type":"system","subtype":"background_tasks_changed","tasks":[task, {"task_id":"b2"}]}).to_string(),
+    ));
+    w.state_mut().event(Event::parse(&saved("u1", None, "user", json!("make it blue"))));
+    w.run_steps(12);
+    w.get_by_label("2 in the background");
+    w.get_by_label("Stop b2");
+    w.get_by_label("Stop npm run dev").click();
+    w.run_steps(3);
+    let stopping: Vec<bool> = w.state().chat.tasks.iter().map(|t| t.stopping).collect();
+    assert_eq!(stopping, [true, false]);
+
+    assert!(w.query_by_label("Go back to here").is_none(), "only under the mouse");
+    w.get_by_label("make it blue").hover();
+    w.run_steps(3);
+    w.get_by_label("Go back to here").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("Conversation and files").is_none(), "no Claude, no files");
+    w.key_press(egui::Key::Escape);
+    w.run_steps(3);
+    assert!(w.state().rewind.is_none());
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_going_back_undoes_files_and_talk() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        extra_args: ["--setting-sources", "project", "--permission-mode", "acceptEdits"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    let turn = |w: &mut Harness<'static, App>, text: &str| {
+        w.state_mut().say(text.into());
+        wait(w, |a| !a.chat.busy);
+        let Some(Item::Text(t)) = w.state().chat.items.last() else { panic!("{:?}", texts(&w.state().chat)) };
+        t.to_lowercase()
+    };
+    let user = |a: &App, n: usize| {
+        a.chat.items.iter().enumerate().filter(|i| matches!(i.1, Item::User { .. })).nth(n).unwrap().0
+    };
+    turn(&mut w, "Remember the word pineapple. Reply ok.");
+    let id = w.state().chat.session_id.clone();
+    turn(
+        &mut w,
+        "Remember the word walrus too, and use the Write tool to create a.txt containing hi. Then reply done.",
+    );
+    let file = dir.path().join("a.txt");
+    assert!(file.exists());
+
+    let second = user(w.state(), 1);
+    w.state_mut().ask_rewind(second);
+    wait(&mut w, |a| a.rewind.as_ref().is_some_and(|r| r.files != Files::Asking));
+    assert!(matches!(&w.state().rewind.as_ref().unwrap().files, Files::Change(f, ..) if f.len() == 1));
+    w.run_steps(12);
+    w.get_by_label("Conversation and files").click();
+    w.run_steps(2);
+    wait(&mut w, |a| a.rewind.is_none() && a.session.is_some() && a.chat.items.len() == second);
+    assert!(!file.exists());
+    assert!(w.state().input.starts_with("Remember the word walrus"), "to change and send again");
+    let answer = turn(&mut w, "Which words did I ask you to remember? Only the words.");
+    assert!(answer.contains("pineapple") && !answer.contains("walrus"), "{answer}");
+    assert_eq!(w.state().chat.session_id, id);
+    let saved = history::load(&history::file_of(dir.path(), id.as_ref().unwrap()).unwrap()).unwrap();
+    let all = texts(&saved).join("|").to_lowercase();
+    assert!(all.contains("pineapple") && !all.contains("walrus"), "{all}");
+
+    // Back to before the first message: a new conversation.
+    w.state_mut().ask_rewind(0);
+    w.state_mut().choose_rewind(Choice::Talk);
+    wait(&mut w, |a| a.session.is_some() && a.chat.items.is_empty());
+    let answer = turn(&mut w, "Did I ask you to remember a word? Only yes or no.");
+    assert!(answer.contains("no"), "{answer}");
+    assert_ne!(w.state().chat.session_id, id);
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_background_work_is_stopped_from_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        extra_args: ["--setting-sources", "project", "--allowedTools", "Bash", "PowerShell"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    w.state_mut().say("Run the command `sleep 300` with run_in_background true. Then reply started.".into());
+    wait(&mut w, |a| !a.chat.busy);
+    assert_eq!(w.state().chat.tasks.len(), 1, "{:?}", texts(&w.state().chat));
+    assert!(w.state().chat.tasks[0].started.is_some());
+    w.run_steps(12);
+    let name = format!("Stop {}", w.state().chat.tasks[0].about);
+    w.get_by_label(&name).click();
+    w.run_steps(2);
+    wait(&mut w, |a| a.chat.tasks.is_empty());
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 
 #[track_caller]

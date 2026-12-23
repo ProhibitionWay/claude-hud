@@ -31,8 +31,9 @@ Every turn re-reads the whole context, so cost = turns x context size. Never sav
 - Start: read `HANDOFF.md` once, then only the files its next step needs.
 - One task per session. When it is done and the next one is unrelated, wrap up and suggest `/clear`.
 - A big job (a new phase, a lot of reading): write the plan to `docs/PLAN.md`, wrap up, start it in a fresh session.
-- A hook says when the context is large (150k, then every 10k), or the owner says usage is nearly used up: finish the
-  current step, then wrap up.
+- Context limit for this project: 80% of the window (owner, 2026-12-23). Work on until then, one finished step after the
+  other; a hook's notice before that (150k, then every 10k) is no reason to stop. At 80%, or when the owner says usage is
+  nearly used up: finish the current step, then wrap up.
 - **"Wrap up"** means: update `HANDOFF.md` (goal, phase, done, next step with exact files, open questions), save
   lasting lessons, commit, then tell the owner it is safe to `/clear`. In the handoff, finished work gets one line.
 - The owner sets a usage stop (e.g. "wrap up at 95%"): run a background watcher on `~/.claude/usage.json`.

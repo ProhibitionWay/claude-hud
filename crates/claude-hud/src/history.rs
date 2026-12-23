@@ -3,6 +3,7 @@
 use crate::chat::Chat;
 use serde_json::Value;
 use std::{
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -77,13 +78,100 @@ pub fn projects() -> Vec<PathBuf> {
 
 pub fn load(file: &Path) -> std::io::Result<Chat> {
     let mut chat = Chat::default();
+    let dropped = dropped(&links(file)?);
+    each_line(file, |n, line| {
+        if !dropped.contains(&n) {
+            chat.apply_saved(line);
+        }
+    })?;
+    Ok(chat)
+}
+
+fn each_line(file: &Path, mut each: impl FnMut(usize, &str)) -> std::io::Result<()> {
     let mut from = BufReader::new(File::open(file)?);
     let mut line = Vec::new();
-    while from.read_until(b'\n', &mut line)? > 0 {
-        chat.apply_saved(&String::from_utf8_lossy(&line));
+    for n in 0.. {
+        if from.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        each(n, &String::from_utf8_lossy(&line));
         line.clear();
     }
-    Ok(chat)
+    Ok(())
+}
+
+/// How one line of a saved session hangs together with the others.
+struct Link {
+    line: usize,
+    uuid: String,
+    parent: Option<String>,
+    /// From the user or Claude, in the main conversation.
+    talk: bool,
+    /// Something the user said, not a tool result.
+    said: bool,
+}
+
+fn links(file: &Path) -> std::io::Result<Vec<Link>> {
+    let mut links: Vec<Link> = Vec::new();
+    each_line(file, |line, text| {
+        let Ok(v) = serde_json::from_str::<Value>(text) else { return };
+        let Some(uuid) = v["uuid"].as_str().map(str::to_owned) else { return };
+        let id = |key: &str| v[key].as_str().map(str::to_owned);
+        let talk = (v["type"] == "user" || v["type"] == "assistant") && v["isSidechain"] != true;
+        let content = &v["message"]["content"];
+        let result = content.as_array().is_some_and(|c| c.iter().any(|b| b["type"] == "tool_result"));
+        let mut parent = id("parentUuid");
+        if parent.is_none() && v["subtype"] == "compact_boundary" {
+            // The conversation goes on after it, though the chain starts anew. The line it names can be missing.
+            let known = id("logicalParentUuid").filter(|p| links.iter().any(|l| l.uuid == *p));
+            parent = known.or_else(|| links.iter().rfind(|l| l.talk).map(|l| l.uuid.clone()));
+        }
+        links.push(Link { line, uuid, parent, talk, said: talk && v["type"] == "user" && !result });
+    })?;
+    Ok(links)
+}
+
+/// Lines of branches that a rewind left behind. The live branch is the chain back from the last thing said. Many lines
+/// beside it still belong to it (results of parallel tool calls), so only what follows a message off the chain is dropped.
+fn dropped(links: &[Link]) -> HashSet<usize> {
+    let by: HashMap<&str, &Link> = links.iter().map(|l| (l.uuid.as_str(), l)).collect();
+    let up = |l: &Link| l.parent.as_deref().and_then(|p| by.get(p).copied());
+    let mut live = HashSet::new();
+    let mut at = links.iter().rfind(|l| l.talk);
+    while let Some(l) = at
+        && live.insert(l.uuid.as_str())
+    {
+        at = up(l);
+    }
+    if live.is_empty() {
+        return HashSet::new();
+    }
+    // Parents come first in the file.
+    let mut gone: HashSet<&str> = HashSet::new();
+    let mut lines = HashSet::new();
+    for l in links.iter().filter(|l| !live.contains(l.uuid.as_str())) {
+        if l.said || l.parent.as_deref().is_some_and(|p| gone.contains(p)) {
+            gone.insert(&l.uuid);
+            lines.insert(l.line);
+        }
+    }
+    lines
+}
+
+/// The line before this message, where a rewind goes to. `Ok(None)`: it is the first message.
+pub fn before(file: &Path, uuid: &str) -> Result<Option<String>, String> {
+    let links = links(file).map_err(|e| e.to_string())?;
+    let find = |id: &str| links.iter().find(|l| l.uuid == id);
+    let parent = find(uuid).ok_or("the message is not in the saved conversation")?.parent.clone();
+    let mut at = parent.as_deref().and_then(find);
+    for _ in 0..links.len() {
+        match at {
+            Some(l) if l.talk => return Ok(parent),
+            Some(l) => at = l.parent.as_deref().and_then(find),
+            None => break,
+        }
+    }
+    Ok(None)
 }
 
 fn jsonl(dir: &Path) -> Vec<(PathBuf, SystemTime)> {

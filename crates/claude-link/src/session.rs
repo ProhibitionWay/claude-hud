@@ -65,6 +65,8 @@ pub struct Options {
     pub cwd: PathBuf,
     /// Session id to continue.
     pub resume: Option<String>,
+    /// With `resume`: Claude knows the conversation only up to this line of the saved file.
+    pub resume_at: Option<String>,
     pub model: Option<String>,
     pub permission_mode: Option<String>,
     pub effort: Option<String>,
@@ -95,6 +97,7 @@ impl Session {
         c.args(["--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio"]);
         for (flag, value) in [
             ("--resume", &o.resume),
+            ("--resume-session-at", &o.resume_at),
             ("--model", &o.model),
             ("--permission-mode", &o.permission_mode),
             ("--effort", &o.effort),
@@ -204,6 +207,11 @@ impl Session {
     /// Puts files back to how they were before the user message `uuid`. `dry_run` only reports what would change.
     pub fn rewind_files(&self, uuid: &str, dry_run: bool) -> String {
         self.control("rewind_files", json!({"user_message_id": uuid, "dry_run": dry_run}))
+    }
+
+    /// Ends work in the background.
+    pub fn stop_task(&self, task_id: &str) -> String {
+        self.control("stop_task", json!({"task_id": task_id}))
     }
 
     /// `None` while it runs.

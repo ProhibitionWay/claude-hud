@@ -6,6 +6,7 @@ mod attach;
 mod chat;
 mod commands;
 mod history;
+mod rewind;
 mod terminal;
 #[cfg(test)]
 mod tests;

@@ -51,7 +51,9 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
 - `rewind_files` with `dry_run` answers `canRewind`, `filesChanged` (full paths), `insertions`, `deletions`; also works after a resume.
 - `stop_task` with `task_id` stops a background task (answer `{}`). `background_tasks_changed` lists `task_id`, `task_type`, `description`,
   `start_time` (ms); `task_notification` has `output_file`.
-- Saved files: each line has `uuid` and `parentUuid`. The live branch is the chain back from the last user or assistant line.
+- Saved files: each line has `uuid` and `parentUuid`. The live branch is the chain back from the last user or assistant line, but in 146
+  real files 1201 results of parallel tool calls sat beside it, so only what follows a user message off the chain is dropped. A
+  `compact_boundary` has no parent; `logicalParentUuid` can name a line that isn't there.
 
 ## Updates that can't break the app
 

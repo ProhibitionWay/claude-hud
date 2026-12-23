@@ -5,6 +5,7 @@ use crate::{
     chat::{Chat, Detail, Item},
     commands::{self, Action},
     history::{self, Saved},
+    rewind::{self, Choice, Files, Rewind},
     terminal::Terminal,
     theme, view,
 };
@@ -41,6 +42,8 @@ enum Msg {
     Back(u64, Option<String>, bool),
     /// The old process has ended: go on with this conversation in the new version.
     Switched(u64),
+    /// The process has ended for a rewind to before this message, and this is the line to go on from.
+    Rewound(u64, usize, Result<Option<String>, String>),
     /// News about Claude's versions.
     Update(State),
 }
@@ -153,6 +156,9 @@ pub struct App {
     pub outdated: bool,
     /// The old process is ending; messages wait here for the new one.
     switching: Option<Vec<Value>>,
+    pub rewind: Option<Rewind>,
+    /// Claude goes on from this line of the saved file. It counts until something new is said: only that makes the new branch.
+    resume_at: Option<String>,
 }
 
 impl App {
@@ -207,6 +213,8 @@ impl App {
             trying: false,
             outdated: false,
             switching: None,
+            rewind: None,
+            resume_at: None,
             start,
         };
         if let Some(updater) = app.start.updater.take() {
@@ -320,6 +328,108 @@ impl App {
                 s.send(request::user_content(content));
             }
         }
+    }
+
+    /// Asks how far to go back: to before the message at `index`.
+    pub fn ask_rewind(&mut self, index: usize) {
+        if self.switching.is_some() {
+            return;
+        }
+        let Some((uuid, text)) = self.chat.way_back(index) else { return };
+        let (uuid, text) = (uuid.to_owned(), text.to_owned());
+        let request = self.session.as_ref().map(|s| s.rewind_files(&uuid, true));
+        let files = match request {
+            Some(_) => Files::Asking,
+            None => Files::None("Claude has ended here, so files can't be put back.".into()),
+        };
+        self.rewind = Some(Rewind { index, uuid, text, request, files, then_talk: false });
+    }
+
+    /// Claude's answer about the files: first what would change, then that it is done.
+    fn files_answer(&mut self, answer: &Result<Value, String>) {
+        let Some(r) = &mut self.rewind else { return };
+        let files = Files::read(answer);
+        if r.files != Files::PuttingBack {
+            r.files = files;
+            return;
+        }
+        let talk = r.then_talk;
+        let failed = match answer {
+            Err(e) => Some(e.as_str()),
+            Ok(v) if v["canRewind"] == false => Some(v["error"].as_str().unwrap_or("no reason given")),
+            Ok(_) => None,
+        };
+        if let Some(e) = failed {
+            self.chat.note(format!("The files were not put back: {e}"), true);
+            self.rewind = None;
+        } else if talk {
+            self.rewind_talk();
+        } else {
+            self.chat.note("The files are back to how they were before that message.", false);
+            self.rewind = None;
+        }
+    }
+
+    pub fn choose_rewind(&mut self, choice: Choice) {
+        let Some(r) = &mut self.rewind else { return };
+        match choice {
+            Choice::Cancel => self.rewind = None,
+            Choice::Talk => self.rewind_talk(),
+            Choice::Both | Choice::Files => {
+                r.request = self.session.as_ref().map(|s| s.rewind_files(&r.uuid, false));
+                r.files = Files::PuttingBack;
+                r.then_talk = choice == Choice::Both;
+            }
+        }
+        self.want_focus = true;
+    }
+
+    /// Ends the process; a new one goes on from the line before the message.
+    fn rewind_talk(&mut self) {
+        let Some(r) = self.rewind.take() else { return };
+        let Some(id) = self.chat.session_id.clone() else { return };
+        self.generation += 1; // the old process has nothing more to say
+        self.context_id = None;
+        self.switching = Some(Vec::new());
+        let (generation, session, cwd) = (self.generation, self.session.take(), self.start.cwd.clone());
+        self.background(move || {
+            if let Some(s) = session {
+                s.close(Duration::from_secs(5));
+            }
+            let file = history::file_of(&cwd, &id).ok_or_else(|| "the conversation was not saved".to_owned());
+            Msg::Rewound(generation, r.index, file.and_then(|f| history::before(&f, &r.uuid)))
+        });
+    }
+
+    fn rewound(&mut self, index: usize, to: Result<Option<String>, String>) {
+        let to = match to {
+            Ok(to) => to,
+            Err(e) => {
+                self.chat.note(format!("Could not go back: {e}"), true);
+                return self.switched();
+            }
+        };
+        // What was sent in the meantime stays, behind the point we go back to.
+        let waiting = self.switching.as_ref().map_or(0, Vec::len);
+        let end = self.chat.items.len().saturating_sub(waiting).max(index);
+        let mut gone = self.chat.items.drain(index..end);
+        if let Some(Item::User { text, .. }) = gone.next()
+            && self.input.is_empty()
+        {
+            self.input = text;
+            self.cursor_to = Some(usize::MAX);
+        }
+        drop(gone);
+        self.heights.clear();
+        self.context = None;
+        self.chat.ended = false;
+        if to.is_none() {
+            // Nothing is left of it, so a new conversation starts; the old one stays in the list.
+            self.chat.session_id = None;
+            self.chat.cost_usd = 0.0;
+        }
+        self.resume_at = to;
+        self.switched();
     }
 
     /// Id of the open conversation, if it has been saved: only then it can be resumed.
@@ -440,6 +550,8 @@ impl App {
         self.want_focus = true;
         self.tab = Tab::Closed;
         self.switching = None;
+        self.rewind = None;
+        self.resume_at = None;
         self.keep_commands();
         self.chat = chat;
         self.heights.clear();
@@ -465,13 +577,18 @@ impl App {
             return;
         }
         if self.switching.is_some() {
-            self.chat.note("Claude is moving to its new version. Try again in a moment.", true);
+            self.chat.note("Claude is starting again. Try again in a moment.", true);
             return;
         }
         if self.chat.busy || !self.chat.asks.is_empty() {
             self.chat.note("Claude is still working. Wait or press Stop, then open the terminal.", true);
             return;
         }
+        if self.resume_at.is_some() {
+            self.chat.note("You went back in this conversation. Send a message first, then open the terminal.", true);
+            return;
+        }
+        self.rewind = None;
         self.keep_commands();
         self.generation += 1; // the old process has nothing more to say
         self.tab = Tab::Moving;
@@ -594,10 +711,12 @@ impl App {
 
     fn launch(&mut self, resume: Option<String>) {
         self.outdated = false;
+        self.chat.tasks.clear();
         let tools = self.start.tools.iter().flat_map(|t| ["--mcp-config".to_owned(), t.clone()]);
         let options = Options {
             exe: self.start.exe.clone(),
             cwd: self.start.cwd.clone(),
+            resume_at: self.resume_at.clone().filter(|_| resume.is_some()),
             resume,
             model: self.start.model.clone(),
             permission_mode: self.chat.mode.clone(),
@@ -640,7 +759,13 @@ impl App {
                 Msg::Moved(g, command) if g == self.generation => self.start_tab(command.as_deref()),
                 Msg::Back(g, id, ended) if g == self.generation => self.back(id, ended),
                 Msg::Switched(g) if g == self.generation => self.switched(),
-                Msg::Claude(..) | Msg::Loaded(..) | Msg::Moved(..) | Msg::Back(..) | Msg::Switched(..) => {}
+                Msg::Rewound(g, index, to) if g == self.generation => self.rewound(index, to),
+                Msg::Claude(..)
+                | Msg::Loaded(..)
+                | Msg::Moved(..)
+                | Msg::Back(..)
+                | Msg::Switched(..)
+                | Msg::Rewound(..) => {}
                 Msg::Update(now) => self.update(now),
                 Msg::Sessions(cwd, list) if cwd == self.start.cwd => self.sessions = list,
                 Msg::Sessions(..) => {}
@@ -682,17 +807,31 @@ impl App {
             Event::Reply { request_id, result: Ok(v) } if self.context_id.as_ref() == Some(request_id) => {
                 self.context = v["percentage"].as_f64();
             }
+            Event::Reply { request_id, result }
+                if self.rewind.as_ref().is_some_and(|r| r.request.as_ref() == Some(request_id)) =>
+            {
+                self.files_answer(result);
+            }
             Event::Reply { request_id, result: Err(e) } if request_id.starts_with("hud-") => {
                 self.chat.note(format!("Claude refused: {e}"), true);
             }
             _ => {}
         }
         let turn_end = matches!(event, Event::TurnEnd(_));
+        if turn_end || matches!(event, Event::Assistant { .. }) {
+            self.resume_at = None;
+        }
+        if matches!(event, Event::Exited { .. }) {
+            self.rewind = None;
+        }
         if matches!(&event, Event::Unknown(v) if v["type"] == "conversation_reset") {
             self.heights.clear();
             self.context = None;
         }
         self.chat.apply(event);
+        if self.chat.busy {
+            self.rewind = None; // Claude began a turn by itself
+        }
         if turn_end {
             self.context_id = self.session.as_ref().map(|s| s.control("get_context_usage", json!({})));
             self.list_sessions();
@@ -757,6 +896,7 @@ impl App {
             self.open_tab(Some(text));
             return;
         }
+        self.rewind = None;
         let content = attach::content(&text, &pictures);
         if let Some(waiting) = &mut self.switching {
             self.chat.said(&text, pictures.len());
@@ -1053,6 +1193,15 @@ impl App {
                 self.chat.answered(&id);
             }
         }
+        if let Some(r) = &self.rewind
+            && let Some(choice) = rewind::panel(ui, r, self.chat.tasks.len())
+        {
+            self.choose_rewind(choice);
+        }
+        if let Some(id) = rewind::tasks(ui, &self.chat.tasks) {
+            self.session.as_ref().map(|s| s.stop_task(&id));
+            self.chat.tasks.iter_mut().filter(|t| t.id == id).for_each(|t| t.stopping = true);
+        }
         self.take_given(ui);
         self.status(ui);
         let field = ui.make_persistent_id("message");
@@ -1240,6 +1389,7 @@ impl App {
             self.width = width;
             self.heights.clear();
         }
+        let mut back = None;
         for unit in units {
             let top = ui.cursor().top();
             if let Some(h) = self.heights.get(&unit.start)
@@ -1251,6 +1401,21 @@ impl App {
             let items = &self.chat.items[unit.clone()];
             let r = ui.push_id(unit.start, |ui| view::unit(ui, &mut self.md, items, self.start.detail)).response;
             self.heights.insert(unit.start, r.rect.height());
+            if ui.rect_contains_pointer(r.rect) && self.switching.is_none() && self.chat.way_back(unit.start).is_some()
+            {
+                let size = egui::vec2(120.0, 24.0);
+                let place = egui::Rect::from_min_size(r.rect.right_top() + egui::vec2(-size.x - 5.0, 5.0), size);
+                // On top of the card, so nothing moves when the mouse passes.
+                let mut over = ui.new_child(egui::UiBuilder::new().id_salt(("back", unit.start)).max_rect(place));
+                let button = egui::Button::new(RichText::new("Go back to here").small().color(theme::ACCENT));
+                let about = "Undo what came after: the conversation, the files or both. You choose next";
+                if over.put(place, button).on_hover_text(about).clicked() {
+                    back = Some(unit.start);
+                }
+            }
+        }
+        if let Some(index) = back {
+            self.ask_rewind(index);
         }
         if !self.chat.live_thinking.is_empty() && self.start.detail != Detail::Normal {
             let tail: Vec<&str> = self.chat.live_thinking.lines().rev().take(4).collect();

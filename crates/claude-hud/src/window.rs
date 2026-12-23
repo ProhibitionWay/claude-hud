@@ -128,6 +128,8 @@ pub struct Window {
     closed: Vec<Project>,
     /// The owner is asked whether to close this one although it is at work.
     pub asked: Option<u64>,
+    /// The owner is asked whether to close the app although something is at work.
+    pub leaving: bool,
     closing: Vec<JoinHandle<()>>,
     /// Open when the app was last closed.
     last: Kept,
@@ -175,6 +177,7 @@ impl Window {
             last_key: 0,
             closed: Vec::new(),
             asked: None,
+            leaving: false,
             closing: Vec::new(),
             last,
             recent: Vec::new(),
@@ -762,6 +765,49 @@ impl Window {
         }
     }
 
+    /// The cross of the app: with something at work the owner is asked first.
+    fn leave(&mut self, ctx: &egui::Context) {
+        // A second click on the cross means it.
+        if self.leaving || self.base.shot.is_some() || !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        if self.open.iter().filter_map(|p| p.app.as_ref()).any(App::at_work) {
+            self.leaving = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            // It may have been closed from the taskbar.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+    }
+
+    fn ask_to_leave(&mut self, ui: &mut Ui) {
+        if !self.leaving {
+            return;
+        }
+        let count: usize = self.open.iter().filter_map(|p| p.app.as_ref()).map(App::working).sum();
+        let text = match count {
+            0 => "Something is still going on.".to_owned(),
+            1 => "1 conversation is at work.".to_owned(),
+            n => format!("{n} conversations are at work."),
+        };
+        let mut keep = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let window = egui::Window::new("Close Claude HUD?").collapsible(false).resizable(false);
+        window.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
+            ui.label(format!("{text} Closing the app stops that."));
+            ui.label("Conversations stay in the list. Auto-Run can go on there later with Continue.");
+            ui.horizontal(|ui| {
+                if ui.button(RichText::new("Stop and close").color(theme::BAD)).clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                keep |= ui.button("Keep it open").clicked();
+            });
+        });
+        if keep {
+            self.leaving = false;
+            self.focus();
+        }
+    }
+
     /// Reads what can be chosen in the defaults, once.
     fn look(&mut self) {
         if !self.settings || self.looking || matches!(self.page.known, Some(Ok(_))) {
@@ -900,6 +946,7 @@ impl eframe::App for Window {
         }
         self.sync();
         self.set_title();
+        self.leave(ctx);
         self.closing.retain(|t| !t.is_finished());
     }
 
@@ -922,6 +969,7 @@ impl eframe::App for Window {
         self.key_list(ui);
         self.settings(ui);
         self.ask_to_close(ui);
+        self.ask_to_leave(ui);
         self.new_project(ui);
         if let Some(app) = self.app_mut() {
             app.ui(ui);
@@ -952,6 +1000,8 @@ impl eframe::App for Window {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        // Claude can take seconds to end, and until then a window would only hang there.
+        claude_link::hide_windows();
         let mut ending = std::mem::take(&mut self.closing);
         for p in self.open.drain(..).chain(self.closed.drain(..)) {
             ending.extend(p.after);
@@ -985,11 +1035,12 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
     let (color, state) = match sign {
         Sign::Asks => (theme::WARN, "Asks you"),
         Sign::Working => (theme::ACCENT, "Working"),
+        Sign::Limit => (theme::WARN, "Goes on once the usage limit has reset"),
         Sign::Done => (theme::GOOD, "Done"),
         Sign::Quiet => (theme::DIM, if p.app.is_some() { "Open" } else { "Starts when you open it" }),
     };
     let dot = rect.left_center() + vec2(13.0, 0.0);
-    if sign == Sign::Quiet {
+    if matches!(sign, Sign::Quiet | Sign::Limit) {
         paint.circle_stroke(dot, 3.0, Stroke::new(1.0, color));
     } else {
         paint.circle_filled(dot, 4.0, color);
@@ -1009,7 +1060,8 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
         ui.painter().text(cross.center(), Align2::CENTER_CENTER, "✖", TextStyle::Small.resolve(ui.style()), color);
     }
     let closed = x.on_hover_text("Close (Ctrl+W)").clicked();
-    (r.on_hover_text(format!("{}\n{state}", p.cwd.display())), closed)
+    let auto = p.app.as_ref().map(|a| format!("\n{}", a.auto_state())).unwrap_or_default();
+    (r.on_hover_text(format!("{}\n{state}{auto}", p.cwd.display())), closed)
 }
 
 /// The folder that most of these are in; the first of equals.

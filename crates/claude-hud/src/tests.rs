@@ -3,11 +3,12 @@ use crate::{
     attach,
     autorun::{self, Auto, Mode, Moment},
     changes,
-    chat::{Chat, Detail, Item, Limit, summary},
+    chat::{Chat, Detail, Do, Item, Limit, summary},
     gauges, history, icon, intro,
     notify::Notify,
     rewind::{Choice, Files},
     rules::{self, Kind, Rules},
+    saved,
     settings::{self, Advice, Choices, Known, Skill, Store},
     window::{Kept, Restart, Window, make, usual_place},
 };
@@ -2057,7 +2058,10 @@ fn happens(chat: &mut Chat, v: &serde_json::Value) -> Option<String> {
     let event = Event::parse(&v.to_string());
     let moment = Moment::of(&event);
     chat.apply(event);
-    chat.steer(&moment)
+    match chat.steer(&moment)? {
+        Do::Send(text) => Some(text),
+        other => Some(format!("{other:?}")),
+    }
 }
 
 fn compacted(chat: &mut Chat, trigger: &str, left: u64) -> Option<String> {
@@ -2111,6 +2115,67 @@ fn in_the_middle_of_a_turn_it_is_told_once_to_come_to_a_safe_point() {
     assert_eq!(chat.auto.tokens, Some(410_000), "agents have their own context");
     let end = json!({"type":"result","terminal_reason":"completed","result":"safe"});
     assert!(happens(&mut chat, &end).unwrap().starts_with("/compact"));
+}
+
+#[test]
+fn a_conversation_that_compacts_itself_is_told_so() {
+    for mode in [Mode::Compact, Mode::Run] {
+        let mut chat = auto(mode);
+        assert!(chat.auto.news().is_none_or(|n| !n.contains("compacts itself")), "a first message stays as it is");
+        chat.auto.tokens = Some(200_000);
+        assert!(chat.auto.news().unwrap().contains("compacts itself"), "from half the limit on");
+        assert_eq!(chat.auto.news(), None, "told once");
+        let tool = |tokens: u64| {
+            json!({"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}],
+                "usage":{"input_tokens":tokens}}})
+        };
+        assert_eq!(happens(&mut chat, &tool(279_000)), None);
+        assert!(happens(&mut chat, &tool(280_000)).unwrap().contains("filling up"), "at 70%");
+        assert_eq!(happens(&mut chat, &tool(300_000)), None);
+        assert!(happens(&mut chat, &tool(400_000)).unwrap().contains("safe point"));
+        assert!(happens(&mut chat, &json!({"type":"result","result":"ok"})).unwrap().starts_with("/compact"));
+        let sent = compacted(&mut chat, "manual", 30_000).unwrap();
+        assert!(sent.contains("Catch up now") && sent.contains("never stop"), "again after a compaction: {sent}");
+        assert_eq!(happens(&mut chat, &tool(60_000)), None);
+        assert!(happens(&mut chat, &tool(290_000)).unwrap().contains("filling up"), "and again");
+        chat.auto.mode = Mode::Off;
+        assert!(chat.auto.news().unwrap().contains("no longer compacts itself"));
+    }
+    for mode in [Mode::Off, Mode::Fresh, Mode::Restart] {
+        let mut chat = auto(mode);
+        chat.auto.tokens = Some(390_000);
+        assert!(chat.auto.news().is_none_or(|n| !n.contains("compacts itself")), "{mode:?}");
+    }
+}
+
+#[test]
+fn a_reply_that_asks_for_a_new_session_goes_back_once() {
+    let full = "This window is full. Please start a new session and say \"continue\".";
+    let mut chat = auto(Mode::Compact);
+    chat.auto.news();
+    assert!(reply(&mut chat, 380_000, false, full).unwrap().contains("not needed"));
+    assert_eq!(reply(&mut chat, 380_000, false, full), None, "once");
+    chat.auto.spoken();
+    assert!(reply(&mut chat, 380_000, false, full).is_some(), "again in the next turn");
+    // Nothing would come of it at the plan limit; the other modes have their own ways.
+    let mut chat = auto(Mode::Compact);
+    chat.auto.news();
+    chat.limits = vec![Limit { name: "five_hour".into(), used: 0.96, resets: None }];
+    assert_eq!(reply(&mut chat, 1000, false, full), None);
+    for mode in [Mode::Off, Mode::Restart] {
+        assert_eq!(reply(&mut auto(mode), 1000, false, full), None);
+    }
+    for text in ["Type /clear, then continue.", "The context is almost full: open a fresh chat and type **continue**"] {
+        assert!(autorun::asks_for_new_session(text), "{text}");
+    }
+    for text in [
+        "Done. Next I look at the tests and continue with the docs.",
+        "Say continue if you like the plan.",
+        "The next session starts at step 3.",
+        "",
+    ] {
+        assert!(!autorun::asks_for_new_session(text), "{text}");
+    }
 }
 
 #[test]
@@ -2172,6 +2237,204 @@ fn auto_run_goes_on_until_it_is_done_stopped_or_idle() {
     assert!(compacted(&mut chat, "manual", 500).unwrap().contains("the same test fails twice"));
     chat.auto.mode = Mode::Compact;
     assert!(compacted(&mut chat, "manual", 500).unwrap().contains("Auto-Run is OFF"));
+}
+
+#[test]
+fn a_fresh_conversation_takes_over_once_all_is_saved() {
+    for mode in [Mode::Fresh, Mode::Restart] {
+        let mut chat = auto(mode);
+        chat.auto.agents = true;
+        chat.auto.wanted = 300_000;
+        chat.auto.news();
+        assert!(reply(&mut chat, 300_000, true, "").unwrap().contains("Wrap up now"), "in the middle of a turn");
+        let end = |text: &str| json!({"type":"result","terminal_reason":"completed","result":text});
+        assert_eq!(happens(&mut chat, &end("Which one?\nAUTO-RUN WAITING")), None, "the owner is asked first");
+        assert_eq!(happens(&mut chat, &end("All saved.\n**AUTO-RUN WRAPPED**")).unwrap(), "Check");
+        assert!(!chat.idle(), "the process stays");
+        let Some(Do::Send(sent)) = chat.checked(&["M app.rs".into()]) else { panic!() };
+        assert!(sent.contains("M app.rs") && sent.contains("UNCOMMITTED-OK:"), "{sent}");
+        assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")).unwrap(), "Check");
+        assert_eq!(chat.checked(&[]), Some(Do::Restart));
+
+        let mut next = chat.successor();
+        assert_eq!((next.auto.mode, next.auto.agents, next.auto.wanted), (mode, true, 300_000));
+        assert_eq!(next.auto.tokens, None);
+        let first = next.auto.first();
+        assert_eq!(first.is_some(), mode == Mode::Fresh, "only Auto-Run goes on by itself");
+        assert!(first.is_none_or(|f| f.contains("handoff") && f.contains("Get it done is ON")));
+    }
+}
+
+#[test]
+fn work_that_is_not_saved_keeps_the_conversation() {
+    let end = |text: &str| json!({"type":"result","terminal_reason":"completed","result":text});
+    let dirty = ["M app.rs".to_owned()];
+    let mut chat = auto(Mode::Restart);
+    for _ in 0..3 {
+        assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")).unwrap(), "Check");
+        assert!(matches!(chat.checked(&dirty), Some(Do::Send(_))));
+    }
+    assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")).unwrap(), "Check");
+    assert_eq!(chat.checked(&dirty), None);
+    assert!(matches!(chat.items.last(), Some(Item::Note { text, .. }) if text.contains("could not be saved")));
+    assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")), None, "until the owner speaks");
+
+    // A reason lets changes through, but not work that still runs.
+    chat.auto.spoken();
+    assert_eq!(happens(&mut chat, &end("UNCOMMITTED-OK: the owner's edit\nAUTO-RUN WRAPPED")).unwrap(), "Restart");
+    let tasks = json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a","task_type":"local_bash"}]});
+    happens(&mut chat, &tasks);
+    let sent = happens(&mut chat, &end("UNCOMMITTED-OK: x\nAUTO-RUN WRAPPED")).unwrap();
+    assert!(sent.contains("still runs"), "{sent}");
+    assert_eq!(happens(&mut chat, &end("Waiting for the build.")), None, "woken when it ends");
+
+    // What the owner says while the project is looked at comes first, and so does another mode.
+    let mut chat = auto(Mode::Restart);
+    assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")).unwrap(), "Check");
+    chat.auto.spoken();
+    assert_eq!(chat.checked(&[]), None);
+    assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")).unwrap(), "Check");
+    chat.busy = true;
+    assert_eq!(chat.checked(&[]), None);
+    chat.busy = false;
+    assert_eq!(happens(&mut chat, &end("AUTO-RUN WRAPPED")).unwrap(), "Check");
+    chat.auto.mode = Mode::Compact;
+    assert_eq!(chat.checked(&[]), None);
+}
+
+#[test]
+fn conversations_that_only_hand_over_come_to_an_end() {
+    let mut chat = auto(Mode::Fresh);
+    let wrapped = json!({"type":"result","terminal_reason":"completed","result":"AUTO-RUN WRAPPED"});
+    for _ in 0..3 {
+        assert_eq!(happens(&mut chat, &wrapped).unwrap(), "Check");
+        assert_eq!(chat.checked(&[]), Some(Do::Restart));
+        chat = chat.successor();
+    }
+    assert_eq!(happens(&mut chat, &wrapped).unwrap(), "Check");
+    assert_eq!(chat.checked(&[]), None);
+    assert!(matches!(chat.items.last(), Some(Item::Note { text, .. }) if text.starts_with("Auto-Run paused")));
+}
+
+#[test]
+fn what_the_usage_limit_stopped_goes_on_after_the_reset() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    // As Claude Code 2.1.357 reported it.
+    let used_up = |resets: u64| {
+        json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":resets,"rateLimitType":"five_hour",
+            "overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false}})
+    };
+    let failed = json!({"type":"result","is_error":true,"result":"You've hit your 5-hour limit"});
+    for mode in [Mode::Compact, Mode::Run] {
+        let mut chat = auto(mode);
+        chat.auto.news();
+        happens(&mut chat, &used_up(now + 7200));
+        assert_eq!(happens(&mut chat, &failed), None);
+        assert!(
+            matches!(chat.items.last(), Some(Item::Note { text, .. }) if text.contains("in 2 h 1 min")),
+            "{:?}",
+            notes(&chat)
+        );
+        assert!(!chat.idle() && !chat.auto.stands(), "its process stays");
+        assert_eq!(chat.after_reset(), None, "not yet");
+        chat.auto.later();
+        let Some(Do::Send(sent)) = chat.after_reset() else { panic!() };
+        assert!(sent.starts_with(autorun::TAG) && sent.contains("has now reset") && chat.busy, "{sent}");
+        assert_eq!(sent.contains("Then go on with the next step"), mode == Mode::Run);
+        chat.busy = false;
+        assert_eq!(chat.after_reset(), None, "once");
+    }
+    // The owner was faster, the owner stopped it, another error, the limit of the week, no auto mode: nothing by itself.
+    let mut chat = Chat::default();
+    happens(&mut chat, &used_up(now + 60));
+    happens(&mut chat, &failed);
+    chat.auto.spoken();
+    assert_eq!(chat.auto.waits(), None);
+    happens(&mut chat, &json!({"type":"result","terminal_reason":"aborted_streaming"}));
+    assert_eq!(chat.auto.waits(), None);
+    happens(&mut chat, &json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":now + 60}}));
+    happens(&mut chat, &failed);
+    assert_eq!(chat.auto.waits(), None);
+    happens(&mut chat, &used_up(now + 3 * 86_400));
+    happens(&mut chat, &failed);
+    assert_eq!(chat.auto.waits(), None);
+    let mut off = auto(Mode::Off);
+    happens(&mut off, &used_up(now + 60));
+    happens(&mut off, &failed);
+    assert_eq!(off.auto.waits(), None);
+}
+
+#[test]
+fn auto_run_waits_for_continue_in_a_conversation_opened_again() {
+    let mut a = Auto::default();
+    a.reopened = true;
+    assert!(!a.stands(), "nothing to go on with in the usual mode");
+    (a.mode, a.agents) = (Mode::Fresh, true);
+    assert!(a.stands(), "it waits for the owner");
+    let sent = a.go_on();
+    assert!(sent.contains("clicked Continue") && sent.contains("Auto-Run is ON") && sent.contains("Get it done is ON"));
+    assert!(!a.stands());
+    for mode in Mode::ALL {
+        assert_eq!(Mode::read(mode.key()), Some(mode), "every mode can be kept in the settings");
+    }
+}
+
+#[test]
+fn closing_the_app_asks_only_while_something_works() {
+    let mut w = window(no_claude());
+    let close = |w: &mut Harness<'static, Window>| {
+        let root = w.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+        root.events.push(egui::ViewportEvent::Close);
+        w.step();
+        w.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.clear();
+        w.run_steps(3);
+    };
+    w.run_steps(3);
+    close(&mut w);
+    assert!(!w.state().leaving, "nothing works: it closes at once");
+    w.state_mut().chat.ended = false;
+    w.state_mut().chat.busy = true;
+    close(&mut w);
+    assert!(w.state().leaving);
+    w.get_by_label_contains("1 conversation is at work");
+    w.get_by_label("Keep it open").click();
+    w.run_steps(3);
+    assert!(!w.state().leaving && w.query_by_label("Stop and close").is_none());
+}
+
+/// Without the settings of this PC. `false`: the tool is not installed.
+fn run(dir: &Path, tool: &str, args: &[&str]) -> bool {
+    let mut c = std::process::Command::new(tool);
+    c.args(args).current_dir(dir).env("HGPLAIN", "1").env("HGRCPATH", "");
+    c.env("GIT_CONFIG_GLOBAL", "NUL").env("GIT_CONFIG_SYSTEM", "NUL");
+    let Ok(out) = c.output() else { return false };
+    assert!(out.status.success(), "{tool} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    true
+}
+
+#[test]
+fn uncommitted_work_is_seen_in_git_and_mercurial() {
+    let none = project();
+    assert_eq!(saved::uncommitted(none.path()), Vec::<String>::new(), "no repo");
+    let git: &[&[&str]] = &[
+        &["init"],
+        &["add", "app.rs", "note.txt"],
+        &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "x"],
+    ];
+    let hg: &[&[&str]] = &[&["init"], &["add", "app.rs", "note.txt"], &["commit", "-u", "t", "-m", "x"]];
+    for (tool, steps) in [("git", git), ("hg", hg)] {
+        let dir = project();
+        if !steps.iter().all(|args| run(dir.path(), tool, args)) {
+            eprintln!("{tool} is not installed: not checked");
+            continue;
+        }
+        let deep = dir.path().join("my docs/deep");
+        assert_eq!(saved::uncommitted(&deep), Vec::<String>::new(), "{tool}: a new file it does not know is no loss");
+        std::fs::write(dir.path().join("app.rs"), "changed").unwrap();
+        std::fs::remove_file(dir.path().join("note.txt")).unwrap();
+        let left = saved::uncommitted(&deep);
+        assert!(left.len() == 2 && left[0].contains("app.rs"), "{tool}: {left:?}");
+    }
 }
 
 #[test]
@@ -2411,5 +2674,110 @@ fn live_auto_run_does_one_step_after_the_other_and_ends() {
     let chat = &w.state().chat;
     assert!(notes(chat).iter().filter(|n| **n == "Auto-Run is on.").count() >= 2, "{:?}", notes(chat));
     assert!(texts(chat).last().unwrap().contains("AUTO-RUN DONE"), "{:?}", texts(chat));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_fresh_conversation_goes_on_from_the_handoff() {
+    let dir = project();
+    std::fs::write(dir.path().join("HANDOFF.md"), "# Start here\nNext step: write one.txt.\n").unwrap();
+    assert!(run(dir.path(), "git", &["init"]) && run(dir.path(), "git", &["add", "."]));
+    run(dir.path(), "git", &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "x"]);
+    let mut w = haiku(dir.path(), "Read,Write,Edit");
+    w.state_mut().choose(Choices { auto: Some(Mode::Fresh), ..Choices::default() });
+    let work = "This is a test of handing over, you have no tool to commit. Do exactly this: write one.txt containing 1. Then write \
+        HANDOFF.md anew: '# Start here' and 'Next and last step: write two.txt containing the word PELICAN, then all work is done \
+        (AUTO-RUN DONE).' Then end your reply with these two lines:\nUNCOMMITTED-OK: test\nAUTO-RUN WRAPPED";
+    w.state_mut().say(work.into());
+    wait(&mut w, |a| a.chat.session_id.is_some());
+    let first = w.state().chat.session_id.clone();
+    wait(&mut w, |a| !a.chat.busy && a.chat.session_id.is_some() && a.chat.session_id != first);
+    let chat = &w.state().chat;
+    assert!(notes(chat)[0].starts_with("A fresh conversation took over"), "{:?}", notes(chat));
+    let two = std::fs::read_to_string(dir.path().join("two.txt")).unwrap_or_default();
+    assert!(two.contains("PELICAN"), "{:?} {:?}", texts(chat), notes(chat));
+    assert!(texts(chat).last().unwrap().contains("AUTO-RUN DONE"), "{:?}", texts(chat));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_conversation_in_the_background_is_taken_over_too() {
+    let dir = project();
+    let mut w = haiku(dir.path(), "Write");
+    w.state_mut().chat.auto.mode = Mode::Restart;
+    let work =
+        "Write a.txt containing 1. Then end your reply with these two lines:\nUNCOMMITTED-OK: test\nAUTO-RUN WRAPPED";
+    w.state_mut().say(work.into());
+    w.run_steps(3);
+    w.get_by_label("New chat").click();
+    w.run_steps(3);
+    assert_eq!(w.state().parked.len(), 1);
+    let (on_screen, old) = (w.state().generation(), w.state().parked[0].generation);
+    wait(&mut w, |a| a.parked[0].generation != old);
+    let p = &w.state().parked[0];
+    assert!(dir.path().join("a.txt").exists());
+    assert!(notes(&p.chat)[0].starts_with("A fresh conversation took over"), "{:?}", notes(&p.chat));
+    assert!(p.session.is_some() && !p.chat.busy && p.chat.auto.mode == Mode::Restart);
+    assert_eq!(w.state().generation(), on_screen, "what is on screen stays");
+    assert_eq!(w.state().chat.auto.mode, Mode::Compact);
+    assert_eq!(w.state().sign(), Sign::Quiet, "nothing works any more, and the project is on screen");
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_auto_run_goes_on_with_continue_after_the_app_was_closed() {
+    let dir = project();
+    let runs = Choices { auto: Some(Mode::Run), ..Choices::default() };
+    let mut w = haiku(dir.path(), "Write");
+    let work = "We write one.txt and two.txt, each containing its number. For now only one.txt, then end your turn. When you are told \
+        to go on, write two.txt, and then all the work is done.";
+    w.state_mut().say(work.into());
+    wait(&mut w, |a| !a.chat.busy);
+    assert!(dir.path().join("one.txt").exists() && !dir.path().join("two.txt").exists());
+    w.state_mut().choose(runs.clone());
+    w.run_steps(3);
+    assert!(w.query_by_label("Continue").is_none(), "it starts with the next message");
+    let id = w.state().chat.session_id.clone().unwrap();
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+    drop(w);
+
+    let mut w = haiku(dir.path(), "Write");
+    w.state_mut().choose(runs);
+    let file = crate::history::file_of(&w.state().start.cwd, &id).unwrap();
+    w.state_mut().resume(id, file);
+    wait(&mut w, |a| a.chat.auto.mode == Mode::Run && a.session.is_some());
+    w.run_steps(10);
+    assert!(!w.state().chat.busy && !dir.path().join("two.txt").exists(), "nothing by itself");
+    w.get_by_label("Continue").click();
+    w.run_steps(3);
+    wait(&mut w, |a| !a.chat.busy);
+    assert!(dir.path().join("two.txt").exists(), "{:?} {:?}", texts(&w.state().chat), notes(&w.state().chat));
+    assert!(w.query_by_label("Continue").is_none());
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_request_for_a_new_session_is_sent_back() {
+    let dir = project();
+    let mut w = haiku(dir.path(), "Write");
+    let work = "This is a test. Your first reply is exactly this line and nothing else: This window is full, open a new session and say \
+        \"continue\". When you are told that this is not needed, write the file one.txt containing 1, then reply: done";
+    w.state_mut().say(work.into());
+    wait(&mut w, |a| !a.chat.busy);
+    let chat = &w.state().chat;
+    assert!(
+        notes(chat).iter().any(|n| n.starts_with("You ask the user for a new session")),
+        "{:?} {:?}",
+        texts(chat),
+        notes(chat)
+    );
+    assert!(dir.path().join("one.txt").exists(), "{:?}", texts(chat));
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }

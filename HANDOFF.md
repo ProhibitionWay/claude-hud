@@ -3,7 +3,7 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking. For the owner's own use.
 
-**Phase:** 1 to 5 and hidden window control (3e) are built, settings per project (v0.19.0) and permission rules (v0.20.1, also from a question in the chat). Compacting at a limit and Auto-Run (v0.21.0). What is not native works in the `claude` tab: `docs/PARITY.md`.
+**Phase:** 1 to 5 and hidden window control (3e) are built, settings per project (v0.19.0) and permission rules (v0.20.1, also from a question in the chat). Auto modes: compacting, Auto-Run, Auto-Restart, going on after a reset (v0.23.0). What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 ## Next steps
 1. **Work on the app itself** with the owner: what they saw while using it comes first (files: `view.rs`, `app.rs`, `window.rs`).
@@ -16,7 +16,7 @@ without breaking. For the owner's own use.
 - `settings.rs` choices per project (`Store`: `%APPDATA%\claude-hud\projects\*.json`, `defaults.json`), skills (`look`, `advise`), the page;
   `App::choose`, `apply`, `show_page`; defaults and "New project" in `window.rs`. Given to Claude by `--settings`, never written to its files.
 - `rules.rs` permission rules (in `Choices`), drawn on the same page; `give_rules`, `rules_answer` in `app.rs` send them and check what Claude took.
-- `autorun.rs` compacting at a limit, Auto-Run, "Get it done"; `Chat::steer`, `Choices::tune` (settings). Steps 2 and 3 are open: `docs/AUTORUN.md`.
+- `autorun.rs` compacting at a limit, Auto-Run, "Get it done"; `Chat::steer`, `Choices::tune` (settings). `App::act`, `take_over`; `saved.rs` asks git. `docs/AUTORUN.md`.
 - `gauges.rs` the bars left of the message field (`App::below`, `Foot`).
 - `chat.rs` events to items (no drawing), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
 - `parked.rs` conversations at work off screen: `App::park`, `unpark`. Each has its own `generation`, used once.
@@ -33,8 +33,8 @@ without breaking. For the owner's own use.
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.22.3`
-  (2026-12-23, owner's OK).
+- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.22.3`;
+  v0.23.0 (`feature/auto-restart`, `fix/auto-compact-note` merged) waits for the owner's OK.
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
@@ -46,7 +46,7 @@ without breaking. For the owner's own use.
 
 ## Not checked
 - `live_command_panel...` failed once in 7 runs (`tab_busy` stayed on) with both live suites running.
-- A real conversation at 400k, a long Auto-Run, the phone notification from inside the app.
+- A real conversation at 400k, a long Auto-Run, a real usage reset, the phone notification from inside the app.
 - By hand: dragging tabs with a real mouse, many tabs (they shrink, then scroll), a restart with "conversations" in the real app.
 - More to try by hand: `docs/archive/2026-12-23.md`, "Not checked, v0.21.0".
 

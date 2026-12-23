@@ -4,7 +4,7 @@ use crate::{
     attach::{self, Pick, Picture},
     autorun::{self, Moment},
     changes::{self, Click},
-    chat::{Chat, Detail, Item, Shell},
+    chat::{Chat, Detail, Do, Item, Shell},
     commands::{self, Action},
     gauges,
     history::{self, Saved},
@@ -12,6 +12,7 @@ use crate::{
     parked::{self, Parked},
     rewind::{self, Choice, Files, Rewind},
     rules::{Kind, Rules},
+    saved,
     settings::{self, Advice, Choices, Known, MODE, Page, Skill, Store},
     shell,
     terminal::Terminal,
@@ -58,6 +59,8 @@ enum Msg {
     /// What can be chosen in this project, and which skills a small Claude would keep.
     Known(Result<Known, String>),
     Advice(Result<BTreeMap<String, Advice>, String>),
+    /// What is not committed, for the wrap-up of this conversation.
+    Saved(u64, Vec<String>),
     /// A `!command` has ended.
     Shell(u64, shell::Output),
 }
@@ -146,6 +149,8 @@ pub enum Sign {
     Quiet,
     /// Something ended since the project was last on screen.
     Done,
+    /// Goes on by itself once the usage limit has reset.
+    Limit,
     Working,
     Asks,
 }
@@ -249,6 +254,16 @@ pub struct App {
     shells: u64,
     /// Claude goes on from this line of the saved file. It counts until something new is said: only that makes the new branch.
     resume_at: Option<String>,
+}
+
+/// What a conversation that took over begins with, if it does not wait for the owner.
+fn first_words(session: Option<&Session>, chat: &mut Chat) {
+    if let Some(s) = session
+        && let Some(text) = chat.auto.first()
+    {
+        s.say(&text);
+        chat.busy = true;
+    }
 }
 
 /// All of them each time, see [`Rules::written`]. Gives back the id of the question which ones Claude took.
@@ -613,6 +628,7 @@ impl App {
         match () {
             () if all().any(|c| !c.asks.is_empty()) => Sign::Asks,
             () if all().any(|c| c.busy) || self.tab_busy && matches!(self.tab, Tab::Open(_)) => Sign::Working,
+            () if all().any(|c| c.auto.waits().is_some()) => Sign::Limit,
             () if self.news => Sign::Done,
             () => Sign::Quiet,
         }
@@ -764,6 +780,11 @@ impl App {
         self.show(Chat::default());
         self.launch(None);
         self.list_sessions();
+    }
+
+    #[cfg(test)]
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     fn renumber(&mut self) {
@@ -995,45 +1016,152 @@ impl App {
         self.outdated = false;
         self.session_exe.clone_from(&self.start.exe);
         self.chat.tasks.clear();
+        let resume_at = self.resume_at.clone().filter(|_| resume.is_some());
+        match self.start_claude(self.generation, resume, resume_at, self.chat.mode.clone()) {
+            Ok(session) => self.session = Some(session),
+            Err(e) => {
+                self.chat.ended = true;
+                self.chat.note(format!("Claude did not start: {e}"), true);
+            }
+        }
+    }
+
+    /// Its events come with this number.
+    fn start_claude(
+        &mut self,
+        generation: u64,
+        resume: Option<String>,
+        resume_at: Option<String>,
+        mode: Option<String>,
+    ) -> std::io::Result<Session> {
         let wants = self.wants();
         let tools = self.start.tools.iter().flat_map(|t| ["--mcp-config".to_owned(), t.clone()]);
         let skills = wants.skill_settings().into_iter().flat_map(|s| ["--settings".to_owned(), s.to_string()]);
         let options = Options {
             exe: self.start.exe.clone(),
             cwd: self.start.cwd.clone(),
-            resume_at: self.resume_at.clone().filter(|_| resume.is_some()),
+            resume_at,
             resume,
             model: wants.model,
-            permission_mode: self.chat.mode.clone().or(wants.mode),
+            permission_mode: mode.or(wants.mode),
             effort: wants.effort,
             extra_args: tools.chain(skills).chain(self.start.extra_args.iter().cloned()).collect(),
             ..Options::default()
         };
-        match Session::start(&options) {
-            Ok((session, events)) => {
-                // A request, not an option: a Claude that no longer knows the mode says no, but starts.
-                let given = options.extra_args.iter().any(|a| a == "--permission-mode");
-                if options.permission_mode.is_none() && !given {
-                    session.set_permission_mode(MODE);
-                }
-                // Not with `--settings`: Claude would not let go of them when they are removed here.
-                if !wants.rules.is_empty() {
-                    self.rules_id = Some((self.generation, give_rules(&session, &wants.rules)));
-                }
-                self.session = Some(session);
-                let (tx, ctx, generation) = (self.tx.clone(), self.ctx.clone(), self.generation);
-                thread::spawn(move || {
-                    for e in events {
-                        let _ = tx.send(Msg::Claude(generation, Box::new(e)));
-                        ctx.request_repaint();
-                    }
-                });
-            }
-            Err(e) => {
-                self.chat.ended = true;
-                self.chat.note(format!("Claude did not start: {e}"), true);
+        let (session, events) = Session::start(&options)?;
+        // A request, not an option: a Claude that no longer knows the mode says no, but starts.
+        let given = options.extra_args.iter().any(|a| a == "--permission-mode");
+        if options.permission_mode.is_none() && !given {
+            session.set_permission_mode(MODE);
+        }
+        // Not with `--settings`: Claude would not let go of them when they are removed here.
+        if !wants.rules.is_empty() {
+            let id = give_rules(&session, &wants.rules);
+            if generation == self.generation {
+                self.rules_id = Some((generation, id));
             }
         }
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            for e in events {
+                let _ = tx.send(Msg::Claude(generation, Box::new(e)));
+                ctx.request_repaint();
+            }
+        });
+        Ok(session)
+    }
+
+    /// Conversations that the usage limit stopped go on once it has reset.
+    fn after_reset(&mut self) {
+        let mut due = Vec::new();
+        let here = self.session.as_ref().map(|_| (self.generation, &mut self.chat));
+        let parked = self.parked.iter_mut().filter(|p| p.session.is_some()).map(|p| (p.generation, &mut p.chat));
+        for (generation, chat) in here.into_iter().chain(parked) {
+            if let Some(left) = chat.auto.waits() {
+                // Not in one go: the computer may sleep in between.
+                self.ctx.request_repaint_after(left.clamp(Duration::from_secs(1), Duration::from_secs(60)));
+            }
+            due.extend(chat.after_reset().map(|what| (generation, what)));
+        }
+        for (generation, what) in due {
+            self.act(generation, what);
+        }
+    }
+
+    /// How the auto mode of the conversation on screen stands, for its tab.
+    pub fn auto_state(&self) -> String {
+        let a = &self.chat.auto;
+        let more = match (a.waits(), a.tokens) {
+            (Some(left), _) => format!(", goes on in {}", autorun::time(left)),
+            _ if a.stands() => ", waits for Continue".into(),
+            (_, Some(now)) => format!(", {} of {}", autorun::short(now), autorun::short(a.limit())),
+            _ => String::new(),
+        };
+        format!("{}{more}", a.mode.name())
+    }
+
+    /// Conversations at work, or going on by themselves later.
+    pub fn working(&self) -> usize {
+        std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat)).filter(|c| !c.ended && !c.idle()).count()
+    }
+
+    /// Does what the auto mode of this conversation wants, on screen or not.
+    fn act(&mut self, generation: u64, what: Do) {
+        let parked = self.parked.iter().position(|p| p.generation == generation);
+        match what {
+            Do::Send(text) => {
+                let session = parked.map_or(self.session.as_ref(), |i| self.parked[i].session.as_ref());
+                session.inspect(|s| s.say(&text));
+            }
+            Do::Check => {
+                let cwd = self.start.cwd.clone();
+                self.background(move || Msg::Saved(generation, saved::uncommitted(&cwd)));
+            }
+            Do::Restart => self.take_over(parked),
+        }
+    }
+
+    /// A fresh conversation in the place of this one, whose process ends: nothing of it may go on beside the new one.
+    fn take_over(&mut self, parked: Option<usize>) {
+        let chat = if let Some(i) = parked {
+            let mut chat = self.parked[i].chat.successor();
+            self.last_generation += 1;
+            let generation = self.last_generation;
+            let session = self
+                .start_claude(generation, None, None, chat.mode.clone())
+                .inspect_err(|e| {
+                    chat.ended = true;
+                    chat.note(format!("Claude did not start: {e}"), true);
+                })
+                .ok();
+            let next = Parked {
+                generation,
+                exe: self.start.exe.clone(),
+                session,
+                chat,
+                context: None,
+                resume_at: None,
+                busy_since: None,
+            };
+            let old = std::mem::replace(&mut self.parked[i], next);
+            self.end(old.session);
+            let p = &mut self.parked[i];
+            first_words(p.session.as_ref(), &mut p.chat);
+            &p.chat
+        } else {
+            let old = self.session.take();
+            self.end(old);
+            self.show(self.chat.successor());
+            self.launch(None);
+            first_words(self.session.as_ref(), &mut self.chat);
+            &self.chat
+        };
+        // It waits for the owner, or did not start.
+        if !chat.busy {
+            self.alert = true;
+            self.news = true;
+        }
+        self.list_sessions();
     }
 
     fn receive(&mut self) {
@@ -1042,7 +1170,11 @@ impl App {
                 Msg::Claude(g, event) if g == self.generation => self.event(*event),
                 Msg::Claude(g, event) if self.parked.iter().any(|p| p.generation == g) => {
                     let (wanted, turn_end) = (self.start.notify.wants(&event), matches!(*event, Event::TurnEnd(_)));
-                    let goes_on = self.parked.iter_mut().find(|p| p.generation == g).is_some_and(|p| p.apply(*event));
+                    let what = self.parked.iter_mut().find(|p| p.generation == g).and_then(|p| p.apply(*event));
+                    let goes_on = what.is_some();
+                    if let Some(what) = what {
+                        self.act(g, what);
+                    }
                     self.alert |= wanted && !goes_on;
                     if turn_end {
                         self.news |= !goes_on;
@@ -1055,6 +1187,7 @@ impl App {
                         Ok(chat) => {
                             self.chat = Chat { busy: false, session_id: Some(id.clone()), ..*chat };
                             self.wants().tune(&mut self.chat.auto);
+                            self.chat.auto.reopened = true;
                             self.launch(Some(id));
                         }
                         Err(e) => self.chat.note(format!("Could not read the session: {e}"), true),
@@ -1070,6 +1203,21 @@ impl App {
                 | Msg::Back(..)
                 | Msg::Switched(..)
                 | Msg::Rewound(..) => {}
+                Msg::Saved(g, left) => {
+                    // Without a process it has ended, or gone on in the terminal.
+                    let here = (g == self.generation && self.session.is_some()).then_some(&mut self.chat);
+                    let parked = self.parked.iter_mut().find(|p| p.generation == g && p.session.is_some());
+                    if let Some(chat) = here.or(parked.map(|p| &mut p.chat)) {
+                        let what = chat.checked(&left);
+                        if let Some(what) = what {
+                            self.act(g, what);
+                        } else if !chat.busy {
+                            // It gave up.
+                            self.alert = true;
+                            self.news = true;
+                        }
+                    }
+                }
                 Msg::Changes(cwd, files) => {
                     if let Some(c) = self.changes.as_mut().filter(|_| cwd == self.start.cwd) {
                         c.fill(files);
@@ -1159,13 +1307,9 @@ impl App {
         }
         let moment = Moment::of(&event);
         self.chat.apply(event);
-        let mut goes_on = false;
-        if let Some(s) = &self.session
-            && let Some(text) = self.chat.steer(&moment)
-        {
-            s.say(&text);
-            goes_on = true;
-        }
+        // Only with a process there is somebody to tell.
+        let what = self.session.is_some().then(|| self.chat.steer(&moment)).flatten();
+        let goes_on = what.is_some();
         self.alert |= wanted && !goes_on;
         if self.chat.busy {
             self.rewind = None; // Claude began a turn by itself
@@ -1175,6 +1319,9 @@ impl App {
             self.context_id = self.session.as_ref().map(|s| s.control("get_context_usage", json!({})));
             self.list_sessions();
             self.read_changes();
+        }
+        if let Some(what) = what {
+            self.act(self.generation, what);
         }
     }
 
@@ -1935,6 +2082,17 @@ impl App {
                         }
                     });
                 }
+                if self.chat.auto.stands()
+                    && !self.chat.busy
+                    && let Some(s) = &self.session
+                    && ui
+                        .button(RichText::new("Continue").color(theme::ACCENT))
+                        .on_hover_text("Auto-Run stands still here. This lets it go on with the next step")
+                        .clicked()
+                {
+                    s.say(&self.chat.auto.go_on());
+                    self.chat.busy = true;
+                }
                 if self.chat.busy {
                     let stop = ui.button(RichText::new("Stop").color(theme::BAD)).on_hover_text("Esc").clicked();
                     if stop || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -2155,6 +2313,7 @@ impl App {
         self.receive();
         self.move_over();
         self.look_at_tab();
+        self.after_reset();
         if std::mem::take(&mut self.alert) {
             self.start.notify.give(ctx);
         }

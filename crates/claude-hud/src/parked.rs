@@ -2,7 +2,7 @@
 
 use crate::{
     autorun::Moment,
-    chat::{Chat, Item},
+    chat::{Chat, Do, Item},
     theme,
 };
 use claude_link::{Event, Session};
@@ -22,16 +22,14 @@ pub struct Parked {
 }
 
 impl Parked {
-    /// `true`: the app told Claude to go on.
-    pub fn apply(&mut self, event: Event) -> bool {
+    pub fn apply(&mut self, event: Event) -> Option<Do> {
         if matches!(event, Event::TurnEnd(_) | Event::Assistant { .. }) {
             self.resume_at = None;
         }
         let moment = Moment::of(&event);
         self.chat.apply(event);
-        let Some(s) = &self.session else { return false };
-        let more = self.chat.steer(&moment);
-        more.inspect(|text| s.say(text)).is_some()
+        self.session.as_ref()?;
+        self.chat.steer(&moment)
     }
 
     pub fn is(&self, id: &str) -> bool {
@@ -51,6 +49,7 @@ impl Parked {
             c if c.ended => ("ended", theme::BAD),
             c if !c.asks.is_empty() => ("asks you", theme::WARN),
             c if c.busy => ("working", theme::ACCENT),
+            c if c.auto.waits().is_some() => ("until the reset", theme::DIM),
             c if !c.idle() => ("waiting", theme::DIM),
             _ => ("done", theme::GOOD),
         }

@@ -3,7 +3,7 @@
 
 use crate::chat::{Limit, Task};
 use claude_link::{Block, Event};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Starts everything the app tells Claude by itself. On screen it is a note, not a message of the owner.
 pub const TAG: &str = "[Claude HUD]";
@@ -16,12 +16,52 @@ const ROOM: u64 = 20_000;
 const NUDGE: Duration = Duration::from_secs(600);
 /// So many replies in a row without any work, and it no longer goes on by itself.
 const EMPTY_ROUNDS: u8 = 3;
+/// A conversation that hands over sooner than this did nothing but read the notes.
+const SHORT: Duration = Duration::from_secs(120);
+/// After the usage limit resets, in seconds: it starts so much later, and only if the reset is not further away than this. The
+/// 5-hour limit is meant; one for the week leaves the owner time to think again.
+const AFTER_RESET: u64 = 60;
+const FARTHEST_RESET: u64 = 6 * 3600;
 /// The last line of a reply that ends or pauses the work.
 const DONE: &str = "AUTO-RUN DONE";
 const WAITING: &str = "AUTO-RUN WAITING";
+/// All is saved: a fresh conversation can take over.
+const WRAPPED: &str = "AUTO-RUN WRAPPED";
+/// A line with the reason why something stays uncommitted.
+const EXCUSE: &str = "UNCOMMITTED-OK:";
+/// So often Claude is asked to finish the wrap-up.
+const TRIES: u8 = 3;
+
+const WRAP: &str = "Wrap up now, a fresh conversation then takes over. Start nothing new and bring the current step to a safe point \
+    (finish or revert a half-done edit). Then follow the project's own wrap-up steps. If it has none: bring the \"start here\" part of \
+    the handoff notes (HANDOFF.md, NextSession.md or what the project names) up to date, so that someone who knows nothing of this \
+    conversation can go on exactly here: the goal, the user's words that still count, what is done, the next step with files, open \
+    questions. Commit; push only as the project's rules say. Let agents and background work finish, or stop them.";
+const UNSAVED: &str = "The wrap-up is not complete, so no fresh conversation took over yet. Finish or stop what still runs, and commit \
+    or revert these:";
+const CONTINUE: &str = "This is a fresh conversation that goes on with earlier work. Read the \"start here\" part of the project's \
+    handoff notes (HANDOFF.md, NextSession.md or what the project names) and the files it names, then go on with the next step.";
+
+const RESET: &str = "The usage limit stopped you and has now reset. Go on exactly where you were: first check what still runs and \
+    what is half done. Stay inside what the user already asked for.";
+const REOPENED: &str = "The user clicked Continue: Auto-Run goes on in this conversation. The app may have been closed in the meantime, \
+    so first check what is half done and what no longer runs, then go on with the next step.";
 
 const WARN: &str = "The context limit of this conversation is reached. Bring the current step to a safe point (finish or revert \
     a half-done edit), start nothing new, and end your turn. The app then compacts the conversation and you go on here.";
+
+/// Without it Claude followed project rules to wrap up at a context limit, and asked the owner for a new session (2026-12-23).
+const COMPACTS: &str = "This conversation compacts itself at its context limit and goes on right here. So never stop, wrap up, hold back \
+    work or ask for a new session, /clear or \"continue\" because of context. The user chose this; it goes before project rules about \
+    stopping or handing over at a context limit. Do commit finished steps and keep the handoff notes current as you go.";
+const COMPACTS_OFF: &str =
+    "This conversation no longer compacts itself at a limit: the project's own rules about context count again.";
+const FILLING: &str = "The context is filling up, and that is fine: this conversation compacts itself at the limit, keeps what matters and \
+    goes on right here. Keep working on what the user asked for, big steps included, and leave nothing for \"the next session\". Commit \
+    finished steps and keep the handoff notes current, so that nothing gets lost.";
+const NOT_NEEDED: &str = "You ask the user for a new session or to say \"continue\". That is not needed: this conversation compacts itself at \
+    the context limit and goes on right here. If work the user asked for is left, go on with it now. If nothing is left, only the user's \
+    answer can move it on, they told you to stop, or you meant something else, say so in one line and end your turn.";
 
 /// The start of what follows the owner's own words after `/compact`.
 const SUMMARY: &str =
@@ -77,6 +117,10 @@ const MORE_AGENTS: &str = "Get it done is on, and you are about to wait with few
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
     Off,
+    /// Keeps working; at the limit or after a phase a fresh conversation takes over.
+    Fresh,
+    /// At the limit it wraps up, and an empty conversation waits for the owner.
+    Restart,
     /// Compacts at the limit, finishes what it was doing and waits for the owner.
     #[default]
     Compact,
@@ -85,12 +129,14 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Off, Mode::Compact, Mode::Run];
+    pub const ALL: [Mode; 5] = [Mode::Off, Mode::Fresh, Mode::Restart, Mode::Compact, Mode::Run];
 
     /// In the files with the settings: stays the same.
     pub fn key(self) -> &'static str {
         match self {
             Mode::Off => "off",
+            Mode::Fresh => "fresh",
+            Mode::Restart => "restart",
             Mode::Compact => "compact",
             Mode::Run => "run",
         }
@@ -103,6 +149,8 @@ impl Mode {
     pub fn name(self) -> &'static str {
         match self {
             Mode::Off => "Off",
+            Mode::Fresh => "Auto-Run",
+            Mode::Restart => "Auto-Restart",
             Mode::Compact => "Auto-Compact-Restart",
             Mode::Run => "Auto-Compact-AutoRun",
         }
@@ -111,9 +159,29 @@ impl Mode {
     pub fn about(self) -> &'static str {
         match self {
             Mode::Off => "The app never tells Claude anything by itself",
+            Mode::Fresh => {
+                "Claude keeps working by itself. At the limit or after a phase it saves its work, and a fresh conversation goes on. \
+                    Starts with your next message"
+            }
+            Mode::Restart => "At the limit Claude saves its work, and a fresh conversation waits for you",
             Mode::Compact => "At the limit Claude compacts, catches up, finishes the job and waits for you",
             Mode::Run => "Claude keeps working by itself, and compacts at the limit. Starts with your next message",
         }
+    }
+
+    /// Keeps working without the owner.
+    pub fn runs(self) -> bool {
+        matches!(self, Mode::Fresh | Mode::Run)
+    }
+
+    /// Compacts at the limit and goes on in the same conversation.
+    pub fn compacts(self) -> bool {
+        matches!(self, Mode::Compact | Mode::Run)
+    }
+
+    /// A fresh conversation takes over, instead of a compaction.
+    pub fn restarts(self) -> bool {
+        matches!(self, Mode::Fresh | Mode::Restart)
     }
 }
 
@@ -123,8 +191,10 @@ pub enum Moment {
     /// Claude uses a tool, so the turn goes on and a message still reaches it.
     Tool,
     Ended(String),
-    /// Stopped by the owner, or by an error.
+    /// Stopped by the owner.
     Broken,
+    /// Ended by an error, such as a used up limit.
+    Failed,
     Other,
 }
 
@@ -136,9 +206,8 @@ impl Moment {
             {
                 Moment::Tool
             }
-            Event::TurnEnd(t) if t.is_error || t.reason.as_ref().is_some_and(|r| r.starts_with("aborted")) => {
-                Moment::Broken
-            }
+            Event::TurnEnd(t) if t.reason.as_ref().is_some_and(|r| r.starts_with("aborted")) => Moment::Broken,
+            Event::TurnEnd(t) if t.is_error => Moment::Failed,
             Event::TurnEnd(t) => Moment::Ended(t.text.clone().unwrap_or_default()),
             _ => Moment::Other,
         }
@@ -149,8 +218,12 @@ impl Moment {
 pub enum Step {
     Say(String),
     Compact,
+    /// Look whether all is committed, then call `checked`.
+    Check,
+    /// A fresh conversation takes over.
+    Restart,
     /// It no longer goes on by itself, and why.
-    Hold(&'static str),
+    Hold(String),
 }
 
 #[derive(Debug)]
@@ -160,7 +233,8 @@ pub struct Auto {
     pub wanted: u64,
     /// "Get it done".
     pub agents: bool,
-    /// What Claude knows of the two.
+    /// What Claude knows of the mode and the box.
+    told_compacts: bool,
     told_run: bool,
     told_agents: bool,
     pub tokens: Option<u64>,
@@ -171,13 +245,30 @@ pub struct Auto {
     /// Compacted, and no reply since.
     fresh: bool,
     warned: bool,
+    /// Told that a filling context is fine.
+    told_filling: bool,
+    /// Its last reply asked for a new session and was sent back.
+    sent_back: bool,
     compacting: bool,
     compacted: bool,
+    /// Wrapping up, and how often it was asked to.
+    wrapping: Option<u8>,
+    /// The project is being looked at; the process has to stay.
+    pub checking: bool,
     /// Until the owner says something.
     held: bool,
     worked: bool,
     empty_rounds: u8,
     nudged: Option<Instant>,
+    /// When the used up limit resets, as Claude said last. In seconds since 1970, like the next one.
+    reset: Option<u64>,
+    /// It goes on by itself then.
+    resume_at: Option<u64>,
+    /// Opened again in a mode that keeps working: waits for the owner's click.
+    pub reopened: bool,
+    born: Instant,
+    /// So many conversations in a row handed over at once.
+    short_lives: u8,
 }
 
 impl Default for Auto {
@@ -186,6 +277,7 @@ impl Default for Auto {
             mode: Mode::default(),
             wanted: LIMIT,
             agents: false,
+            told_compacts: false,
             told_run: false,
             told_agents: false,
             tokens: None,
@@ -193,12 +285,21 @@ impl Default for Auto {
             floor: 0,
             fresh: false,
             warned: false,
+            told_filling: false,
+            sent_back: false,
             compacting: false,
             compacted: false,
+            wrapping: None,
+            checking: false,
             held: false,
             worked: false,
             empty_rounds: 0,
             nudged: None,
+            reset: None,
+            resume_at: None,
+            reopened: false,
+            born: Instant::now(),
+            short_lives: 0,
         }
     }
 }
@@ -255,8 +356,14 @@ impl Auto {
                 // One that Claude did by itself in the middle of a turn goes on by itself too.
                 self.compacted = about["trigger"] != "auto";
                 // The summary may have dropped them. What was switched off is still to be said.
-                self.told_run &= self.mode != Mode::Run;
+                self.told_compacts &= !self.mode.compacts();
+                self.told_filling = false;
+                self.told_run &= !self.mode.runs();
                 self.told_agents &= !self.agents;
+            }
+            Event::RateLimit(v) => {
+                self.reset =
+                    v["resetsAt"].as_u64().filter(|_| v["status"] == "rejected" && v["isUsingOverage"] != true);
             }
             Event::Unknown(v) if v["type"] == "conversation_reset" => {
                 *self = self.again();
@@ -269,14 +376,114 @@ impl Auto {
     pub fn spoken(&mut self) {
         self.held = false;
         self.empty_rounds = 0;
+        self.wrapping = None;
+        self.checking = false;
+        self.short_lives = 0;
+        self.sent_back = false;
+        self.resume_at = None;
+        self.reopened = false;
+    }
+
+    /// How long until it goes on after the reset of the usage limit.
+    pub fn waits(&self) -> Option<Duration> {
+        let at = self.resume_at.filter(|_| self.mode != Mode::Off)?;
+        Some(Duration::from_secs(at.saturating_sub(seconds())))
+    }
+
+    /// The usage limit has reset: what to say.
+    pub fn after_reset(&mut self) -> Option<String> {
+        self.waits().filter(Duration::is_zero)?;
+        (self.resume_at, self.held) = (None, false);
+        let then = if self.mode.runs() { THEN_RUN } else { "Finish it, then end your turn and wait for the user." };
+        Some(self.with_news(&format!("{RESET} {then}")))
+    }
+
+    /// It would keep working, but stands still until the owner says something or clicks Continue.
+    pub fn stands(&self) -> bool {
+        self.mode.runs() && (self.reopened || self.held) && self.resume_at.is_none()
+    }
+
+    /// The owner clicked Continue.
+    pub fn go_on(&mut self) -> String {
+        self.spoken();
+        self.with_news(REOPENED)
+    }
+
+    fn with_news(&mut self, text: &str) -> String {
+        format!("{TAG} {text}{}", self.news().map(|n| format!("\n\n{n}")).unwrap_or_default())
+    }
+
+    /// The same choices for the conversation that takes over.
+    pub fn fresh(&self) -> Auto {
+        let short_lives = if self.born.elapsed() < SHORT { self.short_lives + 1 } else { 0 };
+        Auto { short_lives, ..self.again() }
+    }
+
+    /// What a fresh conversation starts with, if it does not wait for the owner.
+    pub fn first(&mut self) -> Option<String> {
+        self.mode.runs().then(|| self.with_news(CONTINUE))
+    }
+
+    fn wrap(&mut self) -> Option<Step> {
+        let tries = self.wrapping.map_or(1, |t| t + 1);
+        if tries > TRIES {
+            return self.give_up();
+        }
+        self.wrapping = Some(tries);
+        say(&format!("{WRAP} When all of that is done, end your reply with the line {WRAPPED}."))
+    }
+
+    fn give_up(&mut self) -> Option<Step> {
+        (self.wrapping, self.held) = (None, true);
+        hold("The work could not be saved, so this conversation stays. Your next message goes on here.")
+    }
+
+    /// The answer to `Step::Check`: what is not committed.
+    pub fn checked(&mut self, left: &[String], tasks: &[Task]) -> Option<Step> {
+        if !std::mem::take(&mut self.checking) {
+            return None; // the owner said something in the meantime
+        }
+        if !self.mode.restarts() {
+            self.wrapping = None;
+            return None;
+        }
+        let running = tasks.iter().map(|t| format!("still runs: {}", t.about));
+        let all: Vec<String> = left.iter().cloned().chain(running).collect();
+        if all.is_empty() {
+            if self.mode.runs() && self.short_lives >= EMPTY_ROUNDS {
+                (self.wrapping, self.held) = (None, true);
+                return hold(
+                    "Auto-Run paused: one conversation after the other handed over at once. Your next message starts it again.",
+                );
+            }
+            return Some(Step::Restart);
+        }
+        let tries = self.wrapping.map_or(1, |t| t + 1);
+        if tries > TRIES {
+            return self.give_up();
+        }
+        self.wrapping = Some(tries);
+        let more = if all.len() > 12 { "\n..." } else { "" };
+        let list = all[..all.len().min(12)].join("\n");
+        say(&format!(
+            "{UNSAVED}\n{list}{more}\nThen end your reply with the line {WRAPPED}. If something must stay uncommitted, put a line \
+                \"{EXCUSE} <why>\" before it and write the reason into the handoff notes too."
+        ))
     }
 
     /// What was switched on or off since Claude last heard of it.
     pub fn news(&mut self) -> Option<String> {
-        let run = self.mode == Mode::Run;
+        let run = self.mode.runs();
         let mut news = Vec::new();
+        let compacts = self.mode.compacts();
+        // Not at once: behind a first message it made a small model forget half of the question.
+        let matters = self.tokens.is_some_and(|t| t >= self.limit() / 2);
+        if compacts != self.told_compacts && (matters || !compacts) {
+            self.told_compacts = compacts;
+            news.push(if compacts { COMPACTS } else { COMPACTS_OFF }.to_owned());
+        }
         if std::mem::replace(&mut self.told_run, run) != run {
-            news.push(if run { run_rules() } else { RUN_OFF.to_owned() });
+            news.push(if run { run_rules(self.mode) } else { RUN_OFF.to_owned() });
         }
         if std::mem::replace(&mut self.told_agents, self.agents) != self.agents {
             news.push(if self.agents { AGENTS } else { AGENTS_OFF }.to_owned());
@@ -291,12 +498,31 @@ impl Auto {
                 self.worked = true;
                 if self.over() && !self.warned && !self.held {
                     self.warned = true;
-                    return say(WARN);
+                    // It says so too, and "never stop" right behind "end your turn" would confuse.
+                    self.told_filling = true;
+                    self.told_compacts |= self.mode.compacts();
+                    return if self.mode.restarts() { self.wrap() } else { say(WARN) };
                 }
-                self.news().map(Step::Say)
+                if let Some(news) = self.news() {
+                    return Some(Step::Say(news));
+                }
+                let near = self.limit().max(self.floor) / 10 * 7;
+                if self.mode.compacts() && !self.told_filling && self.tokens.is_some_and(|t| t >= near) {
+                    self.told_filling = true;
+                    return say(FILLING);
+                }
+                None
             }
-            Moment::Broken => {
+            Moment::Broken | Moment::Failed => {
                 (self.warned, self.compacting, self.compacted, self.held) = (false, false, false, true);
+                self.wrapping = None;
+                let now = seconds();
+                let reset = self.reset.filter(|r| (now..now + FARTHEST_RESET).contains(r));
+                if let Some(reset) = reset.filter(|_| *moment == Moment::Failed && self.mode != Mode::Off) {
+                    self.resume_at = Some(reset + AFTER_RESET);
+                    let wait = time(Duration::from_secs(reset + AFTER_RESET - now));
+                    return hold(&format!("It goes on by itself once the usage limit has reset, in {wait}."));
+                }
                 None
             }
             Moment::Ended(text) => self.ended(text, tasks, plan_used_up),
@@ -310,24 +536,46 @@ impl Auto {
         if std::mem::take(&mut self.compacted) {
             let then = match self.mode {
                 Mode::Off => return None,
-                Mode::Compact => THEN_WAIT,
-                Mode::Run => THEN_RUN,
+                Mode::Compact | Mode::Restart => THEN_WAIT,
+                Mode::Run | Mode::Fresh => THEN_RUN,
             };
             let news = self.news().map(|n| format!("\n\n{n}")).unwrap_or_default();
-            return say(&format!("{CATCH_UP} {then}{news}"));
+            let compacts = if self.mode.compacts() { format!("\n\n{COMPACTS}") } else { String::new() };
+            self.told_compacts = self.mode.compacts();
+            return say(&format!("{CATCH_UP} {then}{compacts}{news}"));
         }
         if asked {
             self.held = true;
-            return Some(Step::Hold("The conversation was not compacted. It is tried again after your next message."));
+            return hold("The conversation was not compacted. It is tried again after your next message.");
         }
         if self.held {
             return None;
         }
-        if self.over() {
+        let last = text.trim_end().lines().last().unwrap_or_default();
+        if self.mode.restarts() {
+            if last.contains(WRAPPED) {
+                self.checking = true;
+                let excused = text.lines().any(|l| l.trim_start_matches(['*', '`', ' ']).starts_with(EXCUSE));
+                return if excused { self.checked(&[], tasks) } else { Some(Step::Check) };
+            }
+            if last.contains(WAITING) {
+                return None; // the owner has to answer first
+            }
+            if self.wrapping.is_some() && !tasks.is_empty() {
+                return None; // it waits for them, and is woken when they end
+            }
+            if self.over() || self.wrapping.is_some() {
+                return self.wrap();
+            }
+        } else if self.over() {
             self.compacting = true;
             return Some(Step::Compact);
         }
-        let last = text.trim_end().lines().last().unwrap_or_default();
+        let again = std::mem::take(&mut self.sent_back);
+        if self.mode == Mode::Compact && !again && !plan_used_up && asks_for_new_session(text) {
+            self.sent_back = true;
+            return say(NOT_NEEDED);
+        }
         let stops = last.contains(DONE) || last.contains(WAITING);
         let helpers = tasks.iter().filter(|t| t.kind.contains("agent")).count();
         if self.agents
@@ -341,7 +589,7 @@ impl Auto {
             return say(MORE_AGENTS);
         }
         // Not told yet means that it was switched on just now: it starts with the owner's next message.
-        if self.mode != Mode::Run || !self.told_run || stops {
+        if !self.mode.runs() || !self.told_run || stops {
             return None;
         }
         if !tasks.is_empty() {
@@ -350,9 +598,9 @@ impl Auto {
         self.empty_rounds = if worked { 0 } else { self.empty_rounds + 1 };
         if self.empty_rounds >= EMPTY_ROUNDS {
             self.held = true;
-            return Some(Step::Hold(
+            return hold(
                 "Auto-Run paused: Claude did nothing three times in a row. Your next message starts it again.",
-            ));
+            );
         }
         say(&format!("{GO_ON} {}", ends()))
     }
@@ -362,6 +610,49 @@ fn say(text: &str) -> Option<Step> {
     Some(Step::Say(format!("{TAG} {text}")))
 }
 
+/// "This window is full. Open a new session and say continue."
+pub fn asks_for_new_session(text: &str) -> bool {
+    const SAY: [&str; 7] = ["say", "type", "send", "write", "with", "then", "and"];
+    // "and continue with the tests" is work; `say "continue" in the new window` is a request.
+    const GOES_ON: [&str; 10] = ["on", "the", "to", "with", "in", "by", "using", "working", "until", "where"];
+    let text = text.to_lowercase();
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect()
+    };
+    let asked = text.match_indices("continue").any(|(at, word)| {
+        let (before, after) = (&text[..at], &text[at + word.len()..]);
+        let next = after.strip_prefix(' ').and_then(|a| a.split(|c: char| !c.is_alphanumeric()).next());
+        let before =
+            before.lines().last().and_then(|l| l.split(|c: char| !c.is_alphanumeric()).rfind(|w| !w.is_empty()));
+        !after.starts_with(char::is_alphanumeric)
+            && before.is_some_and(|w| SAY.contains(&w))
+            && !next.is_some_and(|w| GOES_ON.contains(&w))
+    });
+    let talk = |w: &str| ["session", "window", "chat", "conversation"].contains(&w);
+    let new = || words(&text).windows(2).any(|w| ["new", "fresh", "next"].contains(&w[0].as_str()) && talk(&w[1]));
+    let full = || {
+        text.split(['.', '\n']).map(words).any(|s| {
+            let room = s.iter().position(|w| talk(w) || w == "context");
+            room.is_some_and(|i| s[i + 1..].iter().take(7).any(|w| w == "full"))
+        })
+    };
+    asked && (text.contains("/clear") || new() || full())
+}
+
+fn hold(why: &str) -> Option<Step> {
+    Some(Step::Hold(why.to_owned()))
+}
+
+fn seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+/// 2 h 5 min
+pub fn time(t: Duration) -> String {
+    let minutes = t.as_secs().div_ceil(60);
+    if minutes < 60 { format!("{minutes} min") } else { format!("{} h {} min", minutes / 60, minutes % 60) }
+}
+
 fn ends() -> String {
     format!(
         "If all the work is done, end your reply with the line {DONE}. If nothing can go on without the user, ask them, or end \
@@ -369,8 +660,16 @@ fn ends() -> String {
     )
 }
 
-fn run_rules() -> String {
-    format!("{RUN}\n- {}", ends())
+fn run_rules(mode: Mode) -> String {
+    let phase = if mode == Mode::Fresh {
+        format!(
+            "\n- After a finished phase, wrap up: handoff notes, commit, and end your reply with the line {WRAPPED}. A fresh \
+            conversation then goes on with the next phase. If no work is left, that line is {DONE} instead."
+        )
+    } else {
+        String::new()
+    };
+    format!("{RUN}{phase}\n- {}", ends())
 }
 
 /// `/compact` with what the owner wrote behind it, and what makes a good summary.
@@ -410,6 +709,11 @@ pub fn note(text: &str) -> Option<&str> {
 impl Auto {
     pub fn at(mode: Mode, tokens: u64) -> Auto {
         Auto { mode, tokens: Some(tokens), ..Auto::default() }
+    }
+
+    /// The limit has reset.
+    pub fn later(&mut self) {
+        self.resume_at = self.resume_at.map(|_| seconds());
     }
 
     pub fn room(&mut self, usage: serde_json::Value) {

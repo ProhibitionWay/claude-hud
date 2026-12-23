@@ -70,6 +70,8 @@ pub struct Kept {
     pub projects: Vec<(PathBuf, Option<String>)>,
     /// Which one was on screen.
     pub active: usize,
+    /// Conversations that were at work behind the one on screen, with their folders.
+    pub behind: Vec<(PathBuf, String)>,
 }
 
 impl Kept {
@@ -79,12 +81,21 @@ impl Kept {
         Kept {
             projects: v["projects"].as_array().into_iter().flatten().filter_map(one).collect(),
             active: v["active"].as_u64().unwrap_or_default() as usize,
+            behind: v["behind"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(one)
+                .filter_map(|p| Some((p.0, p.1?)))
+                .collect(),
         }
     }
 
     pub fn written(&self) -> String {
         let one = |p: &(PathBuf, Option<String>)| json!({"folder": p.0.to_string_lossy(), "session": p.1});
-        json!({"projects": self.projects.iter().map(one).collect::<Vec<_>>(), "active": self.active}).to_string()
+        let behind = self.behind.iter().map(|p| one(&(p.0.clone(), Some(p.1.clone())))).collect::<Vec<_>>();
+        json!({"projects": self.projects.iter().map(one).collect::<Vec<_>>(), "active": self.active, "behind": behind})
+            .to_string()
     }
 }
 
@@ -103,6 +114,8 @@ pub struct Project {
     pub cwd: PathBuf,
     /// The conversation it goes on with once it starts.
     resume: Option<String>,
+    /// Conversations that were at work behind it.
+    waiting: Vec<String>,
     /// It starts after these: its last Claude is still ending.
     after: Vec<JoinHandle<()>>,
     /// Conversations of it that went on without a window.
@@ -294,7 +307,15 @@ impl Window {
         self.last_key += 1;
         let (kept, others) = std::mem::take(&mut self.held).into_iter().partition(|k| same(&k.options.cwd, &cwd));
         self.held = others;
-        self.open.push(Project { key: self.last_key, cwd, resume, after: Vec::new(), kept, app: None });
+        self.open.push(Project {
+            key: self.last_key,
+            cwd,
+            resume,
+            waiting: Vec::new(),
+            after: Vec::new(),
+            kept,
+            app: None,
+        });
         self.last_key
     }
 
@@ -312,13 +333,17 @@ impl Window {
 
     /// The projects of last time. Only the one on screen starts Claude.
     fn reopen(&mut self, conversations: bool, show: bool) {
-        let Kept { projects, active } = self.last.clone();
+        let Kept { projects, active, behind } = self.last.clone();
         let mut wanted = None;
         for (i, (cwd, session)) in projects.into_iter().enumerate() {
             if !cwd.is_dir() || self.open.iter().any(|p| same(&p.cwd, &cwd)) {
                 continue;
             }
+            let waiting = behind.iter().filter(|b| conversations && same(&b.0, &cwd)).map(|b| b.1.clone()).collect();
             let key = self.add(cwd, session.filter(|_| conversations));
+            if let Some(p) = self.open.last_mut() {
+                p.waiting = waiting;
+            }
             if i == active || wanted.is_none() {
                 wanted = Some(key);
             }
@@ -358,7 +383,8 @@ impl Window {
         }
         p.after.clear();
         let kept = std::mem::take(&mut p.kept);
-        let start = Start { kept, ..self.base.project(p.cwd.clone(), p.resume.take()) };
+        let waiting = std::mem::take(&mut p.waiting);
+        let start = Start { kept, waiting, ..self.base.project(p.cwd.clone(), p.resume.take()) };
         let mut app = App::new(&self.ctx, p.key, start);
         app.share(&self.shared);
         app.update(self.versions.clone());
@@ -967,7 +993,11 @@ impl Window {
         let session = |p: &Project| p.app.as_ref().map_or_else(|| p.resume.clone(), App::saved);
         let projects = self.open.iter().map(|p| (p.cwd.clone(), session(p))).collect();
         let shown = self.active.or(self.before).and_then(|key| self.at(key));
-        Kept { projects, active: shown.unwrap_or_default() }
+        let behind = |p: &Project| {
+            let ids = p.app.as_ref().map_or_else(|| p.waiting.clone(), App::behind);
+            ids.into_iter().map(|id| (p.cwd.clone(), id)).collect::<Vec<_>>()
+        };
+        Kept { projects, active: shown.unwrap_or_default(), behind: self.open.iter().flat_map(behind).collect() }
     }
 }
 
@@ -1025,7 +1055,7 @@ impl eframe::App for Window {
         if self.base.shot.is_none() {
             storage.set_string("projects", self.kept().written());
         }
-        storage.set_string("restart", self.restart.written().into());
+        storage.set_string("reopen", self.restart.written().into());
         if let Some(place) = &self.base.place {
             storage.set_string("place", place.to_string_lossy().into_owned());
         }

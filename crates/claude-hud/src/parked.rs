@@ -9,6 +9,7 @@ use claude_link::{Event, Session};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Ui};
 use std::{path::PathBuf, time::Instant};
 
+#[derive(Default)]
 pub struct Parked {
     /// The number its events carry.
     pub generation: u64,
@@ -74,6 +75,7 @@ impl Parked {
             c if c.busy => ("working", theme::ACCENT),
             c if c.auto.waits().is_some() => ("until the reset", theme::DIM),
             c if !c.idle() => ("waiting", theme::DIM),
+            c if c.auto.reopened => ("stopped", theme::WARN),
             _ => ("done", theme::GOOD),
         }
     }

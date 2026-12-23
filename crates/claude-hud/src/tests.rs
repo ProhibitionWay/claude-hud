@@ -1595,7 +1595,11 @@ fn tabs_move_by_dragging_and_same_names_are_told_apart() {
 fn the_start_opens_what_the_owner_chose() {
     let (dir, [one, two]) = folders(["one", "two"]);
     let gone = dir.path().join("gone");
-    let last = Kept { projects: vec![(gone, None), (one.clone(), Some("id".into())), (two.clone(), None)], active: 2 };
+    let last = Kept {
+        projects: vec![(gone, None), (one.clone(), Some("id".into())), (two.clone(), None)],
+        active: 2,
+        behind: vec![(one.clone(), "other".into())],
+    };
     assert_eq!(Kept::read(&last.written()), last);
     assert_eq!(Kept::read("no json"), Kept::default());
     assert_eq!(Restart::read(""), Restart::Conversations);
@@ -2904,4 +2908,38 @@ fn without_a_window_the_same_decisions_are_made() {
     assert!(now["took_over"] == true && now["id"].is_null() && now["shown"] == true, "{now}");
     alone.line(None);
     assert_eq!(alone.tick(), []);
+}
+
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_after_a_restart_of_the_computer_all_chats_are_back_and_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = haiku(dir.path(), "");
+    let cwd = w.state().start.cwd.clone();
+    w.state_mut().say("Write a story of 900 words about a ship.".into());
+    wait(&mut w, |a| a.chat.busy && !a.chat.items.is_empty() && a.saved().is_some());
+    w.state_mut().new_chat();
+    w.state_mut().say("Answer only: OK".into());
+    wait(&mut w, |a| !a.chat.busy && a.saved().is_some());
+    let window: &mut Window = w.state_mut();
+    let last = Kept::read(&window.kept().written());
+    assert_eq!((last.projects.len(), last.behind.len()), (1, 1));
+    // Without a keeper all end here, as with the computer.
+    eframe::App::on_exit(window, None);
+    drop(w);
+
+    let start = Start {
+        exe: claude_link::newest().unwrap().exe,
+        model: Some("haiku".into()),
+        extra_args: ["--setting-sources", "project", "--tools", ""].map(str::to_owned).into(),
+        cwd,
+        ..Start::default()
+    };
+    let mut w = windows(start, Restart::Conversations, last, None);
+    wait(&mut w, |a| a.parked.len() == 1 && a.session.is_some() && texts(&a.chat).contains(&"OK".to_owned()));
+    assert!(w.state().parked[0].session.is_none(), "nothing starts by itself");
+    w.state_mut().unpark(0);
+    assert!(texts(&w.state().chat)[0].contains("about a ship"));
+    w.state_mut().say("No story now. What vehicle did I mention in my first message? One word.".into());
+    wait(&mut w, |a| !a.chat.busy && texts(&a.chat).last().is_some_and(|t| t.to_lowercase().contains("ship")));
 }

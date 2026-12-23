@@ -98,7 +98,10 @@ fn main() -> eframe::Result {
             let good = claude_link::Updater::of_this_user().and_then(|u| u.known().good);
             start.exe = good.or_else(claude_link::newest).map_or_else(|| "claude.exe".into(), |c| c.exe);
             let text = |key| cc.storage.and_then(|s| s.get_string(key)).unwrap_or_default();
-            let (restart, last) = (Restart::read(&text("restart")), Kept::read(&text("projects")));
+            // Until v0.23 "nothing" was the default and saved without a choice, so it does not count.
+            let restart = Some(text("reopen")).filter(|r| !r.is_empty());
+            let restart = restart.unwrap_or_else(|| text("restart").replace("nothing", ""));
+            let (restart, last) = (Restart::read(&restart), Kept::read(&text("projects")));
             // A first message needs a project: the last one, if none was named.
             let needed = start.say.is_some() || start.terminal.is_some() || !start.files.is_empty();
             let before = last.projects.get(last.active).map(|p| p.0.clone());

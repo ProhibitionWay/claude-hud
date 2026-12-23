@@ -139,10 +139,14 @@ impl Host {
     }
 
     fn open(&self, ask: &Value) -> io::Result<(Session, Receiver<Event>, Kept)> {
-        let mut to = self.connect()?;
-        writeln!(to, "{ask}")?;
-        let mut from = BufReader::new(to);
-        let known = answer(&mut from)?;
+        let ask = || {
+            let mut to = self.connect()?;
+            writeln!(to, "{ask}")?;
+            let mut from = BufReader::new(to);
+            answer(&mut from).map(|known| (known, from))
+        };
+        // One that had nothing left to hold may end just while we connect; then a new one answers.
+        let (known, from) = ask().or_else(|_| ask())?;
         if let Some(e) = known["error"].as_str() {
             return Err(io::Error::other(e.to_owned()));
         }

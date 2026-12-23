@@ -38,6 +38,8 @@ use std::{
 enum Msg {
     Claude(u64, Box<Event>),
     Loaded(u64, String, std::io::Result<Box<Chat>>),
+    /// The same for one that only waits in the list.
+    Waits(u64, String, std::io::Result<Box<Chat>>),
     Sessions(PathBuf, Vec<Saved>),
     Modes(Vec<String>),
     /// Files of this folder, for `@`.
@@ -110,6 +112,8 @@ pub struct Start {
     pub host: Option<Host>,
     /// What it holds of this project from before.
     pub kept: Vec<Kept>,
+    /// Were at work behind the one on screen when nothing could go on, as after a restart of the computer.
+    pub waiting: Vec<String>,
     /// Finds, checks and installs new versions. Without it the app stays on `exe`.
     pub updater: Option<Updater>,
 }
@@ -424,6 +428,7 @@ impl App {
                 }
                 None => app.new_chat(),
             }
+            app.wait_again();
         }
         let files = std::mem::take(&mut app.start.files);
         if let Some(text) = app.start.say.take() {
@@ -1219,6 +1224,24 @@ impl App {
         self.list_sessions();
     }
 
+    /// Conversations that were at work are in that list again, but go on only when the owner says so.
+    fn wait_again(&mut self) {
+        for id in std::mem::take(&mut self.start.waiting) {
+            let Some(file) = history::file_of(&self.start.cwd, &id).filter(|_| !history::is_open(&id)) else {
+                continue;
+            };
+            self.last_generation += 1;
+            let generation = self.last_generation;
+            self.background(move || Msg::Waits(generation, id, history::load(&file).map(Box::new)));
+        }
+    }
+
+    /// The conversations at work behind the one on screen, for the next start.
+    pub fn behind(&self) -> Vec<String> {
+        let ids = self.parked.iter().filter(|p| !p.chat.ended).filter_map(|p| p.chat.session_id.clone());
+        ids.filter(|id| history::file_of(&self.start.cwd, id).is_some()).collect()
+    }
+
     fn taken_back(&mut self, generation: u64, a: Attached) {
         let about = &a.kept.about;
         let text = |key: &str| about[key].as_str().map(str::to_owned);
@@ -1417,12 +1440,20 @@ impl App {
                         Err(e) => self.chat.note(format!("Could not read the session: {e}"), true),
                     }
                 }
+                Msg::Waits(generation, id, Ok(chat)) => {
+                    let mut chat = Chat { busy: false, session_id: Some(id), ..*chat };
+                    self.wants().tune(&mut chat.auto);
+                    chat.auto.reopened = true;
+                    let exe = self.start.exe.clone();
+                    self.parked.push(Parked { generation, exe, chat, ..Parked::default() });
+                }
                 Msg::Moved(g, command) if g == self.generation => self.start_tab(command.as_deref()),
                 Msg::Back(g, id, ended) if g == self.generation => self.back(id, ended),
                 Msg::Switched(g) if g == self.generation => self.switched(),
                 Msg::Rewound(g, index, to) if g == self.generation => self.rewound(index, to),
                 Msg::Claude(..)
                 | Msg::Loaded(..)
+                | Msg::Waits(..)
                 | Msg::Moved(..)
                 | Msg::Back(..)
                 | Msg::Switched(..)

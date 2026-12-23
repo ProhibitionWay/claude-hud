@@ -154,6 +154,7 @@ fn main() -> eframe::Result {
             start.renew = cc.storage.and_then(|s| s.get_string("renew")).as_deref() != Some("false");
             start.again = again.map(|a| app::Again { drafts: window::drafts(&text("drafts")), ..a });
             start.stop_on_close = cc.storage.and_then(|s| s.get_string("keep_running")).as_deref() == Some("false");
+            start.no_suggestions = cc.storage.and_then(|s| s.get_string("suggestions")).as_deref() == Some("false");
             start.jarvis = cc.storage.and_then(|s| s.get_string("jarvis")).as_deref() != Some("false") || start.demo;
             let notify = cc.storage.and_then(|s| s.get_string("notify"));
             start.notify = notify.map(|n| notify::Notify::read(&n)).unwrap_or_default();

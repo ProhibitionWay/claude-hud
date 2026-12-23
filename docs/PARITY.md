@@ -45,9 +45,9 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Status line, themes, vim keys, own key bindings | Tab | - | our own look and keys instead |
 | Start options (`--add-dir`, `--chrome`, `--fallback-model`, `--agent`, others typed) | Native | T L | "Start options" in the command panel, per project; `claude-hud ... -- <options>` for all |
 | `--worktree` | Native | T | in the same place; made once and opened as a project tab. Removing one: `git worktree remove` |
-| Suggested next message | Native | T L | in the empty message field, Tab or Right takes it; a small request after each turn |
+| Suggested next message | Native | T L | in the empty message field, Tab or Right takes it; a small request after each turn; off for all projects in the settings of the app |
 | Questions from MCP servers (elicitation) | Native | T L | forms and web pages (`form.rs`); a keeper from before v0.32 still refuses them |
-| To-do list | Missing | - | 2.1.357 does not give Claude those tools (`TaskCreate`...) unless `CLAUDE_CODE_ENABLE_TODO_TOOLS`/`_TASKS` is set |
+| To-do list | Not wanted (owner, 2026-12-23) | - | 2.1.357 does not give Claude those tools (`TaskCreate`...) unless `CLAUDE_CODE_ENABLE_TODO_TOOLS`/`_TASKS` is set |
 | Updates | Native | T L | checked before use |
 
 ## Next, in this order

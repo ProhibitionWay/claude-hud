@@ -317,6 +317,7 @@ impl Window {
                 defaults: base.defaults.clone(),
                 commands: base.commands,
                 stop_on_close: base.stop_on_close,
+                no_suggestions: base.no_suggestions,
                 ..Shared::default()
             },
             versions: updater.as_ref().map(Updater::known).unwrap_or_default(),
@@ -1491,6 +1492,12 @@ impl Window {
                 };
                 ui.label(RichText::new(text).color(theme::DIM));
                 ui.separator();
+                let mut suggest = !self.shared.no_suggestions;
+                ui.checkbox(&mut suggest, "Suggest the next message");
+                self.shared.no_suggestions = !suggest;
+                let text = "After each turn Claude guesses what you may write next, with a small request. Tab takes it. For all projects.";
+                ui.label(RichText::new(text).color(theme::DIM));
+                ui.separator();
                 ui.checkbox(&mut self.base.renew, "Restart by itself when a new version of the app is there");
                 let text = if self.base.renew {
                     "At a quiet moment, never over a full-screen program. Claude goes on meanwhile, and your tabs and text come back."
@@ -1764,6 +1771,7 @@ impl eframe::App for Window {
         }
         storage.set_string("notify", self.shared.notify.written());
         storage.set_string("keep_running", (!self.renewing.unwrap_or(self.shared.stop_on_close)).to_string());
+        storage.set_string("suggestions", (!self.shared.no_suggestions).to_string());
         storage.set_string("renew", self.base.renew.to_string());
         let drafts = if self.renewing.is_some() { self.drafts() } else { Vec::new() };
         let drafts: Vec<Value> = drafts.iter().map(|d| json!([d.0.to_string_lossy(), d.1])).collect();

@@ -1,9 +1,10 @@
 # Closes the real app on an invisible desktop, with "Keep Claude running" off and on, and looks what becomes of Claude. Uses a little Haiku.
 # It has its own settings and its own keeper (--home), so the owner's app and conversations are not touched. Build first.
 # "again": another exe is put in the place of the running one, and the app goes over into it by itself while Claude works.
-#   pwsh -File tools/close.ps1 [off | on | icon | again]     each alone: they can run side by side
+# "reboot": tools/reboot.ps1 does it for an app that does not do it by itself.
+#   pwsh -File tools/close.ps1 [off | on | icon | again | reboot]     each alone: they can run side by side
 # "icon" shows the icon by the clock for a few seconds; the others have none, because their desktop has no taskbar.
-param([ValidateSet('off', 'on', 'icon', 'again')][string[]]$Runs = @('off', 'on', 'icon', 'again'))
+param([ValidateSet('off', 'on', 'icon', 'again', 'reboot')][string[]]$Runs = @('off', 'on', 'icon', 'again', 'reboot'))
 Add-Type -TypeDefinition @"
 using System; using System.Text; using System.Threading; using System.Runtime.InteropServices;
 public static class Desk {
@@ -137,7 +138,30 @@ if ($Runs -contains 'again') {
   Assert-That (Wait-For { -not (Get-Hud $pipe '') } 20) 'the keeper has ended too'
   if (-not $script:failed) { Remove-Item -Recurse -Force $h }
 }
-foreach ($keep in $Runs -ne 'again') {
+if ($Runs -contains 'reboot') {
+  '--- reboot'
+  $h = "${base}reboot"; $project = "$h\project"; $pipe = "claude-hud-keeper-$sid-" + ($h -replace '[^A-Za-z0-9]', '')
+  $null = New-Item -ItemType Directory -Force $project, "$h\app"
+  $exe = "$h\app\claude-hud.exe"
+  Copy-Item "$root\target\debug\claude-hud.exe" $exe
+  Set-Content "$h\app.ron" '{"renew":"false"}'
+  $app = [Desk]::Start("`"$exe`" --home `"$h`" --model haiku `"$project`" --say `"Write a story of 2000 words about a ship. No tools.`"", $root)
+  Assert-That (Wait-For { $k = Get-Held $pipe; $k.Count -eq 1 -and $k[0].busy }) 'Claude works'
+  $claude = (Get-Held $pipe)[0].pid
+  $reboot = [Desk]::Start("cmd /c pwsh -NoProfile -File `"$PSScriptRoot\reboot.ps1`" -Exe `"$exe`" -From `"$root\target\debug\claude-hud.exe`" -Arguments:`"--home $h`" > `"$h\reboot.log`" 2>&1", $root)
+  Assert-That (Wait-For { -not (Test-Running $app) } 20) 'the app closes'
+  Assert-That (Wait-For { -not (Test-Running $reboot) } 20) 'the script is done'
+  Get-Content "$h\reboot.log" | ForEach-Object { "      $_" }
+  Assert-That (Wait-For { $k = Get-Held $pipe; $k.Count -eq 1 -and $k[0].taken -and $k[0].pid -eq $claude }) "the new one has the same Claude, busy: $((Get-Held $pipe)[0].busy)"
+  $found = @(Get-CimInstance Win32_Process -Filter "name='claude-hud.exe'" | Where-Object CommandLine -like "*--home*$h*")
+  Assert-That ($found.Count -eq 1) "it is open once: $($found.Count)"
+  foreach ($f in $found) { taskkill /PID $f.ProcessId /F | Out-Null }
+  # It would keep the killed conversation to show it.
+  Get-Hud $pipe '--keep' | ForEach-Object { taskkill /PID $_ /T /F | Out-Null }
+  Assert-That (Wait-For { -not (Test-Running $claude) } 10) 'all is ended'
+  if (-not $script:failed) { Remove-Item -Recurse -Force $h }
+}
+foreach ($keep in $Runs | Where-Object { $_ -notin 'again', 'reboot' }) {
   "--- $keep"
   $h = "$base$keep"; $project = "$h\project"; $pipe = "claude-hud-keeper-$sid-" + ($h -replace '[^A-Za-z0-9]', '')
   $null = New-Item -ItemType Directory -Force $project

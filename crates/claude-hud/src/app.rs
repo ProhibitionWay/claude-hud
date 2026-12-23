@@ -125,6 +125,8 @@ pub struct Start {
     pub place: Option<PathBuf>,
     /// Claude ends with the window that has it, instead of going on in the keeper.
     pub stop_on_close: bool,
+    /// Claude does not guess the next message.
+    pub no_suggestions: bool,
     /// Holds the conversations, so that they outlive the window. Without it they end with it.
     pub host: Option<Host>,
     /// What it holds of this project from before.
@@ -175,6 +177,7 @@ impl Start {
             commands: self.commands,
             notify: self.notify,
             stop_on_close: self.stop_on_close,
+            no_suggestions: self.no_suggestions,
             defaults: self.defaults.clone(),
             store: self.store.clone(),
             host: self.host.clone(),
@@ -196,6 +199,7 @@ pub struct Shared {
     pub defaults: Choices,
     pub commands: bool,
     pub stop_on_close: bool,
+    pub no_suggestions: bool,
     pub hide_refused: bool,
     /// The refused version the owner chose anyway; it stays until the app closes.
     pub trying: Option<PathBuf>,
@@ -724,6 +728,7 @@ impl App {
             defaults: self.start.defaults.clone(),
             commands: self.start.commands,
             stop_on_close: self.start.stop_on_close,
+            no_suggestions: self.start.no_suggestions,
             hide_refused: self.hide_refused,
             trying: self.trying.clone(),
         }
@@ -733,6 +738,11 @@ impl App {
         self.start.notify = now.notify;
         self.start.commands = now.commands;
         self.start.stop_on_close = now.stop_on_close;
+        if self.start.no_suggestions != now.no_suggestions {
+            self.start.no_suggestions = now.no_suggestions;
+            // Claude hears it only at its start: the conversation goes on in a new process once it is idle.
+            self.outdated |= self.session.is_some() && !self.chat.ended;
+        }
         self.hide_refused = now.hide_refused;
         if self.start.defaults != now.defaults {
             let was = self.wants();
@@ -1259,7 +1269,7 @@ impl App {
             model: wants.model,
             permission_mode: mode.or(wants.mode),
             effort: wants.effort,
-            suggest: true,
+            suggest: !self.start.no_suggestions,
             extra_args: tools
                 .chain(skills)
                 .chain(wants.options.args())
@@ -1394,10 +1404,10 @@ impl App {
             resume_at: text("resume_at"),
             told: a.kept.about.clone(),
         };
-        let exe = a.kept.options.exe;
+        let (exe, suggests) = (a.kept.options.exe, a.kept.options.suggest);
         if generation == self.generation {
             self.heights.clear();
-            self.outdated = exe != self.start.exe;
+            self.outdated = exe != self.start.exe || suggests && self.start.no_suggestions;
             self.session_exe = exe;
             self.session = Some(a.session);
             self.chat = a.chat;
@@ -2614,7 +2624,11 @@ impl App {
             menu.clear();
         }
         self.menu_pick = self.menu_pick.min(menu.len().saturating_sub(1));
-        let suggestion = self.chat.suggestion.clone().filter(|_| self.input.is_empty() && !self.chat.busy);
+        let suggestion = self
+            .chat
+            .suggestion
+            .clone()
+            .filter(|_| !self.start.no_suggestions && self.input.is_empty() && !self.chat.busy);
         let mut pick = None;
         let mut send = false;
         if focused && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Tab)) {

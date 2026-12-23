@@ -4135,6 +4135,32 @@ fn an_mcp_server_asks() {
     assert!(w.state().chat.asks.is_empty());
 }
 
+/// One switch for all projects. A conversation that runs goes over once it is idle, because Claude hears it only at its start.
+#[test]
+fn suggestions_can_be_turned_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: answering(dir.path()), cwd: dir.path().into(), ..Start::default() });
+    w.state_mut().say("first".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    let pid = w.state().session.as_ref().unwrap().pid();
+    w.state_mut().event(Event::parse(r#"{"type":"prompt_suggestion","suggestion":"run the tests"}"#));
+    w.state_mut().pane.settings = true;
+    w.run_steps(12);
+    w.get_by_label("Suggest the next message").click();
+    w.run_steps(3);
+    assert!(w.state().shared.no_suggestions && w.state().start.no_suggestions);
+    w.state_mut().pane.settings = false;
+    w.run_steps(3);
+    w.key_press(egui::Key::Tab);
+    w.run_steps(3);
+    assert_eq!(w.state().input, "", "the one that was there is gone too");
+    wait(&mut w, |a| a.session.as_ref().is_some_and(|s| s.pid() != pid) && !a.outdated);
+    let mut storage = Saved::default();
+    eframe::App::save(w.state_mut(), &mut storage);
+    assert_eq!(storage.0["suggestions"], "false");
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(5));
+}
+
 /// Uses a little Haiku. A real MCP server, in PowerShell.
 #[test]
 #[ignore = "runs the real Claude"]

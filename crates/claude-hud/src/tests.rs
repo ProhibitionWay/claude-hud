@@ -2058,7 +2058,7 @@ fn a_tab_gets_another_name() {
     let at = w.state().active().unwrap();
     w.state_mut().pane.open[at].admin = true;
     w.run_steps(3);
-    w.get_by_role_and_label(egui::Role::Button, "Admin: Main game").click_secondary();
+    w.get_by_role_and_label(egui::Role::Button, "Main game").click_secondary();
     w.run_steps(12);
     w.get_by_label("Rename…").click();
     w.run_steps(3);

@@ -1281,9 +1281,10 @@ impl Window {
             _ if p.blank() => NEW_TAB.into(),
             _ => name.clone(),
         };
-        // Also before a name of the owner's: these rights must be seen.
-        let marked =
-            |both: (&Project, &String)| if both.0.admin { format!("Admin: {}", full(both)) } else { full(both) };
+        // A name of the owner's is all that the tab says; then its colour shows these rights.
+        let marked = |both: (&Project, &String)| {
+            if both.0.admin && both.0.called().is_none() { format!("Admin: {}", full(both)) } else { full(both) }
+        };
         self.pane.open.iter().zip(&plain).map(marked).collect()
     }
 
@@ -2234,6 +2235,7 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
     draw_sign(ui, dot, sign, color);
     let text = RichText::new(name).color(match sign {
         Sign::Asks => theme::warn(),
+        _ if p.admin && p.called().is_some() => theme::admin(),
         _ if on => ui.visuals().text_color(),
         _ => theme::dim(),
     });

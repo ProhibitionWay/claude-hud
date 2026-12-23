@@ -48,7 +48,7 @@ pub struct Choices {
     pub remote: Option<bool>,
     /// Only the project's own: they are chosen beside its chat.
     pub options: Options,
-    /// Claude and the terminal get admin rights. Only the project's own, switched beside its name.
+    /// Claude and the terminal get admin rights. Only the project's own, switched under "Project settings".
     pub admin: bool,
 }
 

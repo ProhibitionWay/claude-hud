@@ -37,7 +37,7 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
-- Picture of the window, always hidden (the owner may be in a game; never open the app unasked):
+- Picture of the window, always hidden:
   `pwsh -File tools/hidden.ps1 '"<folder>" --model haiku --say "..." --shot "out.png"'` (quits by itself);
   `--page` opens the project settings, `--settings` those of the app; `--demo` shows all of Jarvis; `--terminal "command"` opens the terminal section and runs it; `--file F` puts a file in the message; `--say /diff` shows the changes.
 

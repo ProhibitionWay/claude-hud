@@ -2394,12 +2394,7 @@ impl App {
         }
         ui.add_space(6.0);
         let name = RichText::new(name_of(&self.start.cwd)).heading().strong().color(theme::ACCENT);
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                self.rights(ui);
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(name).truncate()));
-            });
-        });
+        ui.add(egui::Label::new(name).truncate());
         let path = self.start.cwd.to_string_lossy();
         ui.add(egui::Label::new(RichText::new(&*path).small().color(theme::DIM)).truncate()).on_hover_text(&*path);
         let new = egui::Button::new(RichText::new("New chat").color(theme::ACCENT));
@@ -2413,6 +2408,7 @@ impl App {
         if settings.inner.on_hover_text(about).clicked() {
             self.toggle_page();
         }
+        self.rights(ui);
         ui.add_space(4.0);
         match parked::list(ui, &self.parked) {
             Some(parked::Click::Open(i)) => self.unpark(i),
@@ -2460,7 +2456,7 @@ impl App {
         }
     }
 
-    /// The switch for admin rights, beside the name of the project.
+    /// The switch for admin rights, under "Project settings".
     fn rights(&mut self, ui: &mut Ui) {
         if self.start.admin.is_none() {
             return;
@@ -2472,11 +2468,13 @@ impl App {
             let about = "Admin rights for Claude and the terminal of this project. Windows asks you first, and Claude starts \
                          again.\nThey can then change everything on this computer, and while such a project is open, \
                          other programs of yours could use these rights too";
-            (theme::DIM, about)
+            (theme::ACCENT, about)
         };
-        let button = egui::Button::new(RichText::new("Admin").small().color(color)).small();
-        let button = button.stroke(egui::Stroke::new(1.0, if on { color } else { egui::Color32::TRANSPARENT }));
-        let r = ui.add(button);
+        let mut button = egui::Button::new(RichText::new("Admin").color(color));
+        if on {
+            button = button.stroke(egui::Stroke::new(1.0, color));
+        }
+        let r = ui.add_sized([ui.available_width(), 28.0], button);
         r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "Admin"));
         self.wants_rights |= r.on_hover_text(about).clicked();
     }

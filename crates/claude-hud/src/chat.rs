@@ -27,6 +27,34 @@ pub struct Tool {
     pub inner: Vec<String>,
 }
 
+/// How much of Claude's work is on screen.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Detail {
+    /// Finished steps in one line, no thinking.
+    #[default]
+    Normal,
+    /// The same, with the thinking.
+    Thinking,
+    /// Every step on its own, opened.
+    Everything,
+}
+
+impl Detail {
+    pub const ALL: [Detail; 3] = [Detail::Normal, Detail::Thinking, Detail::Everything];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Detail::Normal => "Normal",
+            Detail::Thinking => "Thinking",
+            Detail::Everything => "Everything",
+        }
+    }
+
+    pub fn next(self) -> Detail {
+        Detail::ALL[(self as usize + 1) % Detail::ALL.len()]
+    }
+}
+
 #[derive(Default)]
 pub struct Chat {
     pub items: Vec<Item>,
@@ -63,6 +91,40 @@ impl Chat {
     pub fn said(&mut self, text: &str) {
         self.items.push(Item::User { text: text.to_owned(), uuid: None });
         self.busy = true;
+    }
+
+    /// What Claude does right now, in a few words.
+    pub fn doing(&self) -> String {
+        let running = self.items.iter().rev().take(20).find_map(|i| match i {
+            Item::Tool(t) if t.result.is_none() => Some(format!("{}  {}", t.name, summary(&t.input))),
+            _ => None,
+        });
+        match running {
+            _ if !self.asks.is_empty() => "Waiting for your answer".into(),
+            Some(tool) => tool,
+            None if !self.live_text.is_empty() => "Writing".into(),
+            None => "Thinking".into(),
+        }
+    }
+
+    /// Items that are drawn as one, as ranges. Anything that failed, changed a file or still runs stays on its own.
+    pub fn units(&self, detail: Detail) -> Vec<std::ops::Range<usize>> {
+        let quiet = |i: &Item| match i {
+            Item::Thinking(_) => detail == Detail::Normal,
+            Item::Tool(t) => {
+                let shows = ["Write", "ExitPlanMode", "AskUserQuestion"].contains(&t.name.as_str());
+                t.result.as_ref().is_some_and(|r| !r.is_error) && !shows && !t.input["new_string"].is_string()
+            }
+            _ => false,
+        };
+        let mut units = Vec::new();
+        let mut at = 0;
+        while at < self.items.len() {
+            let run = self.items[at..].iter().take_while(|i| detail != Detail::Everything && quiet(i)).count();
+            units.push(at..at + run.max(1));
+            at += run.max(1);
+        }
+        units
     }
 
     /// Claude waits no longer for this ask.

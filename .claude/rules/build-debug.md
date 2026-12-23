@@ -32,3 +32,5 @@ paths:
   `claude_link::allow_ctrl_c()` before starting it.
 - 2026-12-23: Never take the focus from the owner: run the app for checks with `tools/hidden.ps1` (own invisible desktop).
   `with_active(false)` and an off-screen position did not stop eframe from taking it. Git Bash turns a `/color` argument into a path.
+- 2026-12-23: clippy beside the tests: give it its own folder (`CARGO_TARGET_DIR=target/clippy`), else they wait for each other.
+- 2026-12-23: egui: a right-to-left row in a scroll area takes the whole height: give it a size (`allocate_ui_with_layout`).

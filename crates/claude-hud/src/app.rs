@@ -1,7 +1,7 @@
 //! The window: session list on the left, conversation in the middle, input below.
 
 use crate::{
-    chat::Chat,
+    chat::{Chat, Detail, Item},
     commands::{self, Action},
     history::{self, Saved},
     terminal::Terminal,
@@ -12,6 +12,7 @@ use eframe::egui::{self, Align, ComboBox, Key, KeyboardShortcut, Layout, Modifie
 use egui_commonmark::CommonMarkCache;
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::mpsc::{Receiver, Sender, channel},
     thread::{self, JoinHandle},
@@ -60,6 +61,7 @@ pub struct Start {
     pub terminal_commands: Vec<String>,
     /// The command panel is open.
     pub commands: bool,
+    pub detail: Detail,
     /// Finds, checks and installs new versions. Without it the app stays on `exe`.
     pub updater: Option<Updater>,
 }
@@ -95,10 +97,18 @@ pub struct App {
     /// The app wrote the message: the cursor goes behind it.
     cursor_to_end: bool,
     command_search: String,
+    session_search: String,
+    /// The list of keys is on screen.
+    keys: bool,
+    busy_since: Option<Instant>,
+    /// How many of our messages back the message field shows.
+    recalled: usize,
+    /// The next frame shows the end of the conversation.
+    to_end: bool,
     draft: view::Draft,
     md: CommonMarkCache,
-    /// Height of each item at `width`, so items out of sight need no drawing.
-    heights: Vec<f32>,
+    /// Height of each unit at `width`, by its first item, so what is out of sight needs no drawing.
+    heights: HashMap<usize, f32>,
     width: f32,
     sessions: Vec<Saved>,
     projects: Vec<PathBuf>,
@@ -143,9 +153,14 @@ impl App {
             want_focus: true,
             cursor_to_end: false,
             command_search: String::new(),
+            session_search: String::new(),
+            keys: false,
+            busy_since: None,
+            recalled: 0,
+            to_end: false,
             draft: view::Draft::default(),
             md: CommonMarkCache::default(),
-            heights: Vec::new(),
+            heights: HashMap::new(),
             width: 0.0,
             sessions: Vec::new(),
             projects: Vec::new(),
@@ -702,7 +717,15 @@ impl App {
             State { good: None, .. } => "Not checked yet".into(),
             _ => "New versions are checked before the app uses them".into(),
         };
-        ui.label(RichText::new(format!("Claude {}", self.version())).small().color(theme::DIM)).on_hover_text(about);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(format!("Claude {}", self.version())).small().color(theme::DIM))
+                .on_hover_text(about);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.small_button("Keys").on_hover_text("Keyboard shortcuts (Ctrl+/)").clicked() {
+                    self.keys = !self.keys;
+                }
+            });
+        });
         let mut folder = None;
         let name = |p: &PathBuf| p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into_owned();
         let r = ComboBox::from_id_salt("folder")
@@ -727,7 +750,7 @@ impl App {
                     }
                 });
             }
-            if ui.button("New chat").clicked() {
+            if ui.button(RichText::new("New chat").color(theme::ACCENT)).on_hover_text("Ctrl+N").clicked() {
                 folder = Some(self.start.cwd.clone());
             }
         });
@@ -745,14 +768,30 @@ impl App {
             self.start.commands = !self.start.commands;
         }
         ui.separator();
+        if self.sessions.len() > 8 {
+            let field = egui::TextEdit::singleline(&mut self.session_search).hint_text("Search conversations");
+            ui.add(field.desired_width(f32::INFINITY));
+        } else {
+            self.session_search.clear();
+        }
+        let wanted = self.session_search.trim().to_lowercase();
         let mut open = None;
         let limits = 24.0 * self.chat.limits.len() as f32 + 10.0;
         ScrollArea::vertical().max_height(ui.available_height() - limits).auto_shrink(false).show(ui, |ui| {
-            for s in &self.sessions {
+            for s in self.sessions.iter().filter(|s| s.title.to_lowercase().contains(&wanted)) {
                 let here = self.chat.session_id.as_ref() == Some(&s.id);
                 let elsewhere = s.open_elsewhere && !here;
-                let label = egui::Button::selectable(here, &s.title).truncate();
-                let r = ui.add_enabled(!elsewhere, label).on_disabled_hover_text("Open in another window");
+                // Titles repeat; the age tells them apart.
+                let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+                let row = ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new(short_ago(s.changed)).small().color(theme::DIM));
+                    ui.with_layout(Layout::left_to_right(Align::Center).with_main_justify(true), |ui| {
+                        let title = egui::Button::selectable(here, (&s.title, egui::Atom::grow())).truncate();
+                        ui.add_enabled(!elsewhere, title)
+                    })
+                    .inner
+                });
+                let r = row.inner.on_disabled_hover_text("Open in another window");
                 if r.on_hover_text(format!("{}\n{}", s.title, ago(s.changed))).clicked() && !here {
                     open = Some((s.id.clone(), s.file.clone()));
                 }
@@ -810,6 +849,16 @@ impl App {
             }
         });
         named(&r.response, "Permission mode");
+        let r =
+            ComboBox::from_id_salt("detail").width(100.0).selected_text(self.start.detail.name()).show_ui(ui, |ui| {
+                for d in Detail::ALL {
+                    if ui.selectable_label(d == self.start.detail, d.name()).clicked() {
+                        self.show_detail(d);
+                    }
+                }
+            });
+        named(&r.response, "Detail");
+        r.response.on_hover_text("How much of Claude's work you see (Ctrl+O)");
         if let Some(p) = self.context {
             ui.label(RichText::new(format!("context {p:.0}%")).color(if p > 80.0 { theme::WARN } else { theme::DIM }));
         }
@@ -840,12 +889,16 @@ impl App {
                 self.chat.answered(&id);
             }
         }
+        self.status(ui);
         let field = ui.make_persistent_id("message");
         let focused = ui.memory(|m| m.has_focus(field));
         let menu = self.menu();
         self.menu_pick = self.menu_pick.min(menu.len().saturating_sub(1));
         let mut pick = None;
         let mut send = false;
+        if focused && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Tab)) {
+            self.next_mode();
+        }
         if focused {
             let key = |k| ui.input_mut(|i| i.modifiers.is_none() && i.consume_key(Modifiers::NONE, k));
             if !menu.is_empty() {
@@ -857,6 +910,34 @@ impl App {
                 }
                 if key(Key::Tab) {
                     pick = Some(self.menu_pick);
+                }
+            }
+            if menu.is_empty() {
+                if key(Key::Tab) {
+                    ui.memory_mut(|m| m.move_focus(egui::FocusDirection::Next));
+                }
+                // Up in an empty field brings back earlier messages, as in the terminal.
+                let ours = self.chat.items.iter().rev().filter_map(|i| match i {
+                    Item::User { text, .. } => Some(text),
+                    _ => None,
+                });
+                let ours: Vec<&String> = ours.collect();
+                let recalled = self.recalled.checked_sub(1).and_then(|n| ours.get(n));
+                if recalled.is_none_or(|t| **t != self.input) {
+                    self.recalled = 0;
+                }
+                if self.input.is_empty() || self.recalled > 0 {
+                    let before = self.recalled;
+                    if self.recalled < ours.len() && key(Key::ArrowUp) {
+                        self.recalled += 1;
+                    } else if self.recalled > 0 && key(Key::ArrowDown) {
+                        self.recalled -= 1;
+                    }
+                    if self.recalled != before {
+                        let text = self.recalled.checked_sub(1).map(|n| ours[n].clone());
+                        self.input = text.unwrap_or_default();
+                        self.cursor_to_end = true;
+                    }
                 }
             }
             if key(Key::Enter) {
@@ -897,9 +978,13 @@ impl App {
         let rows = self.input.lines().count().clamp(2, 10);
         let edit = egui::TextEdit::multiline(&mut self.input)
             .id(field)
-            .hint_text("Message Claude. Enter sends, Shift+Enter makes a new line, / shows commands")
+            .hint_text(if self.chat.busy {
+                "Add something. Claude reads it after the current step"
+            } else {
+                "Message Claude. Enter sends, Shift+Enter makes a new line, / shows commands"
+            })
             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
-            .lock_focus(!menu.is_empty())
+            .lock_focus(true)
             .desired_rows(rows)
             .desired_width(f32::INFINITY);
         if std::mem::take(&mut self.want_focus) {
@@ -914,48 +999,204 @@ impl App {
                     let stop = ui.button(RichText::new("Stop").color(theme::BAD)).on_hover_text("Esc").clicked();
                     if stop || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                         self.session.as_ref().map(Session::interrupt);
+                        self.want_focus = true;
                     }
-                    ui.spinner();
                 }
             });
         });
         if send && !self.input.trim().is_empty() {
             let text = std::mem::take(&mut self.input);
+            self.to_end = true;
             self.say(text.trim().to_owned());
         }
         ui.add_space(4.0);
     }
 
     fn conversation(&mut self, ui: &mut Ui) {
-        ScrollArea::vertical().id_salt(self.generation).auto_shrink(false).stick_to_bottom(true).show(ui, |ui| {
-            let width = ui.available_width();
-            if width != self.width {
-                self.width = width;
-                self.heights.clear();
+        if self.chat.items.is_empty() && !self.chat.busy {
+            view::column(ui, |ui| self.welcome(ui));
+            return;
+        }
+        let units = self.chat.units(self.start.detail);
+        let area = ScrollArea::vertical().id_salt(self.generation).auto_shrink(false).stick_to_bottom(true);
+        let shown = area.show(ui, |ui| {
+            view::column(ui, |ui| self.items(ui, &units));
+            if std::mem::take(&mut self.to_end) {
+                ui.scroll_to_cursor_animation(Some(Align::BOTTOM), egui::style::ScrollAnimation::none());
             }
-            for (i, item) in self.chat.items.iter().enumerate() {
-                let top = ui.cursor().top();
-                if let Some(h) = self.heights.get(i)
-                    && !ui.clip_rect().y_range().intersects(egui::Rangef::new(top, top + h))
-                {
-                    ui.allocate_space(egui::vec2(width, *h));
-                    continue;
+        });
+        let below = shown.content_size.y - shown.state.clamped_offset().y - shown.inner_rect.height();
+        if below > 60.0 {
+            let place = shown.inner_rect.center_bottom() - egui::vec2(0.0, 22.0);
+            let latest = egui::Button::new(RichText::new("Latest").color(theme::ACCENT));
+            let rect = egui::Rect::from_center_size(place, egui::vec2(84.0, 28.0));
+            if ui.put(rect, latest).on_hover_text("Ctrl+End").clicked() {
+                self.to_end = true;
+                ui.ctx().request_repaint();
+            }
+        }
+    }
+
+    fn items(&mut self, ui: &mut Ui, units: &[std::ops::Range<usize>]) {
+        let width = ui.available_width();
+        if width != self.width {
+            self.width = width;
+            self.heights.clear();
+        }
+        for unit in units {
+            let top = ui.cursor().top();
+            if let Some(h) = self.heights.get(&unit.start)
+                && !ui.clip_rect().y_range().intersects(egui::Rangef::new(top, top + h))
+            {
+                ui.allocate_space(egui::vec2(width, *h));
+                continue;
+            }
+            let items = &self.chat.items[unit.clone()];
+            let r = ui.push_id(unit.start, |ui| view::unit(ui, &mut self.md, items, self.start.detail)).response;
+            self.heights.insert(unit.start, r.rect.height());
+        }
+        if !self.chat.live_thinking.is_empty() && self.start.detail != Detail::Normal {
+            let tail: Vec<&str> = self.chat.live_thinking.lines().rev().take(4).collect();
+            let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
+            ui.label(RichText::new(tail).color(theme::DIM));
+        }
+        if !self.chat.live_text.is_empty() {
+            ui.push_id("live", |ui| view::markdown(ui, &mut self.md, &self.chat.live_text));
+        }
+    }
+
+    /// An empty conversation: where we are, and the ways to go on.
+    fn welcome(&mut self, ui: &mut Ui) {
+        ui.add_space((ui.available_height() * 0.3).min(220.0));
+        let folder = self.start.cwd.file_name().unwrap_or(self.start.cwd.as_os_str()).to_string_lossy();
+        ui.label(RichText::new(format!("What should Claude do in {folder}?")).heading());
+        ui.label(RichText::new(self.start.cwd.to_string_lossy()).small().color(theme::DIM));
+        ui.add_space(8.0);
+        let last = self.sessions.iter().find(|s| !s.open_elsewhere);
+        let last =
+            last.map(|s| (s.id.clone(), s.file.clone(), format!("Go on with: {} ({})", s.title, ago(s.changed))));
+        if let Some((id, file, text)) = last
+            && ui.add(egui::Button::new(text).truncate()).clicked()
+        {
+            self.resume(id, file);
+        }
+        ui.label(RichText::new("/ or Ctrl+Shift+P for commands, Ctrl+/ for all keys").small().color(theme::DIM));
+    }
+
+    /// What Claude is doing and for how long.
+    fn status(&mut self, ui: &mut Ui) {
+        if !self.chat.busy {
+            self.busy_since = None;
+            return;
+        }
+        let s = self.busy_since.get_or_insert_with(Instant::now).elapsed().as_secs();
+        ui.horizontal(|ui| {
+            ui.add(egui::Spinner::new().size(14.0));
+            ui.label(RichText::new(format!("{}:{:02}", s / 60, s % 60)).monospace().color(theme::DIM));
+            ui.add(egui::Label::new(RichText::new(self.chat.doing()).color(theme::DIM)).truncate());
+        });
+    }
+
+    fn show_detail(&mut self, detail: Detail) {
+        self.start.detail = detail;
+        self.heights.clear();
+    }
+
+    /// Leaving a conversation ends its process, so a key must not do that while Claude works.
+    fn may_leave(&mut self) -> bool {
+        let free = !self.chat.busy && self.chat.asks.is_empty();
+        if !free {
+            self.chat.note("Claude is still working here. Wait or press Stop first.", true);
+        }
+        free
+    }
+
+    fn shortcuts(&mut self, ui: &mut Ui) {
+        // A terminal that has the focus gets every key.
+        if !matches!(self.tab, Tab::Closed) || self.terminal_open && self.terminal.as_ref().is_some_and(|t| t.focused) {
+            return;
+        }
+        let ctrl = Modifiers::CTRL;
+        let both = ctrl | Modifiers::SHIFT;
+        let key = |m, k| ui.input_mut(|i| i.consume_key(m, k));
+        if key(both, Key::P) {
+            self.start.commands = !self.start.commands;
+        }
+        if key(ctrl, Key::Slash) || self.keys && key(Modifiers::NONE, Key::Escape) {
+            self.keys = !self.keys;
+            self.want_focus = true;
+        }
+        if key(ctrl, Key::O) {
+            self.show_detail(self.start.detail.next());
+        }
+        if key(ctrl, Key::L) {
+            self.want_focus = true;
+        }
+        if key(ctrl, Key::End) {
+            self.to_end = true;
+        }
+        // The longer one first: a pattern without Shift also takes the key with it.
+        let step = if key(both, Key::Tab) { -1 } else { key(ctrl, Key::Tab).into() };
+        let new = key(ctrl, Key::N);
+        if new && self.may_leave() {
+            self.new_chat();
+        } else if step != 0 && self.may_leave() {
+            let open: Vec<&Saved> = self.sessions.iter().filter(|s| !s.open_elsewhere || self.is_here(s)).collect();
+            let at = open.iter().position(|s| self.is_here(s));
+            let to = match at {
+                Some(at) => (at as i32 + step).rem_euclid(open.len() as i32) as usize,
+                None => 0,
+            };
+            if let Some(s) = open.get(to).filter(|_| at != Some(to)) {
+                let (id, file) = (s.id.clone(), s.file.clone());
+                self.resume(id, file);
+            }
+        }
+    }
+
+    fn is_here(&self, s: &Saved) -> bool {
+        self.chat.session_id.as_ref() == Some(&s.id)
+    }
+
+    /// The next of the everyday permission modes, as Shift+Tab does in the terminal. Never one that asks nothing.
+    fn next_mode(&mut self) {
+        let same = |a: &str, b: &str| a == b || [a, b].iter().all(|m| ["manual", "default"].contains(m));
+        let safe = |m: &&String| ["manual", "default", "acceptEdits", "plan"].contains(&m.as_str());
+        let modes: Vec<&String> = self.modes.iter().filter(safe).collect();
+        let now = self.chat.mode.as_deref().unwrap_or("default");
+        let at = modes.iter().position(|m| same(m, now)).map_or(0, |at| at + 1);
+        if let (Some(s), false) = (&self.session, modes.is_empty()) {
+            s.set_permission_mode(modes[at % modes.len()]);
+        }
+    }
+
+    fn key_list(&mut self, ui: &mut Ui) {
+        const KEYS: &[(&str, &str)] = &[
+            ("Enter", "Send"),
+            ("Shift+Enter", "New line"),
+            ("Up / Down", "Earlier messages, in an empty field"),
+            ("Esc", "Stop Claude"),
+            ("Alt+Y / Alt+N", "Allow or deny what Claude asks"),
+            ("Shift+Tab", "Next permission mode"),
+            ("Ctrl+O", "More or less detail"),
+            ("Ctrl+N", "New chat"),
+            ("Ctrl+Tab", "Next conversation, with Shift the one before"),
+            ("Ctrl+L", "To the message field"),
+            ("Ctrl+End", "To the end of the conversation"),
+            ("Ctrl+Shift+P", "Commands"),
+            ("Ctrl+`", "Terminal"),
+            ("Ctrl+Plus / Minus / 0", "Larger, smaller, normal size"),
+            ("Ctrl+/", "This list"),
+        ];
+        let window = egui::Window::new("Keys").open(&mut self.keys).collapsible(false).resizable(false);
+        window.anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
+            egui::Grid::new("keys").num_columns(2).spacing([24.0, 6.0]).show(ui, |ui| {
+                for (key, what) in KEYS {
+                    ui.label(RichText::new(*key).monospace().color(theme::ACCENT));
+                    ui.label(*what);
+                    ui.end_row();
                 }
-                let r = ui.push_id(i, |ui| view::item(ui, &mut self.md, item)).response;
-                let h = r.rect.height();
-                match self.heights.get_mut(i) {
-                    Some(old) => *old = h,
-                    None => self.heights.push(h),
-                }
-            }
-            if !self.chat.live_thinking.is_empty() {
-                let tail: Vec<&str> = self.chat.live_thinking.lines().rev().take(4).collect();
-                let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
-                ui.label(RichText::new(tail).color(theme::DIM));
-            }
-            if !self.chat.live_text.is_empty() {
-                ui.push_id("live", |ui| view::markdown(ui, &mut self.md, &self.chat.live_text));
-            }
+            });
         });
     }
 
@@ -991,15 +1232,14 @@ impl eframe::App for App {
         if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Backtick)) {
             self.toggle_terminal();
         }
-        if ui.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::P)) {
-            self.start.commands = !self.start.commands;
-        }
+        self.shortcuts(ui);
+        self.key_list(ui);
         self.refused(ui);
         self.commands(ui);
         // Before the message field, which would take Escape to stop Claude.
         self.terminal(ui);
         if !self.tab(ui) {
-            Panel::bottom("bottom").show(ui, |ui| self.bottom(ui));
+            Panel::bottom("bottom").show(ui, |ui| view::column(ui, |ui| self.bottom(ui)));
             egui::CentralPanel::default().show(ui, |ui| self.conversation(ui));
         }
         self.shoot(ui);
@@ -1008,6 +1248,7 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.keep_commands();
         storage.set_string("folder", self.start.cwd.to_string_lossy().into_owned());
+        storage.set_string("detail", self.start.detail.name().into());
         storage.set_string("commands", self.start.commands.to_string());
         storage.set_string("terminal_commands", self.start.terminal_commands.join(" "));
     }
@@ -1025,6 +1266,11 @@ impl eframe::App for App {
 /// Dropdowns have no label on screen; screen readers and tests need one.
 fn named(r: &egui::Response, name: &str) {
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name));
+}
+
+/// The same for a narrow list.
+fn short_ago(t: std::time::SystemTime) -> String {
+    ago(t).replace("just now", "now").replace(" days ago", "d").replace(" min ago", "m").replace(" h ago", "h")
 }
 
 fn ago(t: std::time::SystemTime) -> String {

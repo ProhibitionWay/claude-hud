@@ -67,6 +67,8 @@ fn main() -> eframe::Result {
                 .unwrap_or_default();
             let known = cc.storage.and_then(|s| s.get_string("terminal_commands")).unwrap_or_default();
             start.terminal_commands = known.split_whitespace().map(str::to_owned).collect();
+            let detail = cc.storage.and_then(|s| s.get_string("detail")).unwrap_or_default();
+            start.detail = chat::Detail::ALL.into_iter().find(|d| d.name() == detail).unwrap_or_default();
             start.commands |= cc.storage.and_then(|s| s.get_string("commands")).as_deref() == Some("true");
             start.cwd = std::path::absolute(&start.cwd).unwrap_or(start.cwd);
             Ok(Box::new(App::new(&cc.egui_ctx, start)))

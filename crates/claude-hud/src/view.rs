@@ -1,7 +1,7 @@
 //! Draws one part of a conversation.
 
 use crate::{
-    chat::{Item, Tool, summary},
+    chat::{Detail, Item, Tool, summary},
     theme,
 };
 use claude_link::{Ask, request};
@@ -20,7 +20,50 @@ pub fn markdown(ui: &mut Ui, md: &mut CommonMarkCache, text: &str) {
     CommonMarkViewer::new().show(ui, md, text);
 }
 
-pub fn item(ui: &mut Ui, md: &mut CommonMarkCache, item: &Item) {
+/// The widest line that is still easy to read; code and tables need more than plain text would.
+const COLUMN: f32 = 760.0;
+
+/// Draws in a centred column.
+pub fn column<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let mut rect = ui.available_rect_before_wrap();
+    let side = ((rect.width() - COLUMN) / 2.0).max(0.0).floor();
+    rect.min.x += side;
+    rect.max.x -= side;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), add).inner
+}
+
+/// One item, or several quiet steps folded into one line.
+pub fn unit(ui: &mut Ui, md: &mut CommonMarkCache, items: &[Item], detail: Detail) {
+    let steps = items.iter().filter(|i| matches!(i, Item::Tool(_))).count();
+    match items {
+        _ if steps > 1 => {
+            let mut names: Vec<(&str, usize)> = Vec::new();
+            for i in items {
+                let Item::Tool(t) = i else { continue };
+                match names.iter_mut().find(|n| n.0 == t.name) {
+                    Some(n) => n.1 += 1,
+                    None => names.push((&t.name, 1)),
+                }
+            }
+            let names: Vec<String> =
+                names.iter().map(|(n, count)| if *count > 1 { format!("{n} ×{count}") } else { (*n).into() }).collect();
+            let title = RichText::new(format!("{steps} steps: {}", names.join(", "))).color(theme::DIM);
+            egui::CollapsingHeader::new(title).id_salt("steps").show(ui, |ui| {
+                for (n, i) in items.iter().enumerate() {
+                    ui.push_id(n, |ui| item(ui, md, i, detail));
+                }
+            });
+        }
+        _ => {
+            for i in items.iter().filter(|i| detail != Detail::Normal || !matches!(i, Item::Thinking(_))) {
+                item(ui, md, i, detail);
+            }
+        }
+    }
+}
+
+fn item(ui: &mut Ui, md: &mut CommonMarkCache, item: &Item, detail: Detail) {
+    let all = detail == Detail::Everything;
     match item {
         Item::User { text, .. } => {
             card(theme::ACCENT.gamma_multiply(0.5)).show(ui, |ui| {
@@ -30,21 +73,19 @@ pub fn item(ui: &mut Ui, md: &mut CommonMarkCache, item: &Item) {
         }
         Item::Text(text) => markdown(ui, md, text),
         Item::Thinking(text) => {
-            egui::CollapsingHeader::new(RichText::new("Thinking").color(theme::DIM)).id_salt("thinking").show(
-                ui,
-                |ui| {
-                    ui.label(RichText::new(text).color(theme::DIM));
-                },
-            );
+            egui::CollapsingHeader::new(RichText::new("Thinking").color(theme::DIM))
+                .id_salt(("thinking", all))
+                .default_open(all)
+                .show(ui, |ui| ui.label(RichText::new(text).color(theme::DIM)));
         }
-        Item::Tool(t) => tool(ui, t),
+        Item::Tool(t) => tool(ui, t, all),
         Item::Note { text, error } => {
             ui.label(RichText::new(text).small().color(if *error { theme::BAD } else { theme::DIM }));
         }
     }
 }
 
-fn tool(ui: &mut Ui, t: &Tool) {
+fn tool(ui: &mut Ui, t: &Tool, all: bool) {
     let (mark, color) = match &t.result {
         None => ("…", theme::WARN),
         Some(r) if r.is_error => ("✖", theme::BAD),
@@ -59,19 +100,22 @@ fn tool(ui: &mut Ui, t: &Tool) {
         add(format!("{}  ", t.name), theme::ACCENT);
         add(summary(&t.input), theme::DIM);
         title.wrap = egui::text::TextWrapping::truncate_at_width(ui.available_width() - 30.0);
-        egui::CollapsingHeader::new(title).id_salt(&t.id).default_open(is_edit(&t.input)).show(ui, |ui| {
-            input(ui, &t.name, &t.input);
-            for line in &t.inner {
-                ui.label(RichText::new(format!("› {line}")).small().color(theme::DIM));
-            }
-            if let Some(r) = &t.result
-                && !r.text.is_empty()
-                && (r.is_error || !is_edit(&t.input))
-            {
-                ui.separator();
-                output(ui, &r.text, r.is_error);
-            }
-        });
+        egui::CollapsingHeader::new(title).id_salt((&t.id, all)).default_open(all || is_edit(&t.input)).show(
+            ui,
+            |ui| {
+                input(ui, &t.name, &t.input);
+                for line in &t.inner {
+                    ui.label(RichText::new(format!("› {line}")).small().color(theme::DIM));
+                }
+                if let Some(r) = &t.result
+                    && !r.text.is_empty()
+                    && (r.is_error || !is_edit(&t.input))
+                {
+                    ui.separator();
+                    output(ui, &r.text, r.is_error);
+                }
+            },
+        );
     });
 }
 
@@ -179,8 +223,12 @@ fn permission(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draf
         None => input(ui, &ask.tool, &ask.input),
     });
     let mut reply = None;
+    let (yes, no) = ui.input_mut(|i| {
+        (i.consume_key(egui::Modifiers::ALT, egui::Key::Y), i.consume_key(egui::Modifiers::ALT, egui::Key::N))
+    });
     ui.horizontal_wrapped(|ui| {
-        if ui.button(RichText::new(if plan.is_some() { "Approve" } else { "Allow" }).color(theme::GOOD)).clicked() {
+        if yes | ui.button(RichText::new(if plan.is_some() { "Approve" } else { "Allow" }).color(theme::GOOD)).clicked()
+        {
             reply = Some(request::allow(ask, &[]));
         }
         for s in &ask.suggestions {
@@ -188,11 +236,15 @@ fn permission(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draf
                 reply = Some(request::allow(ask, std::slice::from_ref(s)));
             }
         }
-        if ui.button(RichText::new(if plan.is_some() { "Keep planning" } else { "Deny" }).color(theme::BAD)).clicked() {
+        if no
+            | ui.button(RichText::new(if plan.is_some() { "Keep planning" } else { "Deny" }).color(theme::BAD))
+                .clicked()
+        {
             let reason = draft.reason.trim();
             reply = Some(request::deny(ask, if reason.is_empty() { "The user said no." } else { reason }));
         }
         ui.add(TextEdit::singleline(&mut draft.reason).hint_text("Reason or what to do instead").desired_width(280.0));
+        ui.label(RichText::new("Alt+Y yes, Alt+N no").small().color(theme::DIM));
     });
     reply
 }

@@ -1,6 +1,6 @@
 use crate::{
     app::{App, Start, Tab},
-    chat::{Chat, Item, summary},
+    chat::{Chat, Detail, Item, summary},
     history,
 };
 use claude_link::{Event, State, Updater};
@@ -202,6 +202,82 @@ fn command_panel_has_every_command() {
     w.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::P);
     w.run_steps(12);
     assert!(w.query_by_label("/brand-new").is_none(), "hidden");
+}
+
+#[test]
+fn quiet_steps_fold_and_the_rest_stays() {
+    let mut chat = Chat::default();
+    let mut step = |id: &str, name: &str, input: serde_json::Value, result: Option<bool>| {
+        let call = json!({"type": "tool_use", "id": id, "name": name, "input": input});
+        chat.apply(Event::parse(&json!({"type": "assistant", "message": {"content": [call]}}).to_string()));
+        if let Some(bad) = result {
+            let r = json!({"type": "tool_result", "tool_use_id": id, "content": "x", "is_error": bad});
+            chat.apply(Event::parse(&json!({"type": "user", "message": {"content": [r]}}).to_string()));
+        }
+    };
+    step("1", "Read", json!({"file_path": "a"}), Some(false));
+    step("2", "Bash", json!({"command": "b"}), Some(false));
+    step("3", "Bash", json!({"command": "c"}), Some(true));
+    step("4", "Edit", json!({"file_path": "a", "old_string": "x", "new_string": "y"}), Some(false));
+    step("5", "Read", json!({"file_path": "d"}), Some(false));
+    step("6", "Bash", json!({"command": "slow"}), None);
+    assert_eq!(chat.units(Detail::Normal), [0..2, 2..3, 3..4, 4..5, 5..6], "failed, edited and running stay visible");
+    assert_eq!(chat.units(Detail::Everything).len(), 6);
+    assert_eq!(chat.doing(), "Bash  slow");
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(3);
+    w.state_mut().chat = chat;
+    w.run_steps(12);
+    w.get_by_label("2 steps: Read, Bash").click();
+    w.run_steps(12);
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::O);
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::O);
+    w.run_steps(12);
+    assert!(w.state().start.detail == Detail::Everything && w.query_by_label("2 steps: Read, Bash").is_none());
+}
+
+#[test]
+fn keys_do_the_everyday_things() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(12);
+    w.state_mut().chat = Chat::default();
+    w.state_mut().chat.said("first");
+    w.state_mut().chat.said("second");
+    w.run_steps(3);
+    let press = |w: &mut Harness<'static, App>, m, k| {
+        w.key_press_modifiers(m, k);
+        w.run_steps(3);
+        w.state().input.clone()
+    };
+    let none = egui::Modifiers::NONE;
+    assert_eq!(press(&mut w, none, egui::Key::ArrowUp), "second");
+    assert_eq!(press(&mut w, none, egui::Key::ArrowUp), "first");
+    assert_eq!(press(&mut w, none, egui::Key::ArrowUp), "first");
+    assert_eq!(press(&mut w, none, egui::Key::ArrowDown), "second");
+    assert_eq!(press(&mut w, none, egui::Key::ArrowDown), "");
+    w.state_mut().input = "a draft".into();
+    assert_eq!(press(&mut w, none, egui::Key::ArrowUp), "a draft", "never overwrites what is being written");
+
+    let items = w.state().chat.items.len();
+    press(&mut w, egui::Modifiers::CTRL, egui::Key::N);
+    assert_eq!(w.state().chat.items.len(), items + 1, "Claude is busy: a note, and the conversation stays");
+
+    let ask = RECORDED.lines().map(Event::parse).find(|e| matches!(e, Event::Ask(a) if a.tool == "Write")).unwrap();
+    for key in [egui::Key::Y, egui::Key::N] {
+        w.state_mut().event(ask.clone());
+        w.run_steps(12);
+        assert_eq!(press(&mut w, egui::Modifiers::ALT, key), "a draft");
+        assert!(w.state().chat.asks.is_empty());
+    }
+    press(&mut w, egui::Modifiers::CTRL, egui::Key::Slash);
+    w.run_steps(3);
+    assert!(w.query_by_label("To the message field").is_some());
+    press(&mut w, none, egui::Key::Escape);
+    w.run_steps(3);
+    assert!(w.query_by_label("To the message field").is_none());
 }
 
 #[test]

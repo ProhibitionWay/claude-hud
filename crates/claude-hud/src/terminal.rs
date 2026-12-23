@@ -100,6 +100,8 @@ pub struct Terminal {
     /// Where the mouse was last reported to the program.
     reported: Option<Point>,
     want_focus: bool,
+    /// It gets the keys, so the app must leave them alone.
+    pub focused: bool,
     pub cwd: PathBuf,
     pub pid: Option<u32>,
 }
@@ -148,7 +150,18 @@ impl Terminal {
         let out = events.channel();
         let _ = cell.set(out.clone());
         events.spawn();
-        Ok(Terminal { term, out, ended, size, scroll: 0.0, reported: None, want_focus: true, cwd: cwd.to_owned(), pid })
+        Ok(Terminal {
+            term,
+            out,
+            ended,
+            size,
+            scroll: 0.0,
+            reported: None,
+            want_focus: true,
+            focused: false,
+            cwd: cwd.to_owned(),
+            pid,
+        })
     }
 
     /// The program has ended by itself.
@@ -196,7 +209,8 @@ impl Terminal {
             (Point::new(Line(line as i32 - offset as i32), Column(column)), side)
         };
         self.mouse(ui, &r, cell, point_at);
-        if r.has_focus() {
+        self.focused = r.has_focus();
+        if self.focused {
             let filter = EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true };
             ui.memory_mut(|m| m.set_focus_lock_filter(r.id, filter));
             self.keys(ui);

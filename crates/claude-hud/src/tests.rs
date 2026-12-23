@@ -2115,6 +2115,67 @@ fn in_the_middle_of_a_turn_it_is_told_once_to_come_to_a_safe_point() {
 }
 
 #[test]
+fn a_conversation_that_compacts_itself_is_told_so() {
+    for mode in [Mode::Compact, Mode::Run] {
+        let mut chat = auto(mode);
+        assert!(chat.auto.news().is_none_or(|n| !n.contains("compacts itself")), "a first message stays as it is");
+        chat.auto.tokens = Some(200_000);
+        assert!(chat.auto.news().unwrap().contains("compacts itself"), "from half the limit on");
+        assert_eq!(chat.auto.news(), None, "told once");
+        let tool = |tokens: u64| {
+            json!({"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}],
+                "usage":{"input_tokens":tokens}}})
+        };
+        assert_eq!(happens(&mut chat, &tool(279_000)), None);
+        assert!(happens(&mut chat, &tool(280_000)).unwrap().contains("filling up"), "at 70%");
+        assert_eq!(happens(&mut chat, &tool(300_000)), None);
+        assert!(happens(&mut chat, &tool(400_000)).unwrap().contains("safe point"));
+        assert!(happens(&mut chat, &json!({"type":"result","result":"ok"})).unwrap().starts_with("/compact"));
+        let sent = compacted(&mut chat, "manual", 30_000).unwrap();
+        assert!(sent.contains("Catch up now") && sent.contains("never stop"), "again after a compaction: {sent}");
+        assert_eq!(happens(&mut chat, &tool(60_000)), None);
+        assert!(happens(&mut chat, &tool(290_000)).unwrap().contains("filling up"), "and again");
+        chat.auto.mode = Mode::Off;
+        assert!(chat.auto.news().unwrap().contains("no longer compacts itself"));
+    }
+    for mode in [Mode::Off, Mode::Fresh, Mode::Restart] {
+        let mut chat = auto(mode);
+        chat.auto.tokens = Some(390_000);
+        assert!(chat.auto.news().is_none_or(|n| !n.contains("compacts itself")), "{mode:?}");
+    }
+}
+
+#[test]
+fn a_reply_that_asks_for_a_new_session_goes_back_once() {
+    let full = "This window is full. Please start a new session and say \"continue\".";
+    let mut chat = auto(Mode::Compact);
+    chat.auto.news();
+    assert!(reply(&mut chat, 380_000, false, full).unwrap().contains("not needed"));
+    assert_eq!(reply(&mut chat, 380_000, false, full), None, "once");
+    chat.auto.spoken();
+    assert!(reply(&mut chat, 380_000, false, full).is_some(), "again in the next turn");
+    // Nothing would come of it at the plan limit; the other modes have their own ways.
+    let mut chat = auto(Mode::Compact);
+    chat.auto.news();
+    chat.limits = vec![("five hour".into(), 0.96)];
+    assert_eq!(reply(&mut chat, 1000, false, full), None);
+    for mode in [Mode::Off, Mode::Restart] {
+        assert_eq!(reply(&mut auto(mode), 1000, false, full), None);
+    }
+    for text in ["Type /clear, then continue.", "The context is almost full: open a fresh chat and type **continue**"] {
+        assert!(autorun::asks_for_new_session(text), "{text}");
+    }
+    for text in [
+        "Done. Next I look at the tests and continue with the docs.",
+        "Say continue if you like the plan.",
+        "The next session starts at step 3.",
+        "",
+    ] {
+        assert!(!autorun::asks_for_new_session(text), "{text}");
+    }
+}
+
+#[test]
 fn it_never_compacts_again_and_again() {
     let mut chat = auto(Mode::Run);
     chat.auto.own = Some(100_000);
@@ -2648,5 +2709,26 @@ fn live_auto_run_goes_on_with_continue_after_the_app_was_closed() {
     wait(&mut w, |a| !a.chat.busy);
     assert!(dir.path().join("two.txt").exists(), "{:?} {:?}", texts(&w.state().chat), notes(&w.state().chat));
     assert!(w.query_by_label("Continue").is_none());
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_request_for_a_new_session_is_sent_back() {
+    let dir = project();
+    let mut w = haiku(dir.path(), "Write");
+    let work = "This is a test. Your first reply is exactly this line and nothing else: This window is full, open a new session and say \
+        \"continue\". When you are told that this is not needed, write the file one.txt containing 1, then reply: done";
+    w.state_mut().say(work.into());
+    wait(&mut w, |a| !a.chat.busy);
+    let chat = &w.state().chat;
+    assert!(
+        notes(chat).iter().any(|n| n.starts_with("You ask the user for a new session")),
+        "{:?} {:?}",
+        texts(chat),
+        notes(chat)
+    );
+    assert!(dir.path().join("one.txt").exists(), "{:?}", texts(chat));
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }

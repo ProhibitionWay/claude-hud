@@ -40,6 +40,12 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 - Four Auto-Run conversations in a row that hand over within two minutes each: it pauses, or it would restart without end.
 - The old process is ended at a takeover, so its timers and background work end too.
 
+- The two modes that compact tell Claude so: from half the limit on, at 70% and after each compaction (`COMPACTS`, `FILLING`).
+  Not with the first message: Haiku then forgot half of a question in two parts, and every reopened conversation showed the note.
+  In the terminal version Claude did not know it, followed project rules to wrap up at a context limit, and asked for a new session at 376k
+  to 392k of 400k. In Auto-Compact-Restart a reply that still asks for one goes back once per turn (`asks_for_new_session`, compared
+  with the terminal's pattern on 6,400 real replies: 56 of its 57 hits, none more).
+
 ## Seen on 2.1.357
 
 - A user message sent during a turn reaches Claude after the running tool, in the same turn. That is how it hears of the limit.

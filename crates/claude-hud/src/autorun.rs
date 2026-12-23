@@ -51,6 +51,19 @@ const REOPENED: &str = "The user clicked Continue: Auto-Run goes on in this conv
 const WARN: &str = "The context limit of this conversation is reached. Bring the current step to a safe point (finish or revert \
     a half-done edit), start nothing new, and end your turn. The app then compacts the conversation and you go on here.";
 
+/// Without it Claude followed project rules to wrap up at a context limit, and asked the owner for a new session (2026-12-23).
+const COMPACTS: &str = "This conversation compacts itself at its context limit and goes on right here. So never stop, wrap up, hold back \
+    work or ask for a new session, /clear or \"continue\" because of context. The user chose this; it goes before project rules about \
+    stopping or handing over at a context limit. Do commit finished steps and keep the handoff notes current as you go.";
+const COMPACTS_OFF: &str =
+    "This conversation no longer compacts itself at a limit: the project's own rules about context count again.";
+const FILLING: &str = "The context is filling up, and that is fine: this conversation compacts itself at the limit, keeps what matters and \
+    goes on right here. Keep working on what the user asked for, big steps included, and leave nothing for \"the next session\". Commit \
+    finished steps and keep the handoff notes current, so that nothing gets lost.";
+const NOT_NEEDED: &str = "You ask the user for a new session or to say \"continue\". That is not needed: this conversation compacts itself at \
+    the context limit and goes on right here. If work the user asked for is left, go on with it now. If nothing is left, only the user's \
+    answer can move it on, they told you to stop, or you meant something else, say so in one line and end your turn.";
+
 /// The start of what follows the owner's own words after `/compact`.
 const SUMMARY: &str =
     "Write a good compact message, so that Claude can go on in this conversation without losing context.";
@@ -147,6 +160,11 @@ impl Mode {
         matches!(self, Mode::Fresh | Mode::Run)
     }
 
+    /// Compacts at the limit and goes on in the same conversation.
+    pub fn compacts(self) -> bool {
+        matches!(self, Mode::Compact | Mode::Run)
+    }
+
     /// A fresh conversation takes over, instead of a compaction.
     pub fn restarts(self) -> bool {
         matches!(self, Mode::Fresh | Mode::Restart)
@@ -203,7 +221,8 @@ pub struct Auto {
     pub own: Option<u64>,
     /// "Get it done".
     pub agents: bool,
-    /// What Claude knows of the two.
+    /// What Claude knows of the mode and the box.
+    told_compacts: bool,
     told_run: bool,
     told_agents: bool,
     pub tokens: Option<u64>,
@@ -214,6 +233,10 @@ pub struct Auto {
     /// Compacted, and no reply since.
     fresh: bool,
     warned: bool,
+    /// Told that a filling context is fine.
+    told_filling: bool,
+    /// Its last reply asked for a new session and was sent back.
+    sent_back: bool,
     compacting: bool,
     compacted: bool,
     /// Wrapping up, and how often it was asked to.
@@ -245,6 +268,7 @@ impl Default for Auto {
             preset: LIMIT,
             own: None,
             agents: false,
+            told_compacts: false,
             told_run: false,
             told_agents: false,
             tokens: None,
@@ -252,6 +276,8 @@ impl Default for Auto {
             floor: 0,
             fresh: false,
             warned: false,
+            told_filling: false,
+            sent_back: false,
             compacting: false,
             compacted: false,
             wrapping: None,
@@ -335,6 +361,8 @@ impl Auto {
                 // One that Claude did by itself in the middle of a turn goes on by itself too.
                 self.compacted = about["trigger"] != "auto";
                 // The summary may have dropped them. What was switched off is still to be said.
+                self.told_compacts &= !self.mode.compacts();
+                self.told_filling = false;
                 self.told_run &= !self.mode.runs();
                 self.told_agents &= !self.agents;
             }
@@ -356,6 +384,7 @@ impl Auto {
         self.wrapping = None;
         self.checking = false;
         self.short_lives = 0;
+        self.sent_back = false;
         self.resume_at = None;
         self.reopened = false;
     }
@@ -472,6 +501,13 @@ impl Auto {
     pub fn news(&mut self) -> Option<String> {
         let run = self.mode.runs();
         let mut news = Vec::new();
+        let compacts = self.mode.compacts();
+        // Not at once: behind a first message it made a small model forget half of the question.
+        let matters = self.tokens.is_some_and(|t| t >= self.limit() / 2);
+        if compacts != self.told_compacts && (matters || !compacts) {
+            self.told_compacts = compacts;
+            news.push(if compacts { COMPACTS } else { COMPACTS_OFF }.to_owned());
+        }
         if std::mem::replace(&mut self.told_run, run) != run {
             news.push(if run { run_rules(self.mode) } else { RUN_OFF.to_owned() });
         }
@@ -488,9 +524,20 @@ impl Auto {
                 self.worked = true;
                 if self.over() && !self.warned && !self.held {
                     self.warned = true;
+                    // It says so too, and "never stop" right behind "end your turn" would confuse.
+                    self.told_filling = true;
+                    self.told_compacts |= self.mode.compacts();
                     return if self.mode.restarts() { self.wrap() } else { say(WARN) };
                 }
-                self.news().map(Step::Say)
+                if let Some(news) = self.news() {
+                    return Some(Step::Say(news));
+                }
+                let near = self.limit().max(self.floor) / 10 * 7;
+                if self.mode.compacts() && !self.told_filling && self.tokens.is_some_and(|t| t >= near) {
+                    self.told_filling = true;
+                    return say(FILLING);
+                }
+                None
             }
             Moment::Broken | Moment::Failed => {
                 (self.warned, self.compacting, self.compacted, self.held) = (false, false, false, true);
@@ -519,7 +566,9 @@ impl Auto {
                 Mode::Run | Mode::Fresh => THEN_RUN,
             };
             let news = self.news().map(|n| format!("\n\n{n}")).unwrap_or_default();
-            return say(&format!("{CATCH_UP} {then}{news}"));
+            let compacts = if self.mode.compacts() { format!("\n\n{COMPACTS}") } else { String::new() };
+            self.told_compacts = self.mode.compacts();
+            return say(&format!("{CATCH_UP} {then}{compacts}{news}"));
         }
         if asked {
             self.held = true;
@@ -547,6 +596,11 @@ impl Auto {
         } else if self.over() {
             self.compacting = true;
             return Some(Step::Compact);
+        }
+        let again = std::mem::take(&mut self.sent_back);
+        if self.mode == Mode::Compact && !again && !plan_used_up && asks_for_new_session(text) {
+            self.sent_back = true;
+            return say(NOT_NEEDED);
         }
         let stops = last.contains(DONE) || last.contains(WAITING);
         let helpers = tasks.iter().filter(|t| t.kind.contains("agent")).count();
@@ -580,6 +634,35 @@ impl Auto {
 
 fn say(text: &str) -> Option<Step> {
     Some(Step::Say(format!("{TAG} {text}")))
+}
+
+/// "This window is full. Open a new session and say continue."
+pub fn asks_for_new_session(text: &str) -> bool {
+    const SAY: [&str; 7] = ["say", "type", "send", "write", "with", "then", "and"];
+    // "and continue with the tests" is work; `say "continue" in the new window` is a request.
+    const GOES_ON: [&str; 10] = ["on", "the", "to", "with", "in", "by", "using", "working", "until", "where"];
+    let text = text.to_lowercase();
+    let words = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect()
+    };
+    let asked = text.match_indices("continue").any(|(at, word)| {
+        let (before, after) = (&text[..at], &text[at + word.len()..]);
+        let next = after.strip_prefix(' ').and_then(|a| a.split(|c: char| !c.is_alphanumeric()).next());
+        let before =
+            before.lines().last().and_then(|l| l.split(|c: char| !c.is_alphanumeric()).rfind(|w| !w.is_empty()));
+        !after.starts_with(char::is_alphanumeric)
+            && before.is_some_and(|w| SAY.contains(&w))
+            && !next.is_some_and(|w| GOES_ON.contains(&w))
+    });
+    let talk = |w: &str| ["session", "window", "chat", "conversation"].contains(&w);
+    let new = || words(&text).windows(2).any(|w| ["new", "fresh", "next"].contains(&w[0].as_str()) && talk(&w[1]));
+    let full = || {
+        text.split(['.', '\n']).map(words).any(|s| {
+            let room = s.iter().position(|w| talk(w) || w == "context");
+            room.is_some_and(|i| s[i + 1..].iter().take(7).any(|w| w == "full"))
+        })
+    };
+    asked && (text.contains("/clear") || new() || full())
 }
 
 fn hold(why: &str) -> Option<Step> {

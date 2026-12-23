@@ -3,7 +3,8 @@
 
 use crate::chat::Task;
 use claude_link::{Block, Event};
-use std::time::{Duration, Instant};
+use serde_json::{Value, json};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Starts everything the app tells Claude by itself. On screen it is a note, not a message of the owner.
 pub const TAG: &str = "[Claude HUD]";
@@ -17,6 +18,10 @@ const NUDGE: Duration = Duration::from_secs(600);
 const EMPTY_ROUNDS: u8 = 3;
 /// A conversation that hands over sooner than this did nothing but read the notes.
 const SHORT: Duration = Duration::from_secs(120);
+/// After the usage limit resets, in seconds: it starts so much later, and only if the reset is not further away than this. The
+/// 5-hour limit is meant; one for the week leaves the owner time to think again.
+const AFTER_RESET: u64 = 60;
+const FARTHEST_RESET: u64 = 6 * 3600;
 /// The last line of a reply that ends or pauses the work.
 const DONE: &str = "AUTO-RUN DONE";
 const WAITING: &str = "AUTO-RUN WAITING";
@@ -36,6 +41,11 @@ const UNSAVED: &str = "The wrap-up is not complete, so no fresh conversation too
     or revert these:";
 const CONTINUE: &str = "This is a fresh conversation that goes on with earlier work. Read the \"start here\" part of the project's \
     handoff notes (HANDOFF.md, NextSession.md or what the project names) and the files it names, then go on with the next step.";
+
+const RESET: &str = "The usage limit stopped you and has now reset. Go on exactly where you were: first check what still runs and \
+    what is half done. Stay inside what the user already asked for.";
+const REOPENED: &str = "The user clicked Continue: Auto-Run goes on in this conversation. The app may have been closed in the meantime, \
+    so first check what is half done and what no longer runs, then go on with the next step.";
 
 const WARN: &str = "The context limit of this conversation is reached. Bring the current step to a safe point (finish or revert \
     a half-done edit), start nothing new, and end your turn. The app then compacts the conversation and you go on here.";
@@ -148,8 +158,10 @@ pub enum Moment {
     /// Claude uses a tool, so the turn goes on and a message still reaches it.
     Tool,
     Ended(String),
-    /// Stopped by the owner, or by an error.
+    /// Stopped by the owner.
     Broken,
+    /// Ended by an error, such as a used up limit.
+    Failed,
     Other,
 }
 
@@ -161,9 +173,8 @@ impl Moment {
             {
                 Moment::Tool
             }
-            Event::TurnEnd(t) if t.is_error || t.reason.as_ref().is_some_and(|r| r.starts_with("aborted")) => {
-                Moment::Broken
-            }
+            Event::TurnEnd(t) if t.reason.as_ref().is_some_and(|r| r.starts_with("aborted")) => Moment::Broken,
+            Event::TurnEnd(t) if t.is_error => Moment::Failed,
             Event::TurnEnd(t) => Moment::Ended(t.text.clone().unwrap_or_default()),
             _ => Moment::Other,
         }
@@ -179,7 +190,7 @@ pub enum Step {
     /// A fresh conversation takes over.
     Restart,
     /// It no longer goes on by itself, and why.
-    Hold(&'static str),
+    Hold(String),
 }
 
 #[derive(Debug)]
@@ -211,6 +222,14 @@ pub struct Auto {
     worked: bool,
     empty_rounds: u8,
     nudged: Option<Instant>,
+    /// When the used up limit resets, as Claude said last. In seconds since 1970, like the next one.
+    reset: Option<u64>,
+    /// It goes on by itself then.
+    resume_at: Option<u64>,
+    /// Opened again in a mode that keeps working: waits for the owner's click.
+    reopened: bool,
+    /// The conversation and what the store has for it.
+    pub kept: Option<(String, Value)>,
     born: Instant,
     /// So many conversations in a row handed over at once.
     short_lives: u8,
@@ -237,6 +256,10 @@ impl Default for Auto {
             worked: false,
             empty_rounds: 0,
             nudged: None,
+            reset: None,
+            resume_at: None,
+            reopened: false,
+            kept: None,
             born: Instant::now(),
             short_lives: 0,
         }
@@ -288,6 +311,10 @@ impl Auto {
                 self.told_run &= !self.mode.runs();
                 self.told_agents &= !self.agents;
             }
+            Event::RateLimit(v) => {
+                self.reset =
+                    v["resetsAt"].as_u64().filter(|_| v["status"] == "rejected" && v["isUsingOverage"] != true);
+            }
             Event::Unknown(v) if v["type"] == "conversation_reset" => {
                 *self = self.fresh();
             }
@@ -302,6 +329,58 @@ impl Auto {
         self.wrapping = None;
         self.checking = false;
         self.short_lives = 0;
+        self.resume_at = None;
+        self.reopened = false;
+    }
+
+    /// What is kept for the next time this conversation is opened. `null`: nothing was changed.
+    pub fn written(&self) -> Value {
+        if (self.mode, self.wanted, self.agents) == (Mode::default(), LIMIT, false) {
+            return Value::Null;
+        }
+        json!({"mode": self.mode.name(), "limit": self.wanted, "agents": self.agents})
+    }
+
+    /// The same conversation as it was left. What is missing or unknown stays as it is in a new one.
+    pub fn read(id: &str, v: Value) -> Auto {
+        let mode = Mode::ALL.into_iter().find(|m| v["mode"] == m.name()).unwrap_or_default();
+        Auto {
+            mode,
+            wanted: v["limit"].as_u64().map_or(LIMIT, |l| l.clamp(*LIMITS.start(), *LIMITS.end())),
+            agents: v["agents"] == true,
+            reopened: mode.runs(),
+            kept: Some((id.to_owned(), v)),
+            ..Auto::default()
+        }
+    }
+
+    /// How long until it goes on after the reset of the usage limit.
+    pub fn waits(&self) -> Option<Duration> {
+        let at = self.resume_at.filter(|_| self.mode != Mode::Off)?;
+        Some(Duration::from_secs(at.saturating_sub(seconds())))
+    }
+
+    /// The usage limit has reset: what to say.
+    pub fn after_reset(&mut self) -> Option<String> {
+        self.waits().filter(Duration::is_zero)?;
+        (self.resume_at, self.held) = (None, false);
+        let then = if self.mode.runs() { THEN_RUN } else { "Finish it, then end your turn and wait for the user." };
+        Some(self.with_news(&format!("{RESET} {then}")))
+    }
+
+    /// It would keep working, but stands still until the owner says something or clicks Continue.
+    pub fn stands(&self) -> bool {
+        self.mode.runs() && (self.reopened || self.held) && self.resume_at.is_none()
+    }
+
+    /// The owner clicked Continue.
+    pub fn go_on(&mut self) -> String {
+        self.spoken();
+        self.with_news(REOPENED)
+    }
+
+    fn with_news(&mut self, text: &str) -> String {
+        format!("{TAG} {text}{}", self.news().map(|n| format!("\n\n{n}")).unwrap_or_default())
     }
 
     /// The same choices for the conversation that takes over.
@@ -319,9 +398,7 @@ impl Auto {
 
     /// What a fresh conversation starts with, if it does not wait for the owner.
     pub fn first(&mut self) -> Option<String> {
-        self.mode
-            .runs()
-            .then(|| format!("{TAG} {CONTINUE}{}", self.news().map(|n| format!("\n\n{n}")).unwrap_or_default()))
+        self.mode.runs().then(|| self.with_news(CONTINUE))
     }
 
     fn wrap(&mut self) -> Option<Step> {
@@ -335,7 +412,7 @@ impl Auto {
 
     fn give_up(&mut self) -> Option<Step> {
         (self.wrapping, self.held) = (None, true);
-        Some(Step::Hold("The work could not be saved, so this conversation stays. Your next message goes on here."))
+        hold("The work could not be saved, so this conversation stays. Your next message goes on here.")
     }
 
     /// The answer to `Step::Check`: what is not committed.
@@ -352,9 +429,9 @@ impl Auto {
         if all.is_empty() {
             if self.mode.runs() && self.short_lives >= EMPTY_ROUNDS {
                 (self.wrapping, self.held) = (None, true);
-                return Some(Step::Hold(
+                return hold(
                     "Auto-Run paused: one conversation after the other handed over at once. Your next message starts it again.",
-                ));
+                );
             }
             return Some(Step::Restart);
         }
@@ -395,9 +472,16 @@ impl Auto {
                 }
                 self.news().map(Step::Say)
             }
-            Moment::Broken => {
+            Moment::Broken | Moment::Failed => {
                 (self.warned, self.compacting, self.compacted, self.held) = (false, false, false, true);
                 self.wrapping = None;
+                let now = seconds();
+                let reset = self.reset.filter(|r| (now..now + FARTHEST_RESET).contains(r));
+                if let Some(reset) = reset.filter(|_| *moment == Moment::Failed && self.mode != Mode::Off) {
+                    self.resume_at = Some(reset + AFTER_RESET);
+                    let wait = time(Duration::from_secs(reset + AFTER_RESET - now));
+                    return hold(&format!("It goes on by itself once the usage limit has reset, in {wait}."));
+                }
                 None
             }
             Moment::Ended(text) => self.ended(text, tasks, plan_used_up),
@@ -419,7 +503,7 @@ impl Auto {
         }
         if asked {
             self.held = true;
-            return Some(Step::Hold("The conversation was not compacted. It is tried again after your next message."));
+            return hold("The conversation was not compacted. It is tried again after your next message.");
         }
         if self.held {
             return None;
@@ -466,9 +550,9 @@ impl Auto {
         self.empty_rounds = if worked { 0 } else { self.empty_rounds + 1 };
         if self.empty_rounds >= EMPTY_ROUNDS {
             self.held = true;
-            return Some(Step::Hold(
+            return hold(
                 "Auto-Run paused: Claude did nothing three times in a row. Your next message starts it again.",
-            ));
+            );
         }
         say(&format!("{GO_ON} {}", ends()))
     }
@@ -476,6 +560,20 @@ impl Auto {
 
 fn say(text: &str) -> Option<Step> {
     Some(Step::Say(format!("{TAG} {text}")))
+}
+
+fn hold(why: &str) -> Option<Step> {
+    Some(Step::Hold(why.to_owned()))
+}
+
+fn seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+/// 2 h 5 min
+pub fn time(t: Duration) -> String {
+    let minutes = t.as_secs().div_ceil(60);
+    if minutes < 60 { format!("{minutes} min") } else { format!("{} h {} min", minutes / 60, minutes % 60) }
 }
 
 fn ends() -> String {
@@ -534,6 +632,11 @@ pub fn note(text: &str) -> Option<&str> {
 impl Auto {
     pub fn at(mode: Mode, tokens: u64) -> Auto {
         Auto { mode, tokens: Some(tokens), ..Auto::default() }
+    }
+
+    /// The limit has reset.
+    pub fn later(&mut self) {
+        self.resume_at = self.resume_at.map(|_| seconds());
     }
 
     pub fn room(&mut self, usage: serde_json::Value) {

@@ -2252,6 +2252,109 @@ fn conversations_that_only_hand_over_come_to_an_end() {
     assert!(matches!(chat.items.last(), Some(Item::Note { text, .. }) if text.starts_with("Auto-Run paused")));
 }
 
+#[test]
+fn what_the_usage_limit_stopped_goes_on_after_the_reset() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    // As Claude Code 2.1.357 reported it.
+    let used_up = |resets: u64| {
+        json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":resets,"rateLimitType":"five_hour",
+            "overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false}})
+    };
+    let failed = json!({"type":"result","is_error":true,"result":"You've hit your 5-hour limit"});
+    for mode in [Mode::Compact, Mode::Run] {
+        let mut chat = auto(mode);
+        chat.auto.news();
+        happens(&mut chat, &used_up(now + 7200));
+        assert_eq!(happens(&mut chat, &failed), None);
+        assert!(
+            matches!(chat.items.last(), Some(Item::Note { text, .. }) if text.contains("in 2 h 1 min")),
+            "{:?}",
+            notes(&chat)
+        );
+        assert!(!chat.idle() && !chat.auto.stands(), "its process stays");
+        assert_eq!(chat.after_reset(), None, "not yet");
+        chat.auto.later();
+        let Some(Do::Send(sent)) = chat.after_reset() else { panic!() };
+        assert!(sent.starts_with(autorun::TAG) && sent.contains("has now reset") && chat.busy, "{sent}");
+        assert_eq!(sent.contains("Then go on with the next step"), mode == Mode::Run);
+        chat.busy = false;
+        assert_eq!(chat.after_reset(), None, "once");
+    }
+    // The owner was faster, the owner stopped it, another error, the limit of the week, no auto mode: nothing by itself.
+    let mut chat = Chat::default();
+    happens(&mut chat, &used_up(now + 60));
+    happens(&mut chat, &failed);
+    chat.auto.spoken();
+    assert_eq!(chat.auto.waits(), None);
+    happens(&mut chat, &json!({"type":"result","terminal_reason":"aborted_streaming"}));
+    assert_eq!(chat.auto.waits(), None);
+    happens(&mut chat, &json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":now + 60}}));
+    happens(&mut chat, &failed);
+    assert_eq!(chat.auto.waits(), None);
+    happens(&mut chat, &used_up(now + 3 * 86_400));
+    happens(&mut chat, &failed);
+    assert_eq!(chat.auto.waits(), None);
+    let mut off = auto(Mode::Off);
+    happens(&mut off, &used_up(now + 60));
+    happens(&mut off, &failed);
+    assert_eq!(off.auto.waits(), None);
+}
+
+#[test]
+fn a_conversation_keeps_its_auto_mode_and_waits_for_continue() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = window(Start { store: store.clone(), ..no_claude() });
+    w.state_mut().chat.session_id = Some("one".into());
+    w.run_steps(3);
+    assert!(store.auto("one").is_null(), "nothing changed, nothing kept");
+    w.state_mut().chat.auto.mode = Mode::Fresh;
+    w.state_mut().chat.auto.agents = true;
+    w.state_mut().chat.auto.wanted = 250_000;
+    w.run_steps(3);
+    let mut back = Auto::read("one", store.auto("one"));
+    assert_eq!((back.mode, back.agents, back.wanted), (Mode::Fresh, true, 250_000));
+    assert!(back.stands(), "it waits for the owner");
+    let sent = back.go_on();
+    assert!(sent.contains("clicked Continue") && sent.contains("Auto-Run is ON") && sent.contains("Get it done is ON"));
+    assert!(!back.stands());
+    // Another conversation has its own, and one set back to the usual is forgotten.
+    w.state_mut().chat.auto = Auto::at(Mode::Off, 1000);
+    w.state_mut().chat.session_id = Some("two".into());
+    w.run_steps(3);
+    assert_eq!(Auto::read("two", store.auto("two")).mode, Mode::Off);
+    assert_eq!(Auto::read("one", store.auto("one")).mode, Mode::Fresh);
+    w.state_mut().chat.auto.mode = Mode::Compact;
+    w.run_steps(3);
+    assert!(store.auto("two").is_null());
+    // Something else in the file does no harm.
+    let odd = Auto::read("x", json!({"mode": "Turbo", "limit": 5, "agents": "yes"}));
+    assert_eq!((odd.mode, odd.agents, odd.wanted), (Mode::Compact, false, 100_000));
+}
+
+#[test]
+fn closing_the_app_asks_only_while_something_works() {
+    let mut w = window(no_claude());
+    let close = |w: &mut Harness<'static, Window>| {
+        let root = w.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+        root.events.push(egui::ViewportEvent::Close);
+        w.step();
+        w.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().events.clear();
+        w.run_steps(3);
+    };
+    w.run_steps(3);
+    close(&mut w);
+    assert!(!w.state().leaving, "nothing works: it closes at once");
+    w.state_mut().chat.ended = false;
+    w.state_mut().chat.busy = true;
+    close(&mut w);
+    assert!(w.state().leaving);
+    w.get_by_label_contains("1 conversation is at work");
+    w.get_by_label("Keep it open").click();
+    w.run_steps(3);
+    assert!(!w.state().leaving && w.query_by_label("Stop and close").is_none());
+}
+
 /// Without the settings of this PC. `false`: the tool is not installed.
 fn run(dir: &Path, tool: &str, args: &[&str]) -> bool {
     let mut c = std::process::Command::new(tool);
@@ -2455,4 +2558,39 @@ fn live_a_conversation_in_the_background_is_taken_over_too() {
     assert_eq!(w.state().generation(), on_screen, "what is on screen stays");
     assert_eq!(w.state().chat.auto.mode, Mode::Compact);
     assert_eq!(w.state().sign(), Sign::Quiet, "nothing works any more, and the project is on screen");
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_auto_run_goes_on_with_continue_after_the_app_was_closed() {
+    let (dir, kept) = (project(), tempfile::tempdir().unwrap());
+    let store = Store(Some(kept.path().into()));
+    let mut w = haiku(dir.path(), "Write");
+    w.state_mut().start.store = store.clone();
+    let work = "We write one.txt and two.txt, each containing its number. For now only one.txt, then end your turn. When you are told \
+        to go on, write two.txt, and then all the work is done.";
+    w.state_mut().say(work.into());
+    wait(&mut w, |a| !a.chat.busy);
+    assert!(dir.path().join("one.txt").exists() && !dir.path().join("two.txt").exists());
+    w.state_mut().chat.auto.mode = Mode::Run;
+    w.run_steps(3);
+    assert!(w.query_by_label("Continue").is_none(), "it starts with the next message");
+    let id = w.state().chat.session_id.clone().unwrap();
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+    drop(w);
+
+    let mut w = haiku(dir.path(), "Write");
+    w.state_mut().start.store = store;
+    let file = crate::history::file_of(&w.state().start.cwd, &id).unwrap();
+    w.state_mut().resume(id, file);
+    wait(&mut w, |a| a.chat.auto.mode == Mode::Run && a.session.is_some());
+    w.run_steps(10);
+    assert!(!w.state().chat.busy && !dir.path().join("two.txt").exists(), "nothing by itself");
+    w.get_by_label("Continue").click();
+    w.run_steps(3);
+    wait(&mut w, |a| !a.chat.busy);
+    assert!(dir.path().join("two.txt").exists(), "{:?} {:?}", texts(&w.state().chat), notes(&w.state().chat));
+    assert!(w.query_by_label("Continue").is_none());
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }

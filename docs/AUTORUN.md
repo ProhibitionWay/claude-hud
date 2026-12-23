@@ -24,8 +24,13 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
    still runs: Claude is told, up to three times, then the conversation stays and says so. A line `UNCOMMITTED-OK: <why>` lets changes
    through. All saved: a fresh conversation takes over in the same place, on screen or in the background; Auto-Run goes on from the
    handoff notes, Auto-Restart waits.
-3. Open: starting again after the reset, the state on the tabs, the question at X, Continue. Until then the mode and the limit are
-   forgotten when a conversation is closed and opened again.
+3. **Built, on `feature/auto-resume` (starts from step 2's branch):**
+   - Mode, limit and "Get it done" are kept per conversation in `auto.json` of the store, only where something was changed.
+   - An Auto-Run conversation that is opened again, was stopped or paused shows **Continue** next to the mode and does nothing before.
+   - A conversation the usage limit stopped goes on one minute after the reset, in every mode but Off. Finished ones, and Auto-Run ones
+     that wait for an answer, do not. A reset more than 6 hours away (the limit of the week) is left to the owner.
+   - The tab: a yellow ring until the reset; its hover text names the mode, how full it is, or what it waits for.
+   - The cross of the app asks first if something works. The window goes at once, Claude ends behind it.
 
 ## Good to know
 
@@ -55,5 +60,8 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   - `command_panel`, `moves_to_the_terminal`: the terminal asks "Trust this repository?" for a folder never trusted on this PC.
   - `a_rule_from_the_question`: Haiku ran `git init` without the name it was told. Not looked into.
   - `desk.rs` `a_picture_shows_the_window_or_one_control`: 26 instead of 25 pixels. Not looked into.
-- Seen, not changed: closing the window freezes it for up to 5 seconds when Claude is slow to end (`on_exit` waits).
-- Not checked: the phone notification from inside the app, a real long Auto-Run, a real conversation at 400k.
+- `window.rs`: `leave`, `ask_to_leave` (the question at the cross) and `Sign::Limit`. `on_exit` hides the windows first
+  (`claude_link::hide_windows`): it waits up to 5 seconds for Claude, and the window hung there that long. Measured on the real app: gone
+  after 0.01 s. Hooks that wait in the background are one reason why Claude ends slowly.
+- Not checked: the phone notification from inside the app, a real long Auto-Run, a real conversation at 400k, and a real reset of the
+  usage limit: the test uses what Claude Code 2.1.357 reported in a terminal when the limit was used up.

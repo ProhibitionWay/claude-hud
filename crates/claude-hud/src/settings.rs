@@ -161,6 +161,28 @@ impl Store {
         Store::write(self.file(project), &v)
     }
 
+    fn auto_file(&self) -> Option<PathBuf> {
+        Some(self.0.as_ref()?.join("auto.json"))
+    }
+
+    /// The auto mode a conversation was left in. `null`: nothing was changed there.
+    pub fn auto(&self, session: &str) -> Value {
+        Store::read(self.auto_file()).map(|mut v| v[session].take()).unwrap_or_default()
+    }
+
+    pub fn keep_auto(&self, session: &str, auto: &Value) -> io::Result<()> {
+        // Read again each time: another window may have written.
+        let mut all = Store::read(self.auto_file()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        if let Some(all) = all.as_object_mut() {
+            if auto.is_null() {
+                all.remove(session);
+            } else {
+                all.insert(session.to_owned(), auto.clone());
+            }
+        }
+        Store::write(self.auto_file(), &all)
+    }
+
     fn defaults_file(&self) -> Option<PathBuf> {
         Some(self.0.as_ref()?.join("defaults.json"))
     }

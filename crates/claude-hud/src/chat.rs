@@ -138,6 +138,16 @@ impl Chat {
         self.take(step)
     }
 
+    /// What to say once the usage limit has reset. It counts as sent.
+    pub fn after_reset(&mut self) -> Option<Do> {
+        if self.busy || !self.asks.is_empty() {
+            return None;
+        }
+        let text = self.auto.after_reset()?;
+        self.busy = true;
+        Some(Do::Send(text))
+    }
+
     /// The conversation that takes over from this one.
     pub fn successor(&self) -> Chat {
         let mut next =
@@ -172,6 +182,7 @@ impl Chat {
             |i: &Item| matches!(i, Item::Tool(t) if ["CronCreate", "ScheduleWakeup"].contains(&t.name.as_str()));
         !self.busy
             && !self.auto.checking
+            && self.auto.waits().is_none()
             && self.asks.is_empty()
             && self.tasks.is_empty()
             && !self.items.iter().any(timer)

@@ -122,6 +122,22 @@ pub fn beep() {
     unsafe { MessageBeep(MB_ICONASTERISK) };
 }
 
+/// Hides the windows of this thread at once, for an end that takes a moment.
+pub fn hide_windows() {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
+    use windows_sys::Win32::{
+        System::Threading::GetCurrentThreadId,
+        UI::WindowsAndMessaging::{EnumThreadWindows, SW_HIDE, ShowWindow},
+    };
+    unsafe extern "system" fn hide(window: HWND, _: LPARAM) -> i32 {
+        // SAFETY: Windows gives a window of our own thread.
+        unsafe { ShowWindow(window, SW_HIDE) };
+        1
+    }
+    // SAFETY: the callback matches the type and lives as long as the program.
+    unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(hide), 0) };
+}
+
 /// Processes that name `pid` as their parent.
 pub fn children(pid: u32) -> Vec<u32> {
     all_processes().into_iter().filter(|p| p.1 == pid).map(|p| p.0).collect()

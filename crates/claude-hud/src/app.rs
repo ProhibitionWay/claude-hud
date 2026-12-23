@@ -2,7 +2,7 @@
 
 use crate::{
     attach::{self, Pick, Picture},
-    autorun::{self, Mode, Moment},
+    autorun::{self, Auto, Mode, Moment},
     changes::{self, Click},
     chat::{Chat, Detail, Do, Item, Shell},
     commands::{self, Action},
@@ -148,6 +148,8 @@ pub enum Sign {
     Quiet,
     /// Something ended since the project was last on screen.
     Done,
+    /// Goes on by itself once the usage limit has reset.
+    Limit,
     Working,
     Asks,
 }
@@ -606,6 +608,7 @@ impl App {
         match () {
             () if all().any(|c| !c.asks.is_empty()) => Sign::Asks,
             () if all().any(|c| c.busy) || self.tab_busy && matches!(self.tab, Tab::Open(_)) => Sign::Working,
+            () if all().any(|c| c.auto.waits().is_some()) => Sign::Limit,
             () if self.news => Sign::Done,
             () => Sign::Quiet,
         }
@@ -1047,6 +1050,57 @@ impl App {
         Ok(session)
     }
 
+    /// Conversations that the usage limit stopped go on once it has reset.
+    fn after_reset(&mut self) {
+        let mut due = Vec::new();
+        let here = self.session.as_ref().map(|_| (self.generation, &mut self.chat));
+        let parked = self.parked.iter_mut().filter(|p| p.session.is_some()).map(|p| (p.generation, &mut p.chat));
+        for (generation, chat) in here.into_iter().chain(parked) {
+            if let Some(left) = chat.auto.waits() {
+                // Not in one go: the computer may sleep in between.
+                self.ctx.request_repaint_after(left.clamp(Duration::from_secs(1), Duration::from_secs(60)));
+            }
+            due.extend(chat.after_reset().map(|what| (generation, what)));
+        }
+        for (generation, what) in due {
+            self.act(generation, what);
+        }
+    }
+
+    /// Remembers the auto modes for the next time these conversations are opened.
+    fn keep_auto(&mut self) {
+        for chat in std::iter::once(&mut self.chat).chain(self.parked.iter_mut().map(|p| &mut p.chat)) {
+            let Some(id) = &chat.session_id else { continue };
+            let now = chat.auto.written();
+            let known = chat.auto.kept.as_ref().filter(|k| k.0 == *id).map(|k| &k.1);
+            if known.unwrap_or(&serde_json::Value::Null) == &now {
+                continue;
+            }
+            let failed = self.start.store.keep_auto(id, &now).err();
+            chat.auto.kept = Some((id.clone(), now));
+            if let Some(e) = failed {
+                chat.note(format!("The auto mode could not be saved: {e}"), true);
+            }
+        }
+    }
+
+    /// How the auto mode of the conversation on screen stands, for its tab.
+    pub fn auto_state(&self) -> String {
+        let a = &self.chat.auto;
+        let more = match (a.waits(), a.tokens) {
+            (Some(left), _) => format!(", goes on in {}", autorun::time(left)),
+            _ if a.stands() => ", waits for Continue".into(),
+            (_, Some(now)) => format!(", {} of {}", autorun::short(now), autorun::short(a.limit())),
+            _ => String::new(),
+        };
+        format!("{}{more}", a.mode.name())
+    }
+
+    /// Conversations at work, or going on by themselves later.
+    pub fn working(&self) -> usize {
+        std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat)).filter(|c| !c.ended && !c.idle()).count()
+    }
+
     /// Does what the auto mode of this conversation wants, on screen or not.
     fn act(&mut self, generation: u64, what: Do) {
         let parked = self.parked.iter().position(|p| p.generation == generation);
@@ -1127,7 +1181,8 @@ impl App {
                     self.heights.clear();
                     match *chat {
                         Ok(chat) => {
-                            self.chat = Chat { busy: false, session_id: Some(id.clone()), ..chat };
+                            let auto = Auto::read(&id, self.start.store.auto(&id));
+                            self.chat = Chat { busy: false, session_id: Some(id.clone()), auto, ..chat };
                             self.launch(Some(id));
                         }
                         Err(e) => self.chat.note(format!("Could not read the session: {e}"), true),
@@ -1739,6 +1794,17 @@ impl App {
 
     /// The auto mode, "Get it done" and the limit of this conversation.
     fn auto(&mut self, ui: &mut Ui) {
+        if self.chat.auto.stands()
+            && !self.chat.busy
+            && let Some(s) = &self.session
+            && ui
+                .button(RichText::new("Continue").color(theme::ACCENT))
+                .on_hover_text("Auto-Run stands still here. This lets it go on with the next step")
+                .clicked()
+        {
+            s.say(&self.chat.auto.go_on());
+            self.chat.busy = true;
+        }
         let auto = &mut self.chat.auto;
         let r = egui::ComboBox::from_id_salt("auto").width(170.0).selected_text(auto.mode.name()).show_ui(ui, |ui| {
             for m in Mode::ALL {
@@ -2212,6 +2278,11 @@ impl App {
         self.receive();
         self.move_over();
         self.look_at_tab();
+        self.after_reset();
+        // Not with every step of the slider.
+        if !ctx.input(|i| i.pointer.any_down()) {
+            self.keep_auto();
+        }
         if std::mem::take(&mut self.alert) {
             self.start.notify.give(ctx);
         }

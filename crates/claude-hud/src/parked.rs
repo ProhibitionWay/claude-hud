@@ -49,6 +49,7 @@ impl Parked {
             c if c.ended => ("ended", theme::BAD),
             c if !c.asks.is_empty() => ("asks you", theme::WARN),
             c if c.busy => ("working", theme::ACCENT),
+            c if c.auto.waits().is_some() => ("until the reset", theme::DIM),
             c if !c.idle() => ("waiting", theme::DIM),
             _ => ("done", theme::GOOD),
         }

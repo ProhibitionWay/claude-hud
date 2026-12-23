@@ -25,6 +25,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | `/clear`, `/compact`, `/context`, `/usage` | Native | T | |
 | Usage limits, context share, cost | Native | T | |
 | Compacting by itself at a limit, Auto-Run | Native | T L | per conversation; `docs/AUTORUN.md` |
+| Going on after the usage limit resets | Native | T | what the limit stopped; never seen with a real reset yet |
 | Several conversations at work at once | Native | T L | one that works goes on when another is opened: "At work" |
 | Several projects open | Native | T L | a tab each, with its own Claude, message and terminal; the tab shows asks, working, done |
 | Rewind | Native | T L | "Go back to here" on a message; not past a compaction. Text and pictures of that message come back to the field |

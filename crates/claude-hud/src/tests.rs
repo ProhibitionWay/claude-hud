@@ -2351,7 +2351,7 @@ fn live_a_rule_from_the_question_is_kept_for_the_project() {
         cwd: one.clone(),
         store: store.clone(),
         model: Some("haiku".into()),
-        say: Some("Run exactly this with the Bash tool: `git init first`. Then reply done.".into()),
+        say: Some("Run exactly this with the Bash tool: `git init demo`. Then reply done.".into()),
         extra_args: ["--setting-sources", "project", "--permission-mode", "default"].map(str::to_owned).into(),
         ..Start::default()
     });
@@ -2360,7 +2360,7 @@ fn live_a_rule_from_the_question_is_kept_for_the_project() {
     w.get_by_label_contains("Always allow commands that start with \"git init").click();
     w.run_steps(3);
     wait(&mut w, |a| !a.chat.busy);
-    assert!(one.join("first/.git").exists(), "{:?}", texts(&w.state().chat));
+    assert!(one.join("demo/.git").exists(), "{:?}", texts(&w.state().chat));
     assert!(store.project(&one).rules.of(Kind::Allow).iter().any(|r| r.starts_with("Bash(git init")));
     assert!(!one.join(".claude").exists(), "Claude's own files stay as they are");
     w.state_mut().say("Run exactly this with the Bash tool: `git init second`. Then reply done.".into());
@@ -3069,14 +3069,14 @@ fn live_the_limit_compacts_and_claude_still_knows() {
     let dir = project();
     let mut w = haiku(dir.path(), "");
     w.state_mut().chat.auto.wanted = 3_000;
-    w.state_mut().say("The code word is WALRUS and the port is 7778. Reply only with: ok".into());
+    w.state_mut().say("The ship is called WALRUS and the port is 7778. Reply only with: ok".into());
     // The end of the turn, the compaction and the catching up follow each other without a gap.
     wait(&mut w, |a| !a.chat.busy);
     let all = notes(&w.state().chat).join("\n");
     assert!(all.contains("of 3k: compacting") && all.contains("Conversation compacted"), "{all}");
     assert_eq!(all.matches("just compacted").count(), 1, "caught up once: {all}");
     w.state_mut().chat.auto.mode = Mode::Off;
-    w.state_mut().say("Which code word and which port? Only the two.".into());
+    w.state_mut().say("What is the ship called, and which port? Only the two.".into());
     wait(&mut w, |a| !a.chat.busy);
     let last = texts(&w.state().chat).last().unwrap().clone();
     assert!(last.contains("WALRUS") && last.contains("7778"), "{last}");
@@ -3866,4 +3866,68 @@ fn without_claude() {
     assert!(crate::app::no_start(none, dir.path(), &e).contains("install.ps1"));
     assert!(crate::app::no_start(none, &dir.path().join("gone"), &e).contains("is gone"));
     assert!(crate::app::no_start("C:/x/2.1.0".as_ref(), dir.path(), &e).starts_with("Claude did not start"));
+}
+
+/// Written on a new tab: it becomes the chat, with the words said there, and a second one starts a new conversation.
+#[test]
+fn chats_without_a_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = windows(Start { store: store.clone(), ..no_claude() }, Restart::Nothing, Kept::default(), None);
+    w.run_steps(12);
+    w.state_mut().new_tab();
+    w.run_steps(12);
+    let tabs = w.state().pane.open.len();
+    w.get_by_role(egui::accesskit::Role::MultilineTextInput).focus();
+    w.run_steps(3);
+    w.event(egui::Event::Text("What is a monad?".into()));
+    w.run_steps(3);
+    w.key_press(egui::Key::Enter);
+    w.run_steps(12);
+    assert_eq!(w.state().pane.open.len(), tabs, "the new tab became the chat");
+    let at = w.state().active().unwrap();
+    assert_eq!(w.state().pane.open[at].cwd, store.chat_folder().unwrap());
+    let app = w.state().app().unwrap();
+    assert_eq!(app.input, "What is a monad?", "Claude was asked; there is none here, so the words stay");
+    assert!(w.state().pane.words.is_empty());
+
+    w.state_mut().new_tab();
+    w.run_steps(12);
+    w.get_by_label("Start chat").click();
+    w.run_steps(12);
+    assert_eq!(w.state().pane.open.len(), tabs, "there is one tab for chats");
+    assert!(store.chat_folder().unwrap().is_dir());
+}
+
+/// The chat tab goes on without a window like any other, and new words start a conversation of their own.
+#[test]
+fn a_chat_comes_back_and_new_words_start_another() {
+    let (dir, (host, keeper)) = (tempfile::tempdir().unwrap(), keeper("chat"));
+    let store = Store(Some(dir.path().join("kept")));
+    let exe = answering(dir.path());
+    let start = || Start { exe: exe.clone(), host: Some(host.clone()), store: store.clone(), ..Start::default() };
+    let begin = |w: &mut Harness<'static, Window>, words: &str| {
+        w.state_mut().new_tab();
+        w.state_mut().pane.words = words.into();
+        w.state_mut().chat();
+    };
+    let said = |a: &App, words: &str| texts(&a.chat).iter().filter(|t| *t == words).count();
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
+    begin(&mut w, "hello");
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    begin(&mut w, "something else");
+    wait(&mut w, |a| !a.chat.busy && said(a, "something else") == 1 && answers(&a.chat) == ["answer 1"]);
+    assert_eq!((said(w.state(), "hello"), w.state().pane.open.len()), (0, 1));
+    leave(w, &host);
+
+    // At once, while the last one is still on its way back.
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
+    begin(&mut w, "third");
+    wait(&mut w, |a| !a.chat.busy && said(a, "third") == 1 && answers(&a.chat) == ["answer 1"]);
+    assert_eq!((said(w.state(), "something else"), w.state().pane.open.len()), (0, 1));
+    let key = w.state().pane.open[0].key;
+    w.state_mut().close_now(key);
+    drop(w);
+    host.end_rest().into_iter().for_each(|t| t.join().unwrap());
+    keeper.join().unwrap();
 }

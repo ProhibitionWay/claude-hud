@@ -212,6 +212,8 @@ pub struct App {
     pub session: Option<Session>,
     /// The keeper is still telling what was said in it before.
     coming_back: bool,
+    /// Written on a new tab: starts a conversation as soon as nothing is on its way back.
+    first: Option<String>,
     base: Base,
     /// Bring conversations back from the keeper.
     fetching: Vec<JoinHandle<()>>,
@@ -428,6 +430,7 @@ impl App {
             terminal: None,
             terminal_open: false,
             jarvis_on: false,
+            first: None,
             draft_options: options::Draft::default(),
             wants_folder: None,
             jarvis_shown: false,
@@ -915,6 +918,24 @@ impl App {
         self.show(Chat::default());
         self.launch(None);
         self.list_sessions();
+    }
+
+    /// Starts a new conversation with this. One that is here already is kept.
+    pub fn begin(&mut self, text: String) {
+        self.first = Some(text);
+        self.begin_now();
+    }
+
+    fn begin_now(&mut self) {
+        if self.coming_back {
+            return;
+        }
+        let Some(text) = self.first.take() else { return };
+        let empty = self.chat.items.is_empty() && self.loading == 0 && matches!(self.tab, Tab::Closed);
+        if !empty && !(self.chat.ended && self.session.is_none()) {
+            self.new_chat();
+        }
+        self.say(text);
     }
 
     #[cfg(test)]
@@ -1509,6 +1530,7 @@ impl App {
     }
 
     fn receive(&mut self) {
+        self.begin_now();
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::MoreRoom(folder) => {

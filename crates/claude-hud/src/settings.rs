@@ -155,6 +155,11 @@ impl Store {
         Store(std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("claude-hud")))
     }
 
+    /// Where conversations without a project run. Its name is what the tab says.
+    pub fn chat_folder(&self) -> Option<PathBuf> {
+        Some(self.0.as_ref()?.join("Chat"))
+    }
+
     fn file(&self, project: &Path) -> Option<PathBuf> {
         let plain = crate::window::plain(project);
         // FNV-1a: has to stay the same in every version of the app. The name is only for people.

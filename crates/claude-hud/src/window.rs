@@ -139,6 +139,8 @@ pub struct Project {
     consoles: Vec<claude_link::KeptConsole>,
     /// Its window was closed just now, and what runs in it went on.
     left: bool,
+    /// Said to Claude once it runs.
+    first: Option<String>,
     /// `None`: not on screen yet since the start of the app, so nothing runs for it.
     pub app: Option<App>,
 }
@@ -162,6 +164,10 @@ pub struct Pane {
     /// Where Escape on a new tab leads.
     before: Option<u64>,
     search: String,
+    /// Written on a new tab, not sent yet.
+    pub words: String,
+    /// Why there is no folder to chat in.
+    no_chat: Option<String>,
     pick: usize,
     want_focus: bool,
     /// The tab on screen has to be in sight.
@@ -190,6 +196,8 @@ impl Pane {
             active: None,
             before: None,
             search: String::new(),
+            words: String::new(),
+            no_chat: None,
             pick: 0,
             want_focus: true,
             reveal: false,
@@ -485,6 +493,7 @@ impl Window {
             kept,
             consoles,
             left: false,
+            first: None,
             app: None,
         });
         self.last_key
@@ -512,6 +521,32 @@ impl Window {
         self.recent.retain(|p| !same(p, &cwd));
         self.recent.insert(0, cwd);
         self.go(key);
+    }
+
+    /// Talks to Claude without a project: a tab like any other, in a folder of our own.
+    pub fn chat(&mut self) {
+        let made = self.base.store.chat_folder().ok_or_else(|| "there is no folder for settings".to_owned());
+        let made = made.and_then(|d| std::fs::create_dir_all(&d).map(|()| d).map_err(|e| e.to_string()));
+        let cwd = match made {
+            Ok(cwd) => cwd,
+            Err(e) => {
+                self.pane.no_chat = Some(format!("There is no folder to chat in: {e}"));
+                return;
+            }
+        };
+        self.pane.no_chat = None;
+        let words = std::mem::take(&mut self.pane.words).trim().to_owned();
+        self.open_folder(cwd.clone());
+        if words.is_empty() {
+            return;
+        }
+        let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
+        if let Some(p) = panes.flat_map(|p| &mut p.open).find(|p| same(&p.cwd, &cwd)) {
+            match &mut p.app {
+                Some(app) => app.begin(words),
+                None => p.first = Some(words),
+            }
+        }
     }
 
     /// The projects of last time. Only the one on screen starts Claude.
@@ -598,6 +633,9 @@ impl Window {
         let mut app = App::new(&self.ctx, p.key, start);
         app.share(&self.shared);
         app.update(self.versions.clone());
+        if let Some(text) = p.first.take() {
+            app.begin(text);
+        }
         p.app = Some(app);
     }
 
@@ -1103,6 +1141,8 @@ impl Window {
 
     /// No project on screen: which one to open.
     fn welcome(&mut self, ui: &mut Ui) {
+        let field = ui.scope_id().with(("words", self.pane.active));
+        let writing = ui.memory(|m| m.has_focus(field));
         let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
         let free = !self.pane.keys && !self.pane.settings && self.pane.asked.is_none() && self.pane.creating.is_none();
         if free
@@ -1113,18 +1153,41 @@ impl Window {
         }
         let wanted = self.pane.search.trim().to_lowercase();
         let fits = |p: &&PathBuf| p.to_string_lossy().to_lowercase().contains(&wanted);
-        let found: Vec<PathBuf> = self.recent.iter().filter(fits).cloned().collect();
+        let chats = self.base.store.chat_folder();
+        let project = |p: &&PathBuf| chats.as_ref().is_none_or(|c| !same(c, p));
+        let found: Vec<PathBuf> = self.recent.iter().filter(project).filter(fits).cloned().collect();
         let last = found.len().saturating_sub(1);
-        if key(Key::ArrowDown) {
+        if !writing && key(Key::ArrowDown) {
             self.pane.pick += 1;
         }
-        if key(Key::ArrowUp) {
+        if !writing && key(Key::ArrowUp) {
             self.pane.pick = self.pane.pick.min(last).saturating_sub(1);
         }
         self.pane.pick = self.pane.pick.min(last);
-        let mut open = if free && key(Key::Enter) { found.get(self.pane.pick).cloned() } else { None };
+        let enter = free && key(Key::Enter);
+        let mut chat = enter && writing && !self.pane.words.trim().is_empty();
+        let mut open = if enter && !writing { found.get(self.pane.pick).cloned() } else { None };
 
-        ui.add_space((ui.available_height() * 0.12).min(90.0));
+        ui.add_space((ui.available_height() * 0.08).min(60.0));
+        ui.label(RichText::new("Chat with Claude").heading().strong().color(theme::ACCENT));
+        ui.add_space(6.0);
+        let rows = self.pane.words.lines().count().clamp(2, 6);
+        let words = egui::TextEdit::multiline(&mut self.pane.words)
+            .id(field)
+            .hint_text("Ask anything, without a project. Enter sends, Shift+Enter makes a new line")
+            .return_key(egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+            .desired_rows(rows)
+            .desired_width(f32::INFINITY);
+        ScrollArea::vertical().id_salt("words").max_height(150.0).show(ui, |ui| ui.add(words));
+        let about = "Opens the chat tab. Earlier chats are in its list";
+        chat |= free && ui.button("Start chat").on_hover_text(about).clicked();
+        if let Some(why) = &self.pane.no_chat {
+            ui.label(RichText::new(why).color(theme::BAD));
+        }
+        if chat {
+            return self.chat();
+        }
+        ui.add_space(18.0);
         ui.label(RichText::new("Open a project").heading().strong().color(theme::ACCENT));
         ui.add_space(6.0);
         ui.horizontal(|ui| {

@@ -1,8 +1,9 @@
 # Closes the real app on an invisible desktop, with "Keep Claude running" off and on, and looks what becomes of Claude. Uses a little Haiku.
 # It has its own settings and its own keeper (--home), so the owner's app and conversations are not touched. Build first.
-#   pwsh -File tools/close.ps1 [off | on | icon]     each alone: they can run side by side
+# "again": another exe is put in the place of the running one, and the app goes over into it by itself while Claude works.
+#   pwsh -File tools/close.ps1 [off | on | icon | again]     each alone: they can run side by side
 # "icon" shows the icon by the clock for a few seconds; the others have none, because their desktop has no taskbar.
-param([ValidateSet('off', 'on', 'icon')][string[]]$Runs = @('off', 'on', 'icon'))
+param([ValidateSet('off', 'on', 'icon', 'again')][string[]]$Runs = @('off', 'on', 'icon', 'again'))
 Add-Type -TypeDefinition @"
 using System; using System.Text; using System.Threading; using System.Runtime.InteropServices;
 public static class Desk {
@@ -38,6 +39,22 @@ public static class Desk {
     return tip;
   }
   public static void Click(int of) { Icon(of, true, w => PostMessageW(w, 0x8002, IntPtr.Zero, (IntPtr)0x202)); }
+  [StructLayout(LayoutKind.Sequential)] struct Gui { public int cb, flags; public IntPtr active, focus, capture, menu, move, caret; public Rect r; }
+  [DllImport("user32")] static extern bool GetGUIThreadInfo(int thread, ref Gui g);
+  [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32")] static extern bool IsIconic(IntPtr w);
+  // The visible windows of this program: is one active, and which place from the top do they have.
+  public static string Seen(int of) {
+    string s = ""; int n = 0;
+    var t = new Thread(() => { SetThreadDesktop(desk);
+      EnumDesktopWindows(desk, (w, l) => { int pid, thread = GetWindowThreadProcessId(w, out pid);
+        if (!IsWindowVisible(w)) return true;
+        n++;
+        if (pid == of) { var g = new Gui(); g.cb = Marshal.SizeOf(g); GetGUIThreadInfo(thread, ref g);
+          s += (IsIconic(w) ? "down " : "") + (g.active == w ? "active" : "quiet") + (GetForegroundWindow() == w ? " front" : "") + " " + n + ";"; }
+        return true; }, IntPtr.Zero); });
+    t.Start(); t.Join(); return s;
+  }
   static string name = "claude-hud-" + Guid.NewGuid().ToString("N");
   static IntPtr desk = CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero);
   public static int Start(string cmd, string cwd) {
@@ -81,7 +98,46 @@ function Test-Running($id) { [bool](Get-Process -Id $id -ErrorAction SilentlyCon
 function Start-App($h, $more) { [Desk]::Start("`"$root\target\debug\claude-hud.exe`" --home `"$h`" --model haiku $more", $root) }
 $off = '{"keep_running":"false","reopen":"conversations"}'
 
-foreach ($keep in $Runs) {
+if ($Runs -contains 'again') {
+  '--- again'
+  $h = "${base}again"; $project = "$h\project"; $pipe = "claude-hud-keeper-$sid-" + ($h -replace '[^A-Za-z0-9]', '')
+  $null = New-Item -ItemType Directory -Force $project, "$h\app"
+  $exe = "$h\app\claude-hud.exe"
+  Copy-Item "$root\target\debug\claude-hud.exe" $exe
+  Set-Content "$h\app.ron" $off
+  $app = [Desk]::Start("`"$exe`" --home `"$h`" --model haiku `"$project`" --say `"Write a story of 3000 words about a ship. No tools.`"", $root)
+  Assert-That (Wait-For { $k = Get-Held $pipe; $k.Count -eq 1 -and $k[0].busy }) 'Claude works'
+  $claude = (Get-Held $pipe)[0].pid
+  # Another program in front, as when the owner does something else.
+  $other = [Desk]::Start("$env:SystemRoot\System32\charmap.exe", $root)
+  Assert-That (Wait-For { [Desk]::Seen($other) } 10) "another program is there: $([Desk]::Seen($other)) the app: $([Desk]::Seen($app))"
+  $front = [Desk]::Seen($other)
+  & "$PSScriptRoot\update.ps1" -Exe $exe -From "$root\target\debug\claude-hud.exe"
+  $start = Get-Date
+  Assert-That (Wait-For { -not (Test-Running $app) } 35) "the app closes by itself ($([int]((Get-Date) - $start).TotalSeconds) s)"
+  $find = { $script:found = Get-CimInstance Win32_Process -Filter "name='claude-hud.exe'" | Where-Object CommandLine -like "*$h*--again*" | Select-Object -First 1; $script:found }
+  Assert-That (Wait-For $find 10) 'and the new one opens'
+  $new = $script:found.ProcessId
+  "      $($script:found.CommandLine -replace '^.*--again', '--again')"
+  Assert-That (Wait-For { $k = Get-Held $pipe; $k.Count -eq 1 -and $k[0].taken -and $k[0].pid -eq $claude }) "with the same Claude, busy: $((Get-Held $pipe)[0].busy)"
+  Assert-That (Wait-For { [Desk]::Seen($new) } 10) 'its window is there'
+  Start-Sleep 2
+  Assert-That ([Desk]::Seen($new) -notmatch 'active|front') "it leaves the focus alone: $([Desk]::Seen($new)) the other: $front -> $([Desk]::Seen($other))"
+  Assert-That ((Get-Held $pipe).Count -eq 1) 'and started no other Claude'
+  taskkill /PID $other /F | Out-Null
+  # It ends with the app, as chosen: only the change of the version let it go on.
+  $null = [Desk]::Cross($new); Start-Sleep 1; $null = [Desk]::Cross($new)
+  Assert-That (Wait-For { -not (Test-Running $new) } 20) 'the new one closes'
+  Assert-That (Wait-For { -not (Test-Running $claude) } 10) 'Claude ends with it, as the setting says'
+  # As after a window that was down at the taskbar.
+  $down = [Desk]::Start("`"$exe`" --home `"$h`" --again minimized", $root)
+  Assert-That (Wait-For { [Desk]::Seen($down) -match 'down' } 15) "one that was minimized comes back so: $([Desk]::Seen($down))"
+  $null = [Desk]::Cross($down)
+  Assert-That (Wait-For { -not (Test-Running $down) } 20) 'and closes'
+  Assert-That (Wait-For { -not (Get-Hud $pipe '') } 20) 'the keeper has ended too'
+  if (-not $script:failed) { Remove-Item -Recurse -Force $h }
+}
+foreach ($keep in $Runs -ne 'again') {
   "--- $keep"
   $h = "$base$keep"; $project = "$h\project"; $pipe = "claude-hud-keeper-$sid-" + ($h -replace '[^A-Za-z0-9]', '')
   $null = New-Item -ItemType Directory -Force $project

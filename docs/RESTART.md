@@ -1,19 +1,20 @@
-# Restart into a new version (asked for by the owner, 2026-12-23; designed, nothing built yet)
+# Restart into a new version (asked for by the owner, 2026-12-23; built in v0.31.0)
 
-Goal: the app goes over into a newer exe by itself, and Claude goes on with what it was doing, also in the middle of a turn.
-The keeper (`docs/KEEPER.md`) already holds the conversations while no window is there.
+The app goes over into a newer exe by itself, and Claude goes on with what it was doing, also in the middle of a turn: the keeper
+(`docs/KEEPER.md`) holds the conversations while no window is there.
 
-1. **Notice:** a thread in `Window` (only with a `Host`) looks at size and time of our own exe's path every few seconds. Changed and the same
-   twice: try it with `exe --keep` (no pipe name: every version since the keeper ends at once with 0, without a window).
-2. **When:** a "Restart" button in the strip at any time. By itself (a setting, on by default) only if nothing would be lost: no input for
-   20 s, one window only, no picture attached, no `!command`, nothing loading or moving, no words on a new tab, and no
-   full-screen program (`SHQueryUserNotificationState`).
-3. **Let go:** as `leave`/`on_exit`, but always `let_go`. With "Keep Claude running" off: tell the keeper `ends: false` first (some frames
-   before closing), and still save the setting as the owner has it.
-4. **Start:** `main.rs`, after `run_native`: wait until the keeper shows none as `taken` (2 s at most), then start the exe with the same
-   `--home` and a new `--again`: all tabs and conversations whatever "When the app starts" says, no intro, unsent text back from the storage.
-5. **Focus:** if the app did not have it, the new window must not take it: `with_active(false)`, minimized if it was. winit 0.30.13 shows
-   without activating only the first time (`window_state.rs`, `MARKER_ACTIVATE`), any later flag change activates: measure with
-   `GetGUIThreadInfo` on a hidden desktop.
-6. **`tools/update.ps1`:** build in `target/publish`, rename the running exe to `.old`, put the new one in its place.
-7. **Test:** a run like `tools/close.ps1` (hidden desktop, own `--home`): replace the exe while Claude writes; same Claude process, no question.
+- **Bring a new version:** `pwsh -File tools/update.ps1` builds it and puts it where the owner's app was started from
+  (`target/release/claude-hud.exe`; the running exe gets the name `.old`). `tools/build.ps1` is the build, also for `release.ps1`.
+- **Notice** (`claude-link/src/renew.rs`, `Watch`): every 3 s size and time of our own exe's path. Changed and the same twice: tried
+  with `--keep` without a pipe name, which ends at once with 0 in every version since the keeper. Only with a keeper (`Start.own`).
+- **When** (`Window::renew_by_itself`): setting "Restart by itself when a new version of the app is there" (on by default; `renew` in the
+  storage). 10 s without input here, one window, no dialog, no full-screen program, and nothing `in_the_way`: a `!command` that runs, a
+  conversation being opened, a picture or words on a new tab not sent. The "Restart" button at the top does it at once.
+- **How** (`Window::renew`): closes without a question and lets go of everything, also with "Keep Claude running" off (the setting stays as
+  the owner has it). `main.rs` waits until the keeper sees that, then starts the exe with `--again front|minimized|behind`.
+- **After:** all tabs and conversations whatever "When the app starts" says, no animation, unsent text back (`drafts` in the storage).
+  Without the focus before, the window does not take it (`with_active(false)`), goes behind the window in front or down to the taskbar.
+- The keeper stays the old one as long as it holds something, and so do the `look` and `window_` tools of a Claude that goes on.
+
+Checked: `tools/close.ps1 again` (hidden desktop: another exe while Claude writes; same Claude, busy, window not active; minimized),
+`a_new_version_takes_over`. Not checked: the place behind the window in front (a hidden desktop has none), over a real game.

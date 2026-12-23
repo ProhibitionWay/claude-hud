@@ -30,7 +30,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
@@ -135,6 +135,24 @@ pub struct Start {
     pub waiting: Vec<String>,
     /// Finds, checks and installs new versions. Without it the app stays on `exe`.
     pub updater: Option<Updater>,
+    /// Our exe where it was started from: another one there is a new version of the app. `None`: nobody looks.
+    pub own: Option<PathBuf>,
+    /// The app goes over into a new version by itself.
+    pub renew: bool,
+    /// It has just done so: all is as it was before.
+    pub again: Option<Again>,
+    /// Where the window says at its end that a new one follows, and with what.
+    pub next: Arc<Mutex<Option<Again>>>,
+}
+
+/// How the app was when it went over into a new version.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Again {
+    /// Its window had the focus. Only then the new one may take it.
+    pub front: bool,
+    pub minimized: bool,
+    /// What was written and not sent, by folder.
+    pub drafts: Vec<(PathBuf, String)>,
 }
 
 impl Start {
@@ -737,6 +755,22 @@ impl App {
             () if all().any(|c| c.auto.waits().is_some()) => Sign::Limit,
             () if self.news => Sign::Done,
             () => Sign::Quiet,
+        }
+    }
+
+    /// What going over into a new version of the app would lose now.
+    pub fn in_the_way(&self) -> Option<&'static str> {
+        match () {
+            () if self.shell.is_some() => Some("a command you started with ! still runs"),
+            () if self.loading > 0
+                || self.coming_back
+                || matches!(self.tab, Tab::Moving)
+                || self.switching.is_some() =>
+            {
+                Some("a conversation is being opened")
+            }
+            () if !self.pictures.is_empty() => Some("a picture is attached that was not sent"),
+            () => None,
         }
     }
 

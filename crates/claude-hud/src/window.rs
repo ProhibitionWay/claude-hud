@@ -51,7 +51,12 @@ enum Msg {
     Update(State),
     /// The icon by the clock was clicked, or a project in its menu.
     Show(Option<PathBuf>),
+    /// Another exe of the app is where ours was started from.
+    Newer,
 }
+
+/// Nothing was touched for so long: a good moment to go over into a new version.
+const QUIET: Duration = Duration::from_secs(10);
 
 /// What the app opens by itself.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -287,6 +292,14 @@ pub struct Window {
     looking: bool,
     not_kept: Option<String>,
     frames_until_shot: u32,
+    /// A new version of the app is ready to go over into.
+    pub newer: bool,
+    /// The app closes for it, with the choice of the owner about Claude at the end of the app.
+    renewing: Option<bool>,
+    /// The last sign of the owner here.
+    touched: Instant,
+    /// For so many frames more the window is kept out of the owner's way.
+    settling: u8,
 }
 
 impl Window {
@@ -325,8 +338,15 @@ impl Window {
             looking: false,
             not_kept: None,
             frames_until_shot: 60,
+            newer: false,
+            renewing: None,
+            touched: Instant::now(),
+            settling: if base.again.as_ref().is_some_and(|a| !a.front) { 6 } else { 0 },
             base,
         };
+        if let Some(exe) = w.base.own.clone() {
+            w.watch_exe(exe);
+        }
         if let Some(updater) = updater {
             w.watch_versions(updater);
         }
@@ -337,8 +357,9 @@ impl Window {
         w.consoles.retain(|k| !k.taken);
         w.look();
         // A picture is for a check, which has nothing to do with the owner's projects.
-        if w.restart != Restart::Nothing && w.base.shot.is_none() {
-            w.reopen(w.restart == Restart::Conversations, folders.is_empty());
+        let again = w.base.again.is_some();
+        if (again || w.restart != Restart::Nothing) && w.base.shot.is_none() {
+            w.reopen(again || w.restart == Restart::Conversations, folders.is_empty());
         }
         let next = |w: &Window| {
             w.held.first().map(|k| k.options.cwd.clone()).or_else(|| w.consoles.first().map(|k| k.cwd.clone()))
@@ -421,6 +442,76 @@ impl Window {
                 thread::sleep(wait);
             }
         });
+    }
+
+    fn watch_exe(&self, exe: PathBuf) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let mut watch = claude_link::renew::Watch::new(exe);
+        thread::spawn(move || {
+            while !watch.look() {
+                thread::sleep(Duration::from_secs(3));
+            }
+            let _ = tx.send(Msg::Newer);
+            ctx.request_repaint();
+        });
+    }
+
+    /// Why the app can't go over into the new version now.
+    fn in_the_way(&self) -> Option<&'static str> {
+        if self.panes().any(|p| !p.words.trim().is_empty()) {
+            return Some("there are words on a new tab that were not sent");
+        }
+        self.panes().flat_map(Pane::apps).find_map(App::in_the_way)
+    }
+
+    /// Goes over into the new version if that disturbs nobody and nothing is lost.
+    fn renew_by_itself(&mut self) {
+        if !self.newer || self.renewing.is_some() || !self.base.renew {
+            return;
+        }
+        let quiet = self.touched.elapsed();
+        if quiet < QUIET {
+            self.ctx.request_repaint_after(QUIET - quiet);
+            return;
+        }
+        let busy = |p: &Pane| p.asked.is_some() || p.leaving || p.creating.is_some() || p.settings;
+        // More windows would come back as one.
+        if !self.others.is_empty()
+            || self.carry.is_some()
+            || busy(&self.pane)
+            || self.in_the_way().is_some()
+            || claude_link::renew::full_screen()
+        {
+            self.ctx.request_repaint_after(Duration::from_secs(5));
+            return;
+        }
+        self.renew();
+    }
+
+    /// Lets go of the conversations, closes the app and has the new version started (`main.rs`). Claude notices nothing.
+    pub fn renew(&mut self) {
+        let owners = self.shared.stop_on_close;
+        self.renewing = Some(owners);
+        if owners {
+            // Only this once Claude goes on.
+            self.shared.stop_on_close = false;
+            let shared = self.shared.clone();
+            self.apps_mut().for_each(|a| a.share(&shared));
+        }
+        let see = |i: &egui::InputState| (i.viewport().focused == Some(true), i.viewport().minimized == Some(true));
+        let (front, minimized) = self.ctx.input_for(ViewportId::ROOT, see);
+        if let Ok(mut next) = self.base.next.lock() {
+            *next = Some(crate::app::Again { front, minimized, drafts: Vec::new() });
+        }
+        self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+    }
+
+    /// What is written in the message fields, also of tabs that were not opened since the last time.
+    fn drafts(&self) -> Vec<(PathBuf, String)> {
+        let open =
+            self.panes().flat_map(|p| &p.open).filter_map(|p| Some((p.cwd.clone(), p.app.as_ref()?.input.clone())));
+        let before = self.base.again.iter().flat_map(|a| a.drafts.clone());
+        open.chain(before).filter(|d| !d.1.is_empty()).collect()
     }
 
     fn at(&self, key: u64) -> Option<usize> {
@@ -635,6 +726,12 @@ impl Window {
         app.update(self.versions.clone());
         if let Some(text) = p.first.take() {
             app.begin(text);
+        }
+        let drafts = self.base.again.as_mut().map(|a| &mut a.drafts);
+        if let Some(drafts) = drafts
+            && let Some(i) = drafts.iter().position(|d| same(&d.0, &p.cwd))
+        {
+            app.write(&drafts.remove(i).1);
         }
         p.app = Some(app);
     }
@@ -898,6 +995,7 @@ impl Window {
                     }
                 }),
                 Msg::Show(folder) => self.come_forward(folder),
+                Msg::Newer => self.newer = true,
                 Msg::Known(known) => {
                     self.looking = false;
                     self.page.known = Some(known);
@@ -1034,6 +1132,16 @@ impl Window {
                     }
                     if ui.button("Keys").on_hover_text("Keyboard shortcuts (Ctrl+/)").clicked() {
                         self.pane.keys = !self.pane.keys;
+                    }
+                    if self.newer {
+                        let why = self.in_the_way();
+                        let about = "A new version of Claude HUD is ready. The app closes and opens again; Claude goes on meanwhile";
+                        let about = why.map_or_else(|| about.to_owned(), |w| format!("A new version is ready, but {w}"));
+                        let button = egui::Button::new(RichText::new("Restart").color(theme::ACCENT));
+                        let r = ui.add_enabled(why.is_none(), button);
+                        if r.on_hover_text(&about).on_disabled_hover_text(&about).clicked() {
+                            self.renew();
+                        }
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = GAP;
@@ -1265,6 +1373,17 @@ impl Window {
         }
     }
 
+    /// After going over into a new version while the owner was elsewhere.
+    fn keep_out_of_the_way(&mut self) {
+        let Some(window) = self.pane.handle.filter(|_| self.settling > 0) else { return };
+        self.settling -= 1;
+        self.ctx.request_repaint();
+        place::behind(window);
+        if self.settling == 0 && self.base.again.as_ref().is_some_and(|a| a.minimized) {
+            place::put_down(window);
+        }
+    }
+
     /// Claude does not end with its window.
     fn goes_on(&self) -> bool {
         self.base.host.is_some() && !self.shared.stop_on_close
@@ -1273,6 +1392,9 @@ impl Window {
     /// The cross of the window: the owner is asked first if that would stop something.
     fn leave(&mut self) {
         let id = self.pane.id;
+        if self.renewing.is_some() {
+            return;
+        }
         if self.base.shot.is_some() || !self.ctx.input_for(id, |i| i.viewport().close_requested()) {
             return;
         }
@@ -1366,6 +1488,14 @@ impl Window {
                     "Conversations and terminals go on without the window and are back when you open the app or the project again."
                 } else {
                     "Closing a window ends the conversations and terminals of its projects. Other windows go on."
+                };
+                ui.label(RichText::new(text).color(theme::DIM));
+                ui.separator();
+                ui.checkbox(&mut self.base.renew, "Restart by itself when a new version of the app is there");
+                let text = if self.base.renew {
+                    "At a quiet moment, never over a full-screen program. Claude goes on meanwhile, and your tabs and text come back."
+                } else {
+                    "A Restart button at the top shows that a new version is ready."
                 };
                 ui.label(RichText::new(text).color(theme::DIM));
                 ui.separator();
@@ -1593,6 +1723,11 @@ impl eframe::App for Window {
             }
         }
         self.sync();
+        if ctx.input(|i| !i.events.is_empty()) {
+            self.touched = Instant::now();
+        }
+        self.renew_by_itself();
+        self.keep_out_of_the_way();
         self.leave();
         self.closing.retain(|t| !t.is_finished());
     }
@@ -1628,7 +1763,11 @@ impl eframe::App for Window {
             storage.set_string("place", place.to_string_lossy().into_owned());
         }
         storage.set_string("notify", self.shared.notify.written());
-        storage.set_string("keep_running", (!self.shared.stop_on_close).to_string());
+        storage.set_string("keep_running", (!self.renewing.unwrap_or(self.shared.stop_on_close)).to_string());
+        storage.set_string("renew", self.base.renew.to_string());
+        let drafts = if self.renewing.is_some() { self.drafts() } else { Vec::new() };
+        let drafts: Vec<Value> = drafts.iter().map(|d| json!([d.0.to_string_lossy(), d.1])).collect();
+        storage.set_string("drafts", Value::from(drafts).to_string());
         storage.set_string("intro", self.base.intro.to_string());
         storage.set_string("jarvis", self.pane.jarvis.to_string());
         storage.set_string("commands", self.shared.commands.to_string());
@@ -1652,6 +1791,13 @@ impl eframe::App for Window {
             let _ = t.join();
         }
     }
+}
+
+/// As `save` wrote them.
+pub fn drafts(text: &str) -> Vec<(PathBuf, String)> {
+    let v: Value = serde_json::from_str(text).unwrap_or_default();
+    let one = |d: &Value| Some((PathBuf::from(d[0].as_str()?), d[1].as_str()?.to_owned()));
+    v.as_array().into_iter().flatten().filter_map(one).collect()
 }
 
 /// Where a tab from another window lands if it is let go now.

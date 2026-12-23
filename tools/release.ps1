@@ -19,20 +19,8 @@ if (-not $DryRun) {
   if ($published -contains $tag) { throw "$tag is published already." }
 }
 
-# The C runtime inside the exe: not every PC has VCRUNTIME140.dll. And no folder names of this PC in it.
-# A folder of its own: the exe in target/release may be running.
-$env:CARGO_ENCODED_RUSTFLAGS = "-Ctarget-feature=+crt-static", "--remap-path-prefix=$env:USERPROFILE=home" -join [char]0x1f
-$env:CARGO_TARGET_DIR = 'target/publish'
-cargo build --release --locked -p claude-hud --bin claude-hud
-if ($LASTEXITCODE) { throw 'The build failed, nothing was published.' }
-
-$exe = (Resolve-Path 'target/publish/release/claude-hud.exe').Path
-$text = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($exe))
-if ($text -match '(?i)vcruntime140') { throw 'The exe still needs the C runtime of the PC.' }
-if ($text.Contains($env:USERPROFILE, 'OrdinalIgnoreCase')) { throw 'The exe names a folder of this PC.' }
-$has = (Get-Item $exe).VersionInfo.ProductVersion
-if ($has -notlike "$version*") { throw "The exe says version $has, not $version." }
-"built: $exe ($([math]::Round((Get-Item $exe).Length / 1MB, 1)) MB, $has)"
+$exe = & "$PSScriptRoot\build.ps1"
+"built: $exe ($([math]::Round((Get-Item $exe).Length / 1MB, 1)) MB)"
 if ($DryRun) { exit 0 }
 
 $before = $published | Select-Object -First 1

@@ -1,5 +1,5 @@
 use crate::{
-    app::{App, Sign, Start, Tab},
+    app::{Again, App, Sign, Start, Tab},
     attach,
     autorun::{self, Auto, Mode, Moment},
     changes,
@@ -3978,6 +3978,78 @@ fn the_log_wraps_to_the_window() {
         }
     }
     assert!(wide.is_empty(), "{wide:#?}");
+}
+
+/// Into a new version of the app: Claude goes on even if it ends with the app otherwise, and what was written is back.
+#[test]
+fn a_new_version_takes_over() {
+    let (dir, (host, keeper)) = (tempfile::tempdir().unwrap(), keeper("renew"));
+    let next = std::sync::Arc::<std::sync::Mutex<Option<Again>>>::default();
+    let (exe, cwd) = (answering(dir.path()), dir.path().to_owned());
+    let start = |again: Option<Again>| Start {
+        exe: exe.clone(),
+        cwd: cwd.clone(),
+        host: Some(host.clone()),
+        stop_on_close: true,
+        next: next.clone(),
+        again,
+        ..Start::default()
+    };
+    let mut w = window(start(None));
+    w.state_mut().say("first".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    let pid = w.state().session.as_ref().unwrap().pid();
+    w.state_mut().say("slowly".into());
+    wait(&mut w, |a| a.chat.busy);
+    w.state_mut().app_mut().unwrap().input = "half a thought".into();
+    w.run_steps(3);
+    assert!(w.query_by_label("Restart").is_none());
+    w.state_mut().newer = true;
+    w.run_steps(3);
+    w.get_by_label("Restart").click();
+    w.run_steps(3);
+    assert!(next.lock().unwrap().take().is_some(), "main.rs starts the new one");
+    let mut storage = Saved::default();
+    eframe::App::save(w.state_mut(), &mut storage);
+    assert_eq!(storage.0["keep_running"], "false", "the owner's choice stays");
+    leave(w, &host);
+    assert!(claude_link::is_running(pid));
+
+    let drafts = crate::window::drafts(&storage.0["drafts"]);
+    let last = Kept::read(&storage.0["projects"]);
+    let again = Again { drafts, ..Again::default() };
+    let mut w = windows(start(Some(again)), Restart::Nothing, last, None);
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1", "answer 2"]);
+    assert_eq!(w.state().pane.open.len(), 1);
+    assert_eq!((w.state().session.as_ref().unwrap().pid(), w.state().input.as_str()), (pid, "half a thought"));
+
+    // What would be lost is in the way.
+    w.state_mut().newer = true;
+    w.state_mut().new_tab();
+    w.state_mut().pane.words = "not sent".into();
+    w.run_steps(3);
+    w.get_by_label("Restart").click();
+    w.run_steps(3);
+    assert!(next.lock().unwrap().is_none());
+    eframe::App::on_exit(w.state_mut(), None);
+    drop(w);
+    keeper.join().unwrap();
+}
+
+#[derive(Default)]
+struct Saved(std::collections::HashMap<String, String>);
+
+impl eframe::Storage for Saved {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.into(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+    fn flush(&mut self) {}
 }
 
 /// A long step must not push what comes after it out of the window.

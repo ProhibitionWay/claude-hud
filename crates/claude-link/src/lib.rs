@@ -11,6 +11,7 @@ pub mod keeper;
 mod link;
 pub mod pipe;
 pub mod place;
+pub mod renew;
 pub mod request;
 mod session;
 pub mod tray;

@@ -3,14 +3,13 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.30.1; since then, not released: chat without a project on a new tab (`Window::chat`, `App::begin`). What is not native works in the `claude` tab: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.31.0: chat without a project on a new tab (`Window::chat`, `App::begin`), going over into a new version (`docs/RESTART.md`). What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 **The owner works on this app inside this app** (since 2026-12-23): the session you are in may run in it. Never stop a `claude-hud.exe` or
-keeper we did not start, nor replace the exe it runs from; a change shows for the owner only after they update and restart the app.
+keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1` does it (from v0.31.0 on the app restarts itself into it, Claude goes on).
 
 ## Next steps
-1. **Restart into a new version** without losing the work: build `docs/RESTART.md`, then release v0.31.0 with the chat tab.
-   After that what the owner saw while using the app.
+1. **What the owner saw** while using the app comes first; the rest of the phone test is under "Not checked".
 2. Questions from MCP servers: the app refuses them now (`docs/PARITY.md`, "Missing").
 3. Movable panes (3d in the plan), more native screens ("Tab" in `docs/PARITY.md`).
 

@@ -61,6 +61,9 @@ fn main() -> eframe::Result {
     // SAFETY: nothing else runs yet.
     unsafe { claude_link::leave_parent_session() };
     let mut start = Start::default();
+    // Asked now: once the file has another name, Windows may tell that one.
+    let own = std::env::current_exe().ok();
+    let mut again: Option<app::Again> = None;
     let mut folders = Vec::new();
     let mut home: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
@@ -76,6 +79,11 @@ fn main() -> eframe::Result {
             "--demo" => start.demo = true,
             // Its own settings and keeper, for checks beside the owner's app.
             "--home" => home = args.next().and_then(|d| std::path::absolute(d).ok()),
+            // From the version before, see `renew.rs`: with the focus, on the screen, or down at the taskbar.
+            "--again" => {
+                let how = args.next().unwrap_or_default();
+                again = Some(app::Again { front: how == "front", minimized: how == "minimized", ..Default::default() });
+            }
             "--shot" => start.shot = args.next().map(PathBuf::from),
             "--" => start.extra_args = args.by_ref().collect(),
             _ => folders.push(PathBuf::from(a)),
@@ -84,7 +92,7 @@ fn main() -> eframe::Result {
     // A picture is for a check, which must leave nothing behind. Without a keeper the conversations end with the window.
     start.host = if start.shot.is_none() { claude_link::Host::of_this_user().ok() } else { None };
     // For the icon by the clock, which can open the app again.
-    let again = home.iter().flat_map(|d| ["--home".to_owned(), d.to_string_lossy().into_owned()]).collect();
+    let same = home.iter().flat_map(|d| ["--home".to_owned(), d.to_string_lossy().into_owned()]).collect::<Vec<_>>();
     if let (Some(home), Some(host)) = (&home, &mut start.host) {
         let name: String = home.to_string_lossy().chars().filter(char::is_ascii_alphanumeric).collect();
         host.pipe = format!("{}-{name}", host.pipe);
@@ -97,12 +105,16 @@ fn main() -> eframe::Result {
     });
     // Not for a check: it would show up on the owner's phone.
     start.remote = start.shot.is_none();
+    // Without a keeper the conversations would end with the window.
+    start.own = own.clone().filter(|_| start.host.is_some());
+    let (next, host, to_icon) = (start.next.clone(), start.host.clone(), same.clone());
+    let front = again.as_ref().is_none_or(|a| a.front);
     let options = eframe::NativeOptions {
         persistence_path: home.as_ref().map(|d| d.join("app.ron")),
-        viewport: theme::window().with_title("Claude HUD").with_inner_size([1200.0, 800.0]),
+        viewport: theme::window().with_title("Claude HUD").with_inner_size([1200.0, 800.0]).with_active(front),
         ..Default::default()
     };
-    eframe::run_native(
+    let done = eframe::run_native(
         "claude-hud",
         options,
         Box::new(move |cc| {
@@ -137,7 +149,9 @@ fn main() -> eframe::Result {
             // Not in the way of a picture or a first message.
             let quick = start.shot.is_some() || start.say.is_some();
             start.intro = cc.storage.and_then(|s| s.get_string("intro")).as_deref() != Some("false");
-            start.skip_intro = quick;
+            start.skip_intro = quick || again.is_some();
+            start.renew = cc.storage.and_then(|s| s.get_string("renew")).as_deref() != Some("false");
+            start.again = again.map(|a| app::Again { drafts: window::drafts(&text("drafts")), ..a });
             start.stop_on_close = cc.storage.and_then(|s| s.get_string("keep_running")).as_deref() == Some("false");
             start.jarvis = cc.storage.and_then(|s| s.get_string("jarvis")).as_deref() != Some("false") || start.demo;
             let notify = cc.storage.and_then(|s| s.get_string("notify"));
@@ -148,9 +162,31 @@ fn main() -> eframe::Result {
             let host = start.host.clone();
             let window = Window::new(&cc.egui_ctx, start, restart, last, folders);
             if let (Some(host), Ok(exe)) = (host, std::env::current_exe()) {
-                host.here(exe, again, window.on_click());
+                host.here(exe, to_icon, window.on_click());
             }
             Ok(Box::new(window))
         }),
-    )
+    );
+    // All is saved and the window is gone.
+    let next = next.lock().ok().and_then(|mut n| n.take());
+    if let (Some(next), Some(exe), Some(host)) = (next, own, host) {
+        // The keeper needs a moment to see that we let go.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < end
+            && (host.list().iter().any(|k| k.taken) || host.consoles().iter().any(|k| k.taken))
+        {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let how = if next.front {
+            "front"
+        } else if next.minimized {
+            "minimized"
+        } else {
+            "behind"
+        };
+        let args: Vec<String> = same.into_iter().chain(["--again".to_owned(), how.to_owned()]).collect();
+        // It was there and started a moment ago; if it is gone, the icon by the clock still opens the app.
+        let _ = claude_link::renew::start(&exe, &args);
+    }
+    done
 }

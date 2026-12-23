@@ -9,9 +9,10 @@ use windows_sys::Win32::{
     },
     System::Threading::GetCurrentThreadId,
     UI::WindowsAndMessaging::{
-        EnumThreadWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetWindowLongW, GetWindowRect, GetWindowTextW, IsIconic,
-        IsZoomed, LWA_ALPHA, SWP_NOACTIVATE, SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos,
-        WS_EX_LAYERED, WindowFromPoint,
+        EnumThreadWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongW, GetWindowRect,
+        GetWindowTextW, IsIconic, IsZoomed, LWA_ALPHA, SW_SHOWMINNOACTIVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow, WS_EX_LAYERED,
+        WindowFromPoint,
     },
 };
 
@@ -123,6 +124,24 @@ pub fn fade(window: Handle, strength: u8) {
         }
         SetLayeredWindowAttributes(hwnd, 0, strength, LWA_ALPHA);
     }
+}
+
+/// Right behind the window the owner works in, which keeps the focus.
+pub fn behind(window: Handle) {
+    let hwnd = window as HWND;
+    // SAFETY: only asks and tells; a window that is gone gives an error.
+    unsafe {
+        let front = GetForegroundWindow();
+        if !front.is_null() && front != hwnd {
+            SetWindowPos(hwnd, front, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+}
+
+/// Down to the taskbar without giving the focus to anything.
+pub fn put_down(window: Handle) {
+    // SAFETY: only changes a window of ours.
+    unsafe { ShowWindow(window as HWND, SW_SHOWMINNOACTIVE) };
 }
 
 #[cfg(test)]

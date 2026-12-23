@@ -105,10 +105,37 @@ fn place(x: usize, y: usize) -> (f32, f32) {
     ((x as f32 - (COLUMNS - 1) as f32 / 2.0) / 12.5, (y as f32 - (ROWS - 1) as f32 / 2.0) / 6.25)
 }
 
-/// Part of the eye. While he asks there is a question mark instead, and without Claude it is out.
-fn eye(mood: Mood, x: usize, y: usize) -> bool {
+/// Part of the eye. While he asks it looks around, and without Claude it is out.
+fn eye(mood: Mood, t: f32, x: usize, y: usize) -> bool {
     let (dx, dy) = place(x, y);
-    dx.hypot(dy) < 0.27 && !matches!(mood, Mood::Asking | Mood::Offline)
+    match mood {
+        Mood::Offline => false,
+        Mood::Asking => {
+            let (open, side) = look(t);
+            (dx - side).hypot(dy) < IRIS && dy.abs() < lid(dx, open)
+        }
+        _ => dx.hypot(dy) < 0.27,
+    }
+}
+
+/// How big the eye is that waits for an answer.
+const IRIS: f32 = 0.36;
+
+/// How far that eye is open, 0 to 1, and how far it looks to the right, where the question is.
+fn look(t: f32) -> (f32, f32) {
+    let t = t % 5.0;
+    // It blinks twice.
+    let blink = [0.3, 0.75].map(|at| 1.0 - (t - at).abs() / 0.18).into_iter().fold(0.0, f32::max);
+    let smooth = |from: f32| {
+        let n = ((t - from) / 0.3).clamp(0.0, 1.0);
+        n * n * (3.0 - 2.0 * n)
+    };
+    (1.0 - blink, 0.36 * (smooth(2.2) - smooth(3.7)))
+}
+
+/// Half the height between the lids.
+fn lid(dx: f32, open: f32) -> f32 {
+    0.68 * (1.0 - dx * dx).max(0.0) * open
 }
 
 fn cell(mood: Mood, t: f32, x: usize, y: usize) -> (char, f32) {
@@ -228,15 +255,16 @@ fn cell(mood: Mood, t: f32, x: usize, y: usize) -> (char, f32) {
                 _ => rest,
             }
         }
+        // An eye that looks at the owner, blinks, and glances at the question.
         Mood::Asking => {
-            const MARK: [&str; 7] = [" ### ", "#   #", "    #", "  ## ", "  #  ", "     ", "  #  "];
-            let place = (x.checked_sub(10), y.checked_sub(3));
-            let mark =
-                matches!(place, (Some(a), Some(b)) if MARK.get(b).is_some_and(|l| l.as_bytes().get(a) == Some(&b'#')));
+            let (open, side) = look(t);
+            let (lid, iris) = (lid(dx, open), (dx - side).hypot(dy));
             match () {
-                () if mark => ('#', 1.0),
-                () if outer => ('o', 0.3 + 0.7 * wave(4.0)),
-                () => (' ', 0.0),
+                () if (dy.abs() - lid).abs() < 0.085 => ('=', 1.0),
+                () if dy.abs() > lid => (' ', 0.0),
+                () if iris < 0.13 => ('@', 1.0),
+                () if iris < IRIS => ('o', 0.8),
+                () => ('.', 0.3),
             }
         }
         // A clock.
@@ -288,7 +316,7 @@ pub fn show(ui: &mut Ui, mood: Mood, more: &str) {
                 TextFormat { line_height: Some(line), ..TextFormat::simple(font.clone(), theme::DIM) },
             );
         }
-        let row: Vec<_> = row.iter().enumerate().map(|(x, c)| (c.0, step(c.1), eye(mood, x, n))).collect();
+        let row: Vec<_> = row.iter().enumerate().map(|(x, c)| (c.0, step(c.1), eye(mood, t, x, n))).collect();
         for run in row.chunk_by(|a, b| (a.1, a.2) == (b.1, b.2)) {
             let color = if run[0].2 { theme::EYE } else { mood.color() }.gamma_multiply(f32::from(run[0].1) / 10.0);
             let format = TextFormat::simple(font.clone(), color);

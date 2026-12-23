@@ -39,7 +39,6 @@ pub enum Mood {
 }
 
 impl Mood {
-    #[cfg(test)]
     pub const ALL: [Mood; 15] = [
         Mood::Idle,
         Mood::Background,
@@ -250,6 +249,12 @@ fn cell(mood: Mood, t: f32, x: usize, y: usize) -> (char, f32) {
             () => (' ', 0.0),
         },
     }
+}
+
+/// `--demo`: every state for some seconds, and which one of them it is. `None`: it is over.
+pub fn demo(since: Duration) -> Option<(Mood, usize)> {
+    let n = (since.as_secs() / 4) as usize;
+    Mood::ALL.get(n).map(|mood| (*mood, n + 1))
 }
 
 /// When the picture changes next. `None`: never by itself.

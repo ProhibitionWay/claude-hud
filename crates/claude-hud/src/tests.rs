@@ -1151,6 +1151,8 @@ fn jarvis_moves_differently_in_every_state() {
             assert_ne!(mood.name(), other.name());
         }
     }
+    let shown: Vec<Mood> = (0..80).filter_map(|s| jarvis::demo(Duration::from_secs(s))).map(|d| d.0).collect();
+    assert!(shown.len() == 60 && Mood::ALL.iter().all(|m| shown.iter().filter(|s| *s == m).count() == 4), "the demo");
     assert_eq!(picture(Mood::Idle, 3.0), picture(Mood::Idle, 8.0), "at rest it is still");
     assert!(jarvis::pause(Mood::Idle, 3.0).unwrap() > Duration::from_secs(5), "and costs nothing");
 }

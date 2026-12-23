@@ -96,6 +96,8 @@ pub struct Start {
     pub settings: bool,
     /// The command panel is open.
     pub commands: bool,
+    /// Jarvis shows all he can.
+    pub demo: bool,
     /// Jarvis is in the side panel.
     pub jarvis: bool,
     /// The animation at the start.
@@ -239,6 +241,7 @@ pub struct App {
     terminal_open: bool,
     /// Jarvis is on. The window tells it and looks after drawing whether it was changed: each has its own choice.
     pub jarvis_on: bool,
+    demo_since: Option<Instant>,
     pub tab: Tab,
     tab_checked: Option<Instant>,
     pub tab_busy: bool,
@@ -345,6 +348,7 @@ impl App {
             terminal: None,
             terminal_open: false,
             jarvis_on: false,
+            demo_since: None,
             tab: Tab::Closed,
             tab_checked: None,
             tab_busy: false,
@@ -1779,7 +1783,15 @@ impl App {
     }
 
     /// What Claude does right now, as a picture.
-    fn jarvis(&self, ui: &mut Ui) {
+    fn jarvis(&mut self, ui: &mut Ui) {
+        if self.start.demo {
+            let since = self.demo_since.get_or_insert_with(Instant::now).elapsed();
+            if let Some((mood, n)) = jarvis::demo(since) {
+                ui.ctx().request_repaint_after(Duration::from_millis(60));
+                return jarvis::show(ui, mood, &format!("Demo {n} of {}", Mood::ALL.len()));
+            }
+            self.start.demo = false;
+        }
         let mood = match self.tab {
             Tab::Closed => self.chat.mood(),
             // There only the terminal knows more.

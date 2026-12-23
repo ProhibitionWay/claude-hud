@@ -1,4 +1,4 @@
-//! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--commands] [--shot FILE.png] [-- options for claude]`.
+//! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--commands] [--demo] [--shot FILE.png] [-- options for claude]`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
@@ -59,6 +59,7 @@ fn main() -> eframe::Result {
             "--page" => start.page = true,
             "--settings" => start.settings = true,
             "--commands" => start.commands = true,
+            "--demo" => start.demo = true,
             "--shot" => start.shot = args.next().map(PathBuf::from),
             "--" => start.extra_args = args.by_ref().collect(),
             _ => folders.push(PathBuf::from(a)),
@@ -84,7 +85,7 @@ fn main() -> eframe::Result {
             let text = |key| cc.storage.and_then(|s| s.get_string(key)).unwrap_or_default();
             let (restart, last) = (Restart::read(&text("restart")), Kept::read(&text("projects")));
             // A first message needs a project: the last one, if none was named.
-            let needed = start.say.is_some() || start.terminal.is_some() || !start.files.is_empty();
+            let needed = start.demo || start.say.is_some() || start.terminal.is_some() || !start.files.is_empty();
             let before = last.projects.get(last.active).map(|p| p.0.clone());
             folders.retain(|d| d.is_dir());
             if folders.is_empty() && needed {
@@ -105,7 +106,7 @@ fn main() -> eframe::Result {
             let quick = start.shot.is_some() || start.say.is_some();
             start.intro = cc.storage.and_then(|s| s.get_string("intro")).as_deref() != Some("false");
             start.skip_intro = quick;
-            start.jarvis = cc.storage.and_then(|s| s.get_string("jarvis")).as_deref() != Some("false");
+            start.jarvis = cc.storage.and_then(|s| s.get_string("jarvis")).as_deref() != Some("false") || start.demo;
             let notify = cc.storage.and_then(|s| s.get_string("notify"));
             start.notify = notify.map(|n| notify::Notify::read(&n)).unwrap_or_default();
             start.commands |= cc.storage.and_then(|s| s.get_string("commands")).as_deref() == Some("true");

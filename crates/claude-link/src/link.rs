@@ -1,6 +1,11 @@
 //! The app's side of the keeper.
 
-use crate::{Event, Options, Session, keeper, pipe, session::CREATE_NO_WINDOW};
+use crate::{
+    Event, Options, Session,
+    console::{Piece, Program, our_env},
+    keeper, pipe,
+    session::CREATE_NO_WINDOW,
+};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -10,7 +15,7 @@ use std::{
     path::PathBuf,
     process::Command,
     sync::mpsc::{Receiver, Sender, channel},
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -59,6 +64,62 @@ impl Kept {
             taken: v["taken"] == true,
             app: v["app"].as_u64().unwrap_or_default(),
             pid: v["pid"].as_u64().unwrap_or_default() as u32,
+        }
+    }
+}
+
+/// A program in a terminal that the keeper has.
+#[derive(Debug, Clone, Default)]
+pub struct KeptConsole {
+    pub key: String,
+    pub about: Value,
+    pub cwd: PathBuf,
+    pub taken: bool,
+    pub pid: u32,
+}
+
+impl KeptConsole {
+    fn read(v: &Value) -> KeptConsole {
+        KeptConsole {
+            key: v["key"].as_str().unwrap_or_default().to_owned(),
+            about: v["about"].clone(),
+            cwd: v["cwd"].as_str().unwrap_or_default().into(),
+            taken: v["taken"] == true,
+            pid: v["pid"].as_u64().unwrap_or_default() as u32,
+        }
+    }
+}
+
+/// The way to such a program. Dropping it leaves the program to the keeper.
+pub struct Screen {
+    pub pid: u32,
+    out: Sender<Option<Piece>>,
+    writer: Option<JoinHandle<()>>,
+}
+
+impl Screen {
+    /// For others who have something to say to the program.
+    pub fn sender(&self) -> impl Fn(Vec<u8>) + Clone + Send + Sync + 'static {
+        let out = self.out.clone();
+        move |bytes| drop(out.send(Some(Piece::Bytes(bytes))))
+    }
+
+    pub fn send(&self, piece: Piece) {
+        let _ = self.out.send(Some(piece));
+    }
+
+    /// Ends the program and all that is in its console.
+    pub fn close(self) {
+        self.send(Piece::End);
+    }
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        // All has to be on its way, because the app may end right after this.
+        let _ = self.out.send(None);
+        if let Some(w) = self.writer.take() {
+            let _ = w.join();
         }
     }
 }
@@ -119,17 +180,66 @@ impl Host {
 
     /// The conversations it holds. Does not start it.
     pub fn list(&self) -> Vec<Kept> {
+        self.all("list").iter().map(Kept::read).collect()
+    }
+
+    /// The programs in terminals it holds. Does not start it.
+    pub fn consoles(&self) -> Vec<KeptConsole> {
+        self.all("consoles").iter().map(KeptConsole::read).collect()
+    }
+
+    fn all(&self, what: &str) -> Vec<Value> {
         let ask = || {
             let mut to = pipe::connect(&self.pipe)?;
-            writeln!(to, "{}", json!({"do": "list"}))?;
+            writeln!(to, "{}", json!({"do": what}))?;
             answer(&mut BufReader::new(to))
         };
-        ask().ok().and_then(|v| Some(v.as_array()?.iter().map(Kept::read).collect())).unwrap_or_default()
+        ask().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
+    }
+
+    /// Starts a program in a console that outlives us. `env` comes on top of ours.
+    pub fn start_console(&self, key: &str, p: &Program, about: &Value) -> io::Result<(Screen, Receiver<Piece>)> {
+        let mut env = our_env();
+        env.retain(|(k, _)| !p.env.iter().any(|(new, _)| new.eq_ignore_ascii_case(k)));
+        env.extend(p.env.iter().cloned());
+        let program = Program { env, ..p.clone() }.written();
+        self.screen(&json!({"do": "start_console", "key": key, "program": program, "about": about}))
+    }
+
+    /// All that is on its screen comes first, then [`Piece::Ready`].
+    pub fn attach_console(&self, key: &str) -> io::Result<(Screen, Receiver<Piece>)> {
+        self.screen(&json!({"do": "attach_console", "key": key}))
+    }
+
+    fn screen(&self, ask: &Value) -> io::Result<(Screen, Receiver<Piece>)> {
+        let (known, mut to) = self.ask(ask)?;
+        let mut hear = self.connect()?;
+        writeln!(hear, "{}", json!({"do": "listen_console", "key": known["key"], "app": known["app"]}))?;
+        let (out, pieces) = channel::<Option<Piece>>();
+        let writer = thread::spawn(move || {
+            while let Ok(Some(piece)) = pieces.recv() {
+                if piece.write(&mut to).is_err() {
+                    break;
+                }
+            }
+        });
+        let (tx, rx) = channel();
+        thread::spawn(move || {
+            let mut hear = BufReader::new(hear);
+            while let Ok(piece) = Piece::read(&mut hear) {
+                if tx.send(piece).is_err() {
+                    break;
+                }
+            }
+        });
+        let k = KeptConsole::read(&known);
+        Ok((Screen { pid: k.pid, out, writer: Some(writer) }, rx))
     }
 
     /// Like [`Session::start`], but the conversation outlives us.
     pub fn start(&self, key: &str, o: &Options, about: &Value) -> io::Result<(Session, Receiver<Event>)> {
-        let ask = json!({"do": "start", "key": key, "options": keeper::write_options(o), "about": about});
+        let o = Options { env: if o.env.is_empty() { our_env() } else { o.env.clone() }, ..o.clone() };
+        let ask = json!({"do": "start", "key": key, "options": keeper::write_options(&o), "about": about});
         self.open(&ask).map(|(s, e, _)| (s, e))
     }
 
@@ -138,20 +248,25 @@ impl Host {
         self.open(&json!({"do": "attach", "key": key}))
     }
 
-    fn open(&self, ask: &Value) -> io::Result<(Session, Receiver<Event>, Kept)> {
+    /// What it knows of the one asked for, and the connection to send on.
+    fn ask(&self, ask: &Value) -> io::Result<(Value, File)> {
         let ask = || {
             let mut to = self.connect()?;
             writeln!(to, "{ask}")?;
             let mut from = BufReader::new(to);
-            answer(&mut from).map(|known| (known, from))
+            answer(&mut from).map(|known| (known, from.into_inner()))
         };
         // One that had nothing left to hold may end just while we connect; then a new one answers.
-        let (known, from) = ask().or_else(|_| ask())?;
-        if let Some(e) = known["error"].as_str() {
-            return Err(io::Error::other(e.to_owned()));
+        let (known, to) = ask().or_else(|_| ask())?;
+        match known["error"].as_str() {
+            Some(e) => Err(io::Error::other(e.to_owned())),
+            None => Ok((known, to)),
         }
+    }
+
+    fn open(&self, ask: &Value) -> io::Result<(Session, Receiver<Event>, Kept)> {
+        let (known, mut to) = self.ask(ask)?;
         let kept = Kept::read(&known);
-        let mut to = from.into_inner();
         let mut hear = self.connect()?;
         writeln!(hear, "{}", json!({"do": "listen", "key": kept.key, "app": kept.app}))?;
 

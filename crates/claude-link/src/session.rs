@@ -74,6 +74,8 @@ pub struct Options {
     pub add_dirs: Vec<PathBuf>,
     /// Passed on as they are.
     pub extra_args: Vec<String>,
+    /// All of it; empty: ours.
+    pub env: Vec<(String, String)>,
 }
 
 enum Out {
@@ -116,6 +118,9 @@ impl Process {
             c.arg("--add-dir").arg(d);
         }
         c.args(&o.extra_args).current_dir(&o.cwd).creation_flags(CREATE_NO_WINDOW);
+        if !o.env.is_empty() {
+            c.env_clear().envs(o.env.iter().map(|(k, v)| (k, v)));
+        }
         for name in NOT_INHERITED {
             c.env_remove(name);
         }

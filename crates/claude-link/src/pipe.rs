@@ -28,7 +28,7 @@ use windows_sys::Win32::{
 
 const BUFFER: u32 = 64 * 1024;
 
-fn wide(s: &str) -> Vec<u16> {
+pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 

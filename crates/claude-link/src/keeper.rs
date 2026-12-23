@@ -4,14 +4,16 @@
 //! second one. Once the first ends, for whatever reason, the conversation is alone and its [`Alone`] decides.
 
 use crate::{
-    Options, pipe,
+    Options,
+    console::{Console, Past, Piece, Program, read_env},
+    pipe,
     session::{Process, Raw},
 };
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs::File,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -72,8 +74,18 @@ struct Held {
 
 type Shared = Arc<Mutex<Held>>;
 
+/// A program in a terminal of the app.
+struct Screen {
+    about: Value,
+    cwd: PathBuf,
+    console: Console,
+    past: Past,
+    app: Option<(u64, Option<Sender<Piece>>)>,
+}
+
 struct Keeper {
     held: Mutex<BTreeMap<String, Shared>>,
+    screens: Arc<Mutex<BTreeMap<String, Screen>>>,
     open: Mutex<(usize, u64, Instant)>,
     decide: Decide,
 }
@@ -85,7 +97,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Runs until there was nothing to hold and nobody connected for the time `idle`. An error: another keeper is there already.
 pub fn keep(name: &str, decide: Decide, idle: Duration) -> io::Result<()> {
     let mut listener = pipe::Listener::bind(name)?;
-    let k = Arc::new(Keeper { held: Mutex::default(), open: Mutex::new((0, 0, Instant::now())), decide });
+    let open = Mutex::new((0, 0, Instant::now()));
+    let k = Arc::new(Keeper { held: Mutex::default(), screens: Arc::default(), open, decide });
     let server = k.clone();
     thread::spawn(move || {
         loop {
@@ -113,8 +126,9 @@ pub fn keep(name: &str, decide: Decide, idle: Duration) -> io::Result<()> {
                 held.follow(h, orders);
             }
         }
+        let empty = all.is_empty() && lock(&k.screens).is_empty();
         let open = lock(&k.open);
-        if all.is_empty() && open.0 == 0 && open.2.elapsed() > idle {
+        if empty && open.0 == 0 && open.2.elapsed() > idle {
             return Ok(());
         }
     }
@@ -175,6 +189,52 @@ impl Keeper {
                 }
                 Ok(())
             }
+            Some("consoles") => {
+                let all: Vec<Value> = lock(&self.screens).iter().map(|(k, s)| s.known(k)).collect();
+                writeln!(to, "{}", Value::from(all))
+            }
+            Some("start_console") => {
+                let (app, program) = (self.number(), Program::read(&v["program"]));
+                let (console, output) = match Console::start(&program) {
+                    Ok(both) => both,
+                    Err(e) => return writeln!(to, "{}", json!({"error": e.to_string()})),
+                };
+                let past = Past::new(program.size);
+                let s = Screen { about: v["about"].clone(), cwd: program.cwd, console, past, app: Some((app, None)) };
+                let known = s.known(&key);
+                lock(&self.screens).insert(key.clone(), s);
+                self.follow_screen(&key, output);
+                let told = writeln!(to, "{}", with(known, "app", app.into()));
+                self.hear_screen(&key, app, from);
+                told
+            }
+            Some("attach_console") => {
+                let app = self.number();
+                let known = {
+                    let mut all = lock(&self.screens);
+                    match all.get_mut(&key) {
+                        None => return writeln!(to, "{}", json!({"error": "it is not here"})),
+                        Some(s) if s.app.is_some() => {
+                            return writeln!(to, "{}", json!({"error": "another window has it"}));
+                        }
+                        Some(s) => {
+                            s.app = Some((app, None));
+                            s.known(&key)
+                        }
+                    }
+                };
+                let told = writeln!(to, "{}", with(known, "app", app.into()));
+                self.hear_screen(&key, app, from);
+                told
+            }
+            Some("listen_console") => {
+                let number = v["app"].as_u64().unwrap_or_default();
+                let pieces = lock(&self.screens).get_mut(&key).and_then(|s| s.listen(number));
+                match pieces {
+                    Some(pieces) => pieces.into_iter().try_for_each(|p| p.write(&mut to)),
+                    None => Piece::End.write(&mut to),
+                }
+            }
             _ => writeln!(to, "{}", json!({"error": "unknown request"})),
         }
     }
@@ -183,6 +243,53 @@ impl Keeper {
         let mut open = lock(&self.open);
         open.1 += 1;
         open.1
+    }
+
+    /// Keeps what the program writes until it ends, and passes it on.
+    fn follow_screen(&self, key: &str, mut output: File) {
+        let (screens, key) = (self.screens.clone(), key.to_owned());
+        thread::spawn(move || {
+            let mut room = vec![0; 64 * 1024];
+            while let Ok(n @ 1..) = output.read(&mut room) {
+                if let Some(s) = lock(&screens).get_mut(&key) {
+                    s.past.add(&room[..n]);
+                    s.tell(Piece::Bytes(room[..n].to_vec()));
+                }
+            }
+            let gone = lock(&screens).remove(&key);
+            if let Some(s) = gone {
+                s.tell(Piece::End);
+            }
+        });
+    }
+
+    fn hear_screen(&self, key: &str, app: u64, mut from: impl Read) {
+        while let Ok(piece) = Piece::read(&mut from) {
+            let mut all = lock(&self.screens);
+            let Some(s) = all.get_mut(key) else { return };
+            match piece {
+                Piece::Bytes(b) => s.console.send(b),
+                Piece::Size(size) => {
+                    s.past.resize(size);
+                    s.console.resize(size);
+                }
+                Piece::About(v) => s.about = v,
+                Piece::Ready => {}
+                Piece::End => {
+                    let gone = all.remove(key);
+                    drop(all);
+                    // It waits for the last output, which is still read.
+                    if let Some(s) = gone {
+                        s.console.close();
+                        s.tell(Piece::End);
+                    }
+                    return;
+                }
+            }
+        }
+        if let Some(s) = lock(&self.screens).get_mut(key).filter(|s| s.app.as_ref().is_some_and(|a| a.0 == app)) {
+            s.app = None;
+        }
     }
 
     /// Takes what the app sends until its connection ends.
@@ -212,6 +319,27 @@ impl Keeper {
     }
 }
 
+impl Screen {
+    fn known(&self, key: &str) -> Value {
+        json!({"key": key, "about": self.about, "cwd": self.cwd, "pid": self.console.pid, "taken": self.app.is_some()})
+    }
+
+    /// All that is on the screen, and then what comes.
+    fn listen(&mut self, app: u64) -> Option<Receiver<Piece>> {
+        let (_, to) = self.app.as_mut().filter(|a| a.0 == app)?;
+        let (tx, rx) = channel();
+        self.past.told().into_iter().for_each(|p| drop(tx.send(p)));
+        *to = Some(tx);
+        Some(rx)
+    }
+
+    fn tell(&self, piece: Piece) {
+        if let Some((_, Some(to))) = &self.app {
+            let _ = to.send(piece);
+        }
+    }
+}
+
 impl Held {
     fn start(options: Options, about: Value, app: u64) -> io::Result<Shared> {
         let (process, lines) = Process::start(&options)?;
@@ -232,7 +360,7 @@ impl Held {
     }
 
     fn known(&self, key: &str) -> Value {
-        json!({"key": key, "about": self.about, "options": write_options(&self.options), "busy": self.busy,
+        json!({"key": key, "about": self.about, "options": with(write_options(&self.options), "env", Value::Null), "busy": self.busy,
             "pid": self.process.as_ref().map(Process::pid), "taken": self.app.is_some(), "ended": self.ended})
     }
 
@@ -367,7 +495,8 @@ fn with(mut v: Value, key: &str, value: Value) -> Value {
 
 pub(crate) fn write_options(o: &Options) -> Value {
     json!({"exe": o.exe, "cwd": o.cwd, "resume": o.resume, "resume_at": o.resume_at, "model": o.model,
-        "permission_mode": o.permission_mode, "effort": o.effort, "add_dirs": o.add_dirs, "extra_args": o.extra_args})
+        "permission_mode": o.permission_mode, "effort": o.effort, "add_dirs": o.add_dirs, "extra_args": o.extra_args,
+        "env": o.env})
 }
 
 pub(crate) fn read_options(v: &Value) -> Options {
@@ -383,5 +512,6 @@ pub(crate) fn read_options(v: &Value) -> Options {
         effort: text("effort"),
         add_dirs: list("add_dirs").map(PathBuf::from).collect(),
         extra_args: list("extra_args").collect(),
+        env: read_env(&v["env"]),
     }
 }

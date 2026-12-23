@@ -1,7 +1,9 @@
 //! Conversations that outlive the app, with the fake Claude: it asks before it writes, and is done after the answer.
 
 use claude_link::{
-    Event, Host, Options, is_running,
+    Event, Host, Options,
+    console::{Piece, Program},
+    is_running,
     keeper::{Alone, Left, Order, keep},
     request,
 };
@@ -151,5 +153,69 @@ fn alone_it_goes_on_and_a_new_conversation_can_take_over() {
     let all = until(&events, caught_up);
     assert_eq!(all.iter().filter(|e| matches!(e, Event::TurnEnd(_))).count(), 1, "only the new one: {all:?}");
     s.close(LONG);
+    keeper.join().unwrap();
+}
+
+/// What the program writes until `hit`, without the sizes.
+fn written(pieces: &Receiver<Piece>, hit: impl Fn(&str, &Piece) -> bool) -> String {
+    let mut all = String::new();
+    loop {
+        let piece = pieces.recv_timeout(LONG).unwrap_or_else(|_| panic!("nothing more after {all:?}"));
+        if let Piece::Bytes(b) = &piece {
+            all += &String::from_utf8_lossy(b);
+        }
+        if hit(&all, &piece) {
+            return all;
+        }
+    }
+}
+
+#[test]
+fn a_terminal_goes_on_without_the_window() {
+    let ((host, keeper), dir) = (host("terminal"), tempfile::tempdir().unwrap());
+    let cmd = std::env::var("ComSpec").unwrap();
+    let program = Program {
+        exe: cmd.into(),
+        args: ["/q", "/k", "prompt $g"].map(str::to_owned).into(),
+        cwd: dir.path().into(),
+        env: vec![("hud_test".into(), "given".into())],
+        size: (90, 20),
+    };
+    let (s, pieces) = host.start_console("a", &program, &json!({"open": false})).unwrap();
+    let pid = s.pid;
+    s.send(Piece::Bytes(b"echo [%hud_test%]\r".to_vec()));
+    written(&pieces, |all, _| all.contains("[given]"));
+    assert!(host.attach_console("a").is_err(), "one window at a time");
+    s.send(Piece::About(json!({"open": true})));
+    s.send(Piece::Size((70, 10)));
+    // It goes on while nobody looks.
+    s.send(Piece::Bytes(b"ping -n 2 127.0.0.1 >nul & echo [later%hud_test%]\r".to_vec()));
+    drop(s);
+    let end = Instant::now() + LONG;
+    while host.consoles()[0].taken {
+        assert!(Instant::now() < end);
+    }
+    thread::sleep(Duration::from_millis(1500));
+
+    let known = &host.consoles()[0];
+    assert_eq!((known.about["open"].as_bool(), known.cwd.as_path(), known.pid), (Some(true), dir.path(), pid));
+    let (s, pieces) = host.attach_console("a").unwrap();
+    let all = written(&pieces, |_, p| *p == Piece::Ready);
+    assert!(all.contains("[given]") && all.contains("[latergiven]"), "{all:?}");
+    s.close();
+    written(&pieces, |_, p| *p == Piece::End);
+    let end = Instant::now() + LONG;
+    while is_running(pid) {
+        assert!(Instant::now() < end);
+    }
+
+    // One that ends by itself says so, and is not held any more.
+    let (s, pieces) = host.start_console("b", &program, &Value::Null).unwrap();
+    s.send(Piece::Bytes(b"exit\r".to_vec()));
+    written(&pieces, |_, p| *p == Piece::End);
+    assert!(host.consoles().is_empty());
+    drop(s);
+    let nothing = Program { exe: "no-such.exe".into(), ..program };
+    assert!(host.start_console("c", &nothing, &Value::Null).is_err());
     keeper.join().unwrap();
 }

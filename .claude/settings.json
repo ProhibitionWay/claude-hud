@@ -1,0 +1,44 @@
+{
+  "disableClaudeAiConnectors": true,
+  "skillOverrides": {
+    "claude-approvals": "off",
+    "eval-builder": "off",
+    "plugin-authoring": "off",
+    "dataviz": "off",
+    "schedule": "off",
+    "keybindings-help": "off",
+    "fewer-permission-prompts": "off",
+    "ship-local": "off",
+    "steward": "off",
+    "claude-in-chrome": "off",
+    "claude-api": "off"
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:/Users/owner/Tools/claude-hud/.claude/hooks/size-check.ps1"],
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe",
+            "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:/Users/owner/Tools/claude-hud/.claude/hooks/context-hook.ps1"],
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

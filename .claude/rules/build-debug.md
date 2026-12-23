@@ -1,0 +1,26 @@
+---
+paths:
+  - "**/*.{ps1,bat,cmd,sh,py,js,jsx,ts,tsx,dart,cs,c,cpp,h,hpp,rs,go,java,kt}"
+---
+# Build, test, debug
+
+- Builds: run scripts usually do NOT rebuild. Build after code changes and check the binary's timestamp vs HEAD
+  before testing (stale binaries waste whole test runs). On Windows, kill the running app before building (exe lock
+  -> old binary runs).
+- Never chain `git commit` after `build | grep` (grep succeeds on error lines -> broken commit). Check the build exit code.
+- PowerShell "..." strings treat backticks as escapes: text with backticks needs the Edit tool. After `sed -i` by line number, check `git diff`.
+- Files with a UTF-8 BOM or CRLF: use the Edit tool; multi-line perl/sed edits miss silently.
+- Never pipe or `Select-Object` a long-running app launch's output (it can kill the process); redirect to a file and
+  poll the log. Long foreground calls get moved to the background after ~180 s; plan for that.
+- Crash/error logs often keep old entries: match timestamps to the run before blaming a build. Exit 0xFFFFFFFF on
+  Windows = killed by Stop-Process, not a crash.
+- Helper .ps1 files: run with `powershell -ExecutionPolicy Bypass -File`; PS 5.1 reads a BOM-less script as ANSI, so
+  non-ASCII literals (bullets, curly quotes) get mangled: make those edits with the Edit tool.
+- PowerShell scripts: never name functions after built-in aliases (R, Mv, rd, sc...); the alias silently wins. Use
+  Verb-Noun names. `powershell -File` breaks hashtable args; use `-Command "& .\script.ps1 ..."`.
+- A process that starts a child: stop it with `taskkill /PID <id> /T /F` (else the
+  script hangs).
+- Fixes: apply one at a time (fix -> build -> test -> bug check -> next fix on top only if clean).
+- Windows PowerShell 5.1 with `$ErrorActionPreference='Stop'`: a native exe whose stderr is redirected (`2>&1`) aborts
+  the script on its first log line. Set it to 'Continue' around such calls and judge by `$LASTEXITCODE`.
+- A flaky test: loop the suite and keep the failing log before changing anything.

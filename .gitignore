@@ -1,0 +1,4 @@
+repo.git/
+.claude/settings.local.json
+target/
+*.log

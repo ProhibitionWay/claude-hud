@@ -1240,6 +1240,14 @@ fn jarvis_and_the_lines_stay_where_they_are() {
 }
 
 #[test]
+fn the_demo_is_on_screen() {
+    let mut w = window(Start { jarvis: true, demo: true, ..no_claude() });
+    w.run_steps(12);
+    w.get_by_label("Demo 1 of 15");
+    w.get_by_label("Ready");
+}
+
+#[test]
 fn jarvis_is_switched_for_each_window() {
     let (_dir, [one, two]) = folders(["one", "two"]);
     let mut w = windows(Start { jarvis: true, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one));

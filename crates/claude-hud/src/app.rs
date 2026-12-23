@@ -129,6 +129,7 @@ impl Start {
             tools: self.tools.clone(),
             terminal: self.terminal.take(),
             page: std::mem::take(&mut self.page),
+            demo: std::mem::take(&mut self.demo),
             terminal_commands: self.terminal_commands.clone(),
             commands: self.commands,
             notify: self.notify,

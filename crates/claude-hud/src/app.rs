@@ -1652,15 +1652,6 @@ impl App {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let auto = &self.chat.auto;
         let rows = gauges::rows(auto.tokens, auto.limit(), self.context, &self.chat.limits, now);
-        let model = self.chat.model.clone().unwrap_or_default();
-        let mode = self.chat.mode.clone();
-        let state = match () {
-            () if !self.chat.asks.is_empty() => ("NEEDS YOU", theme::WARN),
-            () if self.chat.ended => ("OFFLINE", theme::BAD),
-            () if self.chat.busy => ("WORKING", theme::GOOD),
-            () => ("NOMINAL", theme::ACCENT),
-        };
-        let head = gauges::Head { model: model.trim_start_matches("claude-"), state, mode: mode.as_deref() };
         ui.ctx().request_repaint_after(Duration::from_secs(30));
 
         let all = ui.available_rect_before_wrap();
@@ -1674,18 +1665,35 @@ impl App {
             field.max.x = field.max.x.min(field.min.x + view::COLUMN);
         } else {
             ui.add_space(4.0);
-            gauges::show(ui, &rows, &head);
-            return self.bottom(ui);
+            let size = egui::vec2(all.width(), gauges::height(&rows));
+            let place = egui::Rect::from_min_size(ui.cursor().min, size);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
+            self.state(ui);
+            self.bottom(ui, 0.0);
+            return;
         }
-        let tall = gauges::height(&rows) + 8.0;
-        let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| {
-            ui.set_min_height(tall);
-            self.bottom(ui);
-        });
+        // The card and the field are of one height, and so are the lines below them.
+        let tall = gauges::height(&rows);
+        let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| self.bottom(ui, tall)).inner;
         let width = (field.min.x - all.min.x - GAP).min(gauges::WIDE);
-        let corner = egui::pos2(field.min.x - GAP - width, shown.response.rect.max.y - tall + 4.0);
-        let place = egui::Rect::from_min_size(corner, egui::vec2(width, tall - 8.0));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows, &head));
+        let corner = egui::pos2(field.min.x - GAP - width, shown.max.y - tall);
+        let place = egui::Rect::from_min_size(corner, egui::vec2(width, tall));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
+        let line = egui::vec2(width, ui.spacing().interact_size.y);
+        let below = egui::Rect::from_min_size(place.left_bottom() + egui::vec2(0.0, ui.spacing().item_spacing.y), line);
+        let line = egui::UiBuilder::new().max_rect(below).layout(Layout::left_to_right(Align::Center));
+        ui.scope_builder(line, |ui| self.state(ui));
+    }
+
+    /// Only to read: the settings are on their own page.
+    fn state(&self, ui: &mut Ui) {
+        let model = self.chat.model.as_deref().map(|m| m.trim_start_matches("claude-").to_owned());
+        let mode = self.chat.mode.as_ref().map(|m| format!("permissions: {m}"));
+        let text = [model, mode].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
+        let r = ui.add(egui::Label::new(RichText::new(text).small().color(theme::DIM)).truncate());
+        r.on_hover_text(
+            "The model, and what Claude may do without asking. Shift+Tab in the message field changes it here",
+        );
     }
 
     /// What fits the command or the `@file` being typed.
@@ -1734,7 +1742,8 @@ impl App {
         found.into_iter().map(pick).collect()
     }
 
-    fn bottom(&mut self, ui: &mut Ui) {
+    /// `tall`: the least height of the message field. Gives its place.
+    fn bottom(&mut self, ui: &mut Ui, tall: f32) -> egui::Rect {
         ui.add_space(4.0);
         if let Some(ask) = self.chat.asks.first() {
             let id = ask.request_id.clone();
@@ -1874,8 +1883,11 @@ impl App {
             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
             .lock_focus(true)
             .desired_rows(rows)
+            .min_size(egui::vec2(0.0, tall))
             .desired_width(f32::INFINITY);
-        ScrollArea::vertical().id_salt("input").max_height(220.0).show(ui, |ui| ui.add(edit));
+        let area = ScrollArea::vertical().id_salt("input").max_height(220.0).show(ui, |ui| ui.add(edit));
+        // A long text is cut off by the area, and the area knows its size only before it shrinks.
+        let shown = area.inner.rect.intersect(area.inner_rect);
         // Behind the field: it gives the focus away when the click was on something else, like the menu.
         if std::mem::take(&mut self.want_focus) {
             ui.memory_mut(|m| m.request_focus(field));
@@ -1915,6 +1927,7 @@ impl App {
             }
         }
         ui.add_space(4.0);
+        shown
     }
 
     fn conversation(&mut self, ui: &mut Ui) {

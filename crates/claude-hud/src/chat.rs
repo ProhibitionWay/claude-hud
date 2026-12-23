@@ -69,7 +69,11 @@ pub struct Limit {
 
 impl Limit {
     pub fn title(&self) -> String {
-        self.name.replace('_', " ").to_uppercase()
+        let mut name = self.name.replace('_', " ");
+        if let Some(first) = name.get_mut(..1) {
+            first.make_ascii_uppercase();
+        }
+        name
     }
 
     /// Claude tells a new number only with its next answer, but after the reset the old one is wrong.

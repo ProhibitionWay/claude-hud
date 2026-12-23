@@ -2263,28 +2263,30 @@ fn the_bars_say_what_is_used_and_how_fast() {
     let said = |limits: &[Limit], at| -> Vec<String> {
         let rows = gauges::rows(Some(126_000), 395_000, None, limits, at);
         rows.iter()
-            .map(|r| format!("{} {}", r.name, r.long.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join(" ")))
+            .map(|r| format!("{} {}", r.name, r.texts.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join(" ")))
             .collect()
     };
-    // As in the owner's terminal: 74% used with a third of the week gone.
-    let limits = [limit("five_hour", 0.72, 1200), limit("seven_day", 0.74, 4 * day + 16 * 3600)];
+    let limits = [limit("five_hour", 0.72, 1200), limit("seven_day", 0.76, 4 * day + 16 * 3600)];
     assert_eq!(
         said(&limits, now),
         [
-            "CONTEXT 126k / 395k (32%)",
-            "5-HOUR 72% used ⟳ resets in 20m",
-            "WEEKLY 74% used ⟳ resets in 4d 16h",
-            "PACE ▲ OVERSPENDING 2.22x 4d 16h"
+            "Context 126k / 395k (32%)",
+            "5-hour 72% used resets in 20m",
+            "Weekly 76% used resets in 4d 16h",
+            "Pace Well over by 43 pts 4d 16h left"
         ]
     );
-    assert_eq!(said(&limits, now + 1200)[1], "5-HOUR 0% used", "after the reset the old number is wrong");
+    assert_eq!(said(&limits, now + 1200)[1], "5-hour 0% used", "after the reset the old number is wrong");
     let pace = |used, left| said(&[limit("seven_day", used, left)], now)[3].clone();
-    assert!(pace(0.5, 7 * day / 2).contains("ON PACE 1.00x") && pace(0.1, day).contains("UNDERUSING"));
-    assert!(pace(0.0, 7 * day - 60).contains("WEEK JUST STARTED"));
-    assert_eq!(said(&[], now)[1..], ["5-HOUR –", "WEEKLY –", "PACE –"], "not told yet");
+    assert!(pace(0.5, 7 * day / 2).starts_with("Pace On pace") && pace(0.52, 7 * day / 2).starts_with("Pace On pace"));
+    assert!(
+        pace(0.55, 7 * day / 2).contains("Over by 5 pts") && pace(0.6, 7 * day / 2).contains("Well over by 10 pts")
+    );
+    assert!(pace(0.4, 7 * day / 2).contains("Under by 10 pts") && pace(0.0, 7 * day - 60).contains("On pace"));
+    assert_eq!(said(&[], now)[1..], ["5-hour –", "Weekly –", "Pace –"], "not told yet");
     // A limit we don't know is shown too, and one without a time does no harm.
     let odd = Limit { name: "seven_day_opus".into(), used: 0.5, resets: None };
-    assert_eq!(said(&[odd], now)[4], "SEVEN DAY OPUS 50% used");
+    assert_eq!(said(&[odd], now)[4], "Seven day opus 50% used");
 }
 
 #[test]
@@ -2297,13 +2299,16 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
         for width in [640.0, 1200.0, 1900.0] {
             w.set_size(egui::vec2(width, 800.0));
             w.run_steps(12);
-            let context = w.get_by_label("CONTEXT: 126k / 400k (32%)").rect();
+            let context = w.get_by_label("Context: 126k / 400k (32%)").rect();
             let mode = w.get_by_label("permissions: auto").rect();
             let (add, send) = (w.get_by_label("Add file").rect(), w.get_by_label("Send").rect());
             assert!(send.max.x <= width && context.max.y <= 800.0 && mode.max.y <= 800.0, "cut off at {width}");
             assert!([context, mode].iter().all(|r| !r.intersects(add) && !r.intersects(send)), "covered at {width}");
             if width > 1000.0 {
                 assert!(context.max.x < add.min.x && context.min.y > 600.0, "beside the field at {width}");
+                let pace = w.get_by_label("Pace: –").rect();
+                assert!(pace.max.y < add.min.y && (mode.center().y - add.center().y).abs() < 4.0, "in line at {width}");
+                assert!(add.max.y > 780.0, "no empty space below at {width}");
             }
             let buttons = ["Terminal", "Changes", "Commands", "Claude CLI"].map(|n| w.get_by_label(n).rect().size());
             assert!(buttons.iter().all(|s| (*s - buttons[0]).length() < 1.0), "of one size: {buttons:?}");

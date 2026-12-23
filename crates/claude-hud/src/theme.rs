@@ -9,9 +9,11 @@ pub const WARN: Color32 = Color32::from_rgb(255, 190, 80);
 pub const BAD: Color32 = Color32::from_rgb(255, 105, 105);
 pub const GOOD: Color32 = Color32::from_rgb(95, 225, 160);
 pub const CARD: Color32 = Color32::from_rgb(11, 24, 34);
-const TEXT: Color32 = Color32::from_rgb(208, 228, 238);
+pub const TEXT: Color32 = Color32::from_rgb(208, 228, 238);
+/// Inside fields and bars.
+pub const DEEP: Color32 = Color32::from_rgb(3, 8, 12);
 const BACK: Color32 = Color32::from_rgb(5, 12, 18);
-const LINE: Color32 = Color32::from_rgb(28, 66, 84);
+pub const LINE: Color32 = Color32::from_rgb(28, 66, 84);
 
 pub fn apply(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
@@ -26,7 +28,7 @@ pub fn apply(ctx: &egui::Context) {
         v.panel_fill = BACK;
         v.window_fill = CARD;
         v.window_stroke = Stroke::new(1.0, LINE);
-        v.extreme_bg_color = Color32::from_rgb(3, 8, 12);
+        v.extreme_bg_color = DEEP;
         v.faint_bg_color = CARD;
         v.hyperlink_color = ACCENT;
         v.warn_fg_color = WARN;

@@ -52,6 +52,18 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | To-do list | Not wanted (owner, 2026-12-23) | - | 2.1.357 does not give Claude those tools (`TaskCreate`...) unless `CLAUDE_CODE_ENABLE_TODO_TOOLS`/`_TASKS` is set |
 | Updates | Native | T L | checked before use |
 
+## Gaps found on 2026-12-23 (second look, 2.1.357; from our code, `--help` and the changelog, not tried live)
+
+1. **"Tab" needs an idle Claude.** `open_tab` refuses while Claude works or asks, so `/btw`, `/background`, `/export`, `/memory` and `/status`
+   can't be used mid-turn as in the terminal. `side_question` is in Claude's `capabilities`, so `/btw` could be native.
+2. **The tab ends what runs in the background.** It closes Claude first and checks `busy` and questions, but not `chat.tasks`.
+3. **Notices are dropped.** `Chat::apply` ignores unknown `system` lines, among them `model_refusal_fallback` (another model took over).
+4. **No trust question.** With `-p` Claude skips it, and settings files with mistakes are ignored without a word (`--help`). We show neither.
+5. **Output of a background task, and an agent's own transcript:** only the name, time and Stop; agents show one line per step.
+6. **Recall (Up)** knows this conversation only; the terminal has a search through earlier prompts (Ctrl+R). No search in the conversation's text.
+7. **Smaller:** `/diff` per turn and for several repositories; a session of another account (`--allow-account-switch`); background sessions
+   (`claude agents`, `attach`); plugins' own panes (mods).
+
 ## Next, in this order
 
 1. Phase 5 in the plan. The rest of the list above works in the tab.

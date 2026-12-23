@@ -10,7 +10,7 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 
 ## Next steps
 1. **What the owner saw** while using the app comes first; the rest of the phone test is under "Not checked".
-2. More native screens ("Tab" in `docs/PARITY.md`), if the owner names one. Nothing is to be moved around (owner).
+2. "Gaps found" in `docs/PARITY.md`, if the owner names one. Nothing is to be moved around (owner).
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of

@@ -7,7 +7,8 @@ use crate::{
     history, icon, intro,
     notify::Notify,
     rewind::{Choice, Files},
-    window::{Kept, Restart, Window},
+    settings::{self, Advice, Choices, Known, Skill, Store},
+    window::{Kept, Restart, Window, make, usual_place},
 };
 use claude_link::{Event, State, Updater};
 use eframe::egui;
@@ -126,7 +127,8 @@ fn an_open_command_and_its_result_have_ids_of_their_own() {
     }
     let dir = tempfile::tempdir().unwrap();
     let detail = Detail::ALL.into_iter().next_back().unwrap();
-    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), detail, ..Start::default() });
+    let defaults = Choices { detail: Some(detail), ..Choices::default() };
+    let mut w = window(Start { cwd: dir.path().into(), defaults, ..no_claude() });
     w.run_steps(3);
     w.state_mut().chat = Chat::default();
     let long = "line\n".repeat(60);
@@ -1198,6 +1200,37 @@ fn pictures_are_drawn_in_the_chat_and_come_back() {
     w.get_by_label("A picture that can't be shown");
 }
 
+/// Uses a little Haiku and Sonnet.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_new_chat_works_without_asking() {
+    for model in ["haiku", "sonnet"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = window(Start {
+            exe: claude_link::newest().unwrap().exe,
+            cwd: dir.path().into(),
+            model: Some(model.into()),
+            say: Some(
+                "Create a.txt containing hi with the Write tool. Then run `mkdir made` with the Bash tool. Reply done."
+                    .into(),
+            ),
+            extra_args: ["--setting-sources", "project"].map(str::to_owned).into(),
+            ..Start::default()
+        });
+        wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
+        println!(
+            "{model}: mode {:?}, asks {:?}, {:?}",
+            w.state().chat.mode,
+            w.state().chat.asks,
+            texts(&w.state().chat)
+        );
+        assert!(w.state().chat.asks.is_empty(), "{model} asked");
+        assert_eq!(w.state().chat.mode.as_deref(), Some(crate::settings::MODE));
+        assert!(dir.path().join("a.txt").exists() && dir.path().join("made").exists());
+        w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+    }
+}
+
 /// Uses a little Haiku.
 #[test]
 #[ignore = "runs the real Claude"]
@@ -1615,6 +1648,225 @@ fn live_a_closed_project_comes_back_with_its_conversation() {
     wait(&mut w, |a| !a.chat.busy);
     assert!(texts(&w.state().chat).last().unwrap().to_lowercase().contains("pineapple"));
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+fn skill(name: &str, builtin: bool) -> Skill {
+    Skill { name: name.into(), about: format!("about {name}"), builtin, tokens: Some(100), on: name != "hidden" }
+}
+
+fn known() -> Known {
+    let model =
+        |id: &str| json!({"value": id, "displayName": id.to_uppercase(), "supportedEffortLevels": ["low", "high"]});
+    Known {
+        models: vec![model("default"), model("small")],
+        modes: vec!["default".into(), "plan".into()],
+        skills: vec![skill("loop", true), skill("run", true), skill("docx", false), skill("hidden", true)],
+    }
+}
+
+#[test]
+fn choices_are_kept_for_each_project_and_fall_back_to_the_defaults() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let mine = Choices {
+        model: Some("small".into()),
+        detail: Some(Detail::Everything),
+        skills: [("loop".into(), false), ("run".into(), true)].into(),
+        ..Choices::default()
+    };
+    store.keep_project(&one, &mine).unwrap();
+    assert_eq!(store.project(&one), mine);
+    assert_eq!(store.project(Path::new(&one.to_string_lossy().to_uppercase())), mine, "the same folder");
+    assert_eq!(store.project(&two), Choices::default());
+    assert_eq!(store.folders(), std::slice::from_ref(&one));
+    assert_eq!(store.defaults(), None);
+
+    let defaults = Choices {
+        model: Some("default".into()),
+        mode: Some("plan".into()),
+        skills: [("run".into(), false), ("docx".into(), false)].into(),
+        ..Choices::default()
+    };
+    store.keep_defaults(&defaults).unwrap();
+    assert_eq!(store.defaults().as_ref(), Some(&defaults));
+    let all = mine.over(&defaults);
+    assert!(all.model.as_deref() == Some("small") && all.mode.as_deref() == Some("plan"));
+    assert!(!all.has("loop") && all.has("run") && !all.has("docx") && all.has("another"));
+    let off = json!({"skillOverrides": {"docx": "off", "loop": "off", "run": "on"}});
+    assert_eq!(all.skill_settings(), Some(off));
+    // Claude keeps what is not named, so what is no longer chosen is named as Claude's own settings have it.
+    let (skills, none) = (known().skills, Choices::default());
+    let back = json!({"skillOverrides": {"loop": "on", "run": "on"}});
+    assert_eq!(none.skill_changes(&mine, &skills), Some(back));
+    assert_eq!(none.skill_changes(&mine, &[]), None, "not known: from the next chat");
+    let shown = Choices { skills: [("hidden".into(), true)].into(), ..Choices::default() };
+    assert_eq!(none.skill_changes(&shown, &skills), Some(json!({"skillOverrides": {"hidden": "off"}})));
+    assert_eq!(shown.skill_changes(&none, &[]), Some(json!({"skillOverrides": {"hidden": "on"}})));
+    assert_eq!(mine.skill_changes(&mine, &skills), None);
+    assert_eq!(Choices::default().skill_settings(), None);
+    std::fs::write(dir.path().join("kept/defaults.json"), "half {").unwrap();
+    assert_eq!(store.defaults(), None);
+}
+
+#[test]
+fn advice_is_read_only_for_skills_that_exist() {
+    let skills = known().skills;
+    let text = "Here:\n```json\n[{\"name\":\"loop\",\"keep\":false,\"why\":\"no\"},{\"name\":\"/run\",\"keep\":true},\
+                {\"name\":\"evil\",\"keep\":false},{\"name\":\"docx\"}]\n```";
+    let advice = settings::answer(text, &skills);
+    assert_eq!(advice.len(), 2);
+    assert_eq!(advice["loop"], Advice { keep: false, why: "no".into() });
+    assert!(advice["run"].keep && settings::answer("] no [", &skills).is_empty());
+}
+
+#[test]
+fn project_settings_are_on_their_own_page_and_change_only_that_project() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let start = Start { cwd: one.clone(), store: store.clone(), ..no_claude() };
+    let mut w = window(start);
+    w.state_mut().open_folder(two.clone());
+    w.run_steps(12);
+    for gone in ["Model", "Effort", "Permission mode", "Detail"] {
+        assert!(w.query_by_label(gone).is_none(), "{gone} is not at the message field");
+    }
+    w.get_by_label("Project settings").click();
+    w.run_steps(12);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while w.state().page.as_ref().unwrap().known.is_none() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+        w.step();
+    }
+    assert!(w.state().page.as_ref().unwrap().known.as_ref().unwrap().is_err(), "there is no Claude here");
+    w.run_steps(3);
+    w.get_by_label("Try again");
+    w.state_mut().page.as_mut().unwrap().known = Some(Ok(known()));
+    w.run_steps(12);
+    w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Model").click();
+    w.run_steps(12);
+    w.get_by_label("SMALL").click();
+    w.run_steps(12);
+    w.get_by_label("loop").click();
+    w.run_steps(12);
+    let mine = w.state().mine.clone();
+    assert!(mine.model.as_deref() == Some("small") && !mine.has("loop") && mine.has("run"));
+    assert_eq!(store.project(&two), mine, "saved at once");
+    assert_eq!(store.project(&one), Choices::default());
+
+    w.state_mut().page.as_mut().unwrap().advice =
+        Some(Ok([("docx".to_owned(), Advice { keep: false, why: "no documents".into() })].into()));
+    w.run_steps(12);
+    w.get_by_label("Turn off: no documents");
+    assert!(w.state().mine.has("docx"), "advice changes nothing by itself");
+    w.get_by_label("Use the advice").click();
+    w.run_steps(12);
+    assert!(!w.state().mine.has("docx") && !w.state().mine.has("loop"));
+
+    // The other project has none of it.
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Num1);
+    w.run_steps(12);
+    assert!(w.state().start.cwd == one && w.state().mine == Choices::default());
+    assert!(w.state().wants().has("loop") && w.state().page.is_none());
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::O);
+    w.run_steps(3);
+    assert_eq!(w.state().start.detail, Detail::Thinking);
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Num2);
+    w.run_steps(12);
+    assert_eq!(w.state().start.detail, Detail::Normal);
+    w.key_press(egui::Key::Escape);
+    w.run_steps(3);
+    assert!(w.state().page.is_none());
+}
+
+#[test]
+fn a_new_project_is_made_and_stays_in_the_list() {
+    let (dir, [one, two]) = folders(["code/one", "code/two"]);
+    let (_other, [three]) = folders(["three"]);
+    let code = dir.path().join("code");
+    assert_eq!(usual_place(&[three.clone(), one, two]), Some(code.clone()));
+    assert_eq!(usual_place(&[]), None);
+    let place = code.to_string_lossy();
+    for bad in ["", "  ", "a/b", "..", "a?", "one"] {
+        assert!(make(bad, &place).is_err(), "{bad}");
+    }
+    assert!(make("x", "no such place").is_err() && make("x", &code.join("gone").to_string_lossy()).is_err());
+
+    let store = Store(Some(dir.path().join("kept")));
+    let start = Start { store: store.clone(), place: Some(code.clone()), ..no_claude() };
+    let mut w = windows(start, Restart::Nothing, Kept::default(), None);
+    w.run_steps(12);
+    w.get_by_label("New project…").click();
+    w.run_steps(12);
+    w.state_mut().creating.as_mut().unwrap().name = "one".into();
+    w.get_by_label("Create project").click();
+    w.run_steps(12);
+    assert!(w.state().creating.is_some() && w.state().open.is_empty(), "it is there already");
+    w.state_mut().creating.as_mut().unwrap().name = "fresh".into();
+    w.get_by_label("Create project").click();
+    w.run_steps(12);
+    let fresh = code.join("fresh");
+    assert!(fresh.is_dir() && w.state().creating.is_none() && on_screen(&w) == fresh);
+    assert_eq!(store.folders(), [fresh]);
+}
+
+/// Uses no tokens.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_skills_are_listed_and_turned_off_for_one_project() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let exe = claude_link::newest().unwrap().exe;
+    let known = settings::look(&exe, &one).unwrap();
+    let find = |name: &str| known.skills.iter().find(|s| s.name == name);
+    assert!(find("loop").is_some_and(|s| s.builtin && s.tokens.is_some()));
+    assert!(find("debug").is_some_and(|s| s.builtin && s.tokens.is_none()), "only the owner can start it");
+    assert!(find("clear").is_none() && find("model").is_none(), "commands are no skills");
+    assert!(!known.modes.is_empty() && known.models.len() > 1);
+    // What a settings file of the project turns off is there too, as off.
+    std::fs::create_dir(two.join(".claude")).unwrap();
+    std::fs::write(two.join(".claude/settings.json"), r#"{"skillOverrides":{"run":"off","verify":"off"}}"#).unwrap();
+    let there = settings::look(&exe, &two).unwrap().skills;
+    let on = |name: &str| there.iter().find(|s| s.name == name).unwrap().on;
+    assert!(!on("run") && !on("verify") && on("loop") && there.len() == known.skills.len());
+
+    let store = Store(Some(dir.path().join("kept")));
+    let off = Choices { skills: [("loop".into(), false), ("debug".into(), false)].into(), ..Choices::default() };
+    store.keep_project(&one, &off).unwrap();
+    let mut w = window(Start { exe, cwd: one, store, ..Start::default() });
+    wait(&mut w, |a| !a.command_names().is_empty());
+    let has = |w: &Harness<'static, Window>, name: &str| w.state().command_names().contains(&name.to_owned());
+    assert!(!has(&w, "loop") && !has(&w, "debug") && has(&w, "run"));
+    w.state_mut().open_folder(two);
+    wait(&mut w, |a| !a.command_names().is_empty());
+    assert!(has(&w, "loop") && has(&w, "debug"), "the other project keeps them");
+    // At once in a conversation that is open.
+    let session =
+        |w: &Harness<'static, Window>| w.state().session.as_ref().unwrap().control("reload_skills", json!({}));
+    w.state_mut().choose(off);
+    session(&w);
+    w.run_steps(5);
+    assert!(!has(&w, "loop"));
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        w.step();
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(!w.state().chat.items.iter().any(|i| matches!(i, Item::Note { error: true, .. })), "nothing was refused");
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_small_claude_advises_on_skills() {
+    let exe = claude_link::newest().unwrap().exe;
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let skills = settings::look(&exe, here).unwrap().skills;
+    let advice = settings::advise(&exe, here, &skills).unwrap();
+    for (name, a) in &advice {
+        println!("{} {name}: {}", if a.keep { "keep" } else { "off " }, a.why);
+    }
+    assert!(advice.len() * 10 >= skills.len() * 9, "{} of {}", advice.len(), skills.len());
+    assert!(advice.values().any(|a| a.keep) && advice.values().any(|a| !a.keep));
 }
 
 /// A reply of the size `tokens`, with or without work, and the end of its turn. What the app says to it.

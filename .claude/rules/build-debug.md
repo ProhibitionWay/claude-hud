@@ -40,5 +40,7 @@ paths:
   the field. Escape takes the focus before our code runs: don't handle it under `if focused`.
 - 2026-12-23: egui: two scroll areas under one parent need different ids (`push_id`), else red boxes and shared scrolling. egui saves
   `warn_on_id_clash` with its settings, so `main.rs` sets it at each start. The owner may run `target/release`: check before a release build.
+- 2026-12-23: Claude's `apply_flag_settings` merges maps: `null` clears `effortLevel`, but in `skillOverrides` it is refused (name "on"/"off").
+  Skills that settings files turn off are in no list; `get_settings` names them (`settings.rs`, `look`).
 - 2026-12-23: hidden desktop: a program without DPI support draws small there (measure in its own DPI context); a classic combo box
   forgets a choice made by UI Automation (use `CB_SETCURSEL` and tell the parent).

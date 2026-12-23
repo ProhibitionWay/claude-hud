@@ -32,12 +32,12 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 
 ## For the owner's Claude
 
-- `app.rs`: only `event`, `receive` (the parked part), `tell`, the new `auto` and one line in `bottom`. The old "context 25%" text moved into
+- `app.rs`: only `event`, `receive` (the parked part), `tell`, the new `auto` and one line in `bottom`. The "context 25%" text moved from `state` into
   the hover of the limit button.
 - The summary after a compaction is no longer shown as a message of the user (`chat.rs`, `Event::User`).
 - A typed `/compact` also gets the nine points for a good summary; the owner's own words come first.
 - What the app tells Claude starts with `[Claude HUD]` and shows as a note.
-- Fail on this PC on `main` (e33499c) as well, not looked into: `desk.rs` `a_picture_shows_the_window_or_one_control` (26 instead of 25
+- Fail on this PC on `main` as well (seen on v0.18.0), not looked into: `desk.rs` `a_picture_shows_the_window_or_one_control` (26 instead of 25
   pixels) and the live tests `always_allow`, `looks_at_a_picture`, `hidden_program`, `command_panel`, `going_back`, `moves_to_the_terminal`.
   A guess for some of them: the temp folder has a short name here, and Claude asks before it writes there.
 - Seen, not changed: closing the window freezes it for up to 5 seconds when Claude is slow to end (`on_exit` waits).

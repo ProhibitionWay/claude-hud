@@ -10,7 +10,8 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Tool cards, diffs, folded steps | Native | T | |
 | Permissions: allow, deny, always | Native | T L | "always" tried with `setMode`; a rule for a tool: not checked |
 | Questions, plan mode | Native | T L | |
-| Model, effort, permission mode | Native | L | Shift+Tab for the everyday modes |
+| Model, effort, permission mode | Native | T L | on the Project settings page (Ctrl+,), defaults under Settings; Shift+Tab for one conversation |
+| Skills on and off | Native | T L | per project, with advice from a small Claude; `/skills` in the tab changes Claude's own files |
 | Slash commands, skills | Native | T L | reported by Claude, new ones appear by themselves |
 | `@files` and folders | Native | T L | menu from `git ls-files`, else the folder; Claude reads the file |
 | `@agent-Name` | Native | T | in the `@` menu; Claude notes it as `agent_mention` (tried by hand over the protocol) |

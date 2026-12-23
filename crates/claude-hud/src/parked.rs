@@ -14,8 +14,6 @@ pub struct Parked {
     pub generation: u64,
     /// The version it runs in.
     pub exe: PathBuf,
-    pub model: Option<String>,
-    pub effort: Option<String>,
     pub session: Option<Session>,
     pub chat: Chat,
     pub context: Option<f64>,

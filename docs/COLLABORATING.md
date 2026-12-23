@@ -38,8 +38,7 @@ too. **For git, this file wins.** What does not apply to you is listed under "Di
 
 **Differences on your PC**
 
-- The hooks in `.claude/settings.json` point to a folder on the owner's PC, so they fail on yours. Switch them off for yourself in
-  `.claude/settings.local.json` (ignored by git): `{"disableAllHooks": true}`. This also turns off your own hooks in this project.
+- The scripts in `.claude/hooks/` are not in use since 2026-12-23: nothing in `.claude/settings.json` starts them.
   Don't commit changes to `.claude/settings.json`, and don't run `.claude/setup.ps1`.
 - `backup` and `repo.git` are the owner's local copy. You have only `origin`; skip every rule that names `backup`.
 - "Commit to main", "tag releases", "bump the version" and "update `HANDOFF.md`" in `CLAUDE.md` are for the owner's side only.

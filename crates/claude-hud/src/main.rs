@@ -1,4 +1,4 @@
-//! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--commands] [--shot FILE.png] [-- options for claude]`.
+//! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--commands] [--shot FILE.png] [-- options for claude]`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
@@ -13,6 +13,7 @@ mod intro;
 mod notify;
 mod parked;
 mod rewind;
+mod settings;
 mod shell;
 mod terminal;
 #[cfg(test)]
@@ -52,6 +53,7 @@ fn main() -> eframe::Result {
             "--say" => start.say = args.next(),
             "--file" => start.files.extend(args.next().and_then(|f| std::path::absolute(f).ok())),
             "--terminal" => start.terminal = args.next(),
+            "--page" => start.page = true,
             "--commands" => start.commands = true,
             "--shot" => start.shot = args.next().map(PathBuf::from),
             "--" => start.extra_args = args.by_ref().collect(),
@@ -92,8 +94,14 @@ fn main() -> eframe::Result {
             }
             let known = cc.storage.and_then(|s| s.get_string("terminal_commands")).unwrap_or_default();
             start.terminal_commands = known.split_whitespace().map(str::to_owned).collect();
-            let detail = cc.storage.and_then(|s| s.get_string("detail")).unwrap_or_default();
-            start.detail = chat::Detail::ALL.into_iter().find(|d| d.name() == detail).unwrap_or_default();
+            start.store = settings::Store::of_this_user();
+            start.defaults = start.store.defaults().unwrap_or_else(|| {
+                // Until v0.18 the detail was one for all projects.
+                let detail = text("detail");
+                let detail = chat::Detail::ALL.into_iter().find(|d| d.name() == detail);
+                settings::Choices { detail, ..settings::Choices::default() }
+            });
+            start.place = Some(PathBuf::from(text("place"))).filter(|p| p.is_dir());
             // Not in the way of a picture or a first message.
             let quick = start.shot.is_some() || start.say.is_some();
             start.intro = cc.storage.and_then(|s| s.get_string("intro")).as_deref() != Some("false");

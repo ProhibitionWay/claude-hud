@@ -3021,13 +3021,27 @@ fn folders_of_programs_are_no_projects() {
     }
 }
 
+/// As with a short name like RUNNER~1, which not every drive has.
+#[test]
+fn the_temp_folder_is_known_by_another_name() {
+    let made = tempfile::Builder::new().prefix("hud").tempdir().unwrap();
+    let (temp, code) = (made.path().join("temp"), made.path().join("code"));
+    std::fs::create_dir_all(temp.join("demo")).unwrap();
+    std::fs::create_dir_all(&code).unwrap();
+    let other_name = code.join("..").join("temp");
+    assert!(!history::is_project(&temp.join("demo"), &other_name));
+    assert!(!history::is_project(&other_name.join("demo"), &temp));
+    assert!(history::is_project(&code, &other_name));
+}
+
 /// Reads the owner's own list: `cargo test real_projects -- --ignored --nocapture`.
 #[test]
 #[ignore = "reads the owner's files"]
 fn big_real_projects_have_no_temp_folders() {
     let all = history::projects();
     println!("{all:#?}");
-    assert!(all.iter().all(|p| !p.to_string_lossy().contains(".tmp")));
+    let temp = std::env::temp_dir().canonicalize().unwrap();
+    assert!(all.iter().all(|p| !p.to_string_lossy().contains(".tmp") && !p.canonicalize().unwrap().starts_with(&temp)));
 }
 
 #[test]

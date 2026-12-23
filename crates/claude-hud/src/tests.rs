@@ -355,6 +355,19 @@ fn waits(uuid: &str, text: &str) -> Waiting {
 }
 
 #[test]
+fn signs_of_life_from_a_long_step_are_no_news() {
+    let mut chat = Chat::default();
+    let mut tell = |line: serde_json::Value| {
+        chat.apply(Event::parse(&line.to_string()));
+        chat.items.len()
+    };
+    let beat = json!({"type":"tool_progress","tool_use_id":"t","tool_name":"Bash","elapsed_time_seconds":30});
+    assert_eq!(tell(beat), 0);
+    assert_eq!(tell(json!({"type":"tool_use_summary","summary":"Read 3 files"})), 0);
+    assert_eq!(tell(json!({"type":"brand_new"})), 1, "what nobody knows is still shown");
+}
+
+#[test]
 fn a_waiting_message_is_read_or_comes_back() {
     let step = |chat: &mut Chat, uuid: &str, state: &str| {
         let line = json!({"type":"command_lifecycle","command_uuid":uuid,"state":state});
@@ -1356,7 +1369,16 @@ fn jarvis_and_the_lines_stay_where_they_are() {
         w.state_mut().input = "a\nb\nc\nd\ne\nf\ng\nh\ni".into();
         w.run_steps(12);
         let typed = places(&w, Mood::Idle);
-        assert_eq!((typed.0, typed.2), (rest.0, rest.2), "a long message at {size:?}");
+        assert_eq!((&typed.0, typed.2), (&rest.0, rest.2), "a long message at {size:?}");
+        // One that waits is above the field, whether something is written in it or not.
+        for (text, count) in [("", 1), ("", 3), ("more", 3), ("", 2), ("", 0)] {
+            let waiting = (0..count).map(|i| waits(&i.to_string(), "later")).collect();
+            w.state_mut().chat = Chat { waiting, ..Chat::default() };
+            w.state_mut().input = text.into();
+            w.run_steps(12);
+            let now = places(&w, Mood::Idle);
+            assert_eq!((&now.0, now.2), (&rest.0, rest.2), "{count} waiting, {text:?} written, at {size:?}");
+        }
     }
 }
 
@@ -1522,6 +1544,29 @@ fn pictures_are_drawn_in_the_chat_and_come_back() {
     w.run_steps(12);
     assert_eq!(w.query_all_by_label("Picture").count(), 2, "the owner's and the tool's");
     w.get_by_label("A picture that can't be shown");
+
+    // A click shows it large, until the X, a click beside it or Escape.
+    for way in ["x", "beside", "escape"] {
+        w.get_all_by_label("Picture").next().unwrap().click();
+        w.run_steps(12);
+        let large = w.get_by_label("Large picture").rect();
+        assert!(w.ctx.content_rect().contains_rect(large), "{large:?}");
+        match way {
+            "x" => w.get_by_label("Close the picture").click(),
+            "escape" => w.key_press(egui::Key::Escape),
+            _ => {
+                let corner = egui::pos2(5.0, 5.0);
+                for pressed in [true, false] {
+                    let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+                    w.event(egui::Event::PointerMoved(corner));
+                    w.event(egui::Event::PointerButton { pos: corner, button, pressed, modifiers });
+                }
+            }
+        }
+        w.run_steps(12);
+        assert!(w.query_by_label("Large picture").is_none(), "closed by {way}");
+        assert_eq!(w.query_all_by_label("Picture").count(), 2);
+    }
 }
 
 /// Uses a little Haiku and Sonnet.
@@ -1907,7 +1952,11 @@ fn a_tab_tells_a_command_that_still_runs_from_an_agent() {
     assert_eq!(sign(false, &["local_bash"]), Sign::Shell);
     assert_eq!(sign(true, &["local_bash"]), Sign::Working);
     assert_eq!(sign(false, &["local_bash", "local_agent"]), Sign::Working);
-    assert_eq!(sign(false, &[]), Sign::Quiet);
+    assert_eq!(sign(false, &["local_bash"]), Sign::Shell);
+    w.state_mut().news = true;
+    assert_eq!(w.state().sign(), Sign::Done, "until the owner has seen it");
+    w.run_steps(3);
+    assert_eq!(w.state().sign(), Sign::Shell, "seen");
 }
 
 #[test]
@@ -2005,15 +2054,17 @@ fn a_tab_gets_another_name() {
     w.run_steps(12);
     assert_eq!(w.state().name(), "Main game", "what the phone is told");
     let key = w.state().pane.open[w.state().active().unwrap()].key;
-    // It is all that the tab says, also with admin rights.
+    // Admin rights stay in sight, and are no part of the name that is changed.
     let at = w.state().active().unwrap();
     w.state_mut().pane.open[at].admin = true;
     w.run_steps(3);
-    w.get_by_role_and_label(egui::Role::Button, "Main game");
-    w.state_mut().call(key, "one");
+    w.get_by_role_and_label(egui::Role::Button, "Admin: Main game").click_secondary();
+    w.run_steps(12);
+    w.get_by_label("Rename…").click();
     w.run_steps(3);
-    w.get_by_role_and_label(egui::Role::Button, "one");
-    w.state_mut().call(key, "");
+    assert_eq!(w.state().pane.renaming.as_ref().unwrap().name, "Main game");
+    w.state_mut().pane.renaming = None;
+    w.state_mut().call(key, "one");
     w.run_steps(3);
     w.get_by_role_and_label(egui::Role::Button, "Admin: one");
     w.state_mut().pane.open[at].admin = false;

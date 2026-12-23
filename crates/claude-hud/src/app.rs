@@ -223,10 +223,10 @@ pub struct Shared {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Sign {
     Quiet,
-    /// Something ended since the project was last on screen.
-    Done,
     /// Claude is done, but a command still runs.
     Shell,
+    /// Something ended since the project was last on screen.
+    Done,
     /// Goes on by itself once the usage limit has reset.
     Limit,
     Working,
@@ -807,8 +807,9 @@ impl App {
             () if all().any(|c| !c.asks.is_empty()) => Sign::Asks,
             () if all().any(|c| c.busy || c.helpers()) || self.tab_busy && in_tab => Sign::Working,
             () if all().any(|c| c.auto.waits().is_some()) => Sign::Limit,
-            () if all().any(|c| !c.tasks.is_empty()) || self.shell.is_some() || self.tab_shell && in_tab => Sign::Shell,
+            // First: with a server or a watcher running, the owner would never see that Claude is done.
             () if self.news => Sign::Done,
+            () if all().any(|c| !c.tasks.is_empty()) || self.shell.is_some() || self.tab_shell && in_tab => Sign::Shell,
             () => Sign::Quiet,
         }
     }
@@ -3366,6 +3367,7 @@ impl App {
     }
 
     pub fn ui(&mut self, ui: &mut Ui) {
+        self.cache.show_large(ui);
         Panel::left("side").default_size(230.0).size_range(160.0..=420.0).show(ui, |ui| self.side(ui));
         if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Backtick)) {
             self.toggle_terminal();
@@ -3381,8 +3383,10 @@ impl App {
             let (top, bottom) = shown.inner.map_or((Foot::default().top, Foot::default().bottom), |card| {
                 (area.max.y - card.min.y, area.max.y - card.max.y)
             });
-            // A longer message makes the field higher, and only that. The place of the side panel stays.
-            let plain = self.input.is_empty() && self.pictures.is_empty();
+            // A longer message, its pictures and what waits above the field take their place from the conversation only.
+            // That of the side panel stays.
+            let pictures = !self.pictures.is_empty() || self.loading > 0;
+            let plain = self.input.is_empty() && !pictures && self.chat.waiting.is_empty();
             let height = if plain { area.height() } else { self.foot.height - self.foot.top + top };
             let foot = Foot { height, top, bottom };
             // Less than a point is only rounding.

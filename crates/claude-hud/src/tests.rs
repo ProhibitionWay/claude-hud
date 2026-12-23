@@ -2309,6 +2309,10 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
                 let pace = w.get_by_label("Pace: –").rect();
                 assert!(pace.max.y < add.min.y && (mode.center().y - add.center().y).abs() < 4.0, "in line at {width}");
                 assert!(add.max.y > 780.0, "no empty space below at {width}");
+                let (first, last) = (w.get_by_label("Terminal").rect(), w.get_by_label("Claude CLI").rect());
+                let near = |a: f32, b: f32| (a - b).abs() < 1.0;
+                assert!(near(context.min.y - first.min.y, last.max.y - pace.max.y), "as high as the card at {width}");
+                assert!(near(context.min.y - first.min.y, 7.0), "{context:?} {first:?}");
             }
             let buttons = ["Terminal", "Changes", "Commands", "Claude CLI"].map(|n| w.get_by_label(n).rect().size());
             assert!(buttons.iter().all(|s| (*s - buttons[0]).length() < 1.0), "of one size: {buttons:?}");

@@ -17,7 +17,7 @@ without breaking. For the owner's own use.
   `App::choose`, `apply`, `show_page`; defaults and "New project" in `window.rs`. Given to Claude by `--settings`, never written to its files.
 - `rules.rs` permission rules (in `Choices`), drawn on the same page; `give_rules`, `rules_answer` in `app.rs` send them and check what Claude took.
 - `autorun.rs` compacting at a limit, Auto-Run, "Get it done"; `Chat::steer`, `Choices::tune` (settings). Steps 2 and 3 are open: `docs/AUTORUN.md`.
-- `gauges.rs` the bars left of the message field (`App::below`).
+- `gauges.rs` the bars left of the message field (`App::below`, `Foot`).
 - `chat.rs` events to items (no drawing), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
 - `parked.rs` conversations at work off screen: `App::park`, `unpark`. Each has its own `generation`, used once.
 - `rewind.rs` "Go back to here" and the task list; `App::ask_rewind`, `rewind_talk`, `rewound`; `history.rs` `dropped`, `before`.

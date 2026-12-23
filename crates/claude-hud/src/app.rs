@@ -176,6 +176,7 @@ pub struct App {
     pub parked: Vec<Parked>,
     closing: Vec<JoinHandle<()>>,
     pub chat: Chat,
+    foot: Foot,
     /// Claude's answer to `initialize`: commands, models, ...
     info: Value,
     modes: Vec<String>,
@@ -256,6 +257,22 @@ fn give_rules(s: &Session, rules: &Rules) -> String {
     s.control("get_settings", json!({}))
 }
 
+/// Where the part below the conversation was in the last frame, measured from its lower edge. The buttons at the side
+/// keep to it, so that lines and edges meet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Foot {
+    height: f32,
+    /// Upper and lower edge of the card with the bars, or of the buttons if the card is not beside the field.
+    top: f32,
+    bottom: f32,
+}
+
+impl Default for Foot {
+    fn default() -> Foot {
+        Foot { height: 80.0, top: 100.0, bottom: 38.0 }
+    }
+}
+
 impl App {
     pub fn new(ctx: &egui::Context, key: u64, start: Start) -> App {
         let (tx, rx) = channel();
@@ -271,6 +288,7 @@ impl App {
             parked: Vec::new(),
             closing: Vec::new(),
             chat: Chat::default(),
+            foot: Foot::default(),
             info: Value::Null,
             modes: Vec::new(),
             mine: start.store.project(&start.cwd),
@@ -1531,7 +1549,12 @@ impl App {
     }
 
     fn side(&mut self, ui: &mut Ui) {
-        Panel::bottom("tools").resizable(false).frame(egui::Frame::NONE).show(ui, |ui| self.tools(ui));
+        // A long question or message must not take the place of the conversations.
+        let height = self.foot.height.min(260.0).max(self.foot.top + 8.0);
+        // The line of a panel without a frame is drawn one point higher.
+        let edge = ui.ctx().content_rect().max.y - ui.max_rect().max.y;
+        let tools = Panel::bottom("tools").resizable(false).frame(egui::Frame::NONE).exact_size(height - edge - 1.0);
+        tools.show(ui, |ui| self.tools(ui));
         ui.add_space(6.0);
         let name = RichText::new(name_of(&self.start.cwd)).heading().strong().color(theme::ACCENT);
         ui.add(egui::Label::new(name).truncate());
@@ -1597,12 +1620,16 @@ impl App {
 
     /// Below the conversations: what else can be on screen.
     fn tools(&mut self, ui: &mut Ui) {
-        ui.add_space(6.0);
+        let (all, low) = (ui.max_rect(), ui.ctx().content_rect().max.y);
+        let buttons = egui::Rect::from_x_y_ranges(all.x_range(), low - self.foot.top..=low - self.foot.bottom);
+        let gap = ui.spacing().item_spacing.y;
+        let line = egui::vec2(all.width(), ui.spacing().interact_size.y);
+        let version = egui::Rect::from_min_size(buttons.left_bottom() + egui::vec2(0.0, gap), line);
         let chat = matches!(self.tab, Tab::Closed);
         let (mut terminal, mut changes, mut claude) = (false, false, false);
-        ui.scope(|ui| {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-            let size = egui::vec2((ui.available_width() - 6.0) / 2.0, 28.0);
+            let size = (buttons.size() - egui::vec2(6.0, 6.0)) / 2.0;
             let switch = |ui: &mut Ui, usable, on, name: &str, about: &str| {
                 let button = egui::Button::new(name).selected(on).truncate();
                 ui.add_enabled_ui(usable, |ui| ui.add_sized(size, button)).inner.on_hover_text(about).clicked()
@@ -1636,8 +1663,9 @@ impl App {
             State { good: None, .. } => "Not checked yet".into(),
             _ => "New versions are checked before the app uses them".into(),
         };
-        ui.label(RichText::new(format!("Claude {}", self.version())).small().color(theme::DIM)).on_hover_text(about);
-        ui.add_space(4.0);
+        let text = RichText::new(format!("Claude {}", self.version())).small().color(theme::DIM);
+        let line = egui::UiBuilder::new().max_rect(version).layout(Layout::left_to_right(Align::Center));
+        ui.scope_builder(line, |ui| ui.add(egui::Label::new(text).truncate()).on_hover_text(about));
     }
 
     #[cfg(test)]
@@ -1646,7 +1674,8 @@ impl App {
     }
 
     /// The message field in line with the conversation, and the bars to the left of it, or above it if there is no room.
-    fn below(&mut self, ui: &mut Ui) {
+    /// Gives the place of the card if it is beside the field.
+    fn below(&mut self, ui: &mut Ui) -> Option<egui::Rect> {
         const GAP: f32 = 16.0;
         const FIELD: f32 = 290.0;
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
@@ -1670,7 +1699,7 @@ impl App {
             ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
             self.state(ui);
             self.bottom(ui, 0.0);
-            return;
+            return None;
         }
         // The card and the field are of one height, and so are the lines below them.
         let tall = gauges::height(&rows);
@@ -1683,6 +1712,7 @@ impl App {
         let below = egui::Rect::from_min_size(place.left_bottom() + egui::vec2(0.0, ui.spacing().item_spacing.y), line);
         let line = egui::UiBuilder::new().max_rect(below).layout(Layout::left_to_right(Align::Center));
         ui.scope_builder(line, |ui| self.state(ui));
+        Some(place)
     }
 
     /// Only to read: the settings are on their own page.
@@ -2141,7 +2171,16 @@ impl App {
         // Before the message field, which would take Escape to stop Claude.
         self.terminal(ui);
         if !self.tab(ui) {
-            Panel::bottom("bottom").show(ui, |ui| self.below(ui));
+            let shown = Panel::bottom("bottom").show(ui, |ui| self.below(ui));
+            let area = shown.response.rect;
+            let (top, bottom) = shown.inner.map_or((Foot::default().top, Foot::default().bottom), |card| {
+                (area.max.y - card.min.y, area.max.y - card.max.y)
+            });
+            let foot = Foot { height: area.height(), top, bottom };
+            if foot != self.foot {
+                self.foot = foot;
+                ui.ctx().request_repaint();
+            }
             egui::CentralPanel::default().show(ui, |ui| {
                 if !self.show_changes(ui) && !self.show_page(ui) {
                     self.conversation(ui);

@@ -3,7 +3,7 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.34.0: copy a reply, MCP servers in the settings, voice. On `main` since then, not released: two fixes of the collaborator (temp folders, picture size). Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. What is not native works in the `claude` tab: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.34.0: copy a reply, MCP servers in the settings, voice. On `main` since then, not released: three branches of the collaborator, the switch "Admin" (`docs/KEEPER.md`). Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 **The owner works on this app inside this app** (since 2026-12-23): the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1` does it, `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).
@@ -44,6 +44,7 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - Closing the real app (keeper, setting, icon): `pwsh -File tools/close.ps1`; its own `--home`, so the owner's chats are safe.
 
 ## Not checked
+- The "Admin" switch with a real yes to Windows: `docs/KEEPER.md`, "Real check".
 - Voice with real speech (tests never open the owner's microphone): Windows' "Online speech recognition" was still off on 2026-12-23.
 - More by hand: the archive, "Handoff, v0.34.0" and "Not checked, v0.21.0"; end of `docs/KEEPER.md`.
 

@@ -136,7 +136,7 @@ pub struct Start {
     pub no_suggestions: bool,
     /// Holds the conversations, so that they outlive the window. Without it they end with it.
     pub host: Option<Host>,
-    /// The one with admin rights, for projects the owner opens that way. `None`: there is nothing to ask.
+    /// The one with admin rights, for projects the owner opens that way. `None`: there is nothing to switch.
     pub admin: Option<Host>,
     /// What it holds of this project from before.
     pub kept: Vec<Kept>,
@@ -328,6 +328,8 @@ pub struct App {
     draft_options: options::Draft,
     /// To be opened as a project, by the window.
     pub wants_folder: Option<PathBuf>,
+    /// The switch for admin rights was clicked. The window does it, as all of this starts again.
+    pub wants_rights: bool,
     /// He is on screen: a low window has no room for him.
     jarvis_shown: bool,
     demo_since: Option<Instant>,
@@ -482,6 +484,7 @@ impl App {
             first: None,
             draft_options: options::Draft::default(),
             wants_folder: None,
+            wants_rights: false,
             jarvis_shown: false,
             demo_since: None,
             tab: Tab::Closed,
@@ -2011,7 +2014,7 @@ impl App {
             ui.label(RichText::new("PROJECT SETTINGS").color(theme::ACCENT));
             close |= ui.button("Back to chat").on_hover_text("Ctrl+,").clicked();
             // Rules are typed by hand and may protect something: they go one by one.
-            let plain = Choices { rules: mine.rules.clone(), ..Choices::default() };
+            let plain = Choices { rules: mine.rules.clone(), admin: mine.admin, ..Choices::default() };
             let button = ui.add_enabled(mine != plain, egui::Button::new("Use the app's defaults"));
             if button.on_hover_text("The permission rules of this project stay").clicked() {
                 mine = plain;
@@ -2391,7 +2394,12 @@ impl App {
         }
         ui.add_space(6.0);
         let name = RichText::new(name_of(&self.start.cwd)).heading().strong().color(theme::ACCENT);
-        ui.add(egui::Label::new(name).truncate());
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                self.rights(ui);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(name).truncate()));
+            });
+        });
         let path = self.start.cwd.to_string_lossy();
         ui.add(egui::Label::new(RichText::new(&*path).small().color(theme::DIM)).truncate()).on_hover_text(&*path);
         let new = egui::Button::new(RichText::new("New chat").color(theme::ACCENT));
@@ -2450,6 +2458,37 @@ impl App {
         } else if let Some((id, file)) = open {
             self.resume(id, file);
         }
+    }
+
+    /// The switch for admin rights, beside the name of the project.
+    fn rights(&mut self, ui: &mut Ui) {
+        if self.start.admin.is_none() {
+            return;
+        }
+        let on = self.start.host.as_ref().is_some_and(|h| h.admin);
+        let (color, about) = if on {
+            (theme::ADMIN, "Admin rights are on for this project. A click turns them off and starts Claude again")
+        } else {
+            let about = "Admin rights for Claude and the terminal of this project. Windows asks you first, and Claude starts \
+                         again.\nThey can then change everything on this computer, and while such a project is open, \
+                         other programs of yours could use these rights too";
+            (theme::DIM, about)
+        };
+        let button = egui::Button::new(RichText::new("Admin").small().color(color)).small();
+        let button = button.stroke(egui::Stroke::new(1.0, if on { color } else { egui::Color32::TRANSPARENT }));
+        let r = ui.add(button);
+        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "Admin"));
+        self.wants_rights |= r.on_hover_text(about).clicked();
+    }
+
+    /// What was not sent yet, to be given to the one that takes our place.
+    pub fn take_draft(&mut self) -> (String, Vec<Picture>) {
+        (std::mem::take(&mut self.input), std::mem::take(&mut self.pictures))
+    }
+
+    pub fn give_draft(&mut self, (text, pictures): (String, Vec<Picture>)) {
+        self.write(&text);
+        self.pictures.extend(pictures);
     }
 
     /// What Claude does right now, as a picture.

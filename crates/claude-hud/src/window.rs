@@ -3,6 +3,7 @@
 
 use crate::{
     app::{App, Shared, Sign, Start, name_of, save_png},
+    attach::Picture,
     history, intro,
     servers::{Ask, Server},
     settings::{self, Choices, Known, Page},
@@ -100,8 +101,6 @@ pub struct Kept {
     pub active: usize,
     /// Conversations that were at work behind the one on screen, with their folders.
     pub behind: Vec<(PathBuf, String)>,
-    /// Those of the projects that were open as admin.
-    pub admin: Vec<PathBuf>,
 }
 
 impl Kept {
@@ -118,17 +117,14 @@ impl Kept {
                 .filter_map(one)
                 .filter_map(|p| Some((p.0, p.1?)))
                 .collect(),
-            admin: v["admin"].as_array().into_iter().flatten().filter_map(|f| Some(f.as_str()?.into())).collect(),
         }
     }
 
     pub fn written(&self) -> String {
         let one = |p: &(PathBuf, Option<String>)| json!({"folder": p.0.to_string_lossy(), "session": p.1});
         let behind = self.behind.iter().map(|p| one(&(p.0.clone(), Some(p.1.clone())))).collect::<Vec<_>>();
-        let admin: Vec<_> = self.admin.iter().map(|f| f.to_string_lossy()).collect();
-        json!({"projects": self.projects.iter().map(one).collect::<Vec<_>>(), "active": self.active, "behind": behind,
-            "admin": admin})
-        .to_string()
+        json!({"projects": self.projects.iter().map(one).collect::<Vec<_>>(), "active": self.active, "behind": behind})
+            .to_string()
     }
 }
 
@@ -175,6 +171,8 @@ pub struct Project {
     pub admin: bool,
     /// Set while it can't start for want of them.
     pub raise: Option<Raise>,
+    /// Not sent yet when the rights were switched.
+    draft: Option<(String, Vec<Picture>)>,
 }
 
 impl Project {
@@ -213,8 +211,8 @@ pub struct Pane {
     /// The owner is asked whether to close the window although something is at work.
     pub leaving: bool,
     pub creating: Option<Creating>,
-    /// The owner is asked whether to open this folder as admin.
-    pub rights: Option<PathBuf>,
+    /// The owner is asked whether to switch the admin rights of this tab although something is at work.
+    pub switching: Option<u64>,
     title: String,
     /// Where the tabs start, and from one to the next.
     row: (f32, f32),
@@ -241,7 +239,7 @@ impl Pane {
             asked: None,
             leaving: false,
             creating: None,
-            rights: None,
+            switching: None,
             title: String::new(),
             row: (0.0, TAB.x),
         }
@@ -409,12 +407,8 @@ impl Window {
                 w.go(key);
             }
         }
-        // Not in the way of a first message or a check.
-        let b = &w.base;
-        let quick = b.say.is_some() || b.shot.is_some() || b.terminal.is_some() || b.demo || !b.files.is_empty();
-        let ask = folders.len() == 1 && !quick;
         for folder in folders {
-            if ask { w.open_asking(folder) } else { w.open_folder(folder) }
+            w.open_folder(folder);
         }
         // They went on without a window, so all of them are at home again at once.
         for at in 0..w.pane.open.len() {
@@ -438,7 +432,7 @@ impl Window {
     pub fn come_forward(&mut self, folder: Option<PathBuf>) {
         let id = folder.as_ref().and_then(|f| self.others.iter().find(|p| p.with(f).is_some())).map(|p| p.id);
         if let Some(folder) = folder {
-            self.open_asking(folder);
+            self.open_by_hand(folder);
         }
         let id = id.unwrap_or(ViewportId::ROOT);
         self.ctx.send_viewport_cmd_to(id, ViewportCommand::Minimized(false));
@@ -522,7 +516,7 @@ impl Window {
                 || p.leaving
                 || p.creating.is_some()
                 || p.settings
-                || p.rights.is_some()
+                || p.switching.is_some()
                 || p.open.iter().any(|p| p.raise == Some(Raise::Asking))
         };
         // More windows would come back as one.
@@ -621,8 +615,12 @@ impl Window {
 
     fn add(&mut self, cwd: PathBuf, resume: Option<String>) -> u64 {
         self.last_key += 1;
-        let admin = self.held.iter().any(|k| k.admin && same(&k.options.cwd, &cwd))
-            || self.consoles.iter().any(|k| k.admin && same(&k.cwd, &cwd));
+        // What runs already tells it itself.
+        let runs = |admin: bool| {
+            self.held.iter().any(|k| k.admin == admin && same(&k.options.cwd, &cwd))
+                || self.consoles.iter().any(|k| k.admin == admin && same(&k.cwd, &cwd))
+        };
+        let admin = runs(true) || !runs(false) && self.wants_admin(&cwd);
         let held = std::mem::take(&mut self.held).into_iter();
         let (kept, others) = held.partition(|k| k.admin == admin && same(&k.options.cwd, &cwd));
         self.held = others;
@@ -642,6 +640,7 @@ impl Window {
             app: None,
             admin,
             raise: None,
+            draft: None,
         });
         self.last_key
     }
@@ -651,30 +650,22 @@ impl Window {
         self.base.host.iter().chain(&self.base.admin)
     }
 
-    /// Opens a folder for the owner, who is asked whether as admin. Not if it is open or runs already: then it stays as it is.
-    pub fn open_asking(&mut self, cwd: PathBuf) {
+    /// Whether the owner switched the admin rights of this project on.
+    fn wants_admin(&self, cwd: &Path) -> bool {
+        self.base.admin.is_some() && self.base.store.project(cwd).admin
+    }
+
+    /// Opens a folder after a click of the owner: if it is to have admin rights, Windows may ask for them at once.
+    pub fn open_by_hand(&mut self, cwd: PathBuf) {
+        self.open_folder(cwd.clone());
         let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
-        let runs = |h: &claude_link::Host| {
-            h.list().iter().any(|k| !k.taken && same(&k.options.cwd, &cwd))
-                || h.consoles().iter().any(|k| !k.taken && same(&k.cwd, &cwd))
-        };
-        let Some(admin) = &self.base.admin else { return self.open_folder(cwd) };
-        if self.panes().any(|p| p.with(&cwd).is_some()) || self.base.host.as_ref().is_some_and(runs) {
-            self.open_folder(cwd);
-        } else if runs(admin) {
-            self.open_as(cwd, true);
-        } else {
-            self.pane.rights = Some(cwd);
+        if let Some(p) = self.pane.shown().filter(|p| p.raise == Some(Raise::Wait) && same(&p.cwd, &cwd)) {
+            self.raise(p.key);
         }
     }
 
     /// Shows this folder: its tab, wherever that is, or a new one.
     pub fn open_folder(&mut self, cwd: PathBuf) {
-        self.open_as(cwd, false);
-    }
-
-    /// `admin`: how it runs if it is not open yet.
-    pub fn open_as(&mut self, cwd: PathBuf, admin: bool) {
         let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
         if self.pane.with(&cwd).is_none() && self.go_elsewhere(&cwd) {
             return;
@@ -688,14 +679,10 @@ impl Window {
             }
             (None, Some(at)) => {
                 self.pane.open[at].cwd.clone_from(&cwd);
-                self.pane.open[at].admin = admin;
+                self.pane.open[at].admin = self.wants_admin(&cwd);
                 self.pane.open[at].key
             }
-            (None, None) => {
-                let key = self.add(cwd.clone(), None);
-                self.pane.open.last_mut().into_iter().for_each(|p| p.admin |= admin);
-                key
-            }
+            (None, None) => self.add(cwd.clone(), None),
         };
         self.recent.retain(|p| !same(p, &cwd));
         self.recent.insert(0, cwd);
@@ -745,19 +732,16 @@ impl Window {
 
     /// The projects of last time. Only the one on screen starts Claude.
     fn reopen(&mut self, conversations: bool, show: bool) {
-        let Kept { projects, active, behind, admin } = self.last.clone();
+        let Kept { projects, active, behind } = self.last.clone();
         let mut wanted = None;
         for (i, (cwd, session)) in projects.into_iter().enumerate() {
             if !cwd.is_dir() || self.panes().any(|p| p.with(&cwd).is_some()) {
                 continue;
             }
             let waiting = behind.iter().filter(|b| conversations && same(&b.0, &cwd)).map(|b| b.1.clone()).collect();
-            let admin = self.base.admin.is_some() && admin.iter().any(|a| same(a, &cwd));
             let key = self.add(cwd, session.filter(|_| conversations));
             if let Some(p) = self.pane.open.last_mut() {
                 p.waiting = waiting;
-                // What runs already tells it itself.
-                p.admin |= admin && p.kept.is_empty() && p.consoles.is_empty();
             }
             if i == active || wanted.is_none() {
                 wanted = Some(key);
@@ -832,7 +816,14 @@ impl Window {
         let kept = std::mem::take(&mut p.kept);
         let waiting = std::mem::take(&mut p.waiting);
         let consoles = std::mem::take(&mut p.consoles);
-        let start = Start { host, kept, consoles, waiting, ..self.base.project(p.cwd.clone(), p.resume.take()) };
+        let start = Start {
+            host,
+            admin: self.base.admin.clone(),
+            kept,
+            consoles,
+            waiting,
+            ..self.base.project(p.cwd.clone(), p.resume.take())
+        };
         let mut app = App::new(&self.ctx, p.key, start);
         app.share(&self.shared);
         app.update(self.versions.clone());
@@ -845,7 +836,40 @@ impl Window {
         {
             app.write(&drafts.remove(i).1);
         }
+        if let Some(draft) = p.draft.take() {
+            app.give_draft(draft);
+        }
         p.app = Some(app);
+    }
+
+    /// Switches the admin rights of a project, or asks first if that would stop something.
+    pub fn switch_rights(&mut self, key: u64) {
+        let Some(at) = self.at(key) else { return };
+        if self.pane.open[at].app.as_ref().is_some_and(App::at_work) {
+            self.pane.switching = Some(key);
+        } else {
+            self.switch_now(key);
+        }
+    }
+
+    /// Rights belong to a keeper, so what runs ends, and the conversation goes on in the other one.
+    pub fn switch_now(&mut self, key: u64) {
+        let Some(at) = self.at(key).filter(|_| self.base.admin.is_some()) else { return };
+        let p = &mut self.pane.open[at];
+        if let Some(mut app) = p.app.take() {
+            p.waiting = app.behind();
+            p.draft = Some(app.take_draft());
+            p.resume = app.saved();
+            p.after = app.finish();
+        }
+        p.admin = !p.admin;
+        p.raise = p.admin.then_some(Raise::Wait);
+        // After it has let go: its own copy of the choices would be written over this.
+        let choices = Choices { admin: p.admin, ..self.base.store.project(&p.cwd) };
+        if let Err(e) = self.base.store.keep_project(&p.cwd, &choices) {
+            self.not_kept = Some(e.to_string());
+        }
+        if choices.admin { self.raise(key) } else { self.wake() }
     }
 
     /// A new tab, as many as the owner likes. A project can be chosen in it later.
@@ -1046,7 +1070,7 @@ impl Window {
                 self.base.place = folder.parent().map(Path::to_owned);
                 // Its file is also what keeps it in the list.
                 self.not_kept = self.base.store.keep_project(&folder, &Choices::default()).err().map(|e| e.to_string());
-                self.open_asking(folder);
+                self.open_by_hand(folder);
             }
             Err(e) => new.problem = Some(e),
         }
@@ -1100,7 +1124,7 @@ impl Window {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Projects(list) => self.recent = list,
-                Msg::Folder(id, cwd) => self.on(id, |w| w.open_asking(cwd)),
+                Msg::Folder(id, cwd) => self.on(id, |w| w.open_by_hand(cwd)),
                 Msg::Place(id, place) => self.on(id, |w| {
                     if let Some(new) = &mut w.pane.creating {
                         new.place = place.to_string_lossy().into_owned();
@@ -1381,7 +1405,7 @@ impl Window {
             && !self.pane.settings
             && self.pane.asked.is_none()
             && self.pane.creating.is_none()
-            && self.pane.rights.is_none();
+            && self.pane.switching.is_none();
         if free
             && key(Key::Escape)
             && let Some(before) = self.pane.before.filter(|b| self.at(*b).is_some())
@@ -1475,36 +1499,31 @@ impl Window {
             }
         });
         if let Some(cwd) = open {
-            self.open_asking(cwd);
+            self.open_by_hand(cwd);
         }
     }
 
-    fn ask_for_rights(&mut self, ui: &mut Ui) {
-        let Some(cwd) = self.pane.rights.clone() else { return };
-        let key = |k| ui.input_mut(|i| i.consume_key(Modifiers::NONE, k));
-        let (mut cancel, mut plain, mut admin) = (key(Key::Escape), key(Key::Enter), false);
-        let window = egui::Window::new(format!("Open {} as admin?", name_of(&cwd)));
-        let window = window.id(egui::Id::unique("open as admin")).collapsible(false).resizable(false);
+    fn ask_to_switch(&mut self, ui: &mut Ui) {
+        let Some(at) = self.pane.switching.and_then(|key| self.at(key)) else { return };
+        let (key, name) = (self.pane.open[at].key, name_of(&self.pane.open[at].cwd));
+        let on = if self.pane.open[at].admin { "off" } else { "on" };
+        let (mut go, mut keep) = (false, ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)));
+        let window = egui::Window::new(format!("Turn admin rights {on} for {name}?"));
+        let window = window.id(egui::Id::unique("switch admin rights")).collapsible(false).resizable(false);
         window.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
-            ui.label(RichText::new(cwd.to_string_lossy()).small().color(theme::DIM));
-            ui.label("As admin, Claude and the terminal of this project can change everything on this computer.");
-            ui.label("Windows asks you as well, if no other project is open as admin.");
+            ui.label("Something is still going on in this project. Claude has to start again, which stops that.");
+            ui.label("The conversation goes on afterwards.");
             ui.horizontal(|ui| {
-                let normal = ui.button(RichText::new("Open normally").color(theme::ACCENT));
-                plain |= normal.on_hover_text("Enter").clicked();
-                admin = ui.button(RichText::new("Open as admin").color(theme::WARN)).clicked();
-                cancel |= ui.button("Cancel").on_hover_text("Esc").clicked();
+                go = ui.button(RichText::new("Stop and switch").color(theme::ADMIN)).clicked();
+                keep |= ui.button("Leave it").clicked();
             });
         });
-        if admin || plain || cancel {
-            self.pane.rights = None;
+        if go || keep {
+            self.pane.switching = None;
             self.focus();
         }
-        if admin {
-            self.open_as(cwd, true);
-            self.pane.active.into_iter().for_each(|key| self.raise(key));
-        } else if plain {
-            self.open_folder(cwd);
+        if go {
+            self.switch_now(key);
         }
     }
 
@@ -1512,10 +1531,10 @@ impl Window {
     fn without_rights(&mut self, ui: &mut Ui) {
         let Some((key, raise)) = self.pane.shown().and_then(|p| Some((p.key, p.raise.clone()?))) else { return };
         ui.add_space((ui.available_height() * 0.2).min(160.0));
-        ui.label(RichText::new("Admin, not open").heading().strong().color(theme::WARN));
+        ui.label(RichText::new("Admin, not open").heading().strong().color(theme::ADMIN));
         ui.add_space(6.0);
         let text = match &raise {
-            Raise::Wait => "This project was open as admin. Nothing runs in it now.",
+            Raise::Wait => "Admin rights are switched on for this project. Nothing runs in it yet.",
             Raise::Asking => "Windows asks you for permission. If you don't see it, look for a shield in the taskbar.",
             Raise::Failed(why) => why,
         };
@@ -1524,15 +1543,14 @@ impl Window {
         let (mut admin, mut plain) = (false, false);
         ui.add_enabled_ui(raise != Raise::Asking, |ui| {
             ui.horizontal(|ui| {
-                admin = ui.button(RichText::new("Open as admin").color(theme::WARN)).clicked();
+                admin = ui.button(RichText::new("Open as admin").color(theme::ADMIN)).clicked();
                 plain = ui.button("Open normally").clicked();
             });
         });
         if admin {
             self.raise(key);
-        } else if plain && let Some(at) = self.at(key) {
-            (self.pane.open[at].admin, self.pane.open[at].raise) = (false, None);
-            self.wake();
+        } else if plain {
+            self.switch_now(key);
         }
     }
 
@@ -1819,8 +1837,7 @@ impl Window {
         let at = |key: Option<u64>| all.iter().position(|p| Some(p.key) == key);
         let active = at(self.pane.active).or_else(|| at(self.pane.before)).unwrap_or_default();
         let projects = all.iter().map(|p| (p.cwd.clone(), session(p))).collect();
-        let admin = all.iter().filter(|p| p.admin).map(|p| p.cwd.clone()).collect();
-        Kept { projects, active, behind: all.iter().flat_map(behind).collect(), admin }
+        Kept { projects, active, behind: all.iter().flat_map(behind).collect() }
     }
 
     /// Everything in one window.
@@ -1831,18 +1848,21 @@ impl Window {
         self.settings(ui);
         self.ask_to_close(ui);
         self.ask_to_leave(ui);
-        // First: the Enter that made a new project is not the answer.
-        self.ask_for_rights(ui);
+        self.ask_to_switch(ui);
         self.new_project(ui);
         let jarvis = self.pane.jarvis;
         if let Some(app) = self.app_mut() {
             app.jarvis_on = jarvis;
             app.ui(ui);
             let (jarvis, folder) = (app.jarvis_on, app.wants_folder.take());
+            let rights = std::mem::take(&mut app.wants_rights);
             self.pane.jarvis = jarvis;
             self.sync();
+            if let Some(key) = self.pane.active.filter(|_| rights) {
+                self.switch_rights(key);
+            }
             if let Some(folder) = folder {
-                self.open_asking(folder);
+                self.open_by_hand(folder);
             }
         } else if self.pane.shown().is_some_and(|p| p.raise.is_some()) {
             egui::CentralPanel::default().show(ui, |ui| view::centred(ui, |ui| self.without_rights(ui)));
@@ -2066,7 +2086,7 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
         Sign::Limit => (theme::WARN, "Goes on once the usage limit has reset"),
         Sign::Done => (theme::GOOD, "Done"),
         Sign::Quiet if p.blank() => (theme::DIM, "No project yet"),
-        Sign::Quiet if p.raise.is_some() => (theme::WARN, "Admin, not open"),
+        Sign::Quiet if p.raise.is_some() => (theme::ADMIN, "Admin, not open"),
         Sign::Quiet => (theme::DIM, if p.app.is_some() { "Open" } else { "Starts when you open it" }),
     };
     let dot = rect.left_center() + vec2(13.0, 0.0);

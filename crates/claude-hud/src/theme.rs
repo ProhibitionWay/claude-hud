@@ -11,6 +11,8 @@ pub const EYE: Color32 = {
 pub const ACCENT: Color32 = Color32::from_rgb(80, 215, 255);
 pub const DIM: Color32 = Color32::from_rgb(110, 145, 165);
 pub const WARN: Color32 = Color32::from_rgb(255, 190, 80);
+/// Only for admin rights.
+pub const ADMIN: Color32 = Color32::from_rgb(255, 130, 30);
 pub const BAD: Color32 = Color32::from_rgb(255, 105, 105);
 pub const GOOD: Color32 = Color32::from_rgb(95, 225, 160);
 pub const CARD: Color32 = Color32::from_rgb(11, 24, 34);

@@ -26,17 +26,20 @@ close a tab." Branch `feature/chats-survive`, made on v0.23.0, in `main` since v
 
 ## Projects with admin rights
 
-Asked for by OmicronVega69420 (2026-12-23). Their choices: a tab in the same window, asked each time, and after a restart it waits for a click.
+Asked for by OmicronVega69420 (2026-12-23). Their choices: a tab in the same window, and after a restart it waits for a click.
+The owner of the app (same day): no question at each opening, but a switch per project, off at first, beside its name.
 
 - Windows gives rights to a program, not to a tab. So there is a second keeper with admin rights (`Host::admin`, the pipe's name ends in
   `-admin`), and only what runs in projects opened as admin is in it. The app itself never has them. If the app was started as admin,
   all projects are, and nothing is asked.
-- Every way to open a project asks (`Window::open_asking`), unless it is open or something of it still runs. "Open as admin" has Windows
+- The switch is "Admin" beside the project's name (`App::rights`), orange when on, kept with the project's settings (`Choices::admin`).
+  `Window::switch_now` ends what runs and goes on with the conversation in the other keeper; if something is at work it asks first.
+- Opening such a project (`Window::open_by_hand`) or turning the switch on has Windows
   ask (`Host::raise`, verb `runas`); a second project needs no new question while that keeper runs. It ends 10 seconds after the last
   such tab is closed and nothing runs in it.
-- **It never starts by itself**: `Host::connect` refuses for it. A project that was open as admin comes back as "Admin, not open"
+- **It never starts by itself**: `Host::connect` refuses for it. After a start of the app such a project comes back as "Admin, not open"
   (`Raise::Wait`) and Windows asks after a click on its tab or the button.
-- **The price, which the owner knows and chose:** while that keeper runs, any program of the same Windows user can talk to its pipe and so
+- **The price, which its author chose and the switch tells in its tooltip:** while that keeper runs, any program of the same Windows user can talk to its pipe and so
   get admin rights without a question from Windows. A window of its own with admin rights would not have this gap.
 - `!command` runs in the app and so without the rights; the chat says so. Changes and rewinding are done by the app too.
 - Its icon by the clock is a second one, "Projects with admin rights". A click with the app closed starts the app through Explorer, so

@@ -2014,7 +2014,6 @@ fn the_start_opens_what_the_owner_chose() {
         projects: vec![(gone, None), (one.clone(), Some("id".into())), (two.clone(), None)],
         active: 2,
         behind: vec![(one.clone(), "other".into())],
-        admin: vec![two.clone()],
     };
     assert_eq!(Kept::read(&last.written()), last);
     assert_eq!(Kept::read("no json"), Kept::default());
@@ -3329,38 +3328,37 @@ fn conversations_outlive_the_window_and_end_with_their_tab() {
 
 /// Keepers of this process play the one without and the one with admin rights. Windows is never asked: that needs the owner.
 #[test]
-fn the_owner_is_asked_whether_to_open_a_project_as_admin() {
+fn admin_rights_are_a_switch_of_the_project() {
     let (dir, [one, two]) = folders(["one", "two"]);
     let exe = answering(dir.path());
     let (host, normal) = keeper("rights");
     let host = claude_link::Host { exe: r"C:\no-such-folder\keeper.exe".into(), ..host };
     let admin = host.admin();
-    let start = || Start { exe: exe.clone(), host: Some(host.clone()), admin: Some(admin.clone()), ..Start::default() };
+    let store = Store(Some(dir.path().join("kept")));
+    let start = || Start {
+        exe: exe.clone(),
+        host: Some(host.clone()),
+        admin: Some(admin.clone()),
+        store: store.clone(),
+        ..Start::default()
+    };
     let raise = |w: &Harness<'static, Window>| w.state().pane.shown_raise();
     let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
     w.run_steps(12);
 
-    // Enter opens it without.
-    w.state_mut().open_asking(one.clone());
-    w.run_steps(3);
-    assert!(w.state().pane.open.is_empty(), "nothing opens before the answer");
-    w.get_by_label("Open one as admin?");
-    w.key_press(egui::Key::Escape);
-    w.run_steps(12);
-    assert!(w.state().pane.rights.is_none() && w.state().pane.open.is_empty(), "Escape opens nothing");
-    w.state_mut().open_asking(one.clone());
-    w.run_steps(3);
-    w.key_press(egui::Key::Enter);
-    w.run_steps(12);
-    assert!(on_screen(&w) == one && !w.state().pane.open[0].admin);
-    assert!(!w.state().start.host.as_ref().unwrap().admin);
-    w.state_mut().open_asking(one.clone());
-    assert!(w.state().pane.rights.is_none(), "it is open already");
+    // Nobody is asked, and it has no rights.
+    for folder in [&one, &two] {
+        w.state_mut().open_by_hand(folder.clone());
+        w.run_steps(12);
+        assert!(on_screen(&w) == *folder && w.state().app().is_some());
+        assert!(!w.state().start.host.as_ref().unwrap().admin);
+    }
 
     // Admin rights that can't be had: it says so, and nothing runs without them.
-    w.state_mut().open_asking(two.clone());
+    wait(&mut w, |a| !a.at_work());
+    w.state_mut().app_mut().unwrap().write("not sent yet");
     w.run_steps(3);
-    w.get_by_label("Open as admin").click();
+    w.get_by_label("Admin").click();
     let end = Instant::now() + Duration::from_secs(20);
     while !matches!(raise(&w), Some(Raise::Failed(_))) {
         assert!(Instant::now() < end, "{:?}", raise(&w));
@@ -3368,7 +3366,7 @@ fn the_owner_is_asked_whether_to_open_a_project_as_admin() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(w.state().app().is_none() && w.query_by_label("Admin: two").is_some());
-    assert_eq!(w.state().kept().admin, std::slice::from_ref(&two));
+    assert!(store.project(&two).admin && !store.project(&one).admin, "it is remembered");
 
     // With them Claude runs in the other keeper.
     let pipe = admin.pipe.clone();
@@ -3384,6 +3382,7 @@ fn the_owner_is_asked_whether_to_open_a_project_as_admin() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(on_screen(&w) == two && w.state().start.host.as_ref() == Some(&admin));
+    assert_eq!(w.state_mut().app_mut().unwrap().take_draft().0, "not sent yet");
     w.state_mut().say("hello".into());
     wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
     let ours = |h: &claude_link::Host| h.list().into_iter().map(|k| k.options.cwd).collect::<Vec<_>>();
@@ -3418,7 +3417,7 @@ fn the_owner_is_asked_whether_to_open_a_project_as_admin() {
     w.get_by_label("Admin, not open");
     w.get_by_label("Open normally").click();
     w.run_steps(12);
-    assert!(on_screen(&w) == two && w.state().start.host.as_ref() == Some(&host) && w.state().kept().admin.is_empty());
+    assert!(on_screen(&w) == two && w.state().start.host.as_ref() == Some(&host) && !store.project(&two).admin);
     leave(w, &host);
     normal.join().unwrap();
 }

@@ -72,6 +72,8 @@ pub struct Options {
     pub permission_mode: Option<String>,
     pub effort: Option<String>,
     pub add_dirs: Vec<PathBuf>,
+    /// After each turn Claude guesses what comes next: a `prompt_suggestion` message. A small request each time.
+    pub suggest: bool,
     /// Passed on as they are.
     pub extra_args: Vec<String>,
     /// All of it; empty: ours.
@@ -125,6 +127,10 @@ impl Process {
             c.env_remove(name);
         }
         c.env("DISABLE_AUTOUPDATER", "1").env("CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING", "1");
+        if o.suggest {
+            // Asking for it when it starts is not enough (2.1.357).
+            c.env("CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION", "1");
+        }
         c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
         let mut child = c.spawn()?;
@@ -170,7 +176,9 @@ impl Process {
         });
 
         let process = Process { child, _job: job, family: Family::default(), out };
-        process.send(request::control("hud-0", "initialize", json!({})));
+        // Not the option `--prompt-suggestions`: a version without it would not start.
+        let wishes = if o.suggest { json!({"promptSuggestions": true}) } else { json!({}) };
+        process.send(request::control("hud-0", "initialize", wishes));
         Ok((process, inbox))
     }
 

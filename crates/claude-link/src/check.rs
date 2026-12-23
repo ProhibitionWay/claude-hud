@@ -35,6 +35,7 @@ pub fn check(exe: &Path, dir: &Path, patience: Duration) -> Result<(), String> {
         model: Some("haiku".into()),
         permission_mode: Some("default".into()),
         extra_args,
+        suggest: true, // as the app starts it
         ..Options::default()
     };
     let (session, events) = Session::start(&options).map_err(|e| format!("it does not start: {e}"))?;

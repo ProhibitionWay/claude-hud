@@ -138,6 +138,8 @@ pub struct Chat {
     pub retry: Option<String>,
     /// Commands and agents that still run in the background.
     pub tasks: Vec<Task>,
+    /// What the owner may want to say next, as Claude guesses.
+    pub suggestion: Option<String>,
     pub ended: bool,
     pub session_id: Option<String>,
     pub model: Option<String>,
@@ -396,6 +398,7 @@ impl Chat {
         match event {
             Event::Init(v) => {
                 self.busy = true;
+                self.suggestion = None;
                 let text = |key: &str| v[key].as_str().map(str::to_owned);
                 self.session_id = text("session_id").or(self.session_id.take());
                 self.model = text("model").or(self.model.take());
@@ -487,11 +490,16 @@ impl Chat {
                 let clear = |i: &Item| matches!(i, Item::User { text, .. } if ["/clear", "/reset", "/new"].iter().any(|c| text.starts_with(c)));
                 let old = self.items.iter().rposition(clear).unwrap_or(self.items.len());
                 self.items.drain(..old);
+                self.suggestion = None;
                 self.live_text.clear();
                 self.live_thinking.clear();
             }
             // Steps of a message that carries our own id.
             Event::Unknown(v) if v["type"] == "command_lifecycle" => {}
+            Event::Unknown(v) if v["type"] == "prompt_suggestion" => {
+                let text = v["suggestion"].as_str().map(str::trim).filter(|t| !t.is_empty());
+                self.suggestion = text.filter(|_| !self.busy).map(str::to_owned);
+            }
             Event::Unknown(v) if v["type"] != "control_request" => {
                 self.note(format!("Unknown message: {}", v["type"].as_str().unwrap_or("?")), false);
             }

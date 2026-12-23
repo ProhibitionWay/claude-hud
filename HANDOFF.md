@@ -5,6 +5,9 @@ without breaking.
 
 **Phase:** 1 to 5 and hidden window control (3e) are built, settings per project (v0.19.0) and permission rules (v0.20.1, also from a question in the chat). Auto modes: compacting, Auto-Run, Auto-Restart, going on after a reset (v0.23.0). Tabs can be dragged into windows of their own (v0.24.0). Jarvis shows what Claude does (v0.25.0). Conversations and terminals go on without the window (v0.26.0, collaborator), with a setting and an icon by the clock (v0.27.0); the rest of `chats-survive` is merged (v0.27.1). What is not native works in the `claude` tab: `docs/PARITY.md`.
 
+**The owner works on this app inside this app** (since 2026-12-23): the session you are in may run in it. Never stop a `claude-hud.exe` or
+keeper we did not start, nor replace the exe it runs from; a change shows for the owner only after they update and restart the app.
+
 ## Next steps
 1. **Work on the app itself** with the owner: what they saw while using it comes first.
 2. Movable panes (3d in the plan), more native screens ("Tab" in `docs/PARITY.md`).

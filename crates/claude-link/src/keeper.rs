@@ -614,7 +614,7 @@ fn with(mut v: Value, key: &str, value: Value) -> Value {
 pub(crate) fn write_options(o: &Options) -> Value {
     json!({"exe": o.exe, "cwd": o.cwd, "resume": o.resume, "resume_at": o.resume_at, "model": o.model,
         "permission_mode": o.permission_mode, "effort": o.effort, "add_dirs": o.add_dirs, "extra_args": o.extra_args,
-        "env": o.env})
+        "env": o.env, "suggest": o.suggest})
 }
 
 pub(crate) fn read_options(v: &Value) -> Options {
@@ -631,5 +631,6 @@ pub(crate) fn read_options(v: &Value) -> Options {
         add_dirs: list("add_dirs").map(PathBuf::from).collect(),
         extra_args: list("extra_args").collect(),
         env: read_env(&v["env"]),
+        suggest: v["suggest"] == true,
     }
 }

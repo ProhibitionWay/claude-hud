@@ -3501,3 +3501,58 @@ fn live_auto_run_goes_on_and_hands_over_without_a_window() {
     leave(w, &host);
     keeper.join().unwrap();
 }
+
+/// The guess is only shown until Tab takes it, and it never outlives the next turn.
+#[test]
+fn a_suggestion_is_taken_with_tab() {
+    let guess = |w: &mut Harness<'static, Window>| {
+        w.state_mut().event(Event::parse(r#"{"type":"prompt_suggestion","suggestion":"run the tests"}"#));
+        w.run_steps(3);
+    };
+    let mut w = window(no_claude());
+    w.run_steps(12);
+    w.state_mut().chat = Chat::default();
+    for key in [egui::Key::Tab, egui::Key::ArrowRight] {
+        guess(&mut w);
+        assert_eq!(w.state().input, "");
+        assert!(w.state().chat.items.is_empty(), "no note about an unknown message");
+        w.key_press(egui::Key::Enter);
+        w.run_steps(3);
+        assert!(w.state().chat.items.is_empty(), "Enter alone sends nothing");
+        w.key_press(key);
+        w.run_steps(3);
+        assert_eq!(w.state().input, "run the tests");
+        w.event(egui::Event::Text(" now".into()));
+        w.run_steps(3);
+        assert_eq!(w.state().input, "run the tests now", "the cursor is behind it");
+        w.state_mut().input.clear();
+    }
+    w.state_mut().event(Event::parse(r#"{"type":"system","subtype":"init","session_id":"s"}"#));
+    assert_eq!(w.state().chat.suggestion, None, "a new turn");
+    guess(&mut w);
+    assert_eq!(w.state().chat.suggestion, None, "too late, Claude works again");
+}
+
+#[test]
+fn the_status_line_is_there_only_without_jarvis() {
+    let mut w = window(Start { jarvis: true, ..no_claude() });
+    w.run_steps(12);
+    w.state_mut().chat = Chat::default();
+    let tool = json!({"type":"assistant","message":{"id":"m","content":[
+        {"type":"tool_use","id":"t","name":"Bash","input":{"command":"dir"}}]}});
+    w.state_mut().event(Event::parse(&tool.to_string()));
+    w.state_mut().chat.busy = true;
+    let line = |w: &Harness<'static, Window>| w.query_by_label("Bash  dir").is_some();
+    w.run_steps(12);
+    assert!(!line(&w), "Jarvis says it");
+    w.get_by_label("0:00");
+    w.get_by_label("J.A.R.V.I.S").click();
+    w.run_steps(12);
+    assert!(line(&w), "switched off");
+    w.get_by_label("J.A.R.V.I.S").click();
+    w.run_steps(12);
+    assert!(!line(&w));
+    w.set_size((1200.0, 420.0).into());
+    w.run_steps(12);
+    assert!(line(&w), "no room for him");
+}

@@ -272,6 +272,8 @@ pub struct App {
     terminal_open: bool,
     /// Jarvis is on. The window tells it and looks after drawing whether it was changed: each has its own choice.
     pub jarvis_on: bool,
+    /// He is on screen: a low window has no room for him.
+    jarvis_shown: bool,
     demo_since: Option<Instant>,
     pub tab: Tab,
     tab_checked: Option<Instant>,
@@ -413,6 +415,7 @@ impl App {
             terminal: None,
             terminal_open: false,
             jarvis_on: false,
+            jarvis_shown: false,
             demo_since: None,
             tab: Tab::Closed,
             tab_checked: None,
@@ -1169,6 +1172,7 @@ impl App {
             model: wants.model,
             permission_mode: mode.or(wants.mode),
             effort: wants.effort,
+            suggest: true,
             extra_args: tools.chain(skills).chain(self.start.extra_args.iter().cloned()).collect(),
             ..Options::default()
         };
@@ -2049,7 +2053,8 @@ impl App {
         // In a low window the conversations need the place.
         let room = ui.available_height() - height > jarvis::HEIGHT + 165.0;
         tools.show(ui, |ui| self.tools(ui, room));
-        if self.jarvis_on && room {
+        self.jarvis_shown = self.jarvis_on && room;
+        if self.jarvis_shown {
             let jarvis = Panel::bottom("jarvis").resizable(false).frame(egui::Frame::NONE);
             jarvis.exact_size(jarvis::HEIGHT).show(ui, |ui| self.jarvis(ui));
         }
@@ -2304,18 +2309,22 @@ impl App {
     /// What comes and goes with the work: questions, tasks, what Claude does. It has a place of its own above the message
     /// field, so nothing else moves with it.
     fn passing(&mut self, ui: &mut Ui) {
-        if !self.chat.busy {
+        if self.chat.busy {
+            self.busy_since.get_or_insert_with(Instant::now);
+        } else {
             self.busy_since = None;
         }
+        // Jarvis says it already.
+        let status = self.chat.busy && !self.jarvis_shown;
         let quiet = self.chat.asks.is_empty() && self.rewind.is_none() && self.chat.tasks.is_empty();
-        if quiet && !self.chat.busy && self.shell.is_none() && !self.input.starts_with('!') {
+        if quiet && !status && self.shell.is_none() && !self.input.starts_with('!') {
             return;
         }
         let panel = Panel::bottom("passing").resizable(false).show_separator_line(false);
-        panel.show(ui, |ui| view::column(ui, |ui| self.passing_lines(ui)));
+        panel.show(ui, |ui| view::column(ui, |ui| self.passing_lines(ui, status)));
     }
 
-    fn passing_lines(&mut self, ui: &mut Ui) {
+    fn passing_lines(&mut self, ui: &mut Ui, status: bool) {
         ui.add_space(4.0);
         if let Some(ask) = self.chat.asks.first() {
             let id = ask.request_id.clone();
@@ -2342,7 +2351,9 @@ impl App {
             self.chat.tasks.iter_mut().filter(|t| t.id == id).for_each(|t| t.stopping = true);
         }
         self.shell_status(ui);
-        self.status(ui);
+        if status {
+            self.status(ui);
+        }
     }
 
     /// `tall`: the least height of the message field. Gives its place.
@@ -2363,6 +2374,7 @@ impl App {
             menu.clear();
         }
         self.menu_pick = self.menu_pick.min(menu.len().saturating_sub(1));
+        let suggestion = self.chat.suggestion.clone().filter(|_| self.input.is_empty() && !self.chat.busy);
         let mut pick = None;
         let mut send = false;
         if focused && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Tab)) {
@@ -2382,6 +2394,12 @@ impl App {
                 }
             }
             if menu.is_empty() {
+                if let Some(s) = &suggestion
+                    && (key(Key::Tab) || key(Key::ArrowRight))
+                {
+                    self.input.clone_from(s);
+                    self.cursor_to = Some(usize::MAX);
+                }
                 if key(Key::Tab) {
                     ui.memory_mut(|m| m.move_focus(egui::FocusDirection::Next));
                 }
@@ -2450,13 +2468,17 @@ impl App {
         }
         self.attached(ui);
         let rows = self.input.lines().count().clamp(2, 10);
+        let hint = match suggestion {
+            Some(s) => format!("{s}   (Tab)"),
+            None if self.chat.busy => "Add something. Claude reads it after the current step".into(),
+            None => {
+                "Message Claude. Enter sends, Shift+Enter makes a new line, / shows commands, @ files, ! runs a command"
+                    .into()
+            }
+        };
         let edit = egui::TextEdit::multiline(&mut self.input)
             .id(field)
-            .hint_text(if self.chat.busy {
-                "Add something. Claude reads it after the current step"
-            } else {
-                "Message Claude. Enter sends, Shift+Enter makes a new line, / shows commands, @ files, ! runs a command"
-            })
+            .hint_text(hint)
             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
             .lock_focus(true)
             .desired_rows(rows)
@@ -2622,11 +2644,7 @@ impl App {
 
     /// What Claude is doing and for how long.
     fn status(&mut self, ui: &mut Ui) {
-        if !self.chat.busy {
-            self.busy_since = None;
-            return;
-        }
-        let s = self.busy_since.get_or_insert_with(Instant::now).elapsed().as_secs();
+        let s = self.busy_since.map_or(0, |t| t.elapsed().as_secs());
         ui.horizontal(|ui| {
             ui.add(egui::Spinner::new().size(14.0));
             ui.label(RichText::new(format!("{}:{:02}", s / 60, s % 60)).monospace().color(theme::DIM));

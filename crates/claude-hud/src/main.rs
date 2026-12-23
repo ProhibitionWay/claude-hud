@@ -3,6 +3,7 @@
 
 mod app;
 mod attach;
+mod changes;
 mod chat;
 mod commands;
 mod history;

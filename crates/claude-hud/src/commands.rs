@@ -81,7 +81,7 @@ const SCREENS: &[(&str, &str, bool)] = &[
     ("branch", "Try another direction in a copy of this conversation", true),
     ("resume", "Pick an earlier conversation", true),
     ("btw", "Ask a side question that stays out of the conversation", false),
-    ("diff", "Look at the changes in the project", true),
+    ("diff", "The changes in the project, here in the app (Ctrl+D)", true),
     ("tasks", "Work in the background: look at it, stop it", true),
     ("workflows", "Progress of running workflows", true),
     ("background", "Let this conversation go on in the background", false),

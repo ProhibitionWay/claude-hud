@@ -93,8 +93,8 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
    command Claude reports is in it, and a made-up new one appears under "Other".
    Built (v0.7.0, 2026-12-23). Start options of `claude` (`--worktree`, `--add-dir`, ...) are not in it.
 3d. **Ergonomics** (owner, 2026-12-23: research the best UI/UX and use it). Built (v0.8.0): reading column, folded steps with three
-   levels of detail, status line, start page, key list and shortcuts, ages and search in the conversation list. Left: diff review
-   of all changed files, comments on lines, movable panes, several conversations at work at once.
+   levels of detail, status line, start page, key list and shortcuts, ages and search in the conversation list. Review of
+   all changed files with a click on a line: v0.13.0. Left: movable panes, several conversations at work at once.
 4. **Full features:** checked one by one in `docs/PARITY.md` (native / terminal tab / missing): @files, image paste, tasks,
    agents, MCP, plugins, hooks, memory, plan mode, rewind, compact, usage bars, voice, Remote Control, shortcuts, several tabs.
 5. **Finish:** startup animation (under 2 s, skippable, off switch, own artwork: a reactor ring powering up in ASCII),

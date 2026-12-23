@@ -1,6 +1,6 @@
 use crate::{
     app::{App, Start, Tab},
-    attach,
+    attach, changes,
     chat::{Chat, Detail, Item, summary},
     history,
     rewind::{Choice, Files},
@@ -918,6 +918,70 @@ fn a_command_is_stopped_with_all_it_started() {
         std::fs::remove_dir_all(dir.path()).is_ok()
     });
     assert!(gone, "something still runs there");
+}
+
+#[test]
+fn changes_are_read_from_git_and_a_line_goes_to_the_message() {
+    let dir = project();
+    let git = |args: &[&str]| {
+        let who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false"];
+        let out = std::process::Command::new("git").args(who).args(args).current_dir(dir.path()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    assert!(changes::read(dir.path()).is_err(), "no git project");
+    git(&["init", "-q"]);
+    let write = |f: &str, text: &[u8]| std::fs::write(dir.path().join(f), text).unwrap();
+    let short = || {
+        let all = changes::read(dir.path()).unwrap();
+        all.iter().map(|f| format!("{} {:?} +{} -{}", f.path, f.kind, f.plus, f.minus)).collect::<Vec<_>>()
+    };
+    git(&["add", "app.rs"]);
+    assert_eq!(short()[0], "app.rs New +1 -0", "before the first commit");
+    write("gone.txt", b"a\nb\n");
+    write("long.txt", (1..=40).map(|n| format!("row {n}\n")).collect::<String>().as_bytes());
+    git(&["add", "."]);
+    git(&["commit", "-qm", "x"]);
+    assert!(short().is_empty());
+
+    std::fs::remove_file(dir.path().join("gone.txt")).unwrap();
+    let rows = |n: u32| match n {
+        2 => "-- looks like a file name\n".into(),
+        30 => String::new(),
+        n => format!("row {n}\n"),
+    };
+    write("long.txt", (1..=40).map(rows).collect::<String>().as_bytes());
+    write("my docs/deep/note two.txt", "ö changed".as_bytes());
+    write("new ü.txt", b"1\n2\n");
+    write("raw.bin", &[0, 1, 2]);
+    git(&["mv", "note.txt", "moved.txt"]);
+    let expected = [
+        "gone.txt Deleted +0 -2",
+        "long.txt Changed +1 -2",
+        "moved.txt Renamed +0 -0",
+        "my docs/deep/note two.txt Changed +1 -1",
+        "new ü.txt New +2 -0",
+        "raw.bin New +0 -0",
+    ];
+    assert_eq!(short(), expected);
+    let all = changes::read(dir.path()).unwrap();
+    let changed: Vec<_> = all[1].lines.iter().filter(|l| "+-".contains(l.sign)).map(|l| (l.sign, l.number)).collect();
+    assert_eq!(changed, [('-', 2), ('+', 2), ('-', 30)]);
+    assert_eq!(all[1].lines.iter().filter(|l| l.sign == '@').count(), 2);
+
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(3);
+    w.state_mut().say("/diff".into());
+    wait(&mut w, |a| a.changes.as_ref().is_some_and(|c| c.files.is_some()));
+    w.run_steps(12);
+    w.get_by_label("6 files");
+    w.get_by_label("long.txt").click();
+    w.run_steps(3);
+    w.get_by_label_contains("-- looks like").click();
+    w.run_steps(3);
+    assert_eq!(w.state().input, "@long.txt line 2: ");
+    w.get_by_label("Back to chat").click();
+    w.run_steps(3);
+    assert!(w.state().changes.is_none());
 }
 
 #[test]

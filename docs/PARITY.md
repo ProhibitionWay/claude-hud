@@ -29,7 +29,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Background tasks | Native | T L | list with time and Stop; their output: Tab |
 | Agents | Native | T | their steps are in their card; managing them: Tab |
 | MCP, plugins, hooks, memory, permissions, settings | Tab | - | hooks of the owner run in our sessions too |
-| Review of all changes (`/diff`) | Tab | - | single diffs are native |
+| Review of all changes (`/diff`) | Native | T | since the last commit, from git; a click on a line writes about it. Changes per turn: missing |
 | Export, copy the last answer | Tab | - | |
 | Voice | Tab | - | |
 | Remote Control, teleport, desktop, mobile | Tab | - | |
@@ -40,5 +40,4 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 
 ## Next, in this order
 
-1. Review of all changes (`/diff`) in the app.
-2. Several conversations at work at once (3d in the plan).
+1. Several conversations at work at once (3d in the plan).

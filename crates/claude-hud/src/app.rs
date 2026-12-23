@@ -2,6 +2,7 @@
 
 use crate::{
     attach::{self, Pick, Picture},
+    changes::{self, Click},
     chat::{Chat, Detail, Item, Shell},
     commands::{self, Action},
     history::{self, Saved},
@@ -48,6 +49,8 @@ enum Msg {
     Switched(u64),
     /// The process has ended for a rewind to before this message, and this is the line to go on from.
     Rewound(u64, usize, Result<Option<String>, String>),
+    /// What has changed in this folder.
+    Changes(PathBuf, Result<Vec<changes::File>, String>),
     /// A `!command` has ended.
     Shell(u64, shell::Output),
     /// News about Claude's versions.
@@ -163,6 +166,8 @@ pub struct App {
     /// The old process is ending; messages wait here for the new one.
     switching: Option<Vec<Value>>,
     pub rewind: Option<Rewind>,
+    /// The list of changes is in place of the conversation.
+    pub changes: Option<changes::View>,
     /// The `!command` that runs now: its number, and how to stop it.
     shell: Option<(u64, Arc<AtomicBool>)>,
     shells: u64,
@@ -223,6 +228,7 @@ impl App {
             outdated: false,
             switching: None,
             rewind: None,
+            changes: None,
             shell: None,
             shells: 0,
             resume_at: None,
@@ -554,7 +560,40 @@ impl App {
         self.files.clear();
         self.files_read = None;
         self.found = None;
+        self.changes = None;
         self.new_chat();
+    }
+
+    /// Shows or hides the changes in the project.
+    pub fn toggle_changes(&mut self) {
+        self.want_focus = true;
+        self.changes = if self.changes.is_some() { None } else { Some(changes::View::default()) };
+        self.read_changes();
+    }
+
+    fn read_changes(&self) {
+        if self.changes.is_some() {
+            let cwd = self.start.cwd.clone();
+            self.background(move || Msg::Changes(cwd.clone(), changes::read(&cwd)));
+        }
+    }
+
+    /// `false`: they are not open.
+    fn show_changes(&mut self, ui: &mut Ui) -> bool {
+        let Some(view) = &mut self.changes else { return false };
+        match view.show(ui) {
+            Some(Click::Back) => self.toggle_changes(),
+            Some(Click::Refresh) => self.read_changes(),
+            Some(Click::Mention(place)) => {
+                if !self.input.is_empty() && !self.input.ends_with(char::is_whitespace) {
+                    self.input.push('\n');
+                }
+                self.input += &place;
+                self.cursor_to = Some(usize::MAX);
+            }
+            None => {}
+        }
+        true
     }
 
     fn new_chat(&mut self) {
@@ -786,7 +825,13 @@ impl App {
                 | Msg::Back(..)
                 | Msg::Switched(..)
                 | Msg::Rewound(..) => {}
+                Msg::Changes(cwd, files) => {
+                    if let Some(c) = self.changes.as_mut().filter(|_| cwd == self.start.cwd) {
+                        c.fill(files);
+                    }
+                }
                 Msg::Shell(id, output) => {
+                    self.read_changes();
                     self.shell.take_if(|s| s.0 == id);
                     self.chat.shell_done(id, output);
                 }
@@ -860,6 +905,7 @@ impl App {
         if turn_end {
             self.context_id = self.session.as_ref().map(|s| s.control("get_context_usage", json!({})));
             self.list_sessions();
+            self.read_changes();
         }
     }
 
@@ -894,6 +940,7 @@ impl App {
             .inner;
         match action {
             Some(Action::Run(text)) => self.say(text),
+            Some(Action::Terminal(text)) if text == "/diff" => self.toggle_changes(),
             Some(Action::Terminal(text)) => self.open_tab(Some(text)),
             Some(Action::Model(value)) => self.set_model(value),
             Some(Action::Effort(level)) => self.set_effort(level),
@@ -915,6 +962,10 @@ impl App {
         if let Some(command) = text.strip_prefix('!').map(str::trim).filter(|c| !c.is_empty()) {
             self.pictures.extend(pictures);
             return self.run(command.to_owned());
+        }
+        if text == "/diff" {
+            self.pictures.extend(pictures);
+            return self.toggle_changes();
         }
         let command = text.strip_prefix('/').and_then(|t| t.split_whitespace().next());
         let reported = |c: &str| self.info["commands"].as_array().is_some_and(|all| all.iter().any(|r| r["name"] == c));
@@ -1109,6 +1160,11 @@ impl App {
         let label = if self.terminal_open { "Hide terminal" } else { "Show terminal" };
         if ui.button(label).on_hover_text("PowerShell in this folder (Ctrl+`)").clicked() {
             self.toggle_terminal();
+        }
+        let label = if self.changes.is_some() { "Hide changes" } else { "Show changes" };
+        let r = ui.add_enabled(matches!(self.tab, Tab::Closed), egui::Button::new(label));
+        if r.on_hover_text("All changed files since the last commit (Ctrl+D)").clicked() {
+            self.toggle_changes();
         }
         let label = if self.start.commands { "Hide commands" } else { "Show commands" };
         let r = ui.add_enabled(matches!(self.tab, Tab::Closed), egui::Button::new(label));
@@ -1587,12 +1643,16 @@ impl App {
         if key(ctrl, Key::L) {
             self.want_focus = true;
         }
+        let changes = key(ctrl, Key::D);
         if key(ctrl, Key::End) {
             self.to_end = true;
         }
         // The longer one first: a pattern without Shift also takes the key with it.
         let step = if key(both, Key::Tab) { -1 } else { key(ctrl, Key::Tab).into() };
         let new = key(ctrl, Key::N);
+        if changes {
+            self.toggle_changes();
+        }
         if new && self.may_leave() {
             self.new_chat();
         } else if step != 0 && self.may_leave() {
@@ -1637,6 +1697,7 @@ impl App {
             ("Alt+Y / Alt+N", "Allow or deny what Claude asks"),
             ("Shift+Tab", "Next permission mode"),
             ("Ctrl+O", "More or less detail"),
+            ("Ctrl+D", "Changes in the project"),
             ("Ctrl+N", "New chat"),
             ("Ctrl+Tab", "Next conversation, with Shift the one before"),
             ("Ctrl+L", "To the message field"),
@@ -1698,7 +1759,11 @@ impl eframe::App for App {
         self.terminal(ui);
         if !self.tab(ui) {
             Panel::bottom("bottom").show(ui, |ui| view::column(ui, |ui| self.bottom(ui)));
-            egui::CentralPanel::default().show(ui, |ui| self.conversation(ui));
+            egui::CentralPanel::default().show(ui, |ui| {
+                if !self.show_changes(ui) {
+                    self.conversation(ui);
+                }
+            });
         }
         self.shoot(ui);
     }

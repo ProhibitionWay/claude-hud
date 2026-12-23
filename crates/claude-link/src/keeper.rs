@@ -360,7 +360,8 @@ impl Held {
     }
 
     fn known(&self, key: &str) -> Value {
-        json!({"key": key, "about": self.about, "options": with(write_options(&self.options), "env", Value::Null), "busy": self.busy,
+        let about = self.alone.as_ref().map_or_else(|| self.about.clone(), |a| a.about());
+        json!({"key": key, "about": about, "options": with(write_options(&self.options), "env", Value::Null), "busy": self.busy,
             "pid": self.process.as_ref().map(Process::pid), "taken": self.app.is_some(), "ended": self.ended})
     }
 

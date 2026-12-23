@@ -1177,6 +1177,11 @@ impl App {
         Ok(session)
     }
 
+    #[cfg(test)]
+    pub fn coming_back(&self) -> bool {
+        self.coming_back
+    }
+
     fn terminals_back(&mut self) {
         let Some(host) = self.start.host.clone() else { return };
         for k in std::mem::take(&mut self.start.consoles) {

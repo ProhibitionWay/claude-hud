@@ -120,6 +120,7 @@ pub struct Project {
     after: Vec<JoinHandle<()>>,
     /// Conversations of it that went on without a window.
     kept: Vec<claude_link::Kept>,
+    consoles: Vec<claude_link::KeptConsole>,
     /// `None`: not on screen yet since the start of the app, so nothing runs for it.
     pub app: Option<App>,
 }
@@ -148,6 +149,8 @@ pub struct Window {
     closing: Vec<JoinHandle<()>>,
     /// Conversations that went on without a window and have no tab yet.
     held: Vec<claude_link::Kept>,
+    /// The same for programs in terminals.
+    consoles: Vec<claude_link::KeptConsole>,
     /// Open when the app was last closed.
     last: Kept,
     recent: Vec<PathBuf>,
@@ -197,6 +200,7 @@ impl Window {
             leaving: false,
             closing: Vec::new(),
             held: Vec::new(),
+            consoles: Vec::new(),
             last,
             recent: Vec::new(),
             search: String::new(),
@@ -221,11 +225,16 @@ impl Window {
         w.find_projects();
         w.held = w.base.host.as_ref().map(claude_link::Host::list).unwrap_or_default();
         w.held.retain(|k| !k.taken);
+        w.consoles = w.base.host.as_ref().map(claude_link::Host::consoles).unwrap_or_default();
+        w.consoles.retain(|k| !k.taken);
         // A picture is for a check, which has nothing to do with the owner's projects.
         if w.restart != Restart::Nothing && w.base.shot.is_none() {
             w.reopen(w.restart == Restart::Conversations, folders.is_empty());
         }
-        while let Some(cwd) = w.held.first().map(|k| k.options.cwd.clone()) {
+        let next = |w: &Window| {
+            w.held.first().map(|k| k.options.cwd.clone()).or_else(|| w.consoles.first().map(|k| k.cwd.clone()))
+        };
+        while let Some(cwd) = next(&w) {
             let key = w.add(cwd, None);
             if w.active.is_none() && folders.is_empty() {
                 w.go(key);
@@ -236,7 +245,7 @@ impl Window {
         }
         // They went on without a window, so all of them are at home again at once.
         for at in 0..w.open.len() {
-            if !w.open[at].kept.is_empty() {
+            if !w.open[at].kept.is_empty() || !w.open[at].consoles.is_empty() {
                 w.start(at);
             }
         }
@@ -307,6 +316,8 @@ impl Window {
         self.last_key += 1;
         let (kept, others) = std::mem::take(&mut self.held).into_iter().partition(|k| same(&k.options.cwd, &cwd));
         self.held = others;
+        let (consoles, others) = std::mem::take(&mut self.consoles).into_iter().partition(|k| same(&k.cwd, &cwd));
+        self.consoles = others;
         self.open.push(Project {
             key: self.last_key,
             cwd,
@@ -314,6 +325,7 @@ impl Window {
             waiting: Vec::new(),
             after: Vec::new(),
             kept,
+            consoles,
             app: None,
         });
         self.last_key
@@ -384,7 +396,8 @@ impl Window {
         p.after.clear();
         let kept = std::mem::take(&mut p.kept);
         let waiting = std::mem::take(&mut p.waiting);
-        let start = Start { kept, waiting, ..self.base.project(p.cwd.clone(), p.resume.take()) };
+        let consoles = std::mem::take(&mut p.consoles);
+        let start = Start { kept, consoles, waiting, ..self.base.project(p.cwd.clone(), p.resume.take()) };
         let mut app = App::new(&self.ctx, p.key, start);
         app.share(&self.shared);
         app.update(self.versions.clone());
@@ -843,7 +856,7 @@ impl Window {
         let count: usize = self.open.iter().filter_map(|p| p.app.as_ref()).map(App::working).sum();
         let kept = self.base.host.is_some();
         let text = match count {
-            _ if kept => "A command or a terminal is still running.".to_owned(),
+            _ if kept => "A command is still running.".to_owned(),
             0 => "Something is still going on.".to_owned(),
             1 => "1 conversation is at work.".to_owned(),
             n => format!("{n} conversations are at work."),
@@ -853,7 +866,7 @@ impl Window {
         window.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
             ui.label(format!("{text} Closing the app stops that."));
             ui.label(if kept {
-                "The conversations go on without the window. They are here again when you open the app."
+                "Conversations and terminals go on without the window. They are here again when you open the app."
             } else {
                 "Conversations stay in the list. Auto-Run can go on there later with Continue."
             });

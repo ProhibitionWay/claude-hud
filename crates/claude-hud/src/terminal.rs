@@ -1,7 +1,7 @@
 //! A terminal in the window: `alacritty_terminal` runs the program (ConPTY) and keeps the screen, this file draws it and
 //! turns keys into bytes.
 //!
-//! No process is left behind: when the pseudoconsole closes, also because our process died, Windows ends the console
+//! With a keeper the program runs there and goes on without the window; else no process is left behind: when the pseudoconsole closes, also because our process died, Windows ends the console
 //! programs in it. Windowed programs started from it live on, as in any terminal.
 
 use crate::theme;
@@ -15,20 +15,27 @@ use alacritty_terminal::{
     sync::FairMutex,
     term::{Config, TermMode, cell::Flags, color::Colors},
     tty::{self, Shell},
-    vte::ansi::{Color, CursorShape, NamedColor, Rgb},
+    vte::ansi::{Color, CursorShape, NamedColor, Processor, Rgb, StdSyncHandler},
+};
+use claude_link::{
+    Host, Screen,
+    console::{Piece, Program},
 };
 use eframe::egui::{
     self, Color32, Event, EventFilter, FontId, Key, Modifiers, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
     text::{LayoutJob, TextFormat},
     vec2,
 };
+use serde_json::Value;
 use std::{
     io,
     path::{Path, PathBuf},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, RecvTimeoutError},
     },
+    time::Instant,
 };
 
 const FONT_SIZE: f32 = 14.0;
@@ -52,27 +59,67 @@ impl Dimensions for Size {
 }
 
 impl Size {
+    fn both(self) -> (u16, u16) {
+        (self.columns as u16, self.lines as u16)
+    }
+
     fn window(self) -> WindowSize {
         WindowSize { num_lines: self.lines as u16, num_cols: self.columns as u16, cell_width: 8, cell_height: 16 }
     }
 }
 
+/// Takes what is typed.
+type Input = Arc<dyn Fn(Vec<u8>) + Send + Sync>;
+
 /// Called by the thread that reads the program's output.
 #[derive(Clone)]
 struct Listener {
     ctx: egui::Context,
-    out: Arc<OnceLock<EventLoopSender>>,
+    out: Arc<OnceLock<Input>>,
+    /// What is shown again was answered long ago.
+    replay: Arc<AtomicBool>,
     ended: Arc<AtomicBool>,
+}
+
+impl Listener {
+    fn new(ctx: &egui::Context) -> Listener {
+        Listener { ctx: ctx.clone(), out: Arc::default(), replay: Arc::default(), ended: Arc::default() }
+    }
+}
+
+/// Fills the screen with what the keeper tells.
+fn follow(pieces: &Receiver<Piece>, term: &FairMutex<Term<Listener>>, listener: &Listener) {
+    let mut parser: Processor<StdSyncHandler> = Processor::new();
+    loop {
+        // A program can hold back drawing for a moment, but not for ever.
+        let piece = match parser.sync_timeout().sync_timeout() {
+            Some(at) => pieces.recv_timeout(at.saturating_duration_since(Instant::now())),
+            None => pieces.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        match piece {
+            Ok(Piece::Bytes(b)) => parser.advance(&mut *term.lock(), &b),
+            Ok(Piece::Size((columns, lines))) => {
+                term.lock().resize(Size { columns: columns.into(), lines: lines.into() });
+            }
+            Ok(Piece::Ready) => listener.replay.store(false, Ordering::Relaxed),
+            Ok(Piece::About(_)) => {}
+            Ok(Piece::End) | Err(RecvTimeoutError::Disconnected) => return listener.send_event(TermEvent::Exit),
+            Err(RecvTimeoutError::Timeout) => parser.stop_sync(&mut *term.lock()),
+        }
+        listener.ctx.request_repaint();
+    }
 }
 
 impl EventListener for Listener {
     fn send_event(&self, event: TermEvent) {
         let reply = |text: String| {
             if let Some(out) = self.out.get() {
-                let _ = out.send(Msg::Input(text.into_bytes().into()));
+                out(text.into_bytes());
             }
         };
         match event {
+            TermEvent::PtyWrite(_) | TermEvent::ColorRequest(..) | TermEvent::ClipboardStore(..)
+                if self.replay.load(Ordering::Relaxed) => {}
             TermEvent::PtyWrite(text) => reply(text),
             TermEvent::ColorRequest(i, format) => {
                 let c = palette(i);
@@ -89,11 +136,21 @@ impl EventListener for Listener {
     }
 }
 
-/// Dropping it closes the pseudoconsole and so ends the program.
+/// Where the program is.
+enum Way {
+    Own(EventLoopSender),
+    /// With what it was told about it last.
+    Kept(Screen, Value),
+}
+
+/// Dropping it closes the pseudoconsole and so ends the program, except after [`Terminal::let_go`].
 pub struct Terminal {
     term: Arc<FairMutex<Term<Listener>>>,
-    out: EventLoopSender,
+    /// `None` only while it is dropped.
+    way: Option<Way>,
+    input: Input,
     ended: Arc<AtomicBool>,
+    replay: Arc<AtomicBool>,
     size: Size,
     /// Wheel movement that is not a whole line yet.
     scroll: f32,
@@ -108,49 +165,94 @@ pub struct Terminal {
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        let _ = self.out.send(Msg::Shutdown);
+        match self.way.take() {
+            Some(Way::Own(out)) => drop(out.send(Msg::Shutdown)),
+            Some(Way::Kept(screen, _)) => screen.close(),
+            None => {}
+        }
     }
 }
 
 impl Terminal {
     /// PowerShell 7 if it is installed, else the one that comes with Windows.
-    pub fn shell(ctx: &egui::Context, cwd: &Path) -> io::Result<Terminal> {
-        Terminal::start(ctx, &crate::shell::powershell(), &["-NoLogo"], cwd, &[])
+    pub fn shell(ctx: &egui::Context, host: Option<&Host>, cwd: &Path) -> io::Result<Terminal> {
+        Terminal::start(ctx, host, &crate::shell::powershell(), &["-NoLogo"], cwd, &[])
     }
 
     pub fn start(
         ctx: &egui::Context,
+        host: Option<&Host>,
         exe: &Path,
         args: &[&str],
         cwd: &Path,
         env: &[(&str, &str)],
     ) -> io::Result<Terminal> {
         let size = Size { columns: 100, lines: 12 };
+        let env = [("COLORTERM", "truecolor")].iter().chain(env).map(|(k, v)| ((*k).to_owned(), (*v).to_owned()));
+        if let Some(host) = host {
+            let program = Program {
+                exe: exe.to_owned(),
+                args: args.iter().map(|a| (*a).to_owned()).collect(),
+                cwd: cwd.to_owned(),
+                env: env.collect(),
+                size: size.both(),
+            };
+            let (screen, pieces) = host.start_console(&crate::app::new_uuid(), &program, &Value::Null)?;
+            return Ok(Terminal::kept(ctx, screen, pieces, size, cwd));
+        }
         let options = tty::Options {
             shell: Some(Shell::new(format!("\"{}\"", exe.display()), args.iter().map(|a| (*a).to_owned()).collect())),
             working_directory: Some(cwd.to_owned()),
             drain_on_exit: true,
-            env: [("COLORTERM", "truecolor")]
-                .iter()
-                .chain(env)
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect(),
+            env: env.collect(),
             escape_args: true,
         };
         claude_link::allow_ctrl_c();
         let pty = tty::new(&options, size.window(), 0)?;
         let pid = pty.child_watcher().pid().map(Into::into);
-        let listener = Listener { ctx: ctx.clone(), out: Arc::default(), ended: Arc::default() };
+        let listener = Listener::new(ctx);
         let term = Arc::new(FairMutex::new(Term::new(Config::default(), &size, listener.clone())));
-        let (cell, ended) = (listener.out.clone(), listener.ended.clone());
+        let (cell, now) = (listener.out.clone(), listener.clone());
         let events = EventLoop::new(term.clone(), listener, pty, true, false)?;
         let out = events.channel();
-        let _ = cell.set(out.clone());
+        let reply = out.clone();
+        let input: Input = Arc::new(move |bytes| drop(reply.send(Msg::Input(bytes.into()))));
+        let _ = cell.set(input.clone());
         events.spawn();
-        Ok(Terminal {
+        Ok(Terminal::new(term, (Way::Own(out), input), now, size, cwd, pid))
+    }
+
+    /// One that went on without a window.
+    pub fn attach(ctx: &egui::Context, host: &Host, kept: &claude_link::KeptConsole) -> io::Result<Terminal> {
+        let (screen, pieces) = host.attach_console(&kept.key)?;
+        Ok(Terminal::kept(ctx, screen, pieces, Size { columns: 100, lines: 12 }, &kept.cwd))
+    }
+
+    fn kept(ctx: &egui::Context, screen: Screen, pieces: Receiver<Piece>, size: Size, cwd: &Path) -> Terminal {
+        let listener = Listener::new(ctx);
+        listener.replay.store(true, Ordering::Relaxed);
+        let term = Arc::new(FairMutex::new(Term::new(Config::default(), &size, listener.clone())));
+        let input: Input = Arc::new(screen.sender());
+        let _ = listener.out.set(input.clone());
+        let (shown, now, pid) = (term.clone(), listener.clone(), screen.pid);
+        std::thread::spawn(move || follow(&pieces, &shown, &listener));
+        Terminal::new(term, (Way::Kept(screen, Value::Null), input), now, size, cwd, Some(pid))
+    }
+
+    fn new(
+        term: Arc<FairMutex<Term<Listener>>>,
+        (way, input): (Way, Input),
+        listener: Listener,
+        size: Size,
+        cwd: &Path,
+        pid: Option<u32>,
+    ) -> Terminal {
+        Terminal {
             term,
-            out,
-            ended,
+            way: Some(way),
+            input,
+            ended: listener.ended,
+            replay: listener.replay,
             size,
             scroll: 0.0,
             reported: None,
@@ -158,7 +260,24 @@ impl Terminal {
             focused: false,
             cwd: cwd.to_owned(),
             pid,
-        })
+        }
+    }
+
+    /// The window closes: the program goes on in the keeper, if it has one.
+    pub fn let_go(mut self) {
+        if let Some(Way::Kept(screen, _)) = self.way.take() {
+            drop(screen);
+        }
+    }
+
+    /// Tells the keeper what the next window has to know of it.
+    pub fn about(&mut self, now: Value) {
+        if let Some(Way::Kept(screen, told)) = &mut self.way
+            && *told != now
+        {
+            screen.send(Piece::About(now.clone()));
+            *told = now;
+        }
     }
 
     /// The program has ended by itself.
@@ -174,7 +293,7 @@ impl Terminal {
         let bytes = bytes.into();
         // The reader thread hangs on an empty write.
         if !bytes.is_empty() {
-            let _ = self.out.send(Msg::Input(bytes.into()));
+            (self.input)(bytes);
         }
     }
 
@@ -223,10 +342,19 @@ impl Terminal {
     fn resize(&mut self, rect: Rect, cell: Vec2) {
         let count = |space: f32, one: f32, least| ((space / one) as usize).clamp(least, 1000);
         let size = Size { columns: count(rect.width(), cell.x, 2), lines: count(rect.height(), cell.y, 1) };
-        if size != self.size {
+        // While old output is shown again it has the sizes of then.
+        if self.replay.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut term = self.term.lock();
+        if size != self.size || term.columns() != size.columns || term.screen_lines() != size.lines {
             self.size = size;
-            self.term.lock().resize(size);
-            let _ = self.out.send(Msg::Resize(size.window()));
+            term.resize(size);
+            match &self.way {
+                Some(Way::Own(out)) => drop(out.send(Msg::Resize(size.window()))),
+                Some(Way::Kept(screen, _)) => screen.send(Piece::Size(size.both())),
+                None => {}
+            }
         }
     }
 
@@ -245,10 +373,10 @@ impl Terminal {
         // The program wants the mouse. With Shift it stays ours, for selecting text.
         let theirs = mode.intersects(TermMode::MOUSE_MODE) && mode.contains(TermMode::SGR_MOUSE) && !shift;
         if theirs {
-            let out = self.out.clone();
+            let out = self.input.clone();
             let report = |button: u8, at: Point, end: char| {
                 let text = format!("\x1b[<{button};{};{}{end}", at.column.0 + 1, at.line.0 + 1);
-                let _ = out.send(Msg::Input(text.into_bytes().into()));
+                out(text.into_bytes());
             };
             let (events, down) = ui.input(|i| (i.events.clone(), i.pointer.primary_down()));
             for e in events {

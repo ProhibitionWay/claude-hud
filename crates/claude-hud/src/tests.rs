@@ -1438,7 +1438,7 @@ fn wait(w: &mut Harness<'static, Window>, done: impl Fn(&App) -> bool) {
     let seconds = if w.state().terminal.is_some() || matches!(w.state().tab, Tab::Open(_)) { 20 } else { 60 };
     let end = Instant::now() + Duration::from_secs(seconds);
     while !done(w.state()) {
-        let tab = if let Tab::Open(t) = &w.state().tab { Some(t) } else { None };
+        let tab = if let Tab::Open(t) = &w.state().tab { Some(&**t) } else { None };
         let screen = w.state().terminal.as_ref().or(tab).map(crate::terminal::Terminal::text);
         let chat = &w.state().chat;
         assert!(
@@ -2942,4 +2942,46 @@ fn live_after_a_restart_of_the_computer_all_chats_are_back_and_wait() {
     assert!(texts(&w.state().chat)[0].contains("about a ship"));
     w.state_mut().say("No story now. What vehicle did I mention in my first message? One word.".into());
     wait(&mut w, |a| !a.chat.busy && texts(&a.chat).last().is_some_and(|t| t.to_lowercase().contains("ship")));
+}
+
+#[test]
+fn terminals_outlive_the_window_too() {
+    let (dir, (host, keeper)) = (tempfile::tempdir().unwrap(), keeper("terminals"));
+    let start = || Start { cwd: dir.path().into(), host: Some(host.clone()), ..no_claude() };
+    let mut w = window(Start { terminal: Some("echo \"shown $(1 + 1)\"".into()), ..start() });
+    let text = |a: &App| a.terminal.as_ref().map(crate::terminal::Terminal::text).unwrap_or_default();
+    wait(&mut w, |a| text(a).contains("shown 2"));
+    let shell = w.state().terminal.as_ref().unwrap().pid.unwrap();
+    let cmd = PathBuf::from(std::env::var("ComSpec").unwrap());
+    let ctx = w.ctx.clone();
+    let claude = crate::terminal::Terminal::start(&ctx, Some(&host), &cmd, &["/k", "echo in the tab"], dir.path(), &[]);
+    w.state_mut().tab = Tab::Open(Box::new(claude.unwrap()));
+    w.state_mut().chat.session_id = Some("theirs".into());
+    let tab = |a: &App| if let Tab::Open(t) = &a.tab { t.text() } else { String::new() };
+    wait(&mut w, |a| tab(a).contains("in the tab"));
+    assert!(!w.state().ends_with_window());
+    leave(w, &host);
+    let end = Instant::now() + Duration::from_secs(10);
+    while host.consoles().iter().any(|k| k.taken) {
+        assert!(Instant::now() < end);
+    }
+
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
+    wait(&mut w, |a| text(a).contains("shown 2") && tab(a).contains("in the tab"));
+    assert_eq!(w.state().terminal.as_ref().unwrap().pid, Some(shell));
+    assert_eq!(w.state().chat.session_id.as_deref(), Some("theirs"));
+    assert!(w.state().session.is_none() && w.state().parked.is_empty());
+    // It has the size of the window again and takes what is typed.
+    w.run_steps(3);
+    w.state().terminal.as_ref().unwrap().send("echo \"again $(2 + 2)\"\r");
+    wait(&mut w, |a| text(a).contains("again 4"));
+
+    let window: &mut Window = w.state_mut();
+    window.close_now(window.open[0].key);
+    leave(w, &host);
+    let end = Instant::now() + Duration::from_secs(10);
+    while claude_link::is_running(shell) || !host.consoles().is_empty() {
+        assert!(Instant::now() < end, "{:?}", host.consoles());
+    }
+    keeper.join().unwrap();
 }

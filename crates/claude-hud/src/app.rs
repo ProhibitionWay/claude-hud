@@ -18,7 +18,7 @@ use crate::{
     terminal::Terminal,
     theme, view,
 };
-use claude_link::{Event, Host, Kept, Options, Session, State, Updater, dotted, parse_version, request};
+use claude_link::{Event, Host, Kept, KeptConsole, Options, Session, State, Updater, dotted, parse_version, request};
 use claude_media::Attachment;
 use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, Panel, RichText, ScrollArea, Ui};
 use serde_json::{Value, json};
@@ -112,6 +112,8 @@ pub struct Start {
     pub host: Option<Host>,
     /// What it holds of this project from before.
     pub kept: Vec<Kept>,
+    /// The programs in terminals it holds of this project.
+    pub consoles: Vec<KeptConsole>,
     /// Were at work behind the one on screen when nothing could go on, as after a restart of the computer.
     pub waiting: Vec<String>,
     /// Finds, checks and installs new versions. Without it the app stays on `exe`.
@@ -178,7 +180,7 @@ pub enum Tab {
     #[default]
     Closed,
     Moving,
-    Open(Terminal),
+    Open(Box<Terminal>),
 }
 
 pub struct App {
@@ -414,7 +416,8 @@ impl App {
         };
         app.start.detail = app.wants().detail.unwrap_or_default();
         app.read_modes();
-        if !app.start.kept.is_empty() {
+        app.terminals_back();
+        if !app.start.kept.is_empty() || matches!(app.tab, Tab::Open(_)) {
             app.come_back();
         } else {
             match app.start.resume.take().and_then(|id| Some((history::file_of(&app.start.cwd, &id)?, id))) {
@@ -697,17 +700,12 @@ impl App {
         }
     }
 
-    /// Closing the app now would stop something: all but the conversations the keeper has.
+    /// Closing the app now would stop something: all but what the keeper has.
     pub fn ends_with_window(&self) -> bool {
         if self.start.host.is_none() {
             return self.at_work();
         }
-        let shell = self.terminal.as_ref().and_then(|t| t.pid);
-        self.shell.is_some()
-            || self.loading > 0
-            || matches!(self.tab, Tab::Moving)
-            || self.tab_busy && matches!(self.tab, Tab::Open(_))
-            || shell.is_some_and(|pid| !claude_link::children(pid).is_empty())
+        self.shell.is_some() || self.loading > 0 || matches!(self.tab, Tab::Moving)
     }
 
     /// Closing the project now would stop something.
@@ -788,7 +786,7 @@ impl App {
             return;
         }
         if self.terminal.is_none() {
-            match Terminal::shell(&self.ctx, &self.start.cwd) {
+            match Terminal::shell(&self.ctx, self.start.host.as_ref(), &self.start.cwd) {
                 Ok(t) => self.terminal = Some(t),
                 Err(e) => {
                     self.terminal_open = false;
@@ -1017,8 +1015,8 @@ impl App {
             args.extend(["--", c]);
         }
         let env = [("DISABLE_AUTOUPDATER", "1")];
-        match Terminal::start(&self.ctx, &exe, &args, &self.start.cwd, &env) {
-            Ok(t) => self.tab = Tab::Open(t),
+        match Terminal::start(&self.ctx, self.start.host.as_ref(), &exe, &args, &self.start.cwd, &env) {
+            Ok(t) => self.tab = Tab::Open(Box::new(t)),
             Err(e) => {
                 self.tab = Tab::Closed;
                 self.chat.note(format!("Claude did not start in the terminal: {e}"), true);
@@ -1177,16 +1175,35 @@ impl App {
         Ok(session)
     }
 
+    fn terminals_back(&mut self) {
+        let Some(host) = self.start.host.clone() else { return };
+        for k in std::mem::take(&mut self.start.consoles) {
+            // It may have ended just now.
+            let Ok(t) = Terminal::attach(&self.ctx, &host, &k) else { continue };
+            if k.about["kind"] == "claude" {
+                self.chat.session_id = k.about["session"].as_str().map(str::to_owned);
+                self.tab = Tab::Open(Box::new(t));
+            } else {
+                self.terminal = Some(t);
+                self.terminal_open = k.about["open"] == true;
+            }
+        }
+    }
+
     /// Takes back what the keeper held of this project. Until all of it was told, nothing is decided here.
     fn come_back(&mut self) {
         let Some(host) = self.start.host.clone() else { return };
         let kept = std::mem::take(&mut self.start.kept);
-        let shown = kept.iter().position(|k| k.about["shown"] == true).unwrap_or_default();
-        self.show(Chat::default());
-        self.chat.note("Loading…", false);
-        self.coming_back = true;
+        // Claude in the terminal is in the place of the conversation on screen.
+        let shown = matches!(self.tab, Tab::Closed)
+            .then(|| kept.iter().position(|k| k.about["shown"] == true).unwrap_or_default());
+        if shown.is_some() {
+            self.show(Chat::default());
+            self.chat.note("Loading…", false);
+            self.coming_back = true;
+        }
         for (i, k) in kept.into_iter().enumerate() {
-            let generation = if i == shown {
+            let generation = if Some(i) == shown {
                 self.generation
             } else {
                 self.last_generation += 1;
@@ -1281,6 +1298,12 @@ impl App {
         if self.start.host.is_none() {
             return;
         }
+        if let Some(t) = &mut self.terminal {
+            t.about(json!({"kind": "shell", "open": self.terminal_open}));
+        }
+        if let Tab::Open(t) = &mut self.tab {
+            t.about(json!({"kind": "claude", "session": self.chat.session_id}));
+        }
         let here = (!self.coming_back).then_some((&self.session, &self.chat, &mut self.base, true));
         let parked = self.parked.iter_mut().filter(|p| !p.coming_back);
         let parked = parked.map(|p| (&p.session, &p.chat, &mut p.base, false));
@@ -1303,6 +1326,10 @@ impl App {
             self.parked.retain(|p| !p.coming_back && !said(&p.chat));
             if self.coming_back || said(&self.chat) {
                 self.session = None;
+            }
+            self.terminal.take().into_iter().for_each(Terminal::let_go);
+            if let Tab::Open(t) = std::mem::take(&mut self.tab) {
+                t.let_go();
             }
         }
         self.end_all()
@@ -2640,7 +2667,7 @@ pub fn name_of(folder: &std::path::Path) -> String {
 }
 
 /// A random UUID (version 4).
-fn new_uuid() -> String {
+pub fn new_uuid() -> String {
     use std::hash::{BuildHasher, RandomState};
     // Each `RandomState` has its own random keys.
     let random = || RandomState::new().hash_one(Instant::now());

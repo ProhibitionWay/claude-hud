@@ -47,7 +47,8 @@ too. **For git, this file wins.** What does not apply to you is listed under "Di
 
 ## At the start of every session
 
-The code can have changed since last time. Look first, change nothing:
+**Never start a bug fix or a feature on an older version** (owner, 2026-12-23): have the newest `origin/main` in your branch first, and again
+before each push. The code can have changed since last time. Look first, change nothing:
 
 ```
 git status
@@ -56,7 +57,8 @@ git log --format="%h %an %ad %s" HEAD..origin/main
 git diff --stat HEAD...origin/main
 ```
 
-- New commits: show your user who changed what, and ask before you bring them in.
+- New commits: show your user who changed what, and ask before you bring them in. Until they are in, start no fix or feature.
+- Before fixing a bug, see that it is still there in the newest `main`.
 - Work of your own that isn't committed: commit it on your branch first. Never throw it away to make a pull work.
 - Point out changes to `.claude/`, `build.rs`, `tools/`, `Cargo.toml` or `Cargo.lock` before building: they can run code on your PC.
 

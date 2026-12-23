@@ -17,7 +17,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | `@agent-Name` | Native | T | in the `@` menu; Claude notes it as `agent_mention` (tried by hand over the protocol) |
 | `@` for MCP resources | Missing | - | the protocol does not list them |
 | Paste, drop, pick a picture | Native | T L | longest side 1568 px; a file copied in Explorer can't be pasted, drop it |
-| Pictures in the chat | Native | T | the owner's and those in results; larger under the mouse |
+| Pictures in the chat | Native | T | the owner's and those in results; larger under the mouse, a click shows one large |
 | PDF | Native | - | mention it with `@` |
 | `!command` | Native | T L | runs in PowerShell; Claude gets the result with the next message, not at once |
 | Messages while Claude works | Native | T L | above the field, grey until Claude reads them; Up or Edit takes one back (`cancel_async_message`), Enter or Send now stops the step (`interrupt` with `send_now`) |

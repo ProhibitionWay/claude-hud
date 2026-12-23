@@ -1544,6 +1544,29 @@ fn pictures_are_drawn_in_the_chat_and_come_back() {
     w.run_steps(12);
     assert_eq!(w.query_all_by_label("Picture").count(), 2, "the owner's and the tool's");
     w.get_by_label("A picture that can't be shown");
+
+    // A click shows it large, until the X, a click beside it or Escape.
+    for way in ["x", "beside", "escape"] {
+        w.get_all_by_label("Picture").next().unwrap().click();
+        w.run_steps(12);
+        let large = w.get_by_label("Large picture").rect();
+        assert!(w.ctx.content_rect().contains_rect(large), "{large:?}");
+        match way {
+            "x" => w.get_by_label("Close the picture").click(),
+            "escape" => w.key_press(egui::Key::Escape),
+            _ => {
+                let corner = egui::pos2(5.0, 5.0);
+                for pressed in [true, false] {
+                    let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+                    w.event(egui::Event::PointerMoved(corner));
+                    w.event(egui::Event::PointerButton { pos: corner, button, pressed, modifiers });
+                }
+            }
+        }
+        w.run_steps(12);
+        assert!(w.query_by_label("Large picture").is_none(), "closed by {way}");
+        assert_eq!(w.query_all_by_label("Picture").count(), 2);
+    }
 }
 
 /// Uses a little Haiku and Sonnet.

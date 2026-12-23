@@ -23,8 +23,12 @@ pub struct Cache {
     pictures: HashMap<(usize, usize), Option<egui::TextureHandle>>,
     /// The frame in which the last one was made.
     made: u64,
+    /// The picture that was clicked, over the whole window.
+    pub large: Option<egui::TextureHandle>,
 }
 
+/// Longest side of a picture over the whole window. Those sent along are not larger.
+const WHOLE: u32 = 2048;
 /// Longest side of a picture in the chat when the mouse is on it, and the height without.
 const LARGE: u32 = 640;
 const SMALL: f32 = 150.0;
@@ -47,22 +51,57 @@ impl Cache {
                         continue;
                     }
                     self.made = frame;
-                    let made = claude_media::preview(data, LARGE).ok().map(|(size, rgba)| {
-                        let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
-                        ui.ctx().load_texture("picture", image, egui::TextureOptions::LINEAR)
-                    });
-                    self.pictures.insert(key, made);
+                    self.pictures.insert(key, texture(ui.ctx(), data, LARGE));
                 }
                 match &self.pictures[&key] {
                     Some(p) => {
                         let small = egui::Image::new(p).max_height(SMALL).alt_text("Picture");
-                        ui.add(small).on_hover_ui(|ui| drop(ui.image(p)));
+                        let r = ui.add(small.sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::ZoomIn);
+                        let r = r.on_hover_ui(|ui| {
+                            ui.image(p);
+                            ui.label(RichText::new("Click to see it large").small().color(theme::DIM));
+                        });
+                        if r.clicked() {
+                            self.large = texture(ui.ctx(), data, WHOLE);
+                            ui.ctx().request_repaint();
+                        }
                     }
                     None => drop(ui.label(RichText::new("A picture that can't be shown").small().color(theme::DIM))),
                 }
             }
         });
     }
+
+    /// The clicked picture, as large as it is or fits. The X, a click beside it or Escape puts it back.
+    /// Goes before all else that listens to Escape.
+    pub fn show_large(&mut self, ui: &mut Ui) {
+        let Some(p) = &self.large else { return };
+        let mut close = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let room = (ui.ctx().content_rect().size() - egui::vec2(60.0, 100.0)).max(egui::Vec2::splat(50.0));
+        let size = p.resolution_vec2();
+        let size = size * (room / size).min_elem().min(1.0);
+        let shown = egui::Modal::new(egui::Id::unique("large picture")).show(ui.ctx(), |ui| {
+            ui.set_width(size.x.max(ui.spacing().interact_size.x));
+            let line = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            let x = ui.allocate_ui_with_layout(line, right, |ui| ui.button("✖").on_hover_text("Close (Esc)")).inner;
+            x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close the picture"));
+            ui.vertical_centered(|ui| ui.add(egui::Image::new((p.id(), size)).alt_text("Large picture")));
+            x.clicked()
+        });
+        close |= shown.inner || shown.backdrop_response.clicked();
+        if close {
+            self.large = None;
+            ui.ctx().request_repaint();
+        }
+    }
+}
+
+/// `None`: not a picture we can read.
+fn texture(ctx: &egui::Context, data: &str, longest: u32) -> Option<egui::TextureHandle> {
+    let (size, rgba) = claude_media::preview(data, longest).ok()?;
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+    Some(ctx.load_texture("picture", image, egui::TextureOptions::LINEAR))
 }
 
 pub fn card(line: Color32) -> Frame {

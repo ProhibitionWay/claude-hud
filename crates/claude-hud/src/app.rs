@@ -3261,6 +3261,7 @@ impl App {
     }
 
     pub fn ui(&mut self, ui: &mut Ui) {
+        self.cache.show_large(ui);
         Panel::left("side").default_size(230.0).size_range(160.0..=420.0).show(ui, |ui| self.side(ui));
         if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Backtick)) {
             self.toggle_terminal();

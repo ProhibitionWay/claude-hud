@@ -1,6 +1,6 @@
 # Runs the app on its own invisible desktop, so it can't take the focus from whoever is using the computer. For pictures:
 #   pwsh -File tools/hidden.ps1 '"C:\some\folder" --model haiku --say "hi" --shot "C:\out.png"'
-param([Parameter(Mandatory)][string]$Arguments, [int]$Seconds = 40)
+param([Parameter(Mandatory)][string]$Arguments, [int]$Seconds = 40, [string]$Exe = "$(Split-Path $PSScriptRoot)\target\debug\claude-hud.exe")
 Add-Type -TypeDefinition @"
 using System; using System.Text; using System.Runtime.InteropServices;
 public static class Hidden {
@@ -20,7 +20,7 @@ public static class Hidden {
 }
 "@
 $root = Split-Path $PSScriptRoot
-$id = [Hidden]::Start("`"$root\target\debug\claude-hud.exe`" $Arguments", $root)
+$id = [Hidden]::Start("`"$Exe`" $Arguments", $root)
 $p = Get-Process -Id $id -ErrorAction SilentlyContinue
 if ($p -and -not $p.WaitForExit($Seconds * 1000)) { taskkill /PID $id /T /F; exit 1 }
 "done, pid $id"

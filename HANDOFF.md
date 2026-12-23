@@ -3,7 +3,7 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.30.0 (messages not read yet can be edited or sent now); before: `docs/archive/2026-12-23.md`, "Phase line, v0.28.0". What is not native works in the `claude` tab: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.30.1 (says what to do without Claude, keeps the text); before: `docs/archive/2026-12-23.md`, "Phase line, v0.28.0". What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 **The owner works on this app inside this app** (since 2026-12-23): the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace the exe it runs from; a change shows for the owner only after they update and restart the app.
@@ -34,7 +34,7 @@ keeper we did not start, nor replace the exe it runs from; a change shows for th
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.30.0` (2026-12-23).
+- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.30.0` (2026-12-23); `v0.30.1` waits for the owner's yes to push, then `tools/release.ps1` publishes its exe (the first release).
 - News for the collaborator's Claude: `docs/NOTE-FOR-OMICRONVEGA.md` (up to v0.29.0); write it anew when there is more to tell.
 
 ## Checked

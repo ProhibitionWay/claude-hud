@@ -223,9 +223,10 @@ fn keyboard_sends_and_picks_commands() {
     assert_eq!(w.state().input, "/clear ");
     typed(&mut w, "x");
     assert_eq!(w.state().input, "/clear x", "cursor stays at the end");
+    w.state_mut().chat.items.clear();
     w.key_press(egui::Key::Enter);
     w.run_steps(3);
-    assert_eq!(w.state().input, "", "sent");
+    assert!(tried_to_send(w.state()));
 }
 
 #[test]
@@ -903,9 +904,10 @@ fn a_file_is_picked_and_escape_closes_the_menu() {
     w.key_press(egui::Key::Escape);
     w.run_steps(3);
     assert!(w.query_by_label("note.txt").is_none());
+    w.state_mut().chat.items.clear();
     w.key_press(egui::Key::Enter);
     w.run_steps(3);
-    assert_eq!(w.state().input, "", "sent as written");
+    assert!(tried_to_send(w.state()), "sent as written");
 }
 
 fn paste(w: &mut Harness<'static, Window>, color: egui::Color32) {
@@ -3839,4 +3841,29 @@ fn live_remote_control_goes_on_and_off() {
     w.state_mut().say("/context".into());
     wait(&mut w, |a| !a.chat.busy);
     assert_eq!(notes(&w.state().chat).iter().filter(|n| n.contains("refused")).count(), 0);
+}
+
+/// There is no Claude in most tests: sending starts one, which fails.
+fn tried_to_send(app: &App) -> bool {
+    matches!(app.chat.items.last(), Some(Item::Note { text, error: true }) if text.starts_with("Claude did not start"))
+}
+
+/// Nothing typed is lost, and the message says what to do.
+#[test]
+fn without_claude() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(3);
+    w.state_mut().say("a long message".into());
+    w.run_steps(3);
+    let app = w.state();
+    assert_eq!(app.input, "a long message");
+    assert!(app.settled() && app.chat.ended);
+    assert!(!app.chat.items.iter().any(|i| matches!(i, Item::User { .. })), "it was not said");
+
+    let e = std::io::Error::from(std::io::ErrorKind::NotFound);
+    let none = std::path::Path::new(crate::app::NO_CLAUDE);
+    assert!(crate::app::no_start(none, dir.path(), &e).contains("install.ps1"));
+    assert!(crate::app::no_start(none, &dir.path().join("gone"), &e).contains("is gone"));
+    assert!(crate::app::no_start("C:/x/2.1.0".as_ref(), dir.path(), &e).starts_with("Claude did not start"));
 }

@@ -28,7 +28,7 @@ use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, Panel,
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -782,7 +782,11 @@ impl App {
         if self.page.as_ref().is_some_and(|p| p.known.is_none()) {
             return false;
         }
-        matches!(self.tab, Tab::Open(_)) || !self.info.is_null() && (!self.chat.busy || !self.chat.asks.is_empty())
+        // Without Claude nothing more comes.
+        let failed = self.chat.ended && self.session.is_none();
+        failed
+            || matches!(self.tab, Tab::Open(_))
+            || !self.info.is_null() && (!self.chat.busy || !self.chat.asks.is_empty())
     }
 
     /// Ends all that runs here. The threads end once Claude has.
@@ -1158,6 +1162,13 @@ impl App {
 
     fn launch(&mut self, resume: Option<String>) {
         self.outdated = false;
+        // Installed since the app was opened?
+        if self.start.exe == Path::new(NO_CLAUDE)
+            && let Some(new) = claude_link::newest()
+        {
+            self.start.exe = new.exe;
+            self.read_modes();
+        }
         self.session_exe.clone_from(&self.start.exe);
         self.chat.tasks.clear();
         self.chat.remote = None;
@@ -1169,7 +1180,7 @@ impl App {
             Ok(session) => self.session = Some(session),
             Err(e) => {
                 self.chat.ended = true;
-                self.chat.note(format!("Claude did not start: {e}"), true);
+                self.chat.note(no_start(&self.start.exe, &self.start.cwd, &e), true);
             }
         }
     }
@@ -1970,6 +1981,20 @@ impl App {
             self.open_tab(Some(text));
             return;
         }
+        let waits = self.chat.busy && !self.chat.ended && self.session.is_some() && self.switching.is_none();
+        if self.switching.is_none() && (self.chat.ended || self.session.is_none()) {
+            // Claude has ended: go on in a new process.
+            self.chat.ended = false;
+            self.launch(self.chat.session_id.clone());
+            if self.session.is_none() || self.chat.ended {
+                // Nobody to tell it to. The words stay where they were; a clicked command leaves a draft alone.
+                if self.input.is_empty() {
+                    self.input = text;
+                }
+                self.pictures.extend(pictures);
+                return;
+            }
+        }
         self.rewind = None;
         // A command has to stand alone to be one.
         let mut shells = if command.is_some() { Vec::new() } else { self.chat.take_shells() };
@@ -1983,7 +2008,6 @@ impl App {
         };
         let mut message = request::user_content(attach::content(&full, &pictures, &shells));
         // Claude echoes a message with commands in it only if it has an id from us, and a rewind needs one.
-        let waits = self.chat.busy && !self.chat.ended && self.session.is_some() && self.switching.is_none();
         let uuid = (waits || !shells.is_empty()).then(new_uuid);
         if let Some(id) = &uuid {
             message["uuid"] = json!(id);
@@ -1999,11 +2023,6 @@ impl App {
             self.chat.said(&text, sent, uuid);
             waiting.push(message);
             return;
-        }
-        if self.chat.ended || self.session.is_none() {
-            // Claude has ended: go on in a new process.
-            self.chat.ended = false;
-            self.launch(self.chat.session_id.clone());
         }
         if let Some(s) = &self.session {
             s.send(message);
@@ -2993,4 +3012,21 @@ pub fn save_png(path: &std::path::Path, image: &egui::ColorImage) -> Result<(), 
     let bytes: Vec<u8> = image.pixels().iter().flat_map(|p| p.to_array()).collect();
     png.write_header()?.write_image_data(&bytes)?;
     Ok(())
+}
+
+/// What the app starts if no Claude was found: Windows may still know one.
+pub const NO_CLAUDE: &str = "claude.exe";
+
+/// Why Claude did not start, and what to do about it.
+pub fn no_start(exe: &Path, cwd: &Path, e: &std::io::Error) -> String {
+    if !cwd.is_dir() {
+        return format!("Claude did not start: the folder {} is gone", cwd.display());
+    }
+    if exe != Path::new(NO_CLAUDE) {
+        return format!("Claude did not start: {e}");
+    }
+    "Claude Code is not installed, and Claude HUD needs it. To install it, open PowerShell and run:\n\n\
+     irm https://claude.ai/install.ps1 | iex\n\n\
+     Then run claude there once to sign in. After that, send your message here again; the app finds Claude by itself."
+        .to_owned()
 }

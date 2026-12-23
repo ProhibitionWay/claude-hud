@@ -24,3 +24,5 @@ paths:
 - Windows PowerShell 5.1 with `$ErrorActionPreference='Stop'`: a native exe whose stderr is redirected (`2>&1`) aborts
   the script on its first log line. Set it to 'Continue' around such calls and judge by `$LASTEXITCODE`.
 - A flaky test: loop the suite and keep the failing log before changing anything.
+- 2026-12-23: Claude runs PowerShell as claude -> cmd -> Store pwsh; pwsh is outside our job object and `cmd` dies with Claude.
+  Record the process family before stopping Claude (`claude-link/src/job.rs`), and check for leftovers after live tests.

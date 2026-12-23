@@ -1,0 +1,156 @@
+//! Ends processes without leaving any behind.
+//!
+//! [`Job`] is a Windows job object: when it is dropped (or our process dies in any way), everything in it is killed too.
+//! That is not enough: the Microsoft Store build of PowerShell 7, which Claude uses for commands, was seen running
+//! outside the job (2026-12-23). So a normal end also kills the [`Family`]. Only if our own process is killed
+//! hard can such a command survive.
+
+use std::{io, mem::size_of, os::windows::io::AsRawHandle, process::Child, ptr::null};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
+};
+use windows_sys::Win32::System::Threading::{
+    GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+};
+
+pub struct Job(HANDLE);
+
+// SAFETY: a job handle may be used and closed from any thread.
+unsafe impl Send for Job {}
+unsafe impl Sync for Job {}
+
+impl Job {
+    /// Puts `child` and all it starts from now on into a new job.
+    pub fn around(child: &Child) -> io::Result<Job> {
+        // SAFETY: plain Win32 calls; `info` outlives the call and its size is passed; the handle is owned by `Job`.
+        unsafe {
+            let handle = CreateJobObjectW(null(), null());
+            if handle.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let job = Job(handle);
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let size = size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
+            if SetInformationJobObject(handle, JobObjectExtendedLimitInformation, (&raw const info).cast(), size) == 0
+                || AssignProcessToJobObject(handle, child.as_raw_handle()) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(job)
+        }
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: we own the handle and close it once.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+/// A process handle that closes itself.
+struct Process(HANDLE);
+
+// SAFETY: a process handle may be used and closed from any thread.
+unsafe impl Send for Process {}
+unsafe impl Sync for Process {}
+
+impl Process {
+    fn open(pid: u32) -> Option<Process> {
+        // SAFETY: no pointers involved; the handle is owned by `Process`.
+        let h = unsafe { OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        (!h.is_null()).then_some(Process(h))
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // SAFETY: we own the handle and close it once.
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+fn created(process: HANDLE) -> Option<u64> {
+    let mut t = [FILETIME::default(); 4];
+    let [c, e, k, u] = &mut t;
+    // SAFETY: four valid places to write to; a bad handle only makes the call fail.
+    let ok = unsafe { GetProcessTimes(process, c, e, k, u) } != 0;
+    ok.then(|| (u64::from(t[0].dwHighDateTime) << 32) | u64::from(t[0].dwLowDateTime))
+}
+
+/// (pid, parent pid) of every process.
+fn all_processes() -> Vec<(u32, u32)> {
+    let mut found = Vec::new();
+    // SAFETY: `entry` has its size set as the API asks; the snapshot handle is closed at the end.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return found;
+        }
+        let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snapshot, &mut entry);
+        while more != 0 {
+            found.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            more = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+    }
+    found
+}
+
+/// Everything a process started, directly or not. Collect it while that process is alive: Claude runs PowerShell through a
+/// `cmd` that dies together with Claude, and without `cmd` nothing links PowerShell to Claude any more.
+///
+/// Members stay listed after they end. Our open handles keep Windows from giving their ids to other processes.
+#[derive(Default)]
+pub struct Family(Vec<(u32, u64, Process)>);
+
+impl Family {
+    /// Adds what is running now. Windows never clears a parent id, so an old process can name a parent whose id was
+    /// used again since: only a process that is younger than its parent counts as its child.
+    pub fn update(&mut self, root: &Child) {
+        let Some(root_created) = created(root.as_raw_handle()) else {
+            return;
+        };
+        let all = all_processes();
+        let mut parents = vec![(root.id(), root_created)];
+        parents.extend(self.0.iter().map(|(pid, born, _)| (*pid, *born)));
+        let mut i = 0;
+        while let Some(&(parent, parent_born)) = parents.get(i) {
+            i += 1;
+            for &(pid, _) in all.iter().filter(|(_, p)| *p == parent) {
+                if pid != 0
+                    && !parents.iter().any(|(known, _)| *known == pid)
+                    && let Some(p) = Process::open(pid)
+                    && let Some(born) = created(p.0)
+                    && born >= parent_born
+                {
+                    parents.push((pid, born));
+                    self.0.push((pid, born, p));
+                }
+            }
+        }
+    }
+
+    /// Kills all members. `root` must have ended, so that it can't start more.
+    pub fn kill(&mut self, root: &Child) {
+        // Again until nothing new turns up: a member can start something between the look and the kill.
+        for _ in 0..5 {
+            let before = self.0.len();
+            for (_, _, p) in &self.0 {
+                // SAFETY: a handle we opened with the right to terminate; on an ended process this only fails.
+                unsafe { TerminateProcess(p.0, 1) };
+            }
+            self.update(root);
+            if self.0.len() == before {
+                return;
+            }
+        }
+    }
+}

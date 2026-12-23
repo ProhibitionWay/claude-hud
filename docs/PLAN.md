@@ -28,9 +28,18 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
 - `rate_limit_event` arrives during a turn. Contents not looked at yet.
 - Versions sit side by side in `~/.local/share/claude/versions/<version>` (an exe without extension); 3 were there.
 
-**Not proven yet, test before building on it:** deny, interrupt, changing model/mode mid-session, AskUserQuestion and plan
-approval through `can_use_tool`, images, background tasks, rewind, starting a `versions/` file directly, whether
-`initialize` alone uses no tokens.
+**Also proven (2026-12-23, `tools/protocol_probe2.py` and `crates/claude-link/tests/live.rs`):**
+
+- Starting a `versions/<version>` file directly works. `initialize` alone starts no turn.
+- Deny: `{"behavior":"deny","message":..}`. Interrupt: `result` has `terminal_reason: aborted_streaming`; the session goes on.
+- `AskUserQuestion` and `ExitPlanMode` come as `can_use_tool` with `requires_user_interaction`. Question: allow with
+  `updatedInput.answers = {question text: label}`. Plan: allow; the mode then goes back by itself (`system/status`, `permissionMode`).
+- Control requests: `set_model`, `set_permission_mode`, `apply_flag_settings` (`{settings:{effortLevel}}`), `get_settings`,
+  `get_context_usage`, `get_usage`, `mcp_status`, `rewind_files` (`user_message_id`, `dry_run`). An unknown one gives a clean error.
+- Rewind needs `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1`; the message uuid comes from `--replay-user-messages`.
+- Background task: `background_tasks_changed`, `task_started`, `task_updated`, `task_notification`; when it ends, Claude
+  starts a turn by itself (a `result` without a message from us).
+- `rate_limit_event.rate_limit_info.unifiedWindows`: `five_hour`, `seven_day` with `utilization` 0 to 1 and `resetsAt`.
 
 ## Updates that can't break the app
 
@@ -60,8 +69,10 @@ approval through `can_use_tool`, images, background tasks, rewind, starting a `v
 
 ## Risks to settle early
 
-- The owner's user-level hooks run in these sessions too. `~/.claude/autorun` closes and opens terminal *windows* and finds
-  `claude.exe` by process: check what it does to our children before any long run.
+- The owner's hooks run in these sessions too (live tests leave them out). Read 2026-12-23: `autorun` only closes sessions
+  that were switched on; we remove its `CLAUDE_AUTORUN` variable. It looks for a parent named `claude.exe`, so a child
+  started as `versions/<version>` is not listed; our own copy of the exe should be named `claude.exe` if it must be.
+- If the app itself is killed hard, a running PowerShell command can survive (Store PowerShell runs outside our job).
 - The status line doesn't draw in `-p` mode (assumed), so `autorun/limits.json` may go stale; take usage from `rate_limit_event`.
 - egui: text selection across messages and long chats need care (draw only visible rows).
 - Check current crate versions and docs before choosing (eframe, a ConPTY crate, a terminal-emulator crate, Markdown).

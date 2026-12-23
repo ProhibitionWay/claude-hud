@@ -1,0 +1,14 @@
+//! Drives an installed Claude Code (`claude -p`, JSON lines both ways). Knows nothing about the GUI.
+//!
+//! Rule for everything that reads: a line we don't know is never an error. It becomes [`Event::Unknown`] or
+//! [`Event::Broken`], so a Claude update can add messages without breaking the app.
+
+mod event;
+mod job;
+pub mod request;
+mod session;
+mod versions;
+
+pub use event::{Ask, Block, Event, ToolResult, TurnEnd};
+pub use session::{Options, Session};
+pub use versions::{Installed, installed, newest, parse_version};

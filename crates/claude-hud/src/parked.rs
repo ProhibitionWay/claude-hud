@@ -7,7 +7,10 @@ use crate::{
 };
 use claude_link::{Event, Session};
 use eframe::egui::{self, Align, Color32, Layout, RichText, Ui};
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 #[derive(Default)]
 pub struct Parked {
@@ -20,6 +23,8 @@ pub struct Parked {
     pub context: Option<f64>,
     pub resume_at: Option<String>,
     pub busy_since: Option<Instant>,
+    /// How long the last turn took.
+    pub worked: Option<Duration>,
     /// The keeper is still telling what was said before.
     pub coming_back: bool,
     /// What it was told of this conversation.
@@ -49,6 +54,9 @@ impl Parked {
         }
         let moment = Moment::of(&event);
         self.chat.apply(event);
+        if let Some(time) = time(self.chat.busy, &mut self.busy_since) {
+            self.worked = Some(time);
+        }
         if self.coming_back {
             return None;
         }
@@ -115,4 +123,13 @@ pub fn list(ui: &mut Ui, parked: &[Parked]) -> Option<Click> {
     }
     ui.separator();
     click
+}
+
+/// Starts and stops the clock of a turn. Gives how long it took, once, when it is over.
+pub fn time(busy: bool, since: &mut Option<Instant>) -> Option<Duration> {
+    if busy {
+        since.get_or_insert_with(Instant::now);
+        return None;
+    }
+    since.take().map(|at| at.elapsed())
 }

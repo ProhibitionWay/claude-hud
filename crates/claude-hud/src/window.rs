@@ -791,7 +791,7 @@ impl Window {
         }
     }
 
-    fn go(&mut self, key: u64) {
+    pub fn go(&mut self, key: u64) {
         if self.at(key).is_some_and(|at| self.pane.open[at].blank()) && self.pane.active != Some(key) {
             self.pane.before = self.pane.active;
             self.find_projects();
@@ -1290,10 +1290,9 @@ impl Window {
             _ if p.blank() => NEW_TAB.into(),
             _ => name.clone(),
         };
-        // A name of the owner's is all that the tab says; then its colour shows these rights.
-        let marked = |both: (&Project, &String)| {
-            if both.0.admin && both.0.called().is_none() { format!("Admin: {}", full(both)) } else { full(both) }
-        };
+        // Also before a name of the owner's: these rights must be seen, whatever colour the tab has now.
+        let marked =
+            |both: (&Project, &String)| if both.0.admin { format!("Admin: {}", full(both)) } else { full(both) };
         self.pane.open.iter().zip(&plain).map(marked).collect()
     }
 

@@ -320,16 +320,17 @@ pub struct App {
     alert: bool,
     busy_since: Option<Instant>,
     /// How long the last turn took, and in which conversation.
-    worked: Option<(u64, Duration)>,
+    pub worked: Option<(u64, Duration)>,
     /// How many of our messages back the message field shows.
     recalled: usize,
     /// The next frame shows the end of the conversation.
     to_end: bool,
     draft: view::Draft,
     cache: view::Cache,
-    /// Height of each unit at `width`, by its first item, so what is out of sight needs no drawing.
-    heights: HashMap<usize, f32>,
-    width: f32,
+    /// Height of each unit as in `drawn`, by its first item, so what is out of sight needs no drawing.
+    pub heights: HashMap<usize, f32>,
+    /// The width, and whether it is the look of the terminal.
+    drawn: (f32, bool),
     /// The reply that was copied just now, by its first item.
     copied: Option<(usize, Instant)>,
     sessions: Vec<Saved>,
@@ -497,7 +498,7 @@ impl App {
             draft: view::Draft::default(),
             cache: view::Cache::default(),
             heights: HashMap::new(),
-            width: 0.0,
+            drawn: (0.0, false),
             copied: None,
             sessions: Vec::new(),
             terminal: None,
@@ -1066,6 +1067,7 @@ impl App {
             context: self.context,
             resume_at: self.resume_at.take(),
             busy_since: self.busy_since.take(),
+            worked: None,
             coming_back: std::mem::take(&mut self.coming_back),
             base: std::mem::take(&mut self.base),
         });
@@ -1083,6 +1085,7 @@ impl App {
         self.context = p.context;
         self.resume_at = p.resume_at;
         self.busy_since = p.busy_since;
+        self.worked = p.worked.map(|time| (p.generation, time));
         self.coming_back = p.coming_back;
         self.base = p.base;
         self.to_end = true;
@@ -1483,6 +1486,7 @@ impl App {
             context: None,
             resume_at: None,
             busy_since: None,
+            worked: None,
             coming_back: true,
             base,
         });
@@ -1608,6 +1612,7 @@ impl App {
                 context: None,
                 resume_at: None,
                 busy_since: None,
+                worked: None,
                 coming_back: false,
                 base: Base::default(),
             };
@@ -2804,16 +2809,17 @@ impl App {
         found.into_iter().map(pick).collect()
     }
 
+    /// Not only while the project is on screen: a turn ends when it ends, not when the owner looks.
+    fn time(&mut self) {
+        if let Some(time) = parked::time(self.chat.busy, &mut self.busy_since) {
+            self.worked = Some((self.generation, time));
+        }
+    }
+
     /// What comes and goes with the work: questions, tasks, what Claude does. It has a place of its own above the message
     /// field, so nothing else moves with it.
     fn passing(&mut self, ui: &mut Ui) {
-        if self.chat.busy {
-            self.busy_since.get_or_insert_with(Instant::now);
-        } else {
-            if let Some(since) = self.busy_since.take() {
-                self.worked = Some((self.generation, since.elapsed()));
-            }
-        }
+        self.time();
         // Jarvis says it already.
         let status = self.chat.busy && (!self.jarvis_shown || theme::terminal());
         let quiet = self.chat.asks.is_empty() && self.rewind.is_none() && self.chat.tasks.is_empty();
@@ -3202,8 +3208,9 @@ impl App {
 
     fn items(&mut self, ui: &mut Ui, units: &[std::ops::Range<usize>]) {
         let width = ui.available_width();
-        if width != self.width {
-            self.width = width;
+        let drawn = (width, theme::terminal());
+        if drawn != self.drawn {
+            self.drawn = drawn;
             self.heights.clear();
         }
         let mut back = None;
@@ -3397,6 +3404,7 @@ impl App {
     /// Runs also while the project or the window is not on screen.
     pub fn logic(&mut self, ctx: &egui::Context, window: egui::ViewportId) {
         self.receive();
+        self.time();
         self.move_over();
         self.look_at_tab();
         self.after_reset();

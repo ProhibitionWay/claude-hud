@@ -123,6 +123,8 @@ pub struct Start {
     pub demo: bool,
     /// Jarvis is in the side panel.
     pub jarvis: bool,
+    /// The side panel is collapsed.
+    pub narrow: bool,
     pub look: crate::theme::Look,
     /// The animation at the start.
     pub intro: bool,
@@ -334,6 +336,8 @@ pub struct App {
     terminal_open: bool,
     /// Jarvis is on. The window tells it and looks after drawing whether it was changed: each has its own choice.
     pub jarvis_on: bool,
+    /// The side panel is only a narrow button. As with Jarvis, each window has its own choice.
+    pub narrow: bool,
     draft_options: options::Draft,
     /// To be opened as a project, by the window.
     pub wants_folder: Option<PathBuf>,
@@ -493,6 +497,7 @@ impl App {
             terminal: None,
             terminal_open: false,
             jarvis_on: false,
+            narrow: false,
             first: None,
             draft_options: options::Draft::default(),
             wants_folder: None,
@@ -2413,6 +2418,18 @@ impl App {
         }
     }
 
+    /// In place of the side panel: one button as high as the window, which brings it back.
+    fn expand(&mut self, ui: &mut Ui) {
+        // Jarvis is not there to say what Claude does.
+        self.jarvis_shown = false;
+        ui.spacing_mut().button_padding.x = 0.0;
+        let r = ui.add_sized(ui.available_size(), egui::Button::new(RichText::new("▶").color(theme::accent())));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Show the side panel"));
+        if r.on_hover_text("Show the side panel").clicked() {
+            self.narrow = false;
+        }
+    }
+
     fn side(&mut self, ui: &mut Ui) {
         // A long question or message must not take the place of the conversations.
         let height = self.foot.height.min(260.0).max(self.foot.top);
@@ -2556,7 +2573,11 @@ impl App {
         let buttons = egui::Rect::from_x_y_ranges(all.x_range(), low - self.foot.top..=low - self.foot.bottom);
         let gap = ui.spacing().item_spacing.y;
         let line = egui::vec2(all.width(), ui.spacing().interact_size.y);
-        let version = egui::Rect::from_min_size(buttons.left_bottom() + egui::vec2(0.0, gap), line);
+        let mut version = egui::Rect::from_min_size(buttons.left_bottom() + egui::vec2(0.0, gap), line);
+        // Under the button of Jarvis, and as wide.
+        let mut collapse = version;
+        collapse.min.x = version.center().x + 3.0;
+        version.max.x = version.center().x - 3.0;
         let chat = matches!(self.tab, Tab::Closed);
         let (mut terminal, mut changes) = (false, false);
         ui.scope_builder(egui::UiBuilder::new().max_rect(buttons), |ui| {
@@ -2585,6 +2606,10 @@ impl App {
                 }
             });
         });
+        let r = ui.put(collapse, egui::Button::new("Collapse").truncate());
+        if r.on_hover_text("Makes this panel a narrow button at the edge").clicked() {
+            self.narrow = true;
+        }
         if terminal {
             self.toggle_terminal();
         }
@@ -3368,7 +3393,12 @@ impl App {
 
     pub fn ui(&mut self, ui: &mut Ui) {
         self.cache.show_large(ui);
-        Panel::left("side").default_size(230.0).size_range(160.0..=420.0).show(ui, |ui| self.side(ui));
+        if self.narrow {
+            let side = Panel::left("narrow side").resizable(false).frame(egui::Frame::NONE.inner_margin(3));
+            side.exact_size(26.0).show(ui, |ui| self.expand(ui));
+        } else {
+            Panel::left("side").default_size(230.0).size_range(160.0..=420.0).show(ui, |ui| self.side(ui));
+        }
         if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Backtick)) {
             self.toggle_terminal();
         }

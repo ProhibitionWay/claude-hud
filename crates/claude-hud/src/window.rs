@@ -228,6 +228,8 @@ pub struct Pane {
     pub settings: bool,
     /// Jarvis is on in this window.
     pub jarvis: bool,
+    /// The side panel is collapsed in this window.
+    pub narrow: bool,
     /// The owner is asked whether to close this one although it is at work.
     pub asked: Option<u64>,
     /// The owner is asked whether to close the window although something is at work.
@@ -259,6 +261,7 @@ impl Pane {
             keys: false,
             settings: false,
             jarvis: false,
+            narrow: false,
             asked: None,
             leaving: false,
             creating: None,
@@ -381,7 +384,12 @@ impl Window {
             },
             versions: updater.as_ref().map(Updater::known).unwrap_or_default(),
             restart,
-            pane: Pane { settings: base.settings, jarvis: base.jarvis, ..Pane::new(ViewportId::ROOT) },
+            pane: Pane {
+                settings: base.settings,
+                jarvis: base.jarvis,
+                narrow: base.narrow,
+                ..Pane::new(ViewportId::ROOT)
+            },
             others: Vec::new(),
             carry: None,
             moving: Vec::new(),
@@ -960,6 +968,7 @@ impl Window {
         self.last_key += 1;
         pane.area = area;
         pane.jarvis = self.pane.jarvis;
+        pane.narrow = self.pane.narrow;
         pane.open.push(p);
         self.others.push(pane);
         self.within(self.others.len() - 1, |w| w.go(key));
@@ -1947,13 +1956,15 @@ impl Window {
         self.ask_to_switch(ui);
         self.new_project(ui);
         self.rename(ui);
-        let jarvis = self.pane.jarvis;
+        let (jarvis, narrow) = (self.pane.jarvis, self.pane.narrow);
         if let Some(app) = self.app_mut() {
             app.jarvis_on = jarvis;
+            app.narrow = narrow;
             app.ui(ui);
-            let (jarvis, folder) = (app.jarvis_on, app.wants_folder.take());
+            let (jarvis, narrow, folder) = (app.jarvis_on, app.narrow, app.wants_folder.take());
             let rights = std::mem::take(&mut app.wants_rights);
             self.pane.jarvis = jarvis;
+            self.pane.narrow = narrow;
             self.sync();
             if let Some(key) = self.pane.active.filter(|_| rights) {
                 self.switch_rights(key);
@@ -2114,6 +2125,7 @@ impl eframe::App for Window {
         storage.set_string("look", self.base.look.written().into());
         storage.set_string("intro", self.base.intro.to_string());
         storage.set_string("jarvis", self.pane.jarvis.to_string());
+        storage.set_string("narrow", self.pane.narrow.to_string());
         storage.set_string("commands", self.shared.commands.to_string());
         storage.set_string("terminal_commands", self.base.terminal_commands.join(" "));
     }

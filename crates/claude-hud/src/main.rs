@@ -94,6 +94,7 @@ fn main() -> eframe::Result {
             }
             // For pictures: `terminal`, `jarvis`.
             "--look" => look = args.next(),
+            "--narrow" => start.narrow = true,
             "--shot" => start.shot = args.next().map(PathBuf::from),
             "--" => start.extra_args = args.by_ref().collect(),
             _ => folders.push(PathBuf::from(a)),
@@ -169,6 +170,7 @@ fn main() -> eframe::Result {
             start.again = again.map(|a| app::Again { drafts: window::drafts(&text("drafts")), ..a });
             start.stop_on_close = cc.storage.and_then(|s| s.get_string("keep_running")).as_deref() == Some("false");
             start.no_suggestions = cc.storage.and_then(|s| s.get_string("suggestions")).as_deref() == Some("false");
+            start.narrow |= text("narrow") == "true";
             start.jarvis = cc.storage.and_then(|s| s.get_string("jarvis")).as_deref() != Some("false") || start.demo;
             let notify = cc.storage.and_then(|s| s.get_string("notify"));
             start.notify = notify.map(|n| notify::Notify::read(&n)).unwrap_or_default();

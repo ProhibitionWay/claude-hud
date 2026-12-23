@@ -1412,6 +1412,31 @@ fn jarvis_is_switched_for_each_window() {
 }
 
 #[test]
+fn the_side_panel_collapses_to_a_high_button() {
+    let (_dir, [one, two]) = folders(["one", "two"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
+    w.state_mut().open_folder(two);
+    w.run_steps(12);
+    let (orb, button) = (w.get_by_label("J.A.R.V.I.S").rect(), w.get_by_label("Collapse").rect());
+    assert!(button.top() >= orb.bottom() && (button.center().x - orb.center().x).abs() < 2.0, "{orb} {button}");
+    let field = |w: &Harness<'static, Window>| w.get_by_role(egui::accesskit::Role::MultilineTextInput).rect().left();
+    let before = field(&w);
+    w.get_by_label("Collapse").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("New chat").is_none() && field(&w) < before);
+    let r = w.get_by_label("Show the side panel").rect();
+    assert!(r.width() < 30.0 && r.height() > 600.0, "{r}");
+    w.get_by_label("one").click();
+    w.run_steps(12);
+    let mut kept = Saved::default();
+    eframe::App::save(w.state_mut(), &mut kept);
+    assert_eq!(kept.0["narrow"], "true", "in all tabs, and at the next start");
+    w.get_by_label("Show the side panel").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("New chat").is_some() && (field(&w) - before).abs() < 1.0, "as wide as before");
+}
+
+#[test]
 fn the_ring_of_the_start_is_round() {
     let mut w = window(Start { intro: true, ..no_claude() });
     for (size, scale) in [((1200.0, 800.0), 1.0), ((1083.0, 553.0), 1.75), ((2000.0, 1100.0), 1.25)] {

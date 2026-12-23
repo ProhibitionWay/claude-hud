@@ -2,6 +2,7 @@
 
 use crate::{
     chat::Chat,
+    commands::{self, Action},
     history::{self, Saved},
     terminal::Terminal,
     theme, view,
@@ -57,6 +58,8 @@ pub struct Start {
     pub terminal: Option<String>,
     /// Commands that work only in the terminal, from the last run: Claude names them only after the first message.
     pub terminal_commands: Vec<String>,
+    /// The command panel is open.
+    pub commands: bool,
     /// Finds, checks and installs new versions. Without it the app stays on `exe`.
     pub updater: Option<Updater>,
 }
@@ -89,6 +92,9 @@ pub struct App {
     menu_pick: usize,
     /// The message field gets the focus on the next frame.
     want_focus: bool,
+    /// The app wrote the message: the cursor goes behind it.
+    cursor_to_end: bool,
+    command_search: String,
     draft: view::Draft,
     md: CommonMarkCache,
     /// Height of each item at `width`, so items out of sight need no drawing.
@@ -135,6 +141,8 @@ impl App {
             input: String::new(),
             menu_pick: 0,
             want_focus: true,
+            cursor_to_end: false,
+            command_search: String::new(),
             draft: view::Draft::default(),
             md: CommonMarkCache::default(),
             heights: Vec::new(),
@@ -274,7 +282,8 @@ impl App {
             ui.label(RichText::new(format!("Claude {new} failed the check: {why}")).color(theme::WARN));
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("The app stays on {}.", self.version())).color(theme::DIM));
-                let open = ui.add_enabled(matches!(self.tab, Tab::Closed), egui::Button::new("Open it in the terminal"));
+                let open =
+                    ui.add_enabled(matches!(self.tab, Tab::Closed), egui::Button::new("Open it in the terminal"));
                 if open.on_hover_text("This conversation in the new version's own screen").clicked() {
                     self.open_tab(None);
                     if matches!(self.tab, Tab::Moving) {
@@ -605,6 +614,10 @@ impl App {
             _ => {}
         }
         let turn_end = matches!(event, Event::TurnEnd(_));
+        if matches!(&event, Event::Unknown(v) if v["type"] == "conversation_reset") {
+            self.heights.clear();
+            self.context = None;
+        }
         self.chat.apply(event);
         if turn_end {
             self.context_id = self.session.as_ref().map(|s| s.control("get_context_usage", json!({})));
@@ -612,13 +625,56 @@ impl App {
         }
     }
 
-    pub fn say(&mut self, text: String) {
-        let command = text.strip_prefix('/').and_then(|t| t.split_whitespace().next());
-        let known = match self.chat.terminal_commands.as_slice() {
+    /// Commands that Claude says work only in the terminal.
+    fn terminal_commands(&self) -> &[String] {
+        match self.chat.terminal_commands.as_slice() {
             [] => &self.start.terminal_commands,
             now => now,
-        };
-        if command.is_some_and(|c| known.iter().any(|t| t == c)) {
+        }
+    }
+
+    fn set_model(&mut self, value: String) {
+        self.session.as_ref().map(|s| s.set_model(&value));
+        self.start.model = Some(value);
+    }
+
+    fn set_effort(&mut self, level: String) {
+        let fields = json!({"settings": {"effortLevel": level}});
+        self.session.as_ref().map(|s| s.control("apply_flag_settings", fields));
+        self.effort = Some(level);
+    }
+
+    fn commands(&mut self, ui: &mut Ui) {
+        if !self.start.commands || !matches!(self.tab, Tab::Closed) {
+            return;
+        }
+        let terminal = self.terminal_commands().to_vec();
+        let action = Panel::right("commands")
+            .default_size(290.0)
+            .size_range(180.0..=520.0)
+            .show(ui, |ui| commands::panel(ui, &self.info, &terminal, &mut self.command_search))
+            .inner;
+        match action {
+            Some(Action::Run(text)) => self.say(text),
+            Some(Action::Terminal(text)) => self.open_tab(Some(text)),
+            Some(Action::Model(value)) => self.set_model(value),
+            Some(Action::Effort(level)) => self.set_effort(level),
+            Some(Action::Fill(command)) => {
+                // What is already written becomes what the command is about.
+                let written = if self.input.starts_with('/') { "" } else { self.input.trim() };
+                self.input = format!("{command} {written}");
+                self.cursor_to_end = true;
+            }
+            None => {}
+        }
+    }
+
+    pub fn say(&mut self, text: String) {
+        let command = text.strip_prefix('/').and_then(|t| t.split_whitespace().next());
+        let reported = |c: &str| self.info["commands"].as_array().is_some_and(|all| all.iter().any(|r| r["name"] == c));
+        let in_terminal =
+            |c: &str| self.terminal_commands().iter().any(|t| t == c) || commands::is_screen(c) && !reported(c);
+        if command.is_some_and(in_terminal) {
             self.open_tab(Some(text));
             return;
         }
@@ -683,6 +739,11 @@ impl App {
         if ui.button(label).on_hover_text("PowerShell in this folder (Ctrl+`)").clicked() {
             self.toggle_terminal();
         }
+        let label = if self.start.commands { "Hide commands" } else { "Show commands" };
+        let r = ui.add_enabled(matches!(self.tab, Tab::Closed), egui::Button::new(label));
+        if r.on_hover_text("Every command of Claude, by a click (Ctrl+Shift+P)").clicked() {
+            self.start.commands = !self.start.commands;
+        }
         ui.separator();
         let mut open = None;
         let limits = 24.0 * self.chat.limits.len() as f32 + 10.0;
@@ -723,8 +784,7 @@ impl App {
                 let on = current == Some(m);
                 let r = ui.selectable_label(on, name).on_hover_text(m["description"].as_str().unwrap_or(value));
                 if r.clicked() && !on {
-                    self.start.model = Some(value.to_owned());
-                    self.session.as_ref().map(|s| s.set_model(value));
+                    self.set_model(value.to_owned());
                 }
             }
         });
@@ -735,9 +795,7 @@ impl App {
             let r = ComboBox::from_id_salt("effort").width(80.0).selected_text(shown).show_ui(ui, |ui| {
                 for level in levels.iter().filter_map(Value::as_str) {
                     if ui.selectable_label(self.effort.as_deref() == Some(level), level).clicked() {
-                        self.effort = Some(level.to_owned());
-                        let fields = json!({"settings": {"effortLevel": level}});
-                        self.session.as_ref().map(|s| s.control("apply_flag_settings", fields));
+                        self.set_effort(level.to_owned());
                     }
                 }
             });
@@ -827,6 +885,9 @@ impl App {
         }
         if let Some((name, ..)) = pick.and_then(|p| menu.get(p)) {
             self.input = format!("/{name} ");
+            self.cursor_to_end = true;
+        }
+        if std::mem::take(&mut self.cursor_to_end) {
             let mut state = egui::TextEdit::load_state(ui.ctx(), field).unwrap_or_default();
             let end = egui::text::CCursor::new(self.input.chars().count());
             state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
@@ -930,7 +991,11 @@ impl eframe::App for App {
         if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Backtick)) {
             self.toggle_terminal();
         }
+        if ui.input_mut(|i| i.consume_key(Modifiers::CTRL | Modifiers::SHIFT, Key::P)) {
+            self.start.commands = !self.start.commands;
+        }
         self.refused(ui);
+        self.commands(ui);
         // Before the message field, which would take Escape to stop Claude.
         self.terminal(ui);
         if !self.tab(ui) {
@@ -943,6 +1008,7 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.keep_commands();
         storage.set_string("folder", self.start.cwd.to_string_lossy().into_owned());
+        storage.set_string("commands", self.start.commands.to_string());
         storage.set_string("terminal_commands", self.start.terminal_commands.join(" "));
     }
 

@@ -158,6 +158,64 @@ fn keyboard_sends_and_picks_commands() {
     assert_eq!(w.state().input, "", "sent");
 }
 
+#[test]
+fn command_panel_has_every_command() {
+    let mut reply: serde_json::Value = serde_json::from_str(RECORDED.lines().next().unwrap()).unwrap();
+    reply["response"]["request_id"] = "hud-0".into();
+    let info = &mut reply["response"]["response"];
+    let list = info["commands"].as_array_mut().unwrap();
+    for (name, hint, builtin) in [
+        ("brand-new", "", true),
+        ("fast", "[on|off]", true),
+        ("rename", "[name]", true),
+        ("team:mine", "<what>", false),
+    ] {
+        list.retain(|c| c["name"] != name);
+        list.push(
+            serde_json::json!({"name": name, "description": "Made up", "argumentHint": hint, "builtin": builtin}),
+        );
+    }
+    let names: Vec<String> = list.iter().map(|c| c["name"].as_str().unwrap().to_owned()).collect();
+    let groups = crate::commands::groups(info, &[]);
+    for name in &names {
+        let found = groups.iter().filter(|g| g.0 != "Screens in the terminal").flat_map(|g| &g.1);
+        assert_eq!(found.filter(|e| e.name == *name).count(), 1, "{name}");
+    }
+    let has = |title: &str, name: &str| groups.iter().any(|g| g.0 == title && g.1.iter().any(|e| e.name == name));
+    assert!(has("Other", "brand-new") && has("Your own and from plugins", "team:mine"));
+
+    let dir = tempfile::tempdir().unwrap();
+    let start = Start { exe: "no-such.exe".into(), cwd: dir.path().into(), commands: true, ..Start::default() };
+    let mut w = window(start);
+    w.state_mut().event(Event::parse(&reply.to_string()));
+    w.run_steps(12);
+    // Unknown ones only go to the message field, in front of what is written there.
+    w.state_mut().input = "words".into();
+    w.get_by_label("/brand-new").click();
+    w.run_steps(12);
+    assert_eq!(w.state().input, "/brand-new words");
+    w.get_by_label("/fast").click();
+    w.run_steps(12);
+    w.get_by_label("off").click();
+    w.run_steps(3);
+    assert_eq!(w.state().input, "/brand-new words", "a command that runs at once leaves the message alone");
+    w.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::P);
+    w.run_steps(12);
+    assert!(w.query_by_label("/brand-new").is_none(), "hidden");
+}
+
+#[test]
+fn clear_empties_the_screen_but_keeps_what_waits() {
+    let mut chat = Chat::default();
+    for text in ["one", "/clear", "two"] {
+        chat.said(text);
+    }
+    chat.apply(Event::parse(r#"{"type":"conversation_reset","trigger":"clear"}"#));
+    let left: Vec<_> =
+        chat.items.iter().map(|i| if let Item::User { text, .. } = i { text.as_str() } else { "?" }).collect();
+    assert_eq!(left, ["/clear", "two"]);
+}
+
 /// Runs the real PowerShell.
 #[test]
 fn terminal_runs_commands_and_leaves_nothing() {
@@ -350,6 +408,45 @@ fn live_conversation_moves_to_the_terminal_and_back() {
     w.key_press(egui::Key::Enter);
     wait(&mut w, |a| matches!(a.tab, Tab::Closed) && a.session.is_some());
     assert_eq!(w.state().chat.session_id, id);
+}
+
+/// Costs nothing: these commands don't ask the model.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_command_panel_runs_and_opens_screens() {
+    let dir = tempfile::tempdir_in("../../target").unwrap();
+    let start = Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: std::path::absolute(dir.path()).unwrap(),
+        model: Some("haiku".into()),
+        extra_args: ["--setting-sources", "project"].map(str::to_owned).into(),
+        commands: true,
+        ..Start::default()
+    };
+    let mut w = window(start);
+    w.run_steps(12);
+    wait(&mut w, |_| true);
+    let end = Instant::now() + Duration::from_secs(30);
+    while w.query_by_label("/context").is_none() {
+        assert!(Instant::now() < end, "Claude's list did not come");
+        std::thread::sleep(Duration::from_millis(30));
+        w.step();
+    }
+    w.run_steps(12);
+    w.get_by_label("/context").click();
+    w.run_steps(3);
+    wait(&mut w, |a| !a.chat.busy && a.chat.items.len() >= 2);
+    let old = w.state().chat.session_id.clone();
+    w.get_by_label("/clear").click();
+    w.run_steps(3);
+    wait(&mut w, |a| !a.chat.busy && a.chat.session_id != old);
+    assert_eq!(w.state().chat.items.len(), 1, "only /clear itself is left");
+    w.state_mut().say("/permissions".into());
+    wait(&mut w, |a| if let Tab::Open(t) = &a.tab { t.text().contains("Allow") } else { false });
+    w.run_steps(12);
+    w.get_by_label("Back to chat").click();
+    w.run_steps(3);
+    wait(&mut w, |a| matches!(a.tab, Tab::Closed) && a.session.is_some());
 }
 
 /// A new version failed the check: the app says so, goes on with the old one, and the owner can still choose the new one.

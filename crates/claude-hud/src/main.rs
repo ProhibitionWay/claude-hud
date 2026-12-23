@@ -1,8 +1,9 @@
-//! Claude HUD: `claude-hud [folder] [--model M] [--say TEXT] [--terminal COMMAND] [--shot FILE.png] [-- options for claude]`.
+//! Claude HUD: `claude-hud [folder] [--model M] [--say TEXT] [--terminal COMMAND] [--commands] [--shot FILE.png] [-- options for claude]`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
 mod chat;
+mod commands;
 mod history;
 mod terminal;
 #[cfg(test)]
@@ -30,6 +31,7 @@ fn main() -> eframe::Result {
             "--model" => start.model = args.next(),
             "--say" => start.say = args.next(),
             "--terminal" => start.terminal = args.next(),
+            "--commands" => start.commands = true,
             "--shot" => start.shot = args.next().map(PathBuf::from),
             "--" => start.extra_args = args.by_ref().collect(),
             _ => folder = Some(PathBuf::from(a)),
@@ -65,6 +67,7 @@ fn main() -> eframe::Result {
                 .unwrap_or_default();
             let known = cc.storage.and_then(|s| s.get_string("terminal_commands")).unwrap_or_default();
             start.terminal_commands = known.split_whitespace().map(str::to_owned).collect();
+            start.commands |= cc.storage.and_then(|s| s.get_string("commands")).as_deref() == Some("true");
             start.cwd = std::path::absolute(&start.cwd).unwrap_or(start.cwd);
             Ok(Box::new(App::new(&cc.egui_ctx, start)))
         }),

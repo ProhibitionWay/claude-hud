@@ -55,7 +55,8 @@ impl Chat {
     /// Nothing would be lost if this Claude process ended now and another one went on.
     pub fn idle(&self) -> bool {
         // Its timers live in the process.
-        let timer = |i: &Item| matches!(i, Item::Tool(t) if ["CronCreate", "ScheduleWakeup"].contains(&t.name.as_str()));
+        let timer =
+            |i: &Item| matches!(i, Item::Tool(t) if ["CronCreate", "ScheduleWakeup"].contains(&t.name.as_str()));
         !self.busy && self.asks.is_empty() && self.tasks == 0 && !self.items.iter().any(timer)
     }
 
@@ -142,6 +143,14 @@ impl Chat {
                 }
                 _ => {}
             },
+            Event::Unknown(v) if v["type"] == "conversation_reset" => {
+                // What came before `/clear` stays in the old session. Messages waiting behind it belong to the new one.
+                let clear = |i: &Item| matches!(i, Item::User { text, .. } if ["/clear", "/reset", "/new"].iter().any(|c| text.starts_with(c)));
+                let old = self.items.iter().rposition(clear).unwrap_or(self.items.len());
+                self.items.drain(..old);
+                self.live_text.clear();
+                self.live_thinking.clear();
+            }
             Event::Unknown(v) if v["type"] != "control_request" => {
                 self.note(format!("Unknown message: {}", v["type"].as_str().unwrap_or("?")), false);
             }

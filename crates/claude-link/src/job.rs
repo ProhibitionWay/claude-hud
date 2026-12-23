@@ -5,6 +5,7 @@
 //! outside the job (2026-12-23). So a normal end also kills the [`Family`]. Only if our own process is killed
 //! hard can such a command survive.
 
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{io, mem::size_of, os::windows::io::AsRawHandle, ptr::null};
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -141,6 +142,18 @@ pub fn hide_windows() {
 /// Processes that name `pid` as their parent.
 pub fn children(pid: u32) -> Vec<u32> {
     all_processes().into_iter().filter(|p| p.1 == pid).map(|p| p.0).collect()
+}
+
+/// How long ago `root` or something below it started a process, the last one that still runs.
+pub(crate) fn youngest(root: &impl AsRawHandle) -> Option<Duration> {
+    /// From 1601, where Windows counts from, to 1970.
+    const EPOCH: Duration = Duration::from_secs(11_644_473_600);
+    let mut family = Family::default();
+    family.update(root);
+    let born = family.0.iter().map(|m| m.1).max()?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()? + EPOCH;
+    // Counted in steps of 100 ns.
+    Some(now.saturating_sub(Duration::from_nanos(born % 10_000_000 * 100) + Duration::from_secs(born / 10_000_000)))
 }
 
 /// Everything a process started, directly or not. Collect it while that process is alive: Claude runs PowerShell through a

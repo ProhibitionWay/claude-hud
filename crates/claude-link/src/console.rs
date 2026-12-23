@@ -1,6 +1,9 @@
 //! Programs in a pseudoconsole, for the terminals of the app. The keeper has them, so that they outlive the window.
 
-use crate::{job::allow_ctrl_c, pipe::wide};
+use crate::{
+    job::{allow_ctrl_c, youngest},
+    pipe::wide,
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -10,10 +13,11 @@ use std::{
     path::PathBuf,
     ptr::{null, null_mut},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, OnceLock, PoisonError,
         mpsc::{Sender, channel},
     },
     thread,
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::{
     Foundation::HANDLE,
@@ -181,18 +185,34 @@ fn modes(bytes: &[u8]) -> BTreeMap<String, bool> {
     all
 }
 
-/// Closing it ends the program and whatever else is in the console.
-struct Handle(Mutex<Option<HPCON>>);
+/// A program hears that its console closes only once it is connected to it. One that was just created missed that and ran on
+/// without a console, so a close waits until the last one is this old.
+const SETTLED: Duration = Duration::from_millis(500);
+
+/// Closing it ends the program and whatever else is in the console. The second is the program, once it runs.
+struct Handle(Mutex<Option<HPCON>>, OnceLock<OwnedHandle>);
 
 impl Handle {
     fn with(&self, f: impl FnOnce(&mut Option<HPCON>)) {
         f(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner));
     }
 
+    /// Not for long: something may start one program after the other.
+    fn settle(&self) {
+        let end = Instant::now() + 2 * SETTLED;
+        while let Some(age) = self.1.get().and_then(youngest)
+            && age < SETTLED
+            && Instant::now() < end
+        {
+            thread::sleep((SETTLED - age).min(end - Instant::now()));
+        }
+    }
+
     fn close(&self) {
         let mut handle = None;
         self.with(|h| handle = h.take());
         if let Some(h) = handle {
+            self.settle();
             // SAFETY: it was taken out, so nobody uses or closes it again.
             unsafe { ClosePseudoConsole(h) };
         }
@@ -231,8 +251,9 @@ impl Console {
         if made < 0 {
             return Err(io::Error::from_raw_os_error(made));
         }
-        let handle = Arc::new(Handle(Mutex::new(Some(handle))));
+        let handle = Arc::new(Handle(Mutex::new(Some(handle)), OnceLock::new()));
         let (process, pid) = handle_in(&handle, p)?;
+        let _ = handle.1.set(process.try_clone()?);
         drop((their_input, their_output));
 
         // The console does not end with its program.
@@ -397,5 +418,32 @@ mod tests {
         told.iter().for_each(|p| p.write(&mut wire).unwrap());
         let mut from = wire.as_slice();
         assert!(told.iter().all(|p| Piece::read(&mut from).unwrap() == *p));
+    }
+
+    /// Each of these is closed while `ping` is being created. Without the wait about one in six ran on.
+    #[test]
+    fn a_program_that_just_starts_ends_with_its_console() {
+        let one = |n: u64| {
+            let p = Program { exe: "cmd.exe".into(), cwd: std::env::temp_dir(), size: (80, 24), ..Program::default() };
+            let (console, mut output) = Console::start(&p).unwrap();
+            thread::spawn(move || {
+                let mut room = [0; 4096];
+                while let Ok(1..) = output.read(&mut room) {}
+            });
+            console.send(b"ping -t 127.0.0.1\r".to_vec());
+            let end = Instant::now() + Duration::from_secs(20);
+            let mut started = Vec::new();
+            while started.is_empty() {
+                assert!(Instant::now() < end, "ping did not start");
+                started = crate::children(console.pid);
+            }
+            thread::sleep(Duration::from_millis(n % 8));
+            console.close();
+            while started.iter().any(|pid| crate::is_running(*pid)) {
+                assert!(Instant::now() < end, "it runs on");
+                thread::sleep(Duration::from_millis(20));
+            }
+        };
+        thread::scope(|s| (0..16).for_each(|n| drop(s.spawn(move || one(n)))));
     }
 }

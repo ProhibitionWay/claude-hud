@@ -3,61 +3,51 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking. For the owner's own use.
 
-**Phase:** 3 (terminal, `claude` tab, updater), 3b (`look`), 3c (command panel) and a UX round are built. Phase 2 (usable chat) is built; the owner
-still has to do a real task in it. Phase 1 (core) done. Phase 4 has begun (v0.9.0): `docs/PARITY.md`, `@files`, pictures.
-
-## In progress
-- Rewind and background tasks: researched, no code yet. Facts: "Rewind and tasks" in `docs/PLAN.md`.
+**Phase:** 1 to 5 are built (v0.15.0). What is not native works in the `claude` tab: `docs/PARITY.md`. The owner still has to do a
+real task in the app (end of phase 2).
 
 ## Next steps
-1. If the owner picks one: more tools for Claude (list under 3b in `docs/PLAN.md`), next to `look` in `crates/claude-media/src/server.rs`.
-2. Phase 4: the list at the end of `docs/PARITY.md`. a) `history.rs` `load`: follow `parentUuid`, so dropped branches don't show (mind `compact_boundary`).
-   b) "Go back to here" on `Item::User` (`view.rs`): conversation, files or both, files after a dry run; `app.rs` `launch`.
-   c) `Chat.tasks` (`chat.rs`) from a count to a list, with Stop (`stop_task`).
-3. UX left over (3d in the plan): inline code sits too high in text, wide tables are cut, a list of all changed files.
+1. The owner's comments after using it.
+2. Movable panes (3d in the plan), more native screens (the "Tab" lines in `docs/PARITY.md`: MCP, permissions, memory).
+3. If the owner picks one: more tools for Claude (3b in `docs/PLAN.md`), next to `look` in `crates/claude-media/src/server.rs`.
 
 ## Where things are (`crates/claude-hud/src`)
-- `app.rs` `Tab`, `open_tab`, `close_tab`: the `claude` tab; `history::running(pid)` tells its session id and if it is busy.
+- `app.rs` window, pickers, input, sessions. `launch` starts Claude, `receive` and `event` take what it says, `tell` sends.
+- `chat.rs` events to items (no drawing), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
+- `parked.rs` conversations at work off screen: `App::park`, `unpark`. Each has its own `generation`, used once.
+- `rewind.rs` "Go back to here" and the task list; `App::ask_rewind`, `rewind_talk`, `rewound`; `history.rs` `dropped`, `before`.
+- `shell.rs` `!command`; `App::run`, `Chat::take_shells`. `changes.rs` all changes from git (Ctrl+D).
+- `attach.rs` `@` menu and message content; `claude-media/src/attach.rs` makes pictures small.
+- `commands.rs` command panel: tables for groups and terminal-only screens. `terminal.rs` terminal (alacritty_terminal, ConPTY).
+- `Tab`, `open_tab`, `close_tab` in `app.rs`: the `claude` tab. `history.rs` saved sessions, `theme.rs` look, `intro.rs`, `icon.rs`.
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
   `failed.json`); `app.rs` `watch_versions`, `update`, `move_over`. Fake Claude for tests: `tests/fixtures/fake_claude.rs`.
-- `crates/claude-media`: `look.rs` small image from a picture or video, `video.rs` frames, `server.rs` MCP. `Start::tools` passes it on.
-- `attach.rs` `@` menu (`mention`, `matching`, `files`) and message content; `claude-media/src/attach.rs` makes pictures small;
-  `app.rs` `menu`, `add`, `take_given`, `attached`, `tell`.
-- `commands.rs` the command panel: tables for groups and terminal-only screens. `app.rs` `shortcuts`, `key_list`, `welcome`, `status`.
-- `chat.rs` events to items (no drawing), `units` folds quiet steps, `view.rs` draws items and asks, `app.rs` window, pickers, input, sessions,
-  `terminal.rs` terminal (alacritty_terminal: ConPTY and screen; we draw it and turn keys into bytes),
-  `history.rs` saved sessions, `theme.rs` look, `tests.rs` UI tests without a real window (egui_kittest).
+- `crates/claude-media`: `look.rs` small image from a picture or video, `video.rs` frames, `server.rs` MCP.
 
 ## Checked
-- `cargo test`. Live (a little Haiku): `cargo test -p claude-hud -- --ignored`, `cargo test --test live -- --ignored`.
+- `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
 - Picture of the window, always hidden (the owner may be in a game; never open the app unasked):
   `pwsh -File tools/hidden.ps1 '"<folder>" --model haiku --say "..." --shot "out.png"'` (quits by itself);
-  `--terminal "command"` opens the terminal section and runs it; `--file F` puts a file in the message.
-- Terminal: typing, Ctrl+C, hide/show, End, `exit`, colours; nothing left after End or a hard kill of the app.
-- `claude` tab: a conversation moves there and back with the same id, `/color` opens it, `/exit` returns, never open twice.
-- Allow, questions, plan, resume, command menu, keyboard, owner's hooks on.
-
-- Updater: faked bad versions are refused and the good one stays; the real 2.1.357 passes (12 s), an open conversation moves to our copy.
-
-- `@file` with a pasted picture, live: Claude saw both; the conversation stays in the list. 
-- `look`: test video with known colours and times; live, Claude picks it by itself for a picture and the app asks first.
+  `--terminal "command"` opens the terminal section and runs it; `--file F` puts a file in the message; `--say /diff` shows the changes.
+- Live: going back (files and talk, first message too), stopping a background task, `!command`, "always allow" (`setMode`), two
+  conversations at once across folders, `@file` with a picture, `look`, updater, `claude` tab and back.
+- `tools/install.ps1` into a scratch folder, and `-Remove`. Not run for real: that is the owner's to do.
 
 ## Not checked
-- By hand: Ctrl+V of a real screenshot, dropping files on the window, the Add file dialog.
-- By hand: Shift+Tab (mode), Ctrl+Tab (conversations), Latest button, choices of `/effort` and `/output-style` in the panel, skills of your own in it.
+- By hand: Ctrl+V of a real screenshot, dropping files on the window, Add file and folder dialogs, model/effort/mode pickers, Stop.
+- By hand: how the startup animation looks in motion (its frames are tested), the Start menu entry.
 - `look` with real videos: phone (turned), HEVC, MKV. HEIC and AVIF pictures are not supported.
 - Updater: a real new version arriving while the app is open; "Open it in the terminal" with a refused version.
-- By hand: folder dialog, model/effort/mode pickers, Stop button (the requests behind them passed in phase 1).
-- Terminal by hand: mouse selection, clicks passed to programs (new, no test), wheel, copy and paste, dragging its border, full-screen programs.
-- `--add-dir`, "always allow" replies, images from Rust.
+- Terminal by hand: mouse selection, clicks passed to programs, wheel, copy and paste, full-screen programs.
+- `--add-dir`, "always allow" for one tool, going back after a compaction (not offered).
 
 ## Known gaps
 - The version check does not try `--resume`. A chat with a timer or background work stays on its old version until it ends.
-- One PowerShell at a time. On a first run, terminal-only commands (`/color`...) are known only after the first message.
-- If `claude` fails at once in its tab, the tab closes without showing why. Pictures in a chat show as a count.
-- After a rewind, a resumed session also shows the dropped branch (step 2a).
+- One PowerShell and one `!command` at a time. Opening the `claude` tab forgets `!` results that were not sent yet.
+- After going back, the old branch shows again if the app closes before something new is said (Claude resumes there too).
+- If `claude` fails at once in its tab, the tab closes without showing why.
 
 ## Open questions (for the owner)
-- Make `look` available in plain terminal sessions too? It needs one entry in the owner's Claude config (`claude mcp add`), so ask first.
-- Which tool for Claude comes next (see 3b in the plan)?
-- The owner will comment on usability later: keep building.
+- A stronger sign when Claude asks or is done (flashing taskbar, sound)? It can disturb a game; now only the window title tells it.
+- Make `look` available in plain terminal sessions too? It needs one entry in the owner's Claude config (`claude mcp add`).
+- Which tool for Claude comes next (3b in the plan)?

@@ -7,6 +7,8 @@ mod changes;
 mod chat;
 mod commands;
 mod history;
+mod icon;
+mod intro;
 mod parked;
 mod rewind;
 mod shell;
@@ -51,6 +53,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_app_id("claude-hud")
             .with_title("Claude HUD")
+            .with_icon(egui::IconData { rgba: icon::rgba(256), width: 256, height: 256 })
             .with_inner_size([1200.0, 800.0])
             .with_min_inner_size([640.0, 400.0]),
         ..Default::default()
@@ -75,6 +78,10 @@ fn main() -> eframe::Result {
             start.terminal_commands = known.split_whitespace().map(str::to_owned).collect();
             let detail = cc.storage.and_then(|s| s.get_string("detail")).unwrap_or_default();
             start.detail = chat::Detail::ALL.into_iter().find(|d| d.name() == detail).unwrap_or_default();
+            // Not in the way of a picture or a first message.
+            let quick = start.shot.is_some() || start.say.is_some();
+            start.intro = cc.storage.and_then(|s| s.get_string("intro")).as_deref() != Some("false");
+            start.skip_intro = quick;
             start.commands |= cc.storage.and_then(|s| s.get_string("commands")).as_deref() == Some("true");
             start.cwd = std::path::absolute(&start.cwd).unwrap_or(start.cwd);
             Ok(Box::new(App::new(&cc.egui_ctx, start)))

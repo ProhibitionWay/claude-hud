@@ -6,6 +6,7 @@ use crate::{
     chat::{Chat, Detail, Item, Shell},
     commands::{self, Action},
     history::{self, Saved},
+    intro,
     parked::{self, Parked},
     rewind::{self, Choice, Files, Rewind},
     shell,
@@ -86,6 +87,9 @@ pub struct Start {
     pub terminal_commands: Vec<String>,
     /// The command panel is open.
     pub commands: bool,
+    /// The animation at the start.
+    pub intro: bool,
+    pub skip_intro: bool,
     pub detail: Detail,
     /// Finds, checks and installs new versions. Without it the app stays on `exe`.
     pub updater: Option<Updater>,
@@ -109,6 +113,9 @@ pub struct App {
     /// The conversation on screen, for messages from threads. Each number is used once.
     generation: u64,
     last_generation: u64,
+    /// The animation is on screen since then.
+    pub intro: Option<Instant>,
+    title: String,
     /// Still at work, but not on screen.
     pub parked: Vec<Parked>,
     closing: Vec<JoinHandle<()>>,
@@ -193,6 +200,8 @@ impl App {
             session: None,
             generation: 0,
             last_generation: 0,
+            intro: (start.intro && !start.skip_intro).then(Instant::now),
+            title: String::new(),
             parked: Vec::new(),
             closing: Vec::new(),
             chat: Chat::default(),
@@ -1676,6 +1685,20 @@ impl App {
         ui.label(RichText::new("/ or Ctrl+Shift+P for commands, Ctrl+/ for all keys").small().color(theme::DIM));
     }
 
+    /// The title tells it in the taskbar, without a sound or taking the focus.
+    fn set_title(&mut self, ui: &Ui) {
+        let all = || std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat));
+        let title = match () {
+            () if all().any(|c| !c.asks.is_empty()) => "Asks you - Claude HUD",
+            () if all().any(|c| c.busy) => "Working - Claude HUD",
+            () => "Claude HUD",
+        };
+        if self.title != title {
+            self.title = title.into();
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title.into()));
+        }
+    }
+
     fn shell_status(&mut self, ui: &mut Ui) {
         if self.shell.is_some() {
             ui.horizontal(|ui| {
@@ -1809,6 +1832,8 @@ impl App {
                     ui.end_row();
                 }
             });
+            ui.separator();
+            ui.checkbox(&mut self.start.intro, "Animation at the start");
         });
     }
 
@@ -1840,6 +1865,17 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.set_title(ui);
+        if let Some(since) = self.intro {
+            if intro::show(ui, since) {
+                return;
+            }
+            self.intro = None;
+            // What ended it may be the start of a message: the field gets its first letters only now.
+            let typed = |e: &egui::Event| if let egui::Event::Text(t) = e { Some(t.clone()) } else { None };
+            self.input.extend(ui.input(|i| i.events.iter().filter_map(typed).collect::<Vec<_>>()));
+            self.cursor_to = Some(usize::MAX);
+        }
         Panel::left("side").default_size(230.0).size_range(160.0..=420.0).show(ui, |ui| self.side(ui));
         if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Backtick)) {
             self.toggle_terminal();
@@ -1865,6 +1901,7 @@ impl eframe::App for App {
         self.keep_commands();
         storage.set_string("folder", self.start.cwd.to_string_lossy().into_owned());
         storage.set_string("detail", self.start.detail.name().into());
+        storage.set_string("intro", self.start.intro.to_string());
         storage.set_string("commands", self.start.commands.to_string());
         storage.set_string("terminal_commands", self.start.terminal_commands.join(" "));
     }

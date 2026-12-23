@@ -2,7 +2,7 @@ use crate::{
     app::{App, Start, Tab},
     attach, changes,
     chat::{Chat, Detail, Item, summary},
-    history,
+    history, icon, intro,
     rewind::{Choice, Files},
 };
 use claude_link::{Event, State, Updater};
@@ -984,6 +984,48 @@ fn changes_are_read_from_git_and_a_line_goes_to_the_message() {
     w.get_by_label("Back to chat").click();
     w.run_steps(3);
     assert!(w.state().changes.is_none());
+}
+
+#[test]
+fn the_start_powers_up_and_the_first_letter_is_kept() {
+    let lit = |t| intro::frame(t).iter().flatten().filter(|c| c.1 != intro::Light::Off).count();
+    let steps: Vec<usize> = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0].map(lit).into();
+    assert!(steps.is_sorted_by(|a, b| a < b), "{steps:?}");
+    for t in [0.3, 1.0] {
+        for row in intro::frame(t) {
+            let shown = |c: &(char, intro::Light)| if c.0 != ' ' && c.1 == intro::Light::Off { '.' } else { c.0 };
+            println!("{}", row.iter().map(shown).collect::<String>());
+        }
+    }
+    assert!(
+        intro::frame(1.0).iter().flatten().all(|c| c.0 == ' ' || c.1 != intro::Light::Off),
+        "all is lit at the end"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let start = || Start { exe: "no-such.exe".into(), cwd: dir.path().into(), intro: true, ..Start::default() };
+    let mut w = window(start());
+    w.run_steps(2);
+    assert!(w.query_by_label("New chat").is_none());
+    w.event(egui::Event::Text("h".into()));
+    w.run_steps(3);
+    w.event(egui::Event::Text("i".into()));
+    w.run_steps(2);
+    assert_eq!(w.state().input, "hi");
+    let mut w = window(start());
+    wait(&mut w, |a| a.intro.is_none());
+    w.run_steps(2);
+    w.get_by_label("New chat");
+}
+
+#[test]
+fn the_icon_is_round_and_bright_in_the_middle() {
+    for size in [16, 256] {
+        let i = icon::rgba(size);
+        let at = |x: u32, y: u32| &i[((y * size + x) * 4) as usize..][..4];
+        assert_eq!(at(0, 0)[3], 0, "clear corners");
+        assert!(at(size / 2, size / 2).iter().all(|c| *c > 200));
+    }
 }
 
 #[test]

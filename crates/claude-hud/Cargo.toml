@@ -17,6 +17,10 @@ png = "0.18"
 similar = "3"
 alacritty_terminal = "0.26"
 
+[build-dependencies]
+png = "0.18"
+winresource = "0.1"
+
 [dev-dependencies]
 egui_kittest = { version = "0.38.1", features = ["eframe"] }
 tempfile = "3.27"

@@ -27,9 +27,24 @@ close a tab." Branch `feature/chats-survive`, from v0.23.0. The owner decides wh
   keeper replays the lines into a `Chat` of its own and goes on with that `Auto`.
 - One app at a time has a conversation; a second window sees it as open elsewhere.
 
+## In the app (design for steps 1 to 3)
+
+- `Start.host: Option<Host>` (`main.rs`: `Host::of_this_user()`; `None` in tests and with `--shot`: our own process as before).
+  `main.rs` gets `--keep <pipe>`: `keeper::keep(pipe, alone::decide, 10 s)`, before anything of the window.
+- `--look-server` in `Start.tools` has to name the keeper's copy (`Host.exe`), else a conversation that goes on locks the app's exe.
+- `start_claude`: with a host `host.start(uuid, options, about)`. `about`: `{"auto": …, "shown": bool, "id": session, "bytes": size of the
+  resumed file at the start, "resume_at": …}`; sent again with `Session::about` when it has changed (compared in `App::logic`).
+- `App::new` gets the `Kept` ones of its folder. A thread per conversation loads the file up to `bytes` (`history::load` with an end and,
+  after a rewind, the line it went back to) and calls `host.attach`; the one with `shown` goes on screen, the others to `parked`.
+- Until `Event::CaughtUp` the lines only fill the `Chat`: no `steer`, no signs, no sound. Then `busy` and the saved `Auto` count.
+- `Window::new` opens a tab for each folder the keeper has something of, whatever "When the app starts" says.
+- `App::finish` (tab closed) ends the conversations; `Window::on_exit` only drops the sessions.
+- `alone.rs`: `Alone` for the keeper: a `Chat` filled from the lines, `steer`, `after_reset`, `saved::uncommitted`.
+
 ## Steps
 
-1. Open: pipes, keeper, `Session` over it, closing and coming back.
+1. Built: pipes (`pipe.rs`), keeper (`keeper.rs`), `Session` over it (`link.rs`), tests with the fake Claude (`tests/keeper.rs`).
+   Open: the app uses them, closing and coming back.
 2. Open: the keeper decides alone while the app is closed.
 3. Open: after a restart of the PC; what the cross of the app asks (only the command terminal still ends with it).
 4. Open: the command terminal.

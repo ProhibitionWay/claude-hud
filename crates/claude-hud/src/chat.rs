@@ -6,6 +6,8 @@ use serde_json::Value;
 pub enum Item {
     User {
         text: String,
+        /// Pictures that went with it.
+        pictures: usize,
         /// Known once Claude has read the message; a rewind needs it.
         uuid: Option<String>,
     },
@@ -88,8 +90,8 @@ impl Chat {
         !self.busy && self.asks.is_empty() && self.tasks == 0 && !self.items.iter().any(timer)
     }
 
-    pub fn said(&mut self, text: &str) {
-        self.items.push(Item::User { text: text.to_owned(), uuid: None });
+    pub fn said(&mut self, text: &str, pictures: usize) {
+        self.items.push(Item::User { text: text.to_owned(), pictures, uuid: None });
         self.busy = true;
     }
 
@@ -152,13 +154,19 @@ impl Chat {
                 }
             }
             Event::User { blocks, uuid, replay, parent: None, .. } => {
+                let mut pictures =
+                    blocks.iter().filter(|b| matches!(b, Block::Other(v) if v["type"] == "image")).count();
                 for b in blocks {
                     match b {
                         Block::ToolResult(r) => self.result(r),
-                        Block::Text(text) => self.user_text(text, uuid.clone(), replay),
-                        Block::Other(v) if v["type"] == "image" => self.note("Image sent", false),
+                        Block::Text(text) => {
+                            self.user_text(text, std::mem::take(&mut pictures), uuid.clone(), replay);
+                        }
                         _ => {}
                     }
+                }
+                if pictures > 0 {
+                    self.user_text(String::new(), pictures, uuid, replay);
                 }
             }
             Event::Ask(ask) => self.asks.push(ask),
@@ -271,11 +279,11 @@ impl Chat {
         }
     }
 
-    fn user_text(&mut self, text: String, uuid: Option<String>, replay: bool) {
+    fn user_text(&mut self, text: String, pictures: usize, uuid: Option<String>, replay: bool) {
         if replay {
             // The echo of what we already show.
             let ours = self.items.iter_mut().find_map(|i| match i {
-                Item::User { text: t, uuid: u @ None } if *t == text => Some(u),
+                Item::User { text: t, uuid: u @ None, .. } if *t == text => Some(u),
                 _ => None,
             });
             if let Some(ours) = ours {
@@ -287,7 +295,7 @@ impl Chat {
             t if t.starts_with("<command-name>") || t.starts_with("<command-message>") => {
                 let part = |tag: &str| between(t, tag).unwrap_or_default().trim().to_owned();
                 let command = format!("{} {}", part("command-name"), part("command-args"));
-                self.items.push(Item::User { text: command.trim().to_owned(), uuid });
+                self.items.push(Item::User { text: command.trim().to_owned(), pictures, uuid });
             }
             t if t.starts_with("<local-command-stdout>") => {
                 let out = between(t, "local-command-stdout").unwrap_or_default();
@@ -298,8 +306,9 @@ impl Chat {
             t if t.starts_with("<task-notification>") => {
                 self.note(between(t, "summary").unwrap_or("Background task ended").trim(), false);
             }
-            t if t.starts_with("<system-reminder>") || t.starts_with("<local-command-caveat>") || t.is_empty() => {}
-            _ => self.items.push(Item::User { text, uuid }),
+            t if t.starts_with("<system-reminder>") || t.starts_with("<local-command-caveat>") => {}
+            "" if pictures == 0 => {}
+            _ => self.items.push(Item::User { text, pictures, uuid }),
         }
     }
 

@@ -1,5 +1,6 @@
 use crate::{
     app::{App, Start, Tab},
+    attach,
     chat::{Chat, Detail, Item, summary},
     history,
 };
@@ -34,7 +35,7 @@ fn recorded_session_becomes_a_chat() {
 #[test]
 fn echo_completes_our_message_instead_of_repeating_it() {
     let mut chat = Chat::default();
-    chat.said("hi");
+    chat.said("hi", 0);
     let echo = json!({"type":"user","uuid":"u1","isReplay":true,"message":{"role":"user","content":"hi"}});
     chat.apply(Event::parse(&echo.to_string()));
     assert_eq!(chat.items.len(), 1);
@@ -244,8 +245,8 @@ fn keys_do_the_everyday_things() {
     let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
     w.run_steps(12);
     w.state_mut().chat = Chat::default();
-    w.state_mut().chat.said("first");
-    w.state_mut().chat.said("second");
+    w.state_mut().chat.said("first", 0);
+    w.state_mut().chat.said("second", 0);
     w.run_steps(3);
     let press = |w: &mut Harness<'static, App>, m, k| {
         w.key_press_modifiers(m, k);
@@ -284,7 +285,7 @@ fn keys_do_the_everyday_things() {
 fn clear_empties_the_screen_but_keeps_what_waits() {
     let mut chat = Chat::default();
     for text in ["one", "/clear", "two"] {
-        chat.said(text);
+        chat.said(text, 0);
     }
     chat.apply(Event::parse(r#"{"type":"conversation_reset","trigger":"clear"}"#));
     let left: Vec<_> =
@@ -592,6 +593,157 @@ fn live_checked_version_takes_over_the_open_conversation() {
     assert_eq!(w.state().chat.session_id, id);
     assert!(!w.state().outdated && w.state().start.exe == good.exe);
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// A project with a space in a folder name, for `@`.
+fn project() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("my docs/deep")).unwrap();
+    for (file, text) in
+        [("app.rs", "x"), ("note.txt", "The secret word is PELICAN."), ("my docs/deep/note two.txt", "x")]
+    {
+        std::fs::write(dir.path().join(file), text).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn mentions_are_found_at_the_cursor() {
+    let at = |text: &str, cursor: usize| attach::mention(text, Some(cursor)).map(|(r, q)| (r.start, r.end, q));
+    assert_eq!(at("see @src/a now", 10), Some((4, 10, "src/a".into())));
+    assert_eq!(at("see @src/a now", 6), Some((4, 10, "s".into())), "the whole word is replaced");
+    assert_eq!(at("é @", 3), Some((3, 4, String::new())), "bytes, not characters");
+    assert_eq!(at("@\"my do", 7), Some((0, 7, "my do".into())));
+    assert_eq!(at("@a\\b", 4), Some((0, 4, "a/b".into())));
+    for (text, cursor) in [("me@mail.com", 11), ("see @a now", 10), ("@\"a b\" ", 7), ("none", 4)] {
+        assert_eq!(at(text, cursor), None, "{text}");
+    }
+}
+
+#[test]
+fn files_come_from_git_or_the_folder_and_the_best_first() {
+    let dir = project();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git").args(args).current_dir(dir.path()).output().unwrap().status.success()
+        );
+    };
+    let mut all = attach::files(dir.path());
+    all.sort();
+    assert_eq!(all, ["app.rs", "my docs/", "my docs/deep/", "my docs/deep/note two.txt", "note.txt"]);
+    assert_eq!(attach::matching(&all, "NOTE"), ["note.txt", "my docs/deep/note two.txt"]);
+    assert_eq!(attach::matching(&all, "my docs/")[0], "my docs/");
+    git(&["init", "-q"]);
+    std::fs::write(dir.path().join(".gitignore"), "app.rs").unwrap();
+    let all = attach::files(dir.path());
+    assert!(all.iter().any(|f| f == "my docs/deep/note two.txt") && !all.iter().any(|f| f == "app.rs"), "{all:?}");
+}
+
+#[test]
+fn a_file_is_picked_and_escape_closes_the_menu() {
+    let dir = project();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(12);
+    w.event(egui::Event::Text("read @tw".into()));
+    let row = "my docs/deep/note two.txt";
+    wait(&mut w, |a| a.found_files().iter().any(|f| f == row));
+    w.run_steps(3);
+    w.key_press(egui::Key::Enter);
+    w.run_steps(3);
+    assert_eq!(w.state().input, "read @\"my docs/deep/note two.txt\" ");
+    w.event(egui::Event::Text("and @app".into()));
+    w.run_steps(3);
+    w.get_by_label("app.rs").click();
+    w.run_steps(3);
+    assert!(w.state().input.ends_with("and @app.rs "), "{}", w.state().input);
+    w.event(egui::Event::Text("@no".into()));
+    w.run_steps(3);
+    assert!(w.query_by_label("note.txt").is_some(), "{:?} {:?}", w.state().input, w.state().found_files());
+    w.key_press(egui::Key::Escape);
+    w.run_steps(3);
+    assert!(w.query_by_label("note.txt").is_none());
+    w.key_press(egui::Key::Enter);
+    w.run_steps(3);
+    assert_eq!(w.state().input, "", "sent as written");
+}
+
+fn paste(w: &mut Harness<'static, App>, color: egui::Color32) {
+    w.event(egui::Event::PasteImage(egui::ColorImage::filled([2000, 1000], color).into()));
+    w.run_steps(1);
+}
+
+#[test]
+fn pictures_are_pasted_dropped_and_removed() {
+    let dir = project();
+    std::fs::write(dir.path().join("bad.png"), "no picture").unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(12);
+    paste(&mut w, egui::Color32::BLUE);
+    wait(&mut w, |a| a.pictures.len() == 1);
+    w.run_steps(3);
+    let content = attach::content("", &w.state().pictures);
+    assert_eq!((content.as_array().unwrap().len(), &content[0]["type"]), (1, &json!("image")), "no empty text");
+    assert_eq!(attach::content("hi", &w.state().pictures)[1], json!({"type":"text","text":"hi"}));
+    w.get_by_label("Remove Pasted picture").click();
+    w.run_steps(3);
+    assert!(w.state().pictures.is_empty());
+    w.state_mut().add(dir.path().join("bad.png"));
+    wait(&mut w, |a| matches!(a.chat.items.last(), Some(Item::Note { text, error: true }) if text.contains("bad.png")));
+    w.state_mut().add(dir.path().join("my docs/deep/note two.txt"));
+    assert_eq!(w.state().input, "@\"my docs/deep/note two.txt\" ");
+}
+
+#[test]
+fn a_picture_belongs_to_its_message() {
+    let image = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}});
+    let line = |content: serde_json::Value| {
+        json!({"type":"user","uuid":"u1","isReplay":true,"message":{"role":"user","content":content}}).to_string()
+    };
+    let with_text = line(json!([image, {"type":"text","text":"what?"}]));
+    let alone = line(json!([image, image]));
+    let mut chat = Chat::default();
+    chat.said("what?", 1);
+    chat.said("", 2);
+    chat.apply(Event::parse(&with_text));
+    chat.apply(Event::parse(&alone));
+    assert_eq!(chat.items.len(), 2, "the echo adds nothing");
+    assert!(chat.items.iter().all(|i| matches!(i, Item::User { uuid: Some(_), .. })));
+    let mut saved = Chat::default();
+    saved.apply_saved(&with_text);
+    saved.apply_saved(&alone);
+    let count = |i: &Item| if let Item::User { pictures, .. } = i { *pictures } else { 0 };
+    assert_eq!(saved.items.iter().map(count).collect::<Vec<_>>(), [1, 2]);
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_file_and_a_picture_go_along() {
+    let dir = project();
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        extra_args: ["--setting-sources", "project", "--permission-mode", "default", "--tools", ""]
+            .map(str::to_owned)
+            .into(),
+        ..Start::default()
+    });
+    w.run_steps(12);
+    paste(&mut w, egui::Color32::BLUE);
+    w.state_mut().input = "Which colour is the picture, and what is the secret word in @note.txt ?".into();
+    w.run_steps(1);
+    // At once: the message waits for the picture.
+    w.get_by_label("Send").click();
+    wait(&mut w, |a| a.chat.busy);
+    wait(&mut w, |a| !a.chat.busy);
+    let Some(Item::Text(answer)) = w.state().chat.items.last() else { panic!("no answer") };
+    assert!(answer.contains("PELICAN") && answer.to_lowercase().contains("blue"), "{answer}");
+    let users = w.state().chat.items.iter().filter(|i| matches!(i, Item::User { uuid: Some(_), pictures: 1, .. }));
+    assert_eq!(users.count(), 1);
+    let id = w.state().chat.session_id.clone().unwrap();
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+    assert!(history::sessions(dir.path()).iter().any(|s| s.id == id), "listed, though a picture comes first");
 }
 
 #[track_caller]

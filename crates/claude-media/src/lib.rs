@@ -1,9 +1,11 @@
 //! Pictures and videos. `look` makes the small images Claude asks for, `server` offers it to Claude over MCP.
 
+mod attach;
 mod look;
 mod server;
 mod video;
 
+pub use attach::{Attachment, attach_file, attach_pixels};
 pub use look::{Look, Seen, look};
 pub use server::serve;
 pub use video::Video;
@@ -14,6 +16,11 @@ use std::path::Path;
 /// Told by the name, like Windows does.
 pub fn is_video(path: &Path) -> bool {
     has_ending(path, &["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "mpg", "mpeg", "ts", "m2ts", "3gp"])
+}
+
+/// A picture Claude can get. The same formats as the `image` features in Cargo.toml.
+pub fn is_picture(path: &Path) -> bool {
+    has_ending(path, &["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "ico"])
 }
 
 fn has_ending(path: &Path, list: &[&str]) -> bool {

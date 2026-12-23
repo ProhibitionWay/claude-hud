@@ -1,7 +1,8 @@
-//! Claude HUD: `claude-hud [folder] [--model M] [--say TEXT] [--terminal COMMAND] [--commands] [--shot FILE.png] [-- options for claude]`.
+//! Claude HUD: `claude-hud [folder] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--commands] [--shot FILE.png] [-- options for claude]`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod attach;
 mod chat;
 mod commands;
 mod history;
@@ -30,6 +31,7 @@ fn main() -> eframe::Result {
         match a.as_str() {
             "--model" => start.model = args.next(),
             "--say" => start.say = args.next(),
+            "--file" => start.files.extend(args.next().and_then(|f| std::path::absolute(f).ok())),
             "--terminal" => start.terminal = args.next(),
             "--commands" => start.commands = true,
             "--shot" => start.shot = args.next().map(PathBuf::from),

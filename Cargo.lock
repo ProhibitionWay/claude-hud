@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "claude-hud"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "alacritty_terminal",
  "claude-link",
@@ -602,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "claude-link"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "claude-media"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "base64",
  "image",

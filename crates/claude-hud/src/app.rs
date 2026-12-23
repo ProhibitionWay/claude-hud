@@ -1,13 +1,15 @@
 //! The window: session list on the left, conversation in the middle, input below.
 
 use crate::{
+    attach::{self, Pick, Picture},
     chat::{Chat, Detail, Item},
     commands::{self, Action},
     history::{self, Saved},
     terminal::Terminal,
     theme, view,
 };
-use claude_link::{Event, Options, Session, State, Updater, dotted, parse_version};
+use claude_link::{Event, Options, Session, State, Updater, dotted, parse_version, request};
+use claude_media::Attachment;
 use eframe::egui::{self, Align, ComboBox, Key, KeyboardShortcut, Layout, Modifiers, Panel, RichText, ScrollArea, Ui};
 use egui_commonmark::CommonMarkCache;
 use serde_json::{Value, json};
@@ -27,6 +29,12 @@ enum Msg {
     Projects(Vec<PathBuf>),
     Modes(Vec<String>),
     Folder(PathBuf),
+    /// Files of this folder, for `@`.
+    Files(PathBuf, Vec<String>),
+    /// Files to give to Claude.
+    Add(Vec<PathBuf>),
+    /// A picture is ready to be sent: its name.
+    Picture(String, Result<Attachment, String>),
     /// The chat process has ended: open the session in the terminal, with this command.
     Moved(u64, Option<String>),
     /// The terminal Claude has ended (`false`: it would not): go on with this session here.
@@ -39,6 +47,8 @@ enum Msg {
 
 /// How often the app lets Claude update itself, and looks for a version that another window installed.
 const UPDATE: Duration = Duration::from_secs(6 * 3600);
+/// The list of files for `@` is read again after this.
+const FILES: Duration = Duration::from_secs(10);
 const LOOK: Duration = Duration::from_secs(60);
 /// After a check that could not decide or an update that failed.
 const RETRY: Duration = Duration::from_secs(3600);
@@ -50,6 +60,8 @@ pub struct Start {
     pub model: Option<String>,
     /// First message, sent at once.
     pub say: Option<String>,
+    /// Put in the message field: pictures are attached, others mentioned.
+    pub files: Vec<PathBuf>,
     /// Saves a picture of the window here once Claude is done or asks something, then quits. For checking the look.
     pub shot: Option<PathBuf>,
     pub extra_args: Vec<String>,
@@ -92,10 +104,22 @@ pub struct App {
     context: Option<f64>,
     pub input: String,
     menu_pick: usize,
+    /// Escape closed the menu for what is being typed.
+    menu_off: bool,
+    files: Vec<String>,
+    files_read: Option<Instant>,
+    /// Files that fit the text behind the `@`.
+    found: Option<(String, Vec<String>)>,
+    /// They go with the next message.
+    pub pictures: Vec<Picture>,
+    /// So many are still being made smaller.
+    loading: usize,
+    /// Send as soon as they are ready.
+    send_then: bool,
     /// The message field gets the focus on the next frame.
     want_focus: bool,
-    /// The app wrote the message: the cursor goes behind it.
-    cursor_to_end: bool,
+    /// The app wrote in the message field: the cursor goes here, in characters.
+    cursor_to: Option<usize>,
     command_search: String,
     session_search: String,
     /// The list of keys is on screen.
@@ -128,7 +152,7 @@ pub struct App {
     /// The open conversation still runs in the old version.
     pub outdated: bool,
     /// The old process is ending; messages wait here for the new one.
-    switching: Option<Vec<String>>,
+    switching: Option<Vec<Value>>,
 }
 
 impl App {
@@ -150,8 +174,15 @@ impl App {
             context: None,
             input: String::new(),
             menu_pick: 0,
+            menu_off: false,
+            files: Vec::new(),
+            files_read: None,
+            found: None,
+            pictures: Vec::new(),
+            loading: 0,
+            send_then: false,
             want_focus: true,
-            cursor_to_end: false,
+            cursor_to: None,
             command_search: String::new(),
             session_search: String::new(),
             keys: false,
@@ -185,8 +216,17 @@ impl App {
         app.read_modes();
         app.background(|| Msg::Projects(history::projects()));
         app.open_folder(app.start.cwd.clone());
+        let files = std::mem::take(&mut app.start.files);
         if let Some(text) = app.start.say.take() {
-            app.say(text);
+            if files.is_empty() {
+                app.say(text);
+            } else {
+                app.input = text;
+                app.send_then = true;
+            }
+        }
+        for file in files {
+            app.add(file);
         }
         if let Some(command) = app.start.terminal.take() {
             app.toggle_terminal();
@@ -275,9 +315,9 @@ impl App {
 
     fn switched(&mut self) {
         self.launch(self.saved());
-        for text in self.switching.take().unwrap_or_default() {
+        for content in self.switching.take().unwrap_or_default() {
             if let Some(s) = &self.session {
-                s.say(&text);
+                s.send(request::user_content(content));
             }
         }
     }
@@ -382,6 +422,9 @@ impl App {
         self.projects.insert(0, cwd.clone());
         self.start.cwd = cwd;
         self.sessions.clear();
+        self.files.clear();
+        self.files_read = None;
+        self.found = None;
         self.new_chat();
     }
 
@@ -608,6 +651,22 @@ impl App {
                 }
                 Msg::Modes(modes) => self.modes = modes,
                 Msg::Folder(cwd) => self.open_folder(cwd),
+                Msg::Files(cwd, list) if cwd == self.start.cwd => {
+                    self.files = list;
+                    self.found = None;
+                }
+                Msg::Files(..) => {}
+                Msg::Add(files) => files.into_iter().for_each(|f| self.add(f)),
+                Msg::Picture(name, picture) => {
+                    self.loading -= 1;
+                    match picture {
+                        Ok(a) => self.pictures.push(Picture::new(&self.ctx, name, a)),
+                        Err(e) => {
+                            self.send_then = false;
+                            self.chat.note(format!("Could not add {name}: {e}"), true);
+                        }
+                    }
+                }
             }
         }
     }
@@ -678,24 +737,30 @@ impl App {
                 // What is already written becomes what the command is about.
                 let written = if self.input.starts_with('/') { "" } else { self.input.trim() };
                 self.input = format!("{command} {written}");
-                self.cursor_to_end = true;
+                self.cursor_to = Some(usize::MAX);
             }
             None => {}
         }
     }
 
     pub fn say(&mut self, text: String) {
+        self.tell(text, Vec::new());
+    }
+
+    fn tell(&mut self, text: String, pictures: Vec<Picture>) {
         let command = text.strip_prefix('/').and_then(|t| t.split_whitespace().next());
         let reported = |c: &str| self.info["commands"].as_array().is_some_and(|all| all.iter().any(|r| r["name"] == c));
         let in_terminal =
             |c: &str| self.terminal_commands().iter().any(|t| t == c) || commands::is_screen(c) && !reported(c);
         if command.is_some_and(in_terminal) {
+            self.pictures = pictures;
             self.open_tab(Some(text));
             return;
         }
+        let content = attach::content(&text, &pictures);
         if let Some(waiting) = &mut self.switching {
-            self.chat.said(&text);
-            waiting.push(text);
+            self.chat.said(&text, pictures.len());
+            waiting.push(content);
             return;
         }
         if self.chat.ended || self.session.is_none() {
@@ -704,8 +769,89 @@ impl App {
             self.launch(self.chat.session_id.clone());
         }
         if let Some(s) = &self.session {
-            s.say(&text);
-            self.chat.said(&text);
+            s.send(request::user_content(content));
+            self.chat.said(&text, pictures.len());
+        }
+    }
+
+    /// Gives a file to Claude: a picture goes along, any other file is mentioned, and Claude reads it.
+    pub fn add(&mut self, file: PathBuf) {
+        self.want_focus = true;
+        if claude_media::is_picture(&file) && file.is_file() {
+            let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            self.loading += 1;
+            self.background(move || Msg::Picture(name, claude_media::attach_file(&file)));
+            return;
+        }
+        let path = file.strip_prefix(&self.start.cwd).unwrap_or(&file).to_string_lossy().replace('\\', "/");
+        if !self.input.is_empty() && !self.input.ends_with(char::is_whitespace) {
+            self.input.push(' ');
+        }
+        self.input += &(attach::written(&path) + " ");
+        self.cursor_to = Some(usize::MAX);
+    }
+
+    #[cfg(test)]
+    pub fn found_files(&self) -> &[String] {
+        self.found.as_ref().map_or(&[], |f| &f.1)
+    }
+
+    /// Pictures from the clipboard and files dropped on the window.
+    fn take_given(&mut self, ui: &mut Ui) {
+        let terminal = self.terminal_open && self.terminal.as_ref().is_some_and(|t| t.focused);
+        let mut pasted = Vec::new();
+        if !terminal {
+            ui.input_mut(|i| {
+                i.events.retain(|e| match e {
+                    egui::Event::PasteImage(image) => {
+                        pasted.push(image.clone());
+                        false
+                    }
+                    _ => true,
+                })
+            });
+        }
+        for image in pasted {
+            self.want_focus = true;
+            self.loading += 1;
+            self.background(move || {
+                let rgba = image.pixels().iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
+                let made = claude_media::attach_pixels(image.width() as u32, image.height() as u32, rgba);
+                Msg::Picture("Pasted picture".into(), made)
+            });
+        }
+        let (dropped, hovers) = ui.input(|i| (i.raw.dropped_files.clone(), !i.raw.hovered_files.is_empty()));
+        for path in dropped.into_iter().map(|f| f.path().to_owned()) {
+            self.add(path);
+        }
+        if hovers {
+            ui.label(
+                RichText::new("Drop it: a picture is sent along, any other file is mentioned").color(theme::ACCENT),
+            );
+        }
+    }
+
+    /// The pictures that go with the next message.
+    fn attached(&mut self, ui: &mut Ui) {
+        if self.pictures.is_empty() && self.loading == 0 {
+            return;
+        }
+        let mut remove = None;
+        ui.horizontal_wrapped(|ui| {
+            for (i, p) in self.pictures.iter().enumerate() {
+                ui.add(egui::Image::new(&p.preview).max_height(44.0)).on_hover_text(&p.about);
+                let x = ui.small_button("✖").on_hover_text("Leave this picture out");
+                x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove {}", p.name)));
+                if x.clicked() {
+                    remove = Some(i);
+                }
+            }
+            if self.loading > 0 {
+                ui.spinner();
+            }
+        });
+        if let Some(i) = remove {
+            self.pictures.remove(i);
         }
     }
 
@@ -864,20 +1010,38 @@ impl App {
         }
     }
 
-    /// Commands that fit what is typed: (name, description, hint).
-    fn menu(&self) -> Vec<(String, String, String)> {
+    /// What fits the command or the `@file` being typed.
+    fn menu(&mut self, cursor: Option<usize>) -> Vec<Pick> {
+        if let Some((range, query)) = attach::mention(&self.input, cursor) {
+            if self.files_read.is_none_or(|t| t.elapsed() > FILES) {
+                self.files_read = Some(Instant::now());
+                let cwd = self.start.cwd.clone();
+                self.background(move || Msg::Files(cwd.clone(), attach::files(&cwd)));
+            }
+            if self.found.as_ref().is_none_or(|f| f.0 != query) {
+                let found = attach::matching(&self.files, &query);
+                self.found = Some((query, found));
+            }
+            let found = self.found.iter().flat_map(|f| &f.1);
+            return found.map(|f| Pick { line: f.clone(), put: attach::written(f), over: range.clone() }).collect();
+        }
         let Some(typed) = self.input.strip_prefix('/').filter(|t| !t.contains(char::is_whitespace)) else {
             return Vec::new();
         };
         let typed = typed.to_lowercase();
-        let text = |c: &Value, key: &str| c[key].as_str().unwrap_or_default().to_owned();
         let all = self.info["commands"].as_array().into_iter().flatten();
-        let mut found: Vec<_> = all
-            .map(|c| (text(c, "name"), text(c, "description"), text(c, "argumentHint")))
-            .filter(|c| c.0.to_lowercase().contains(&typed))
-            .collect();
-        found.sort_by_key(|c| !c.0.to_lowercase().starts_with(&typed));
-        found
+        let mut found: Vec<_> = all.filter(|c| lower(&c["name"]).contains(&typed)).collect();
+        found.sort_by_key(|c| !lower(&c["name"]).starts_with(&typed));
+        let pick = |c: &Value| {
+            let text = |key: &str| c[key].as_str().unwrap_or_default();
+            let about = text("description").lines().next().unwrap_or_default();
+            Pick {
+                line: format!("/{} {}   {about}", text("name"), text("argumentHint")),
+                put: format!("/{}", text("name")),
+                over: 0..self.input.len(),
+            }
+        };
+        found.into_iter().map(pick).collect()
     }
 
     fn bottom(&mut self, ui: &mut Ui) {
@@ -889,10 +1053,21 @@ impl App {
                 self.chat.answered(&id);
             }
         }
+        self.take_given(ui);
         self.status(ui);
         let field = ui.make_persistent_id("message");
         let focused = ui.memory(|m| m.has_focus(field));
-        let menu = self.menu();
+        let cursor = egui::TextEdit::load_state(ui.ctx(), field).and_then(|s| s.cursor.char_range());
+        let mut menu = self.menu(cursor.map(|c| c.primary.index.into()));
+        self.menu_off &= !menu.is_empty();
+        // Escape has already taken the focus from the field.
+        if !menu.is_empty() && !self.menu_off && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.menu_off = true;
+            self.want_focus = true;
+        }
+        if self.menu_off {
+            menu.clear();
+        }
         self.menu_pick = self.menu_pick.min(menu.len().saturating_sub(1));
         let mut pick = None;
         let mut send = false;
@@ -918,7 +1093,7 @@ impl App {
                 }
                 // Up in an empty field brings back earlier messages, as in the terminal.
                 let ours = self.chat.items.iter().rev().filter_map(|i| match i {
-                    Item::User { text, .. } => Some(text),
+                    Item::User { text, .. } if !text.is_empty() => Some(text),
                     _ => None,
                 });
                 let ours: Vec<&String> = ours.collect();
@@ -936,12 +1111,12 @@ impl App {
                     if self.recalled != before {
                         let text = self.recalled.checked_sub(1).map(|n| ours[n].clone());
                         self.input = text.unwrap_or_default();
-                        self.cursor_to_end = true;
+                        self.cursor_to = Some(usize::MAX);
                     }
                 }
             }
             if key(Key::Enter) {
-                let whole = menu.get(self.menu_pick).is_none_or(|c| self.input[1..] == c.0);
+                let whole = menu.get(self.menu_pick).is_none_or(|p| self.input[p.over.clone()] == p.put);
                 if whole {
                     send = true;
                 } else {
@@ -951,10 +1126,9 @@ impl App {
         }
         if !menu.is_empty() {
             ScrollArea::vertical().id_salt("menu").max_height(200.0).show(ui, |ui| {
-                for (i, (name, about, hint)) in menu.iter().enumerate() {
+                for (i, entry) in menu.iter().enumerate() {
                     let on = i == self.menu_pick;
-                    let line = format!("/{name} {hint}   {}", about.lines().next().unwrap_or_default());
-                    let r = ui.add(egui::Button::selectable(on, line).truncate());
+                    let r = ui.add(egui::Button::selectable(on, &entry.line).truncate());
                     if on && focused {
                         r.scroll_to_me(None);
                     }
@@ -964,37 +1138,53 @@ impl App {
                 }
             });
         }
-        if let Some((name, ..)) = pick.and_then(|p| menu.get(p)) {
-            self.input = format!("/{name} ");
-            self.cursor_to_end = true;
+        if let Some(p) = pick.and_then(|p| menu.get(p)) {
+            let rest = &self.input[p.over.end..];
+            let rest = rest.strip_prefix(' ').unwrap_or(rest);
+            let start = format!("{}{} ", &self.input[..p.over.start], p.put);
+            self.cursor_to = Some(start.chars().count());
+            self.input = start + rest;
+            self.menu_pick = 0;
         }
-        if std::mem::take(&mut self.cursor_to_end) {
+        if let Some(to) = self.cursor_to.take() {
             let mut state = egui::TextEdit::load_state(ui.ctx(), field).unwrap_or_default();
-            let end = egui::text::CCursor::new(self.input.chars().count());
+            let end = egui::text::CCursor::new(to.min(self.input.chars().count()));
             state.cursor.set_char_range(Some(egui::text::CCursorRange::one(end)));
             state.store(ui.ctx(), field);
-            ui.memory_mut(|m| m.request_focus(field));
+            self.want_focus = true;
         }
+        self.attached(ui);
         let rows = self.input.lines().count().clamp(2, 10);
         let edit = egui::TextEdit::multiline(&mut self.input)
             .id(field)
             .hint_text(if self.chat.busy {
                 "Add something. Claude reads it after the current step"
             } else {
-                "Message Claude. Enter sends, Shift+Enter makes a new line, / shows commands"
+                "Message Claude. Enter sends, Shift+Enter makes a new line, / shows commands, @ files"
             })
             .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
             .lock_focus(true)
             .desired_rows(rows)
             .desired_width(f32::INFINITY);
+        ScrollArea::vertical().id_salt("input").max_height(220.0).show(ui, |ui| ui.add(edit));
+        // Behind the field: it gives the focus away when the click was on something else, like the menu.
         if std::mem::take(&mut self.want_focus) {
             ui.memory_mut(|m| m.request_focus(field));
         }
-        ScrollArea::vertical().id_salt("input").max_height(220.0).show(ui, |ui| ui.add(edit));
         ui.horizontal(|ui| {
             self.pickers(ui);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 send |= ui.button(RichText::new("Send").color(theme::ACCENT)).clicked();
+                let about = "Send a picture along or mention a file. You can also drop it here, or paste a picture";
+                if ui.button("Add file").on_hover_text(about).clicked() {
+                    let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), self.start.cwd.clone());
+                    thread::spawn(move || {
+                        if let Some(files) = rfd::FileDialog::new().set_directory(from).pick_files() {
+                            let _ = tx.send(Msg::Add(files));
+                            ctx.request_repaint();
+                        }
+                    });
+                }
                 if self.chat.busy {
                     let stop = ui.button(RichText::new("Stop").color(theme::BAD)).on_hover_text("Esc").clicked();
                     if stop || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -1004,10 +1194,17 @@ impl App {
                 }
             });
         });
-        if send && !self.input.trim().is_empty() {
-            let text = std::mem::take(&mut self.input);
-            self.to_end = true;
-            self.say(text.trim().to_owned());
+        if (send || self.send_then) && self.loading > 0 {
+            self.send_then = true;
+        } else if send || self.send_then {
+            self.send_then = false;
+            let text = self.input.trim().to_owned();
+            if !text.is_empty() || !self.pictures.is_empty() {
+                self.input.clear();
+                self.to_end = true;
+                let pictures = std::mem::take(&mut self.pictures);
+                self.tell(text, pictures);
+            }
         }
         ui.add_space(4.0);
     }
@@ -1174,6 +1371,8 @@ impl App {
         const KEYS: &[(&str, &str)] = &[
             ("Enter", "Send"),
             ("Shift+Enter", "New line"),
+            ("@", "Mention a file; Claude reads it"),
+            ("Ctrl+V", "Paste text or a picture"),
             ("Up / Down", "Earlier messages, in an empty field"),
             ("Esc", "Stop Claude"),
             ("Alt+Y / Alt+N", "Allow or deny what Claude asks"),
@@ -1261,6 +1460,10 @@ impl eframe::App for App {
             let _ = t.join();
         }
     }
+}
+
+fn lower(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_lowercase()
 }
 
 /// Dropdowns have no label on screen; screen readers and tests need one.

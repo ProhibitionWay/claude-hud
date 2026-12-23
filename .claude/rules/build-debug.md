@@ -34,3 +34,5 @@ paths:
   `with_active(false)` and an off-screen position did not stop eframe from taking it. Git Bash turns a `/color` argument into a path.
 - 2026-12-23: clippy beside the tests: give it its own folder (`CARGO_TARGET_DIR=target/clippy`), else they wait for each other.
 - 2026-12-23: egui: a right-to-left row in a scroll area takes the whole height: give it a size (`allocate_ui_with_layout`).
+- 2026-12-23: egui: a text field gives up the focus on a click elsewhere (a menu row too) in the same frame: ask for it after drawing
+  the field. Escape takes the focus before our code runs: don't handle it under `if focused`.

@@ -64,7 +64,7 @@ fn crop(image: DynamicImage, region: Option<[f64; 4]>) -> Result<DynamicImage, S
     Ok(image.crop_imm(left, top, width, height))
 }
 
-fn shrink(image: DynamicImage, size: u32) -> DynamicImage {
+pub(crate) fn shrink(image: DynamicImage, size: u32) -> DynamicImage {
     let size = size.clamp(16, 2576);
     if image.width().max(image.height()) <= size { image } else { image.resize(size, size, FilterType::CatmullRom) }
 }
@@ -108,7 +108,7 @@ fn clock(seconds: f64) -> String {
     format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
 }
 
-fn encode(image: &DynamicImage) -> Result<(Vec<u8>, &'static str), String> {
+pub(crate) fn encode(image: &DynamicImage) -> Result<(Vec<u8>, &'static str), String> {
     let mut png = Vec::new();
     image.write_to(&mut Cursor::new(&mut png), ImageFormat::Png).map_err(|e| e.to_string())?;
     if png.len() <= LOSSLESS {

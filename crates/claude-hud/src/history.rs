@@ -135,7 +135,13 @@ fn title(file: &Path) -> Option<String> {
     };
     let said = || {
         first(file, |v| {
-            let text = v["message"]["content"].as_str().or_else(|| v["message"]["content"][0]["text"].as_str())?;
+            let content = &v["message"]["content"];
+            let blocks = || content.as_array().into_iter().flatten();
+            // Pictures come before the text.
+            let text = content
+                .as_str()
+                .or_else(|| blocks().find_map(|b| b["text"].as_str()))
+                .or_else(|| blocks().any(|b| b["type"] == "image").then_some("Picture"))?;
             let plain = v["type"] == "user" && v["isMeta"] != true && !text.trim_start().starts_with('<');
             plain.then(|| text.trim().lines().next().unwrap_or_default().chars().take(80).collect())
         })

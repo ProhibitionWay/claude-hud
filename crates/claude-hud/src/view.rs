@@ -65,10 +65,16 @@ pub fn unit(ui: &mut Ui, md: &mut CommonMarkCache, items: &[Item], detail: Detai
 fn item(ui: &mut Ui, md: &mut CommonMarkCache, item: &Item, detail: Detail) {
     let all = detail == Detail::Everything;
     match item {
-        Item::User { text, .. } => {
+        Item::User { text, pictures, .. } => {
             card(theme::ACCENT.gamma_multiply(0.5)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(text);
+                if !text.is_empty() {
+                    ui.label(text);
+                }
+                if *pictures > 0 {
+                    let count = if *pictures == 1 { "1 picture".into() } else { format!("{pictures} pictures") };
+                    ui.label(RichText::new(count).small().color(theme::DIM));
+                }
             });
         }
         Item::Text(text) => markdown(ui, md, text),

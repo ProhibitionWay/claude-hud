@@ -1,13 +1,11 @@
 # HANDOFF
 
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
-without breaking..
+without breaking.
 
-**Phase:** 1 to 5 and hidden window control (3e) are built, settings per project (v0.19.0) and permission rules (v0.20.1, also from a question in the chat). Auto modes: compacting, Auto-Run, Auto-Restart, going on after a reset (v0.23.0). Tabs can be dragged into windows of their own (v0.24.0). Jarvis shows what Claude does (v0.25.0). Conversations and terminals go on without the window (v0.26.0, collaborator), with a setting and an icon by the clock (v0.27.0). What is not native works in the `claude` tab: `docs/PARITY.md`.
+**Phase:** 1 to 5 and hidden window control (3e) are built, settings per project (v0.19.0) and permission rules (v0.20.1, also from a question in the chat). Auto modes: compacting, Auto-Run, Auto-Restart, going on after a reset (v0.23.0). Tabs can be dragged into windows of their own (v0.24.0). Jarvis shows what Claude does (v0.25.0). Conversations and terminals go on without the window (v0.26.0, collaborator), with a setting and an icon by the clock (v0.27.0); the rest of `chats-survive` is merged (v0.27.1). What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 ## Next steps
-0. **First: merge `origin/feature/chats-survive`** (owner's yes, 2026-12-23): 3 new commits up to `bb5c41a`, tests and a fix in `keeper.rs` `known`.
-   One conflict, `tests.rs`: keep both sides. Then all checks and `tools/close.ps1`; ask before the push.
 1. **Work on the app itself** with the owner: what they saw while using it comes first.
 2. Movable panes (3d in the plan), more native screens ("Tab" in `docs/PARITY.md`).
 
@@ -34,7 +32,8 @@ without breaking..
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.27.0` (2026-12-23).
+- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.27.1` (2026-12-23).
+- News for the collaborator's Claude: `docs/NOTE-FOR-OMICRONVEGA.md` (up to v0.27.1); write it anew when there is more to tell.
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.

@@ -3,6 +3,8 @@
 For the Claude (and the person) working on this repo from another PC. "The owner" is ProhibitionWay, who runs the project; "your user" is the
 person you work with. Read this whole file at the start of a session, before you change anything.
 
+**News for your user:** `docs/NOTE-FOR-OMICRONVEGA.md`. If they haven't heard it yet, tell them first.
+
 `CLAUDE.md` in this repo loads by itself and was written for the owner's PC. Its rules on code, tests and short answers apply to you
 too. **For git, this file wins.** What does not apply to you is listed under "Differences on your PC".
 

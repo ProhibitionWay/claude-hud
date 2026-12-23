@@ -52,3 +52,5 @@ paths:
   elsewhere), so drop `Event::PointerGone` in an egui plugin (`input_hook`) for the test. `PrintWindow` shows no OpenGL there and eframe
   takes no screenshot of a second window: read the pixels in a paint callback. Kill the app within 30 s, else it saves over the owner's state.
 - 2026-12-23: `tools/hidden.ps1` without `--shot` uses the real keeper and so the conversations of the owner; with `--shot` there is none.
+- 2026-12-23: looping a test: take the exe from the `Executable` lines of `cargo test --no-run` (now under `target/debug/build/`) and count the
+  `test result` lines; a wrong path looked like 30 passes. `cargo test` stops at the first crate that fails: `--no-fail-fast`.

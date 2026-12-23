@@ -3931,3 +3931,86 @@ fn a_chat_comes_back_and_new_words_start_another() {
     host.end_rest().into_iter().for_each(|t| t.join().unwrap());
     keeper.join().unwrap();
 }
+
+/// Whatever is in the log, nothing is wider than the window, also after it was made smaller.
+#[test]
+fn the_log_wraps_to_the_window() {
+    let words = "Several words that have to wrap ".repeat(20);
+    let long = "C:/a/very/long/path/without/any/space".repeat(8);
+    let row = format!("| {} |", ["some words in a cell of the table"; 8].join(" | "));
+    let texts = [
+        ("words", words.clone()),
+        ("unbroken", long.clone()),
+        ("inline code", format!("Look at `{long}` and `{words}` there")),
+        ("code", format!("```rust\nlet a = \"{words}\";\n```")),
+        ("code without a language", format!("```\n{long}\n```")),
+        ("table", format!("{row}\n|{}\n{row}\n{row}", "---|".repeat(8))),
+        ("list", format!("- {words}\n  - {words}\n    1. {long}")),
+        ("quote", format!("> {words}\n>\n> {long}")),
+        ("heading", format!("# {words}")),
+        ("link", format!("[{words}](https://example.com/{long})")),
+    ];
+    let mut wide = Vec::new();
+    for (name, text) in &texts {
+        let mut cache = crate::view::Cache::default();
+        let item = [Item::Text(text.clone())];
+        let after = [Item::User { text: words.clone(), pictures: vec![], uuid: None }];
+        let seen = std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0)));
+        let out = seen.clone();
+        let mut themed = false;
+        let mut w = Harness::builder().with_size([900.0, 700.0]).build_ui(move |ui| {
+            if !std::mem::replace(&mut themed, true) {
+                crate::theme::apply(ui.ctx());
+                return;
+            }
+            let left = ui.max_rect().left();
+            let room = ui.available_width();
+            let a = ui.push_id(1, |ui| crate::view::unit(ui, &mut cache, &item, Detail::Normal)).response;
+            let b = ui.push_id(2, |ui| crate::view::unit(ui, &mut cache, &after, Detail::Normal)).response;
+            out.set((a.rect.right() - left - room, b.rect.right() - left - room));
+        });
+        w.run_steps(4);
+        w.set_size([420.0, 700.0].into());
+        w.run_steps(6);
+        let (own, next) = seen.get();
+        if own > 1.0 || next > 1.0 {
+            wide.push(format!("{name}: {own:.0} too wide, the next {next:.0}"));
+        }
+    }
+    assert!(wide.is_empty(), "{wide:#?}");
+}
+
+/// A long step must not push what comes after it out of the window.
+#[test]
+fn a_long_step_leaves_the_log_in_the_window() {
+    use egui_kittest::kittest::NodeT as _;
+    let words = "Several words that have to wrap ".repeat(20);
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { cwd: dir.path().into(), ..no_claude() });
+    w.run_steps(12);
+    let step = |id: &str| {
+        let input = json!({"command": "echo long ".repeat(40)});
+        let call = json!({"type": "tool_use", "id": id, "name": "Bash", "input": input});
+        Event::parse(&json!({"type": "assistant", "message": {"content": [call]}}).to_string())
+    };
+    w.state_mut().chat = Chat::default();
+    w.state_mut().event(step("t1"));
+    w.state_mut().chat.items.push(Item::User { text: words.clone(), pictures: vec![], uuid: None });
+    w.state_mut().event(step("t2"));
+    w.state_mut().event(step("t3"));
+    w.state_mut().chat.items.push(Item::Text(words));
+    assert_eq!(w.state().chat.items.len(), 5);
+    for detail in Detail::ALL {
+        w.state_mut().start.detail = detail;
+        for width in [1200.0, 640.0, 900.0, 500.0] {
+            w.set_size([width, 1600.0].into());
+            w.run_steps(12);
+            for n in w.query_all(egui_kittest::kittest::By::new()) {
+                let n = n.accesskit_node();
+                let Some(r) = n.bounding_box().filter(|r| r.x1 > r.x0) else { continue };
+                let text = n.label().or(n.value()).unwrap_or_default();
+                assert!(r.x1 <= f64::from(width) + 1.0, "{width}: {:?} ends at {:.0}: {text}", n.role(), r.x1);
+            }
+        }
+    }
+}

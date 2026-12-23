@@ -2799,12 +2799,16 @@ impl App {
                 continue;
             }
             let items = &self.chat.items[unit.clone()];
-            let r = ui.push_id(unit.start, |ui| view::unit(ui, &mut self.cache, items, self.start.detail)).response;
-            self.heights.insert(unit.start, r.rect.height());
-            if ui.rect_contains_pointer(r.rect) && self.switching.is_none() && self.chat.way_back(unit.start).is_some()
-            {
+            // Apart from the others: one that is too wide must not make the rest wrap outside the window.
+            let room = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(width, ui.available_height()));
+            let mut own = ui.new_child(egui::UiBuilder::new().id_salt(("unit", unit.start)).max_rect(room));
+            view::unit(&mut own, &mut self.cache, items, self.start.detail);
+            let size = egui::vec2(width, own.min_rect().height());
+            let rect = ui.allocate_space(size).1;
+            self.heights.insert(unit.start, size.y);
+            if ui.rect_contains_pointer(rect) && self.switching.is_none() && self.chat.way_back(unit.start).is_some() {
                 let size = egui::vec2(120.0, 24.0);
-                let place = egui::Rect::from_min_size(r.rect.right_top() + egui::vec2(-size.x - 5.0, 5.0), size);
+                let place = egui::Rect::from_min_size(rect.right_top() + egui::vec2(-size.x - 5.0, 5.0), size);
                 // On top of the card, so nothing moves when the mouse passes.
                 let mut over = ui.new_child(egui::UiBuilder::new().id_salt(("back", unit.start)).max_rect(place));
                 let button = egui::Button::new(RichText::new("Go back to here").small().color(theme::ACCENT));

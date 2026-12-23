@@ -92,6 +92,12 @@ pub fn centred<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect), add).inner
 }
 
+/// The title of something that opens, cut off at the edge. Laid out here, because the header ignores the limit of a text.
+fn one_line(ui: &Ui, mut title: egui::text::LayoutJob) -> std::sync::Arc<egui::Galley> {
+    title.wrap = egui::text::TextWrapping::truncate_at_width((ui.available_width() - 30.0).max(0.0));
+    ui.fonts_mut(|f| f.layout_job(title))
+}
+
 /// One item, or several quiet steps folded into one line.
 pub fn unit(ui: &mut Ui, cache: &mut Cache, items: &[Item], detail: Detail) {
     let steps = items.iter().filter(|i| matches!(i, Item::Tool(_))).count();
@@ -107,8 +113,10 @@ pub fn unit(ui: &mut Ui, cache: &mut Cache, items: &[Item], detail: Detail) {
             }
             let names: Vec<String> =
                 names.iter().map(|(n, count)| if *count > 1 { format!("{n} ×{count}") } else { (*n).into() }).collect();
-            let title = RichText::new(format!("{steps} steps: {}", names.join(", "))).color(theme::DIM);
-            egui::CollapsingHeader::new(title).id_salt("steps").show(ui, |ui| {
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let title = format!("{steps} steps: {}", names.join(", "));
+            let title = egui::text::LayoutJob::simple_singleline(title, font, theme::DIM);
+            egui::CollapsingHeader::new(one_line(ui, title)).id_salt("steps").show(ui, |ui| {
                 for (n, i) in items.iter().enumerate() {
                     ui.push_id(n, |ui| item(ui, cache, i, detail));
                 }
@@ -186,10 +194,10 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
         add(format!("{mark} "), color);
         add(format!("{}  ", t.name), theme::ACCENT);
         add(summary(&t.input), theme::DIM);
-        title.wrap = egui::text::TextWrapping::truncate_at_width(ui.available_width() - 30.0);
-        egui::CollapsingHeader::new(title).id_salt((&t.id, all)).default_open(all || is_edit(&t.input)).show(
-            ui,
-            |ui| {
+        egui::CollapsingHeader::new(one_line(ui, title))
+            .id_salt((&t.id, all))
+            .default_open(all || is_edit(&t.input))
+            .show(ui, |ui| {
                 // Its boxes and those of the result need different ids, else they scroll together.
                 ui.push_id("input", |ui| input(ui, &t.name, &t.input));
                 for line in &t.inner {
@@ -205,8 +213,7 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
                 if let Some(r) = &t.result {
                     cache.pictures(ui, images(&r.content));
                 }
-            },
-        );
+            });
     });
 }
 

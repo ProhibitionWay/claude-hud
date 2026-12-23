@@ -41,6 +41,18 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
   starts a turn by itself (a `result` without a message from us).
 - `rate_limit_event.rate_limit_info.unifiedWindows`: `five_hour`, `seven_day` with `utilization` 0 to 1 and `resetsAt`.
 
+**Rewind and tasks, tried on 2.1.357 (2026-12-23, real Haiku sessions):**
+
+- Rewind the conversation: end the process, start with `--resume <id> --resume-session-at <uuid>`, where uuid is the `parentUuid` of the
+  user message to drop (read it from the saved file; an `attachment` line works too). Claude forgot what came after it, the session id stays,
+  and the same file gets a second branch. Not tried: the first message (it has no parent; start a new chat instead).
+- A `rewind_conversation` request exists (`target_message_uuid`, answers `rewound`, `prefillText`), but refused every older message with
+  `stale_target`. Not used.
+- `rewind_files` with `dry_run` answers `canRewind`, `filesChanged` (full paths), `insertions`, `deletions`; also works after a resume.
+- `stop_task` with `task_id` stops a background task (answer `{}`). `background_tasks_changed` lists `task_id`, `task_type`, `description`,
+  `start_time` (ms); `task_notification` has `output_file`.
+- Saved files: each line has `uuid` and `parentUuid`. The live branch is the chain back from the last user or assistant line.
+
 ## Updates that can't break the app
 
 - The app always starts an exact, checked version, not whatever `claude.exe` is today. Children get the auto-updater

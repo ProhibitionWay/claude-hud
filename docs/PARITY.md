@@ -37,6 +37,6 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 
 ## Next, in this order
 
-1. Rewind and background tasks as native views (the protocol for both is proven).
+1. Rewind and background tasks as native views (how: "Rewind and tasks" in `PLAN.md`).
 2. `!command`, `@agent`: first find out what the protocol does with them.
 3. Pictures drawn in the chat, "always allow".

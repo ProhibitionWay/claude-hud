@@ -7,12 +7,13 @@ without breaking. For the owner's own use.
 still has to do a real task in it. Phase 1 (core) done. Phase 4 has begun (v0.9.0): `docs/PARITY.md`, `@files`, pictures.
 
 ## In progress
-- Nothing. `cargo fmt` is safe for the whole workspace again.
+- Rewind and background tasks: researched, no code yet. Facts: "Rewind and tasks" in `docs/PLAN.md`.
 
 ## Next steps
 1. If the owner picks one: more tools for Claude (list under 3b in `docs/PLAN.md`), next to `look` in `crates/claude-media/src/server.rs`.
-2. Phase 4: the list at the end of `docs/PARITY.md`. First rewind (`Session::rewind_files`, `Item::User.uuid`) and background tasks
-   (`Chat.tasks`, now only a count) as native views in `view.rs`.
+2. Phase 4: the list at the end of `docs/PARITY.md`. a) `history.rs` `load`: follow `parentUuid`, so dropped branches don't show (mind `compact_boundary`).
+   b) "Go back to here" on `Item::User` (`view.rs`): conversation, files or both, files after a dry run; `app.rs` `launch`.
+   c) `Chat.tasks` (`chat.rs`) from a count to a list, with Stop (`stop_task`).
 3. UX left over (3d in the plan): inline code sits too high in text, wide tables are cut, a list of all changed files.
 
 ## Where things are (`crates/claude-hud/src`)
@@ -34,11 +35,11 @@ still has to do a real task in it. Phase 1 (core) done. Phase 4 has begun (v0.9.
   `--terminal "command"` opens the terminal section and runs it; `--file F` puts a file in the message.
 - Terminal: typing, Ctrl+C, hide/show, End, `exit`, colours; nothing left after End or a hard kill of the app.
 - `claude` tab: a conversation moves there and back with the same id, `/color` opens it, `/exit` returns, never open twice.
-- Allow, questions, plan, resume, command menu, keyboard, owner's hooks on, no process left.
+- Allow, questions, plan, resume, command menu, keyboard, owner's hooks on.
 
 - Updater: faked bad versions are refused and the good one stays; the real 2.1.357 passes (12 s), an open conversation moves to our copy.
 
-- `@file` with a pasted picture, live: Claude saw both; the conversation stays in the list. Clicking a menu entry keeps the focus.
+- `@file` with a pasted picture, live: Claude saw both; the conversation stays in the list. 
 - `look`: test video with known colours and times; live, Claude picks it by itself for a picture and the app asks first.
 
 ## Not checked
@@ -54,7 +55,7 @@ still has to do a real task in it. Phase 1 (core) done. Phase 4 has begun (v0.9.
 - The version check does not try `--resume`. A chat with a timer or background work stays on its old version until it ends.
 - One PowerShell at a time. On a first run, terminal-only commands (`/color`...) are known only after the first message.
 - If `claude` fails at once in its tab, the tab closes without showing why. Pictures in a chat show as a count.
-- After a rewind, a resumed session also shows the dropped branch (the file is read in order).
+- After a rewind, a resumed session also shows the dropped branch (step 2a).
 
 ## Open questions (for the owner)
 - Make `look` available in plain terminal sessions too? It needs one entry in the owner's Claude config (`claude mcp add`), so ask first.

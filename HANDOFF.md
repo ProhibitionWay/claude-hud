@@ -32,8 +32,8 @@ without breaking. For the owner's own use.
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.20.1`; v0.21.0 (with
-  `feature/auto-compact` merged) is only on `backup`.
+- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.21.0`
+  (2026-12-23, owner's OK), with `feature/auto-compact` merged.
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.

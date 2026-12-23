@@ -3,7 +3,7 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking. For the owner's own use.
 
-**Phase:** 1 to 5 are built (v0.15.1). What is not native works in the `claude` tab: `docs/PARITY.md`. The owner still has to do a
+**Phase:** 1 to 5 are built (v0.16.0). What is not native works in the `claude` tab: `docs/PARITY.md`. The owner still has to do a
 real task in the app (end of phase 2).
 
 ## Next steps
@@ -39,6 +39,7 @@ real task in the app (end of phase 2).
 
 ## Not checked
 - By hand: Ctrl+V of a real screenshot, dropping files on the window, Add file and folder dialogs, model/effort/mode pickers, Stop.
+- By hand: the flash in the real taskbar and the sound (the request for the flash is tested).
 - By hand: how the startup animation looks in motion (its frames are tested), the Start menu entry.
 - `look` with real videos: phone (turned), HEVC, MKV. HEIC and AVIF pictures are not supported.
 - Updater: a real new version arriving while the app is open; "Open it in the terminal" with a refused version.
@@ -52,6 +53,5 @@ real task in the app (end of phase 2).
 - If `claude` fails at once in its tab, the tab closes without showing why.
 
 ## Open questions (for the owner)
-- A stronger sign when Claude asks or is done (flashing taskbar, sound)? It can disturb a game; now only the window title tells it.
-- Make `look` available in plain terminal sessions too? It needs one entry in the owner's Claude config (`claude mcp add`).
-- Which tool for Claude comes next (3b in the plan)?
+- Which tool for Claude comes next (3b in the plan)? The owner wants to talk about it soon.
+- Decided 2026-12-23: `look` stays in the app only, not in plain terminal sessions.

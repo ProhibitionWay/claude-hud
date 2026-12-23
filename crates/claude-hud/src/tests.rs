@@ -3,6 +3,7 @@ use crate::{
     attach, changes,
     chat::{Chat, Detail, Item, summary},
     history, icon, intro,
+    notify::Notify,
     rewind::{Choice, Files},
 };
 use claude_link::{Event, State, Updater};
@@ -1016,6 +1017,38 @@ fn the_start_powers_up_and_the_first_letter_is_kept() {
     wait(&mut w, |a| a.intro.is_none());
     w.run_steps(2);
     w.get_by_label("New chat");
+}
+
+#[test]
+fn a_sign_comes_only_when_wanted_and_the_window_is_not_in_use() {
+    use egui::{UserAttentionType::Informational, ViewportCommand, ViewportId};
+    let all = Notify { asks: false, done: true, flash: false, sound: true };
+    assert_eq!(Notify::read(&all.written()), all);
+    assert_eq!(Notify::read(&Notify::default().written()), Notify::default());
+    assert_eq!(Notify::default().written(), "asks done flash", "no sound by itself");
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(12);
+    let mut flashes = |w: &mut Harness<'static, App>, in_use: bool, event: &str| {
+        w.input_mut().viewports.get_mut(&ViewportId::ROOT).unwrap().focused = Some(in_use);
+        w.state_mut().event(Event::parse(event));
+        w.step();
+        let commands = &w.output().viewport_output[&ViewportId::ROOT].commands;
+        commands.contains(&ViewportCommand::RequestUserAttention(Informational))
+    };
+    let done = r#"{"type":"result"}"#;
+    let ask = RECORDED.lines().find(|l| matches!(Event::parse(l), Event::Ask(_))).unwrap();
+    assert!(flashes(&mut w, false, done) && flashes(&mut w, false, ask));
+    assert!(!flashes(&mut w, true, done) && !flashes(&mut w, true, ask), "the owner is looking");
+    assert!(!flashes(&mut w, false, r#"{"type":"result","terminal_reason":"aborted_streaming"}"#), "stopped by hand");
+    w.state_mut().chat = Chat::default();
+    w.run_steps(3);
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    w.get_by_label("is done").click();
+    w.run_steps(3);
+    assert!(!flashes(&mut w, false, done), "switched off");
 }
 
 #[test]

@@ -99,9 +99,10 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired AS
 4. **Full features:** checked one by one in `docs/PARITY.md` (native / terminal tab / missing): @files, image paste, tasks,
    agents, MCP, plugins, hooks, memory, plan mode, rewind, compact, usage bars, voice, Remote Control, shortcuts, several tabs.
 5. **Finish:** startup animation (under 2 s, skippable, off switch, own artwork: a reactor ring powering up in ASCII),
-   notifications, installer, app icon. Built (v0.15.0): animation (`intro.rs`, off switch in the Keys window), icon (`icon.rs`, drawn by
-   code, also in the exe), the state in the window title ("Asks you", "Working"), `tools/install.ps1`. Open: a stronger sign
-   (flashing taskbar, sound) is the owner's choice, since it can disturb a game.
+   notifications, installer, app icon. Built (v0.15.0): animation (`intro.rs`, off switch under Settings), icon (`icon.rs`, drawn by
+   code, also in the exe), the state in the window title ("Asks you", "Working"), `tools/install.ps1`. Notifications
+   (v0.16.0, `notify.rs`, owner's choice 2026-12-23): when Claude asks or is done and the window is not in use, the taskbar button
+   flashes; sound is off; all of it under Settings. A Windows pop-up is not built (it needs the app registered with Windows).
 
 ## Risks to settle early
 

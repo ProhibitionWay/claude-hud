@@ -63,7 +63,7 @@ impl Cache {
     }
 }
 
-fn card(line: Color32) -> Frame {
+pub fn card(line: Color32) -> Frame {
     Frame::new().fill(theme::CARD).stroke(Stroke::new(1.0, line)).corner_radius(3).inner_margin(8)
 }
 

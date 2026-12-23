@@ -20,6 +20,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Pictures in the chat | Native | T | the owner's and those in results; larger under the mouse |
 | PDF | Native | - | mention it with `@` |
 | `!command` | Native | T L | runs in PowerShell; Claude gets the result with the next message, not at once |
+| Messages while Claude works | Native | T L | above the field, grey until Claude reads them; Up or Edit takes one back (`cancel_async_message`), Enter or Send now stops the step (`interrupt` with `send_now`) |
 | `#` | Native | - | no special key: Claude reads it as a message and saves the memory itself (tried over the protocol) |
 | Conversations: list, resume, search, new | Native | T L | |
 | `/clear`, `/compact`, `/context`, `/usage` | Native | T | |

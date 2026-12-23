@@ -4,7 +4,7 @@ use crate::{
     attach::{self, Pick, Picture},
     autorun::{self, Auto, Moment},
     changes::{self, Click},
-    chat::{Chat, Detail, Do, Item, Shell},
+    chat::{Chat, Detail, Do, Item, Shell, Waiting},
     commands::{self, Action},
     gauges,
     history::{self, Saved},
@@ -326,6 +326,7 @@ fn before(cwd: &std::path::Path, about: &Value) -> Chat {
     let chat = file.and_then(|f| history::load_until(&f, bytes, about["resume_at"].as_str()).ok());
     let mut chat = Chat { busy: false, ..chat.unwrap_or_default() };
     chat.session_id = about["id"].as_str().map(str::to_owned);
+    chat.read_waiting(&about["waiting"]);
     if about["took_over"] == true {
         chat.note("A fresh conversation took over. The old one is in the list on the left.", false);
     }
@@ -1371,7 +1372,7 @@ impl App {
         for (session, chat, base, shown) in here.into_iter().chain(parked) {
             let Some(s) = session else { continue };
             let now = json!({"auto": chat.auto.written(), "shown": shown, "id": base.id, "bytes": base.bytes,
-                "resume_at": base.resume_at, "ends": ends});
+                "resume_at": base.resume_at, "ends": ends, "waiting": chat.waiting_written()});
             if base.told != now {
                 s.about(&now);
                 base.told = now;
@@ -1982,11 +1983,18 @@ impl App {
         };
         let mut message = request::user_content(attach::content(&full, &pictures, &shells));
         // Claude echoes a message with commands in it only if it has an id from us, and a rewind needs one.
-        let uuid = (!shells.is_empty()).then(new_uuid);
+        let waits = self.chat.busy && !self.chat.ended && self.session.is_some() && self.switching.is_none();
+        let uuid = (waits || !shells.is_empty()).then(new_uuid);
         if let Some(id) = &uuid {
             message["uuid"] = json!(id);
         }
         let sent = pictures.into_iter().map(|p| p.data).collect();
+        if waits && let (Some(s), Some(uuid)) = (&self.session, &uuid) {
+            s.send(message);
+            let uuid = uuid.clone();
+            self.chat.waiting.push(Waiting { uuid, text, pictures: sent, shells, whole: true, back: None });
+            return;
+        }
         if let Some(waiting) = &mut self.switching {
             self.chat.said(&text, sent, uuid);
             waiting.push(message);
@@ -2086,6 +2094,76 @@ impl App {
     }
 
     /// The pictures that go with the next message.
+    /// Takes back what Claude has not read yet. It comes into the message field once Claude says that it was in time.
+    fn take_back(&mut self, at: usize) {
+        if let (Some(s), Some(w)) = (&self.session, self.chat.waiting.get_mut(at))
+            && w.whole
+            && w.back.is_none()
+        {
+            w.back = Some(s.take_back(&w.uuid));
+        }
+    }
+
+    fn take_given_back(&mut self, ctx: &egui::Context) {
+        for (text, pictures) in std::mem::take(&mut self.chat.given_back).into_iter().rev() {
+            self.cursor_to = Some(text.chars().count());
+            let between = if self.input.is_empty() || text.is_empty() { "" } else { "\n" };
+            self.input = format!("{text}{between}{}", self.input);
+            self.pictures.extend(pictures.into_iter().filter_map(|p| Picture::again(ctx, p)));
+            self.recalled = 0;
+        }
+    }
+
+    /// What was sent, but not read yet: grey, above the message field.
+    fn waiting(&mut self, ui: &mut Ui) {
+        if self.chat.waiting.is_empty() {
+            return;
+        }
+        let (mut edit, mut now) = (None, false);
+        let asks = !self.chat.asks.is_empty();
+        ScrollArea::vertical().id_salt("waiting").max_height(160.0).show(ui, |ui| {
+            for (i, w) in self.chat.waiting.iter().enumerate() {
+                view::card(theme::DIM.gamma_multiply(0.4)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Not sent yet").small().color(theme::WARN));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            let about = if asks {
+                                "Stops the current step and drops the open question, then Claude reads all that waits"
+                            } else {
+                                "Stops the current step, then Claude reads all that waits (Enter in the empty field)"
+                            };
+                            now |= ui.small_button("Send now").on_hover_text(about).clicked();
+                            if w.back.is_some() {
+                                ui.spinner();
+                            } else if w.whole {
+                                let about = "Back into the message field (Up in the empty field)";
+                                if ui.small_button("Edit").on_hover_text(about).clicked() {
+                                    edit = Some(i);
+                                }
+                            }
+                        });
+                    });
+                    if !w.text.is_empty() {
+                        ui.label(RichText::new(&w.text).color(theme::DIM));
+                    }
+                    if !w.pictures.is_empty() {
+                        let count = w.pictures.len();
+                        let text = if count == 1 { "1 picture".to_owned() } else { format!("{count} pictures") };
+                        ui.label(RichText::new(text).small().color(theme::DIM));
+                    }
+                });
+            }
+        });
+        if let Some(at) = edit {
+            self.take_back(at);
+        }
+        if now {
+            self.session.as_ref().map(Session::send_now);
+            self.want_focus = true;
+        }
+    }
+
     fn attached(&mut self, ui: &mut Ui) {
         if self.pictures.is_empty() && self.loading == 0 {
             return;
@@ -2446,6 +2524,7 @@ impl App {
     fn bottom(&mut self, ui: &mut Ui, tall: f32) -> egui::Rect {
         ui.add_space(4.0);
         self.take_given(ui);
+        self.take_given_back(ui.ctx());
         let field = egui::Id::unique(("message", self.key));
         let focused = ui.memory(|m| m.has_focus(field));
         let cursor = egui::TextEdit::load_state(ui.ctx(), field).and_then(|s| s.cursor.char_range());
@@ -2488,6 +2567,11 @@ impl App {
                 }
                 if key(Key::Tab) {
                     ui.memory_mut(|m| m.move_focus(egui::FocusDirection::Next));
+                }
+                // What Claude has not read yet comes first.
+                if self.input.is_empty() && !self.chat.waiting.is_empty() && key(Key::ArrowUp) {
+                    let last = self.chat.waiting.iter().rposition(|w| w.whole && w.back.is_none());
+                    last.into_iter().for_each(|at| self.take_back(at));
                 }
                 // Up in an empty field brings back earlier messages, as in the terminal.
                 let ours = self.chat.items.iter().rev().filter_map(|i| match i {
@@ -2552,10 +2636,14 @@ impl App {
             state.store(ui.ctx(), field);
             self.want_focus = true;
         }
+        self.waiting(ui);
         self.attached(ui);
         let rows = self.input.lines().count().clamp(2, 10);
         let hint = match suggestion {
             Some(s) => format!("{s}   (Tab)"),
+            None if !self.chat.waiting.is_empty() && self.chat.asks.is_empty() => {
+                "Enter sends the waiting message now, Up edits it".into()
+            }
             None if self.chat.busy => "Add something. Claude reads it after the current step".into(),
             None => {
                 "Message Claude. Enter sends, Shift+Enter makes a new line, / shows commands, @ files, ! runs a command"
@@ -2602,7 +2690,8 @@ impl App {
                     self.chat.busy = true;
                 }
                 if self.chat.busy {
-                    let stop = ui.button(RichText::new("Stop").color(theme::BAD)).on_hover_text("Esc").clicked();
+                    let about = if self.chat.waiting.is_empty() { "Esc" } else { "Esc. Claude then reads what waits" };
+                    let stop = ui.button(RichText::new("Stop").color(theme::BAD)).on_hover_text(about).clicked();
                     if stop || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                         self.session.as_ref().map(Session::interrupt);
                         self.want_focus = true;
@@ -2620,6 +2709,8 @@ impl App {
                 self.to_end = true;
                 let pictures = std::mem::take(&mut self.pictures);
                 self.tell(text, pictures);
+            } else if !self.chat.waiting.is_empty() && self.chat.asks.is_empty() {
+                self.session.as_ref().map(Session::send_now);
             }
         }
         ui.add_space(4.0);

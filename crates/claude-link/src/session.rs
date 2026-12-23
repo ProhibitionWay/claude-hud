@@ -308,6 +308,16 @@ impl Session {
         self.control("interrupt", json!({}))
     }
 
+    /// Takes back a message Claude has not read yet. The answer says in `cancelled` whether that was in time.
+    pub fn take_back(&self, uuid: &str) -> String {
+        self.control("cancel_async_message", json!({"message_uuid": uuid}))
+    }
+
+    /// Stops the current step, so that Claude reads now what waits. An open question is dropped with it.
+    pub fn send_now(&self) -> String {
+        self.control("interrupt", json!({"send_now": true}))
+    }
+
     /// Remote Control: the owner's phone and claude.ai see this conversation under `name` and can answer in it. `None`: off.
     /// How it goes comes as `bridge_state`; the answer has an id for which [`is_remote`] is true.
     pub fn remote(&self, name: Option<&str>) {

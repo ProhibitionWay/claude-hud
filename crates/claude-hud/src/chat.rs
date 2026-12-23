@@ -6,7 +6,7 @@ use crate::{
     shell::{self, Output},
 };
 use claude_link::{Ask, Block, Event, ToolResult};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub enum Item {
     User {
@@ -24,6 +24,19 @@ pub enum Item {
         error: bool,
     },
     Shell(Shell),
+}
+
+/// Sent while Claude was at work, and not read yet: it can still be taken back.
+pub struct Waiting {
+    pub uuid: String,
+    pub text: String,
+    pub pictures: Vec<String>,
+    /// Results of commands that go with it.
+    pub shells: Vec<String>,
+    /// `false`: it came back from the keeper without its pictures.
+    pub whole: bool,
+    /// The request that takes it back.
+    pub back: Option<String>,
 }
 
 /// A `!command` of the owner.
@@ -126,6 +139,12 @@ pub enum Do {
 #[derive(Default)]
 pub struct Chat {
     pub items: Vec<Item>,
+    /// What Claude reads after the current step, in this order.
+    pub waiting: Vec<Waiting>,
+    /// Taken back, or never read: text and pictures belong in the message field again.
+    pub given_back: Vec<(String, Vec<String>)>,
+    /// Results of commands that went with those, for the next message.
+    pub owed: Vec<String>,
     /// Text that is still being written; the finished block replaces it.
     pub live_text: String,
     pub live_thinking: String,
@@ -159,6 +178,9 @@ impl Chat {
 
     /// What the app tells Claude by itself after this moment, if anything. It counts as sent.
     pub fn steer(&mut self, moment: &Moment) -> Option<Do> {
+        if matches!(moment, Moment::Ended(_)) && !self.waiting.is_empty() {
+            return None; // the owner's message comes first, and the end of its turn asks again
+        }
         let step = self.auto.step(moment, &self.tasks, autorun::used_up(&self.limits))?;
         self.take(step)
     }
@@ -243,7 +265,7 @@ impl Chat {
 
     /// Commands Claude does not know of yet, as they go with a message.
     pub fn take_shells(&mut self) -> Vec<String> {
-        let mut found = Vec::new();
+        let mut found = std::mem::take(&mut self.owed);
         for i in &mut self.items {
             if let Item::Shell(s @ Shell { sent: false, output: Some(_), .. }) = i {
                 s.sent = true;
@@ -288,6 +310,47 @@ impl Chat {
     pub fn said(&mut self, text: &str, pictures: Vec<String>, uuid: Option<String>) {
         self.items.push(Item::User { text: text.to_owned(), pictures, uuid });
         self.busy = true;
+    }
+
+    /// Claude has read it: from here on it belongs to the conversation.
+    fn read(&mut self, uuid: &str) {
+        let Some(at) = self.waiting.iter().position(|w| w.uuid == uuid) else { return };
+        let w = self.waiting.remove(at);
+        self.busy = true;
+        self.auto.spoken(); // "send now" stopped a turn, which must not hold Auto-Run
+        if w.whole {
+            self.items.push(Item::User { text: w.text, pictures: w.pictures, uuid: Some(w.uuid) });
+        } // else the echo brings it, with its pictures
+    }
+
+    fn give_back(&mut self, w: Waiting) {
+        self.owed.extend(w.shells);
+        self.given_back.push((w.text, w.pictures));
+    }
+
+    /// For the next window. Pictures are too large for that.
+    pub fn waiting_written(&self) -> Value {
+        let one = |w: &Waiting| {
+            let whole = w.whole && w.pictures.is_empty();
+            json!({"uuid": w.uuid, "text": w.text, "shells": w.shells, "whole": whole})
+        };
+        self.waiting.iter().map(one).collect()
+    }
+
+    /// Before the lines since then are told again: they say what became of it.
+    pub fn read_waiting(&mut self, v: &Value) {
+        let one = |w: &Value| {
+            let shells = w["shells"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_owned));
+            Some(Waiting {
+                uuid: w["uuid"].as_str()?.to_owned(),
+                text: w["text"].as_str()?.to_owned(),
+                pictures: Vec::new(),
+                shells: shells.collect(),
+                whole: w["whole"] == true,
+                back: None,
+            })
+        };
+        self.waiting = v.as_array().into_iter().flatten().filter_map(one).collect();
     }
 
     /// What Claude does right now, in a few words.
@@ -422,6 +485,9 @@ impl Chat {
                     || raw["isSynthetic"] == true
                         && matches!(self.items.last(), Some(Item::Note { text, .. }) if text == COMPACTED) => {}
             Event::User { mut blocks, uuid, replay, parent: None, .. } => {
+                if let Some(uuid) = uuid.as_ref().filter(|_| replay) {
+                    self.read(uuid);
+                }
                 // They ran before the message was written.
                 blocks.sort_by_key(|b| !matches!(b, Block::Text(t) if shell::read(t).is_some()));
                 let image = |b: &Block| if let Block::Other(v) = b { image(v).map(str::to_owned) } else { None };
@@ -444,7 +510,7 @@ impl Chat {
             Event::AskCancelled { request_id } => self.answered(&request_id),
             Event::TurnEnd(t) => {
                 self.flush_live();
-                self.busy = false;
+                self.busy = !self.waiting.is_empty(); // Claude goes on with it at once
                 self.cost_usd = t.cost_usd.unwrap_or(self.cost_usd);
                 match t.reason.as_deref() {
                     Some(r) if r.starts_with("aborted") => self.note("Stopped", false),
@@ -501,7 +567,28 @@ impl Chat {
                 self.live_thinking.clear();
             }
             // Steps of a message that carries our own id.
-            Event::Unknown(v) if v["type"] == "command_lifecycle" => {}
+            Event::Unknown(v) if v["type"] == "command_lifecycle" => {
+                let uuid = v["command_uuid"].as_str().unwrap_or_default();
+                match v["state"].as_str() {
+                    Some("started" | "completed") => self.read(uuid),
+                    // Without a request of ours somebody else took it back.
+                    Some("cancelled") => self.waiting.retain(|w| w.uuid != uuid || w.back.is_some()),
+                    _ => {}
+                }
+            }
+            Event::Reply { request_id, result }
+                if self.waiting.iter().any(|w| w.back.as_ref() == Some(&request_id)) =>
+            {
+                let at = self.waiting.iter().position(|w| w.back.as_ref() == Some(&request_id));
+                if let Some(at) = at {
+                    if result.is_ok_and(|v| v["cancelled"] == true) {
+                        let w = self.waiting.remove(at);
+                        self.give_back(w);
+                    } else {
+                        self.waiting[at].back = None; // Claude was faster
+                    }
+                }
+            }
             Event::Unknown(v) if v["type"] == "prompt_suggestion" => {
                 let text = v["suggestion"].as_str().map(str::trim).filter(|t| !t.is_empty());
                 self.suggestion = text.filter(|_| !self.busy).map(str::to_owned);
@@ -518,6 +605,9 @@ impl Chat {
                 self.busy = false;
                 self.ended = true;
                 self.remote = None;
+                for w in std::mem::take(&mut self.waiting) {
+                    self.give_back(w);
+                }
                 self.asks.clear();
                 self.tasks.clear();
                 self.note(format!("Claude ended. {stderr}"), !stderr.is_empty());

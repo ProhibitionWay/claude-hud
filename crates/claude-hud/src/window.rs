@@ -1339,6 +1339,7 @@ impl Window {
             ("!", "Run a command; Claude gets the result with your next message"),
             ("Ctrl+V", "Paste text or a picture"),
             ("Up / Down", "Earlier messages, in an empty field"),
+            ("Up / Enter", "Edit a message Claude has not read yet / send it now, in an empty field"),
             ("Esc", "Stop Claude"),
             ("Alt+Y / Alt+N", "Allow or deny what Claude asks"),
             ("Shift+Tab", "Next permission mode"),

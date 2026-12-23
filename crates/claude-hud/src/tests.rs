@@ -3,7 +3,7 @@ use crate::{
     attach,
     autorun::{self, Auto, Mode, Moment},
     changes,
-    chat::{Chat, Detail, Do, Item, Limit, summary},
+    chat::{Chat, Detail, Do, Item, Limit, Waiting, summary},
     gauges, history, icon, intro,
     jarvis::{self, Mood},
     notify::Notify,
@@ -347,6 +347,123 @@ fn keys_do_the_everyday_things() {
     press(&mut w, none, egui::Key::Escape);
     w.run_steps(3);
     assert!(w.query_by_label("To the message field").is_none());
+}
+
+fn waits(uuid: &str, text: &str) -> Waiting {
+    Waiting { uuid: uuid.into(), text: text.into(), pictures: vec![], shells: vec![], whole: true, back: None }
+}
+
+#[test]
+fn a_waiting_message_is_read_or_comes_back() {
+    let step = |chat: &mut Chat, uuid: &str, state: &str| {
+        let line = json!({"type":"command_lifecycle","command_uuid":uuid,"state":state});
+        chat.apply(Event::parse(&line.to_string()));
+    };
+    let answer = |chat: &mut Chat, id: &str, in_time: bool| {
+        let r = json!({"subtype":"success","request_id":id,"response":{"cancelled":in_time}});
+        chat.apply(Event::parse(&json!({"type":"control_response","response":r}).to_string()));
+    };
+    let mut chat = Chat::default();
+    chat.said("first", vec![], None);
+    chat.waiting = ["a", "b", "c", "d"].map(|u| waits(u, u)).into();
+    chat.waiting[1].shells = vec!["result".into()];
+    step(&mut chat, "a", "queued");
+    assert_eq!((chat.items.len(), chat.waiting.len()), (1, 4), "not part of the conversation yet");
+
+    // Taken back in time: what went with it goes with the next message.
+    chat.waiting[1].back = Some("hud-7".into());
+    step(&mut chat, "b", "cancelled");
+    assert_eq!(chat.waiting.len(), 4, "the answer decides");
+    answer(&mut chat, "hud-7", true);
+    assert_eq!(chat.given_back, [("b".to_owned(), vec![])]);
+    assert_eq!(chat.take_shells(), ["result"]);
+
+    // Claude was faster.
+    chat.waiting[0].back = Some("hud-8".into());
+    answer(&mut chat, "hud-8", false);
+    assert!(chat.waiting[0].back.is_none() && chat.given_back.len() == 1);
+
+    // The turn ends, but the next one begins with what waits.
+    chat.apply(Event::parse(r#"{"type":"result","is_error":false,"result":"done"}"#));
+    assert!(chat.busy && !chat.idle());
+    assert!(chat.steer(&Moment::Ended(String::new())).is_none(), "the owner comes first");
+    step(&mut chat, "a", "started");
+    let echo = json!({"type":"user","uuid":"a","isReplay":true,"message":{"role":"user","content":"a"}});
+    chat.apply(Event::parse(&echo.to_string()));
+    let said = |c: &Chat| c.items.iter().filter(|i| matches!(i, Item::User { text, .. } if text == "a")).count();
+    assert_eq!((said(&chat), chat.waiting.len()), (1, 2), "once");
+
+    // For the next window; a line told again says that it was read.
+    let mut next = Chat::default();
+    next.read_waiting(&chat.waiting_written());
+    assert_eq!(next.waiting.iter().map(|w| w.uuid.as_str()).collect::<Vec<_>>(), ["c", "d"]);
+    step(&mut next, "c", "started");
+    step(&mut next, "d", "cancelled");
+    assert!(next.waiting.is_empty() && next.given_back.is_empty() && next.items.len() == 1);
+
+    // Claude ends: nothing written is lost.
+    chat.apply(Event::Exited { stderr: String::new() });
+    assert!(chat.waiting.is_empty() && !chat.busy);
+    assert_eq!(chat.given_back.len(), 3);
+}
+
+#[test]
+fn a_message_given_back_is_in_the_field_before_what_was_begun() {
+    let mut w = window(no_claude());
+    w.run_steps(12);
+    w.state_mut().chat.busy = true;
+    w.state_mut().chat.waiting = vec![waits("a", "look at the tests")];
+    w.run_steps(3);
+    for label in ["Not sent yet", "Edit", "Send now", "look at the tests"] {
+        w.get_by_label(label);
+    }
+    w.state_mut().chat.waiting.clear();
+    w.state_mut().input = "a draft".into();
+    w.state_mut().chat.given_back = vec![("one".into(), vec![]), ("two".into(), vec![])];
+    w.run_steps(3);
+    assert_eq!(w.state().input, "one\ntwo\na draft");
+    assert!(w.query_by_label("Not sent yet").is_none());
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_waiting_message_is_edited_and_sent_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        say: Some("Use the Bash tool to run \"sleep 45\" in the foreground, then reply finished.".into()),
+        extra_args: ["--setting-sources", "project", "--permission-mode", "bypassPermissions"]
+            .map(str::to_owned)
+            .into(),
+        ..Start::default()
+    });
+    w.run_steps(12);
+    wait(&mut w, |a| a.chat.items.iter().any(|i| matches!(i, Item::Tool(_))));
+    w.state_mut().say("Reply with the word banana.".into());
+    w.run_steps(12);
+    w.get_by_label("Not sent yet");
+    w.key_press(egui::Key::ArrowUp);
+    w.run_steps(2);
+    wait(&mut w, |a| a.chat.waiting.is_empty());
+    w.run_steps(3);
+    assert_eq!(w.state().input, "Reply with the word banana.");
+    w.state_mut().input = "Reply with only the word right.".into();
+    w.run_steps(2);
+    w.key_press(egui::Key::Enter);
+    w.run_steps(3);
+    assert!(w.state().input.is_empty() && w.state().chat.waiting.len() == 1, "waits again");
+    let since = Instant::now();
+    w.key_press(egui::Key::Enter);
+    w.run_steps(2);
+    wait(&mut w, |a| !a.chat.busy);
+    assert!(since.elapsed() < Duration::from_secs(30), "did not wait for the command");
+    let said = texts(&w.state().chat);
+    assert!(said.last().unwrap().to_lowercase().contains("right"), "{said:?}");
+    assert!(!said.iter().any(|t| t.contains("banana")), "{said:?}");
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 
 #[test]

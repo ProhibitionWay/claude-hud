@@ -22,6 +22,7 @@ struct Lone {
 
 pub fn decide(left: &Left) -> Box<dyn Alone> {
     let mut chat = Chat::default();
+    chat.read_waiting(&left.about["waiting"]);
     left.lines.iter().for_each(|l| chat.apply(Event::parse(l)));
     chat.auto = Auto::read(&left.about["auto"]);
     chat.busy = left.busy;
@@ -76,6 +77,9 @@ impl Alone for Lone {
     fn about(&self) -> Value {
         let mut about = self.about.clone();
         about["auto"] = self.chat.auto.written();
+        if !about["waiting"].is_null() {
+            about["waiting"] = self.chat.waiting_written();
+        }
         about
     }
 }

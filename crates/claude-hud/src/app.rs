@@ -296,6 +296,8 @@ pub struct App {
     loading: usize,
     /// Send as soon as they are ready.
     send_then: bool,
+    /// When the last message was queued: the Enter that did it must not send it at once too.
+    queued: Option<Instant>,
     /// The message field gets the focus on the next frame.
     want_focus: bool,
     /// The app wrote in the message field: the cursor goes here, in characters.
@@ -410,6 +412,9 @@ fn give_rules(s: &Session, rules: &Rules) -> String {
 
 /// Where the part below the conversation was in the last frame, measured from its lower edge. The buttons at the side
 /// keep to it, so that lines and edges meet.
+/// A second Enter this soon after a message was queued is a slip, not the wish to send it now.
+const TWICE: Duration = Duration::from_millis(600);
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Foot {
     height: f32,
@@ -464,6 +469,7 @@ impl App {
             pictures: Vec::new(),
             loading: 0,
             send_then: false,
+            queued: None,
             want_focus: true,
             cursor_to: None,
             voice: None,
@@ -2212,6 +2218,7 @@ impl App {
             s.send(message);
             let uuid = uuid.clone();
             self.chat.waiting.push(Waiting { uuid, text, pictures: sent, shells, whole: true, back: None });
+            self.queued = Some(Instant::now());
             return;
         }
         if let Some(waiting) = &mut self.switching {
@@ -2849,6 +2856,10 @@ impl App {
             .filter(|_| !self.start.no_suggestions && self.input.is_empty() && !self.chat.busy);
         let mut pick = None;
         let mut send = false;
+        // Windows repeats a key that is held.
+        let fresh =
+            |e: &egui::Event| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, repeat: false, .. });
+        let pressed = ui.input(|i| i.events.iter().any(fresh));
         if focused && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Tab)) {
             self.next_mode();
         }
@@ -3059,7 +3070,11 @@ impl App {
                 self.to_end = true;
                 let pictures = std::mem::take(&mut self.pictures);
                 self.tell(text, pictures);
-            } else if !self.chat.waiting.is_empty() && self.chat.asks.is_empty() {
+            } else if !self.chat.waiting.is_empty()
+                && self.chat.asks.is_empty()
+                && pressed
+                && self.queued.is_none_or(|at| at.elapsed() > TWICE)
+            {
                 self.session.as_ref().map(Session::send_now);
             }
         }

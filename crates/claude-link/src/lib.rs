@@ -6,6 +6,7 @@
 mod check;
 mod event;
 mod job;
+pub mod pipe;
 pub mod request;
 mod session;
 mod update;

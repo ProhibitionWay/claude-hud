@@ -34,7 +34,7 @@ keeper we did not start, nor replace the exe it runs from; a change shows for th
 ## Git
 - `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
   collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Ask before pushing.
-- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.29.0`, not v0.30.0 (2026-12-23).
+- New chats start in `auto` mode (`settings::MODE`). GitHub has everything up to `v0.30.0` (2026-12-23).
 - News for the collaborator's Claude: `docs/NOTE-FOR-OMICRONVEGA.md` (up to v0.29.0); write it anew when there is more to tell.
 
 ## Checked

@@ -593,6 +593,8 @@ impl Chat {
                 let text = v["suggestion"].as_str().map(str::trim).filter(|t| !t.is_empty());
                 self.suggestion = text.filter(|_| !self.busy).map(str::to_owned);
             }
+            // Signs of life from a step that takes long, and its summary: the card and the clock say it already.
+            Event::Unknown(v) if v["type"] == "tool_progress" || v["type"] == "tool_use_summary" => {}
             Event::Unknown(v) if v["type"] != "control_request" => {
                 self.note(format!("Unknown message: {}", v["type"].as_str().unwrap_or("?")), false);
             }

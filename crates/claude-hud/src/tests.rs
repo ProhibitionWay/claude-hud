@@ -355,6 +355,19 @@ fn waits(uuid: &str, text: &str) -> Waiting {
 }
 
 #[test]
+fn signs_of_life_from_a_long_step_are_no_news() {
+    let mut chat = Chat::default();
+    let mut tell = |line: serde_json::Value| {
+        chat.apply(Event::parse(&line.to_string()));
+        chat.items.len()
+    };
+    let beat = json!({"type":"tool_progress","tool_use_id":"t","tool_name":"Bash","elapsed_time_seconds":30});
+    assert_eq!(tell(beat), 0);
+    assert_eq!(tell(json!({"type":"tool_use_summary","summary":"Read 3 files"})), 0);
+    assert_eq!(tell(json!({"type":"brand_new"})), 1, "what nobody knows is still shown");
+}
+
+#[test]
 fn a_waiting_message_is_read_or_comes_back() {
     let step = |chat: &mut Chat, uuid: &str, state: &str| {
         let line = json!({"type":"command_lifecycle","command_uuid":uuid,"state":state});
@@ -1356,7 +1369,16 @@ fn jarvis_and_the_lines_stay_where_they_are() {
         w.state_mut().input = "a\nb\nc\nd\ne\nf\ng\nh\ni".into();
         w.run_steps(12);
         let typed = places(&w, Mood::Idle);
-        assert_eq!((typed.0, typed.2), (rest.0, rest.2), "a long message at {size:?}");
+        assert_eq!((&typed.0, typed.2), (&rest.0, rest.2), "a long message at {size:?}");
+        // One that waits is above the field, whether something is written in it or not.
+        for (text, count) in [("", 1), ("", 3), ("more", 3), ("", 2), ("", 0)] {
+            let waiting = (0..count).map(|i| waits(&i.to_string(), "later")).collect();
+            w.state_mut().chat = Chat { waiting, ..Chat::default() };
+            w.state_mut().input = text.into();
+            w.run_steps(12);
+            let now = places(&w, Mood::Idle);
+            assert_eq!((&now.0, now.2), (&rest.0, rest.2), "{count} waiting, {text:?} written, at {size:?}");
+        }
     }
 }
 

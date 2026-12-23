@@ -3276,8 +3276,10 @@ impl App {
             let (top, bottom) = shown.inner.map_or((Foot::default().top, Foot::default().bottom), |card| {
                 (area.max.y - card.min.y, area.max.y - card.max.y)
             });
-            // A longer message makes the field higher, and only that. The place of the side panel stays.
-            let plain = self.input.is_empty() && self.pictures.is_empty();
+            // A longer message, its pictures and what waits above the field take their place from the conversation only.
+            // That of the side panel stays.
+            let pictures = !self.pictures.is_empty() || self.loading > 0;
+            let plain = self.input.is_empty() && !pictures && self.chat.waiting.is_empty();
             let height = if plain { area.height() } else { self.foot.height - self.foot.top + top };
             let foot = Foot { height, top, bottom };
             // Less than a point is only rounding.

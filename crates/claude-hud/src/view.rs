@@ -1,7 +1,7 @@
 //! Draws one part of a conversation.
 
 use crate::{
-    chat::{Detail, Item, Shell, Tool, summary},
+    chat::{Detail, Item, Shell, Tool, images, summary},
     theme,
 };
 use claude_link::{Ask, request};
@@ -9,8 +9,59 @@ use eframe::egui::{self, Color32, Frame, Label, RichText, ScrollArea, Stroke, Te
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
+use std::collections::HashMap;
 
 const MAX_SHOWN: usize = 20_000;
+
+/// What drawing a conversation keeps from frame to frame. Goes with the conversation.
+#[derive(Default)]
+pub struct Cache {
+    pub md: CommonMarkCache,
+    /// By where the data stands in memory: it does not move while the conversation has it. `None`: not a picture we can read.
+    pictures: HashMap<(usize, usize), Option<egui::TextureHandle>>,
+    /// The frame in which the last one was made.
+    made: u64,
+}
+
+/// Longest side of a picture in the chat when the mouse is on it, and the height without.
+const LARGE: u32 = 640;
+const SMALL: f32 = 150.0;
+
+impl Cache {
+    fn pictures<'a>(&mut self, ui: &mut Ui, all: impl Iterator<Item = &'a str>) {
+        let all: Vec<&str> = all.collect();
+        if all.is_empty() {
+            return;
+        }
+        ui.horizontal_wrapped(|ui| {
+            for data in all {
+                let key = (data.as_ptr() as usize, data.len());
+                let frame = ui.ctx().cumulative_frame_nr();
+                if !self.pictures.contains_key(&key) {
+                    if self.made == frame {
+                        // One a frame, so a page full of them does not freeze the window.
+                        ui.spinner();
+                        ui.ctx().request_repaint();
+                        continue;
+                    }
+                    self.made = frame;
+                    let made = claude_media::preview(data, LARGE).ok().map(|(size, rgba)| {
+                        let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+                        ui.ctx().load_texture("picture", image, egui::TextureOptions::LINEAR)
+                    });
+                    self.pictures.insert(key, made);
+                }
+                match &self.pictures[&key] {
+                    Some(p) => {
+                        let small = egui::Image::new(p).max_height(SMALL).alt_text("Picture");
+                        ui.add(small).on_hover_ui(|ui| drop(ui.image(p)));
+                    }
+                    None => drop(ui.label(RichText::new("A picture that can't be shown").small().color(theme::DIM))),
+                }
+            }
+        });
+    }
+}
 
 fn card(line: Color32) -> Frame {
     Frame::new().fill(theme::CARD).stroke(Stroke::new(1.0, line)).corner_radius(3).inner_margin(8)
@@ -33,7 +84,7 @@ pub fn column<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 /// One item, or several quiet steps folded into one line.
-pub fn unit(ui: &mut Ui, md: &mut CommonMarkCache, items: &[Item], detail: Detail) {
+pub fn unit(ui: &mut Ui, cache: &mut Cache, items: &[Item], detail: Detail) {
     let steps = items.iter().filter(|i| matches!(i, Item::Tool(_))).count();
     match items {
         _ if steps > 1 => {
@@ -50,19 +101,19 @@ pub fn unit(ui: &mut Ui, md: &mut CommonMarkCache, items: &[Item], detail: Detai
             let title = RichText::new(format!("{steps} steps: {}", names.join(", "))).color(theme::DIM);
             egui::CollapsingHeader::new(title).id_salt("steps").show(ui, |ui| {
                 for (n, i) in items.iter().enumerate() {
-                    ui.push_id(n, |ui| item(ui, md, i, detail));
+                    ui.push_id(n, |ui| item(ui, cache, i, detail));
                 }
             });
         }
         _ => {
             for i in items.iter().filter(|i| detail != Detail::Normal || !matches!(i, Item::Thinking(_))) {
-                item(ui, md, i, detail);
+                item(ui, cache, i, detail);
             }
         }
     }
 }
 
-fn item(ui: &mut Ui, md: &mut CommonMarkCache, item: &Item, detail: Detail) {
+fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
     let all = detail == Detail::Everything;
     match item {
         Item::User { text, pictures, .. } => {
@@ -71,20 +122,17 @@ fn item(ui: &mut Ui, md: &mut CommonMarkCache, item: &Item, detail: Detail) {
                 if !text.is_empty() {
                     ui.label(text);
                 }
-                if *pictures > 0 {
-                    let count = if *pictures == 1 { "1 picture".into() } else { format!("{pictures} pictures") };
-                    ui.label(RichText::new(count).small().color(theme::DIM));
-                }
+                cache.pictures(ui, pictures.iter().map(String::as_str));
             });
         }
-        Item::Text(text) => markdown(ui, md, text),
+        Item::Text(text) => markdown(ui, &mut cache.md, text),
         Item::Thinking(text) => {
             egui::CollapsingHeader::new(RichText::new("Thinking").color(theme::DIM))
                 .id_salt(("thinking", all))
                 .default_open(all)
                 .show(ui, |ui| ui.label(RichText::new(text).color(theme::DIM)));
         }
-        Item::Tool(t) => tool(ui, t, all),
+        Item::Tool(t) => tool(ui, cache, t, all),
         Item::Shell(s) => shell(ui, s),
         Item::Note { text, error } => {
             ui.label(RichText::new(text).small().color(if *error { theme::BAD } else { theme::DIM }));
@@ -115,7 +163,7 @@ fn shell(ui: &mut Ui, s: &Shell) {
     });
 }
 
-fn tool(ui: &mut Ui, t: &Tool, all: bool) {
+fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
     let (mark, color) = match &t.result {
         None => ("…", theme::WARN),
         Some(r) if r.is_error => ("✖", theme::BAD),
@@ -143,6 +191,9 @@ fn tool(ui: &mut Ui, t: &Tool, all: bool) {
                 {
                     ui.separator();
                     output(ui, &r.text, r.is_error);
+                }
+                if let Some(r) = &t.result {
+                    cache.pictures(ui, images(&r.content));
                 }
             },
         );

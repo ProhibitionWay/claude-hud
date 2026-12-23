@@ -7,8 +7,8 @@ use serde_json::Value;
 pub enum Item {
     User {
         text: String,
-        /// Pictures that went with it.
-        pictures: usize,
+        /// Pictures that went with it, base64.
+        pictures: Vec<String>,
         /// Known once Claude has read the message; a rewind needs it.
         uuid: Option<String>,
     },
@@ -178,7 +178,7 @@ impl Chat {
     }
 
     /// `uuid`: only if we gave it one.
-    pub fn said(&mut self, text: &str, pictures: usize, uuid: Option<String>) {
+    pub fn said(&mut self, text: &str, pictures: Vec<String>, uuid: Option<String>) {
         self.items.push(Item::User { text: text.to_owned(), pictures, uuid });
         self.busy = true;
     }
@@ -244,8 +244,8 @@ impl Chat {
             Event::User { mut blocks, uuid, replay, parent: None, .. } => {
                 // They ran before the message was written.
                 blocks.sort_by_key(|b| !matches!(b, Block::Text(t) if shell::read(t).is_some()));
-                let mut pictures =
-                    blocks.iter().filter(|b| matches!(b, Block::Other(v) if v["type"] == "image")).count();
+                let image = |b: &Block| if let Block::Other(v) = b { image(v).map(str::to_owned) } else { None };
+                let mut pictures: Vec<String> = blocks.iter().filter_map(image).collect();
                 for b in blocks {
                     match b {
                         Block::ToolResult(r) => self.result(r),
@@ -256,7 +256,7 @@ impl Chat {
                         _ => {}
                     }
                 }
-                if pictures > 0 {
+                if !pictures.is_empty() {
                     self.user_text(String::new(), pictures, uuid, replay);
                 }
             }
@@ -373,7 +373,7 @@ impl Chat {
         }
     }
 
-    fn user_text(&mut self, text: String, pictures: usize, uuid: Option<String>, replay: bool) {
+    fn user_text(&mut self, text: String, pictures: Vec<String>, uuid: Option<String>, replay: bool) {
         if replay {
             // The echo of what we already show.
             if uuid.is_some() && self.items.iter().any(|i| matches!(i, Item::User { uuid: u, .. } if *u == uuid)) {
@@ -404,7 +404,7 @@ impl Chat {
                 self.note(between(t, "summary").unwrap_or("Background task ended").trim(), false);
             }
             t if t.starts_with("<system-reminder>") || t.starts_with("<local-command-caveat>") => {}
-            "" if pictures == 0 => {}
+            "" if pictures.is_empty() => {}
             _ => self.items.push(Item::User { text, pictures, uuid }),
         }
     }
@@ -430,6 +430,16 @@ impl Chat {
             self.items.push(Item::Text(text));
         }
     }
+}
+
+/// The data of an image block, base64. One that is only linked has an empty text.
+fn image(block: &Value) -> Option<&str> {
+    (block["type"] == "image").then(|| block["source"]["data"].as_str().unwrap_or_default())
+}
+
+/// Pictures in the result of a tool.
+pub fn images(content: &Value) -> impl Iterator<Item = &str> {
+    content.as_array().into_iter().flatten().filter_map(image)
 }
 
 fn between<'a>(text: &'a str, tag: &str) -> Option<&'a str> {

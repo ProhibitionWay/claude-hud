@@ -8,7 +8,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 |---|---|---|---|
 | Chat, streaming, stop | Native | T L | Stop button itself by hand: open |
 | Tool cards, diffs, folded steps | Native | T | |
-| Permissions: allow, deny | Native | T L | "always allow" replies: open |
+| Permissions: allow, deny, always | Native | T L | "always" tried with `setMode`; a rule for a tool: not checked |
 | Questions, plan mode | Native | T L | |
 | Model, effort, permission mode | Native | L | Shift+Tab for the everyday modes |
 | Slash commands, skills | Native | T L | reported by Claude, new ones appear by themselves |
@@ -16,7 +16,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | `@agent-Name` | Native | T | in the `@` menu; Claude notes it as `agent_mention` (tried by hand over the protocol) |
 | `@` for MCP resources | Missing | - | the protocol does not list them |
 | Paste, drop, pick a picture | Native | T L | longest side 1568 px; a file copied in Explorer can't be pasted, drop it |
-| Pictures in the chat | Native | T | as a count, not drawn |
+| Pictures in the chat | Native | T | the owner's and those in results; larger under the mouse |
 | PDF | Native | - | mention it with `@` |
 | `!command` | Native | T L | runs in PowerShell; Claude gets the result with the next message, not at once |
 | `#` | Native | - | no special key: Claude reads it as a message and saves the memory itself (tried over the protocol) |
@@ -24,7 +24,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | `/clear`, `/compact`, `/context`, `/usage` | Native | T | |
 | Usage limits, context share, cost | Native | T | |
 | Several conversations at work at once | Missing | - | 3d in the plan |
-| Rewind | Native | T L | "Go back to here" on a message; not past a compaction. Pictures of that message are not put back |
+| Rewind | Native | T L | "Go back to here" on a message; not past a compaction. Text and pictures of that message come back to the field |
 | Branch | Tab | - | |
 | Background tasks | Native | T L | list with time and Stop; their output: Tab |
 | Agents | Native | T | their steps are in their card; managing them: Tab |
@@ -40,4 +40,5 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 
 ## Next, in this order
 
-1. Pictures drawn in the chat, "always allow".
+1. Review of all changes (`/diff`) in the app.
+2. Several conversations at work at once (3d in the plan).

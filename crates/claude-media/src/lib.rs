@@ -5,7 +5,7 @@ mod look;
 mod server;
 mod video;
 
-pub use attach::{Attachment, attach_file, attach_pixels};
+pub use attach::{Attachment, attach_file, attach_pixels, preview};
 pub use look::{Look, Seen, look};
 pub use server::serve;
 pub use video::Video;

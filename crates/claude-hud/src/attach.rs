@@ -27,7 +27,9 @@ pub struct Picture {
     pub name: String,
     pub about: String,
     pub preview: egui::TextureHandle,
-    block: Value,
+    /// The picture itself, base64.
+    pub data: String,
+    media_type: &'static str,
 }
 
 impl Picture {
@@ -36,9 +38,26 @@ impl Picture {
         Picture {
             about: format!("{name}, sent as {}x{}", a.size.0, a.size.1),
             preview: ctx.load_texture(&name, preview, egui::TextureOptions::LINEAR),
-            block: claude_link::request::image_block(a.media_type, &a.base64),
+            data: a.base64,
+            media_type: a.media_type,
             name,
         }
+    }
+
+    /// One that was sent before.
+    pub fn again(ctx: &egui::Context, data: String) -> Option<Picture> {
+        // How each format begins, in base64.
+        let kinds = [("iVBOR", "image/png"), ("/9j/", "image/jpeg"), ("R0lG", "image/gif"), ("UklG", "image/webp")];
+        let media_type = kinds.iter().find(|k| data.starts_with(k.0))?.1;
+        let (size, rgba) = claude_media::preview(&data, 160).ok()?;
+        let preview = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+        let name = "Earlier picture".to_owned();
+        let preview = ctx.load_texture(&name, preview, egui::TextureOptions::LINEAR);
+        Some(Picture { about: name.clone(), name, preview, data, media_type })
+    }
+
+    fn block(&self) -> Value {
+        claude_link::request::image_block(self.media_type, &self.data)
     }
 }
 
@@ -50,7 +69,7 @@ pub fn content(text: &str, pictures: &[Picture], shells: &[String]) -> Value {
     }
     let block = |text: &str| json!({"type": "text", "text": text});
     let text = (!text.is_empty()).then(|| block(text));
-    pictures.iter().map(|p| p.block.clone()).chain(text).chain(shells.iter().map(|s| block(s))).collect()
+    pictures.iter().map(Picture::block).chain(text).chain(shells.iter().map(|s| block(s))).collect()
 }
 
 /// How a file is mentioned.

@@ -30,6 +30,13 @@ pub fn attach_pixels(width: u32, height: u32, rgba: Vec<u8>) -> Result<Attachmen
     attach(image.ok_or("the picture is broken")?.into())
 }
 
+/// A picture as it stands in a conversation, no larger than `side`: width, height, RGBA.
+pub fn preview(base64: &str, side: u32) -> Result<([usize; 2], Vec<u8>), String> {
+    let bytes = BASE64_STANDARD.decode(base64).map_err(|e| e.to_string())?;
+    let small = shrink(image::load_from_memory(&bytes).map_err(|e| e.to_string())?, side).into_rgba8();
+    Ok(([small.width() as usize, small.height() as usize], small.into_raw()))
+}
+
 fn attach(image: DynamicImage) -> Result<Attachment, String> {
     let image = shrink(image, SIZE);
     let (bytes, media_type) = encode(&image)?;

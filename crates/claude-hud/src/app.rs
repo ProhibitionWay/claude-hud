@@ -13,7 +13,6 @@ use crate::{
 use claude_link::{Event, Options, Session, State, Updater, dotted, parse_version, request};
 use claude_media::Attachment;
 use eframe::egui::{self, Align, ComboBox, Key, KeyboardShortcut, Layout, Modifiers, Panel, RichText, ScrollArea, Ui};
-use egui_commonmark::CommonMarkCache;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -140,7 +139,7 @@ pub struct App {
     /// The next frame shows the end of the conversation.
     to_end: bool,
     draft: view::Draft,
-    md: CommonMarkCache,
+    cache: view::Cache,
     /// Height of each unit at `width`, by its first item, so what is out of sight needs no drawing.
     heights: HashMap<usize, f32>,
     width: f32,
@@ -206,7 +205,7 @@ impl App {
             recalled: 0,
             to_end: false,
             draft: view::Draft::default(),
-            md: CommonMarkCache::default(),
+            cache: view::Cache::default(),
             heights: HashMap::new(),
             width: 0.0,
             sessions: Vec::new(),
@@ -425,13 +424,16 @@ impl App {
         let waiting = self.switching.as_ref().map_or(0, Vec::len);
         let end = self.chat.items.len().saturating_sub(waiting).max(index);
         let mut gone = self.chat.items.drain(index..end);
-        if let Some(Item::User { text, .. }) = gone.next()
+        if let Some(Item::User { text, pictures, .. }) = gone.next()
             && self.input.is_empty()
+            && self.pictures.is_empty()
         {
+            self.pictures = pictures.into_iter().filter_map(|p| Picture::again(&self.ctx, p)).collect();
             self.input = text;
             self.cursor_to = Some(usize::MAX);
         }
         drop(gone);
+        self.cache = view::Cache::default();
         // Commands that went with the message are unknown to Claude again.
         for i in self.chat.items[..index].iter_mut().rev() {
             let Item::Shell(s) = i else { break };
@@ -573,7 +575,7 @@ impl App {
         self.keep_commands();
         self.chat = chat;
         self.heights.clear();
-        self.md = CommonMarkCache::default();
+        self.cache = view::Cache::default();
         self.context = None;
         if let Some(old) = self.session.take() {
             self.closing.retain(|t| !t.is_finished());
@@ -847,6 +849,7 @@ impl App {
             self.rewind = None;
         }
         if matches!(&event, Event::Unknown(v) if v["type"] == "conversation_reset") {
+            self.cache = view::Cache::default();
             self.heights.clear();
             self.context = None;
         }
@@ -931,8 +934,9 @@ impl App {
         if let Some(id) = &uuid {
             message["uuid"] = json!(id);
         }
+        let sent = pictures.into_iter().map(|p| p.data).collect();
         if let Some(waiting) = &mut self.switching {
-            self.chat.said(&text, pictures.len(), uuid);
+            self.chat.said(&text, sent, uuid);
             waiting.push(message);
             return;
         }
@@ -943,7 +947,7 @@ impl App {
         }
         if let Some(s) = &self.session {
             s.send(message);
-            self.chat.said(&text, pictures.len(), uuid);
+            self.chat.said(&text, sent, uuid);
         }
     }
 
@@ -1258,8 +1262,10 @@ impl App {
         ui.add_space(4.0);
         if let Some(ask) = self.chat.asks.first() {
             let id = ask.request_id.clone();
-            if let Some(reply) = view::ask(ui, &mut self.md, ask, &mut self.draft) {
-                self.session.as_ref().map(|s| s.send(reply));
+            if let Some(reply) = view::ask(ui, &mut self.cache.md, ask, &mut self.draft) {
+                if let Some(s) = &self.session {
+                    s.send(reply);
+                }
                 self.chat.answered(&id);
             }
         }
@@ -1471,7 +1477,7 @@ impl App {
                 continue;
             }
             let items = &self.chat.items[unit.clone()];
-            let r = ui.push_id(unit.start, |ui| view::unit(ui, &mut self.md, items, self.start.detail)).response;
+            let r = ui.push_id(unit.start, |ui| view::unit(ui, &mut self.cache, items, self.start.detail)).response;
             self.heights.insert(unit.start, r.rect.height());
             if ui.rect_contains_pointer(r.rect) && self.switching.is_none() && self.chat.way_back(unit.start).is_some()
             {
@@ -1495,7 +1501,7 @@ impl App {
             ui.label(RichText::new(tail).color(theme::DIM));
         }
         if !self.chat.live_text.is_empty() {
-            ui.push_id("live", |ui| view::markdown(ui, &mut self.md, &self.chat.live_text));
+            ui.push_id("live", |ui| view::markdown(ui, &mut self.cache.md, &self.chat.live_text));
         }
     }
 

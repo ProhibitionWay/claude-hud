@@ -36,7 +36,7 @@ fn recorded_session_becomes_a_chat() {
 #[test]
 fn echo_completes_our_message_instead_of_repeating_it() {
     let mut chat = Chat::default();
-    chat.said("hi", 0, None);
+    chat.said("hi", vec![], None);
     let echo = json!({"type":"user","uuid":"u1","isReplay":true,"message":{"role":"user","content":"hi"}});
     chat.apply(Event::parse(&echo.to_string()));
     assert_eq!(chat.items.len(), 1);
@@ -246,8 +246,8 @@ fn keys_do_the_everyday_things() {
     let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
     w.run_steps(12);
     w.state_mut().chat = Chat::default();
-    w.state_mut().chat.said("first", 0, None);
-    w.state_mut().chat.said("second", 0, None);
+    w.state_mut().chat.said("first", vec![], None);
+    w.state_mut().chat.said("second", vec![], None);
     w.run_steps(3);
     let press = |w: &mut Harness<'static, App>, m, k| {
         w.key_press_modifiers(m, k);
@@ -286,7 +286,7 @@ fn keys_do_the_everyday_things() {
 fn clear_empties_the_screen_but_keeps_what_waits() {
     let mut chat = Chat::default();
     for text in ["one", "/clear", "two"] {
-        chat.said(text, 0, None);
+        chat.said(text, vec![], None);
     }
     chat.apply(Event::parse(r#"{"type":"conversation_reset","trigger":"clear"}"#));
     let left: Vec<_> =
@@ -709,20 +709,20 @@ fn a_picture_belongs_to_its_message() {
     let with_text = line(json!([image, {"type":"text","text":"what?"}]));
     let alone = line(json!([image, image])).replace("u1", "u2");
     let mut chat = Chat::default();
-    chat.said("what?", 1, None);
-    chat.said("", 2, None);
+    chat.said("what?", vec![String::new(); 1], None);
+    chat.said("", vec![String::new(); 2], None);
     chat.apply(Event::parse(&with_text));
     chat.apply(Event::parse(&alone));
     assert_eq!(chat.items.len(), 2, "the echo adds nothing");
     assert!(chat.items.iter().all(|i| matches!(i, Item::User { uuid: Some(_), .. })));
-    chat.said("so?", 0, Some("ours".into()));
+    chat.said("so?", vec![], Some("ours".into()));
     chat.apply(Event::parse(&line(json!("so?")).replace("u1", "ours")));
     chat.apply(Event::parse(r#"{"type":"command_lifecycle","state":"started"}"#));
     assert_eq!(chat.items.len(), 3, "known by its id");
     let mut saved = Chat::default();
     saved.apply_saved(&with_text);
     saved.apply_saved(&alone);
-    let count = |i: &Item| if let Item::User { pictures, .. } = i { *pictures } else { 0 };
+    let count = |i: &Item| if let Item::User { pictures, .. } = i { pictures.len() } else { 0 };
     assert_eq!(saved.items.iter().map(count).collect::<Vec<_>>(), [1, 2]);
 }
 
@@ -750,7 +750,12 @@ fn live_a_file_and_a_picture_go_along() {
     wait(&mut w, |a| !a.chat.busy);
     let Some(Item::Text(answer)) = w.state().chat.items.last() else { panic!("no answer") };
     assert!(answer.contains("PELICAN") && answer.to_lowercase().contains("blue"), "{answer}");
-    let users = w.state().chat.items.iter().filter(|i| matches!(i, Item::User { uuid: Some(_), pictures: 1, .. }));
+    let users = w
+        .state()
+        .chat
+        .items
+        .iter()
+        .filter(|i| matches!(i, Item::User { uuid: Some(_), pictures, .. } if pictures.len() == 1));
     assert_eq!(users.count(), 1);
     let id = w.state().chat.session_id.clone().unwrap();
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
@@ -814,14 +819,14 @@ fn branches_left_by_a_rewind_are_hidden_and_parallel_results_stay() {
 fn going_back_is_offered_only_when_it_can_work() {
     let mut chat = Chat::default();
     let echo = |t: &str| saved(t, None, "user", json!(t)).replacen('{', "{\"isReplay\":true,", 1);
-    chat.said("one", 0, None);
+    chat.said("one", vec![], None);
     chat.apply(Event::parse(&echo("one")));
     assert_eq!(chat.way_back(0), None, "Claude works");
     chat.apply(Event::parse(r#"{"type":"result"}"#));
     assert_eq!(chat.way_back(0), Some(("one", "one")));
     chat.apply(Event::parse(r#"{"type":"system","subtype":"compact_boundary"}"#));
     assert_eq!(chat.way_back(0), None, "compacted");
-    chat.said("two", 0, None);
+    chat.said("two", vec![], None);
     chat.busy = false;
     assert_eq!(chat.way_back(2), None, "Claude has not read it");
     let none = |v| matches!(Files::read(&v), Files::None(_));
@@ -921,6 +926,58 @@ fn agents_are_in_the_menu() {
     assert_eq!(attach::agents(&info, "expl"), [("agent-Explore".into(), "Looks".into())]);
     assert_eq!(attach::agents(&info, "").len(), 2);
     assert!(attach::agents(&json!(null), "").is_empty());
+}
+
+#[test]
+fn pictures_are_drawn_in_the_chat_and_come_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(3);
+    paste(&mut w, egui::Color32::BLUE);
+    wait(&mut w, |a| a.pictures.len() == 1);
+    let data = w.state().pictures[0].data.clone();
+    let again = attach::Picture::again(&w.ctx, data.clone()).unwrap();
+    assert_eq!(attach::content("", &[again], &[]), attach::content("", &w.state().pictures, &[]), "the same to Claude");
+    assert!(attach::Picture::again(&w.ctx, "????".into()).is_none());
+    w.state_mut().pictures.clear();
+    w.state_mut().chat = Chat::default();
+    let image = |data: &str| json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}});
+    w.state_mut().event(Event::parse(&saved("u", None, "user", json!([image(&data), image("no picture")]))));
+    let call = json!([{"type":"tool_use","id":"t","name":"Shot","input":{}}]);
+    w.state_mut().event(Event::parse(&saved("a", None, "assistant", call)));
+    let result = json!([{"type":"tool_result","tool_use_id":"t","content":[image(&data)]}]);
+    w.state_mut().event(Event::parse(&saved("r", None, "user", result)));
+    w.state_mut().start.detail = Detail::Everything;
+    w.run_steps(12);
+    assert_eq!(w.query_all_by_label("Picture").count(), 2, "the owner's and the tool's");
+    w.get_by_label("A picture that can't be shown");
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_always_allow_asks_only_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        say: Some("Use the Write tool to create a.txt containing hi, then reply done.".into()),
+        extra_args: ["--setting-sources", "project", "--permission-mode", "default"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
+    w.run_steps(12);
+    println!("offered: {:?}", w.state().chat.asks[0].suggestions);
+    w.get_by_label_contains("Allow + ").click();
+    w.run_steps(3);
+    wait(&mut w, |a| !a.chat.busy);
+    w.state_mut().say("Now use the Write tool to create b.txt containing hi, then reply done.".into());
+    wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
+    assert!(w.state().chat.asks.is_empty(), "asked again");
+    assert!(dir.path().join("a.txt").exists() && dir.path().join("b.txt").exists());
+    println!("mode now: {:?}", w.state().chat.mode);
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 
 /// Uses a little Haiku.

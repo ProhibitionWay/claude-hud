@@ -55,9 +55,10 @@ fn in_its_scale(window: HWND, seen: RECT, of: RECT) -> Result<DynamicImage, Stri
         );
     }
     let factor = f64::from(frame.right - frame.left) / f64::from((seen.right - seen.left).max(1));
-    let x = |v: i32| frame.left + (f64::from(v - seen.left) * factor).round() as i32;
-    let y = |v: i32| frame.top + (f64::from(v - seen.top) * factor).round() as i32;
-    let part = cut(x(of.left), y(of.top), x(of.right), y(of.bottom));
+    let scaled = |v: i32| (f64::from(v) * factor).round() as i32;
+    let (x, y) = (frame.left + scaled(of.left - seen.left), frame.top + scaled(of.top - seen.top));
+    // The size on its own: with both edges rounded, a control of 25 pixels got 26 on a screen at 150 %.
+    let part = cut(x, y, x + scaled(of.right - of.left), y + scaled(of.bottom - of.top));
     if part.width() == 0 || part.height() == 0 {
         return Err("it is out of view: scroll to it, or look at the window".into());
     }

@@ -3,8 +3,8 @@ use crate::{
     attach,
     autorun::{self, Auto, Mode, Moment},
     changes,
-    chat::{Chat, Detail, Item, summary},
-    history, icon, intro,
+    chat::{Chat, Detail, Item, Limit, summary},
+    gauges, history, icon, intro,
     notify::Notify,
     rewind::{Choice, Files},
     rules::{self, Kind, Rules},
@@ -34,7 +34,7 @@ fn recorded_session_becomes_a_chat() {
     assert!(!chat.busy && !chat.ended);
     assert!(chat.live_text.is_empty() && chat.live_thinking.is_empty());
     assert_eq!(chat.session_id.as_deref(), Some("id-1"));
-    assert!(chat.limits.iter().any(|(name, used)| name == "five hour" && *used == 0.03));
+    assert!(chat.limits.iter().any(|l| l.name == "five_hour" && l.used == 0.03 && l.resets == Some(1_798_023_000)));
     let count = |f: fn(&Item) -> bool| chat.items.iter().filter(|i| f(i)).count();
     assert!(count(|i| matches!(i, Item::Tool(t) if t.result.as_ref().is_some_and(|r| r.is_error))) >= 1, "denied");
     assert_eq!(count(|i| matches!(i, Item::Tool(t) if t.result.is_none())), 0, "every tool got its result");
@@ -572,7 +572,7 @@ fn live_conversation_moves_to_the_terminal_and_back() {
     let pid = |a: &App| if let Tab::Open(t) = &a.tab { t.pid.unwrap() } else { 0 };
 
     w.run_steps(12);
-    w.get_by_label("Claude in the terminal").click();
+    w.get_by_label("Claude CLI").click();
     w.run_steps(3);
     wait(&mut w, |a| screen(a).matches("zebra-7").count() >= 2);
     assert!(w.state().session.is_none(), "never open twice");
@@ -1753,6 +1753,9 @@ fn project_settings_are_on_their_own_page_and_change_only_that_project() {
     w.run_steps(12);
     w.get_by_label("SMALL").click();
     w.run_steps(12);
+    assert!(w.query_by_label("loop").is_none(), "the long list is folded up");
+    w.get_by_label("SKILLS  ·  3 of 4 on").click();
+    w.run_steps(12);
     w.get_by_label("loop").click();
     w.run_steps(12);
     let mine = w.state().mine.clone();
@@ -2113,7 +2116,7 @@ fn in_the_middle_of_a_turn_it_is_told_once_to_come_to_a_safe_point() {
 #[test]
 fn it_never_compacts_again_and_again() {
     let mut chat = auto(Mode::Run);
-    chat.auto.own = Some(100_000);
+    chat.auto.wanted = 100_000;
     chat.auto.news();
     assert!(reply(&mut chat, 100_000, true, "ok").unwrap().contains("safe point"));
     assert!(happens(&mut chat, &json!({"type":"result","result":"ok"})).unwrap().starts_with("/compact"));
@@ -2204,84 +2207,114 @@ fn what_the_app_says_is_a_note_and_a_typed_compact_keeps_the_owners_words() {
 }
 
 #[test]
-fn the_auto_modes_are_chosen_below_the_conversation() {
-    let mut w = window(no_claude());
-    w.run_steps(3);
-    w.get_by_label("Auto mode").click();
-    w.run_steps(3);
-    w.get_by_label("Auto-Compact-AutoRun").click();
-    w.run_steps(3);
-    w.get_by_label("Get it done").click();
-    w.run_steps(3);
-    assert_eq!((w.state().chat.auto.mode, w.state().chat.auto.agents), (Mode::Run, true));
-    w.state_mut().chat.auto.own = Some(550_000);
-    // Also in the smallest window nothing lies on top of another.
-    for width in [640.0, 1200.0] {
-        w.set_size(egui::vec2(width, 800.0));
-        w.run_steps(3);
-        let names = ["Auto mode", "Get it done", "Context limit", "Send"];
-        let at = names.map(|n| w.get_by_label(n).rect());
-        for (i, a) in at.iter().enumerate() {
-            assert!(a.max.x <= width, "{} is cut off at {width}", names[i]);
-            assert!(at[..i].iter().all(|b| !a.intersects(*b)), "{} is covered at {width}", names[i]);
-        }
-    }
-    w.get_by_label("Context limit").click();
-    w.run_steps(3);
-    assert!(w.query_by_label("Limit of this conversation, in thousand tokens").is_some());
-    assert_eq!(w.state().chat.auto.own, Some(550_000), "opening it changes nothing");
-}
-
-#[test]
-fn the_context_limit_comes_from_the_conversation_the_project_or_the_defaults() {
+fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     let (dir, [one, two]) = folders(["one", "two"]);
     let store = Store(Some(dir.path().join("kept")));
     let limit = |n| Choices { limit: Some(n), ..Choices::default() };
+    let other = Choices { auto: Some(Mode::Off), agents: Some(true), ..limit(200_000) };
     store.keep_defaults(&limit(300_000)).unwrap();
-    store.keep_project(&two, &limit(200_000)).unwrap();
-    assert_eq!((store.defaults(), store.project(&two)), (Some(limit(300_000)), limit(200_000)));
+    store.keep_project(&two, &other).unwrap();
+    assert_eq!((store.defaults(), store.project(&two)), (Some(limit(300_000)), other.clone()));
     // By hand, or from another version: never outside what the app can do, and nonsense is no choice.
     for (kept, read) in [("5", Some(100_000)), ("9000000", Some(1_000_000)), ("\"much\"", None), ("null", None)] {
-        std::fs::write(dir.path().join("kept/defaults.json"), format!("{{\"context_limit\": {kept}}}")).unwrap();
-        assert_eq!(store.defaults().unwrap().limit, read, "{kept}");
+        let text = format!("{{\"context_limit\": {kept}, \"auto_mode\": \"x\", \"get_it_done\": 3}}");
+        std::fs::write(dir.path().join("kept/defaults.json"), text).unwrap();
+        assert_eq!(store.defaults().unwrap(), Choices { limit: read, ..Choices::default() }, "{kept}");
     }
 
     let mut w = window(Start { cwd: one.clone(), store: store.clone(), defaults: limit(300_000), ..no_claude() });
-    w.run_steps(3);
-    assert_eq!(w.state().chat.auto.limit(), 300_000, "the app's default");
+    w.run_steps(12);
+    let now = |w: &Harness<'static, Window>| {
+        let a = &w.state().chat.auto;
+        (a.mode, a.limit(), a.agents)
+    };
+    assert_eq!(now(&w), (Mode::Compact, 300_000, false), "the app's defaults");
+    for gone in ["Auto mode", "Get it done", "Context limit"] {
+        assert!(w.query_by_label(gone).is_none(), "{gone} is not at the message field");
+    }
     w.get_by_label("Project settings").click();
     w.run_steps(12);
-    w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Context limit").click();
-    w.run_steps(12);
-    w.get_by_label("App default: 300k");
-    w.get_by_label("150k").click();
-    w.run_steps(12);
-    assert_eq!(store.project(&one), limit(150_000), "saved at once");
-    assert_eq!(w.state().chat.auto.limit(), 150_000, "also in the open conversation");
-
-    // One conversation of its own; a new one follows the project again.
-    w.state_mut().chat.auto.own = Some(700_000);
-    w.state_mut().choose(limit(250_000));
-    assert_eq!(w.state().chat.auto.limit(), 700_000);
-    w.state_mut().toggle_page();
-    w.run_steps(12);
-    w.get_by_label("Context limit").click();
-    w.run_steps(3);
-    w.get_by_label("Use the project's limit (250k)").click();
-    w.run_steps(3);
-    assert_eq!(w.state().chat.auto.limit(), 250_000);
+    for (name, preset, choice) in [
+        ("Context limit", "App default: 300k", "150k"),
+        ("Auto mode", "App default: Auto-Compact-Restart", "Auto-Compact-AutoRun"),
+        ("Get it done", "App default: Off", "On"),
+    ] {
+        w.get_by_role_and_label(egui::accesskit::Role::ComboBox, name).click();
+        w.run_steps(12);
+        w.get_by_label(preset);
+        w.get_by_label(choice).click();
+        w.run_steps(12);
+    }
+    let mine = Choices { auto: Some(Mode::Run), agents: Some(true), ..limit(150_000) };
+    assert_eq!(store.project(&one), mine, "saved at once");
+    assert_eq!(now(&w), (Mode::Run, 150_000, true), "also in the open conversation");
     w.state_mut().choose(Choices::default());
-    assert_eq!(w.state().chat.auto.limit(), 300_000);
-
+    assert_eq!(now(&w), (Mode::Compact, 300_000, false));
     w.state_mut().open_folder(two);
     w.run_steps(12);
-    assert_eq!(w.state().chat.auto.limit(), 200_000, "the other project has its own");
+    assert_eq!(now(&w), (Mode::Off, 200_000, true), "the other project has its own");
+}
+
+#[test]
+fn the_bars_say_what_is_used_and_how_fast() {
+    let now = 1_800_000_000;
+    let limit = |name: &str, used, left: u64| Limit { name: name.into(), used, resets: Some(now + left) };
+    let day = 86_400;
+    let said = |limits: &[Limit], at| -> Vec<String> {
+        let rows = gauges::rows(Some(126_000), 395_000, None, limits, at);
+        rows.iter()
+            .map(|r| format!("{} {}", r.name, r.long.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join(" ")))
+            .collect()
+    };
+    // As in the owner's terminal: 74% used with a third of the week gone.
+    let limits = [limit("five_hour", 0.72, 1200), limit("seven_day", 0.74, 4 * day + 16 * 3600)];
+    assert_eq!(
+        said(&limits, now),
+        [
+            "CONTEXT 126k / 395k (32%)",
+            "5-HOUR 72% used ⟳ resets in 20m",
+            "WEEKLY 74% used ⟳ resets in 4d 16h",
+            "PACE ▲ OVERSPENDING 2.22x 4d 16h"
+        ]
+    );
+    assert_eq!(said(&limits, now + 1200)[1], "5-HOUR 0% used", "after the reset the old number is wrong");
+    let pace = |used, left| said(&[limit("seven_day", used, left)], now)[3].clone();
+    assert!(pace(0.5, 7 * day / 2).contains("ON PACE 1.00x") && pace(0.1, day).contains("UNDERUSING"));
+    assert!(pace(0.0, 7 * day - 60).contains("WEEK JUST STARTED"));
+    assert_eq!(said(&[], now)[1..], ["5-HOUR –", "WEEKLY –", "PACE –"], "not told yet");
+    // A limit we don't know is shown too, and one without a time does no harm.
+    let odd = Limit { name: "seven_day_opus".into(), used: 0.5, resets: None };
+    assert_eq!(said(&[odd], now)[4], "SEVEN DAY OPUS 50% used");
+}
+
+#[test]
+fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
+    let mut w = window(no_claude());
+    w.state_mut().chat.auto.tokens = Some(126_000);
+    w.state_mut().chat.mode = Some("auto".into());
+    for commands in [true, false] {
+        w.state_mut().start.commands = commands;
+        for width in [640.0, 1200.0, 1900.0] {
+            w.set_size(egui::vec2(width, 800.0));
+            w.run_steps(12);
+            let context = w.get_by_label("CONTEXT: 126k / 400k (32%)").rect();
+            let mode = w.get_by_label("permissions: auto").rect();
+            let (add, send) = (w.get_by_label("Add file").rect(), w.get_by_label("Send").rect());
+            assert!(send.max.x <= width && context.max.y <= 800.0 && mode.max.y <= 800.0, "cut off at {width}");
+            assert!([context, mode].iter().all(|r| !r.intersects(add) && !r.intersects(send)), "covered at {width}");
+            if width > 1000.0 {
+                assert!(context.max.x < add.min.x && context.min.y > 600.0, "beside the field at {width}");
+            }
+            let buttons = ["Terminal", "Changes", "Commands", "Claude CLI"].map(|n| w.get_by_label(n).rect().size());
+            assert!(buttons.iter().all(|s| (*s - buttons[0]).length() < 1.0), "of one size: {buttons:?}");
+        }
+    }
 }
 
 #[test]
 fn after_going_back_claude_is_told_again() {
     let mut a = Auto::at(Mode::Run, 500_000);
-    a.own = Some(200_000);
+    a.wanted = 200_000;
     assert!(a.news().is_some() && a.news().is_none());
     a.went_back();
     assert_eq!((a.mode, a.limit(), a.tokens), (Mode::Run, 200_000, None));
@@ -2312,7 +2345,7 @@ fn notes(chat: &Chat) -> Vec<&str> {
 fn live_the_limit_compacts_and_claude_still_knows() {
     let dir = project();
     let mut w = haiku(dir.path(), "");
-    w.state_mut().chat.auto.own = Some(3_000);
+    w.state_mut().chat.auto.wanted = 3_000;
     w.state_mut().say("The code word is WALRUS and the port is 7778. Reply only with: ok".into());
     // The end of the turn, the compaction and the catching up follow each other without a gap.
     wait(&mut w, |a| !a.chat.busy);

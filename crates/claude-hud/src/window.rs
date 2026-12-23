@@ -137,7 +137,7 @@ pub struct Window {
     want_focus: bool,
     /// The tab on screen has to be in sight.
     reveal: bool,
-    limits: Vec<(String, f64)>,
+    limits: Vec<crate::chat::Limit>,
     /// The animation is on screen since then.
     intro_since: Option<Instant>,
     keys: bool,

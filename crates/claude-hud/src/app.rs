@@ -2,10 +2,11 @@
 
 use crate::{
     attach::{self, Pick, Picture},
-    autorun::{self, Mode, Moment},
+    autorun::{self, Moment},
     changes::{self, Click},
     chat::{Chat, Detail, Item, Shell},
     commands::{self, Action},
+    gauges,
     history::{self, Saved},
     notify::Notify,
     parked::{self, Parked},
@@ -29,7 +30,7 @@ use std::{
         mpsc::{Receiver, Sender, channel},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 /// What background threads tell the window. The number says which session it is about; old ones are dropped.
@@ -807,7 +808,7 @@ impl App {
         self.resume_at = None;
         self.keep_commands();
         self.chat = chat;
-        self.chat.auto.preset = self.limit();
+        self.wants().tune(&mut self.chat.auto);
         self.heights.clear();
         self.cache = view::Cache::default();
         self.context = None;
@@ -1035,7 +1036,7 @@ impl App {
                     match chat {
                         Ok(chat) => {
                             self.chat = Chat { busy: false, session_id: Some(id.clone()), ..*chat };
-                            self.chat.auto.preset = self.limit();
+                            self.wants().tune(&mut self.chat.auto);
                             self.launch(Some(id));
                         }
                         Err(e) => self.chat.note(format!("Could not read the session: {e}"), true),
@@ -1176,11 +1177,6 @@ impl App {
         all
     }
 
-    /// The context limit for conversations that have none of their own.
-    fn limit(&self) -> u64 {
-        self.wants().limit.unwrap_or(autorun::LIMIT)
-    }
-
     /// New settings for this project. They count at once, also in conversations that are open.
     pub fn choose(&mut self, mine: Choices) {
         let was = self.wants();
@@ -1233,9 +1229,8 @@ impl App {
         if self.session.is_none() && now.mode != was.mode {
             self.chat.mode.clone_from(&now.mode);
         }
-        let limit = self.limit();
-        self.chat.auto.preset = limit;
-        self.parked.iter_mut().for_each(|p| p.chat.auto.preset = limit);
+        now.tune(&mut self.chat.auto);
+        self.parked.iter_mut().for_each(|p| now.tune(&mut p.chat.auto));
         if now.detail != was.detail {
             self.show_detail(now.detail.unwrap_or_default());
         }
@@ -1276,6 +1271,9 @@ impl App {
     fn open_rules(&mut self) {
         if self.page.is_none() {
             self.toggle_page();
+        }
+        if let Some(page) = &mut self.page {
+            page.show_rules = true;
         }
     }
 
@@ -1545,7 +1543,8 @@ impl App {
         let settings = egui::Button::new("Project settings").selected(self.page.is_some());
         let settings = ui
             .add_enabled_ui(matches!(self.tab, Tab::Closed), |ui| ui.add_sized([ui.available_width(), 28.0], settings));
-        let about = "Model, effort, permissions, detail and skills, only for this project (Ctrl+,)";
+        let about =
+            "Model, effort, permissions, detail, context limit, Auto-Run and skills, only for this project (Ctrl+,)";
         if settings.inner.on_hover_text(about).clicked() {
             self.toggle_page();
         }
@@ -1596,25 +1595,32 @@ impl App {
         }
     }
 
-    /// Below the conversations: what else can be on screen, and how much is used.
+    /// Below the conversations: what else can be on screen.
     fn tools(&mut self, ui: &mut Ui) {
         ui.add_space(6.0);
         let chat = matches!(self.tab, Tab::Closed);
         let (mut terminal, mut changes, mut claude) = (false, false, false);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let mut switch = |usable, on, name, about| {
-                ui.add_enabled(usable, egui::Button::new(name).selected(on)).on_hover_text(about).clicked()
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+            let size = egui::vec2((ui.available_width() - 6.0) / 2.0, 28.0);
+            let switch = |ui: &mut Ui, usable, on, name: &str, about: &str| {
+                let button = egui::Button::new(name).selected(on).truncate();
+                ui.add_enabled_ui(usable, |ui| ui.add_sized(size, button)).inner.on_hover_text(about).clicked()
             };
-            terminal = switch(true, self.terminal_open, "Terminal", "PowerShell in this folder (Ctrl+`)");
-            let about = "All changed files since the last commit (Ctrl+D)";
-            changes = switch(chat, self.changes.is_some(), "Changes", about);
-            let about = "Every command of Claude, by a click (Ctrl+Shift+P)";
-            if switch(chat, self.start.commands, "Commands", about) {
-                self.start.commands = !self.start.commands;
-            }
-            let about = "This conversation in the real claude, with everything it can do";
-            claude = switch(chat, false, "Claude in the terminal", about);
+            ui.horizontal(|ui| {
+                let about = "PowerShell in this folder (Ctrl+`)";
+                terminal = switch(ui, true, self.terminal_open, "Terminal", about);
+                let about = "All changed files since the last commit (Ctrl+D)";
+                changes = switch(ui, chat, self.changes.is_some(), "Changes", about);
+            });
+            ui.horizontal(|ui| {
+                let about = "Every command of Claude, by a click (Ctrl+Shift+P)";
+                if switch(ui, chat, self.start.commands, "Commands", about) {
+                    self.start.commands = !self.start.commands;
+                }
+                let about = "This conversation in the real claude in a terminal, with everything it can do";
+                claude = switch(ui, chat, false, "Claude CLI", about);
+            });
         });
         if terminal {
             self.toggle_terminal();
@@ -1625,11 +1631,6 @@ impl App {
         if claude {
             self.open_tab(None);
         }
-        for (name, used) in &self.chat.limits {
-            let color = if *used > 0.9 { theme::BAD } else { theme::ACCENT.gamma_multiply(0.4) };
-            let text = format!("{name}: {:.0}%", used * 100.0);
-            ui.add(egui::ProgressBar::new(*used as f32).fill(color).text(text).desired_height(16.0));
-        }
         let about = match &self.versions {
             State { unclear: Some(why), .. } => format!("A newer version could not be checked yet: {why}"),
             State { good: None, .. } => "Not checked yet".into(),
@@ -1639,63 +1640,52 @@ impl App {
         ui.add_space(4.0);
     }
 
-    /// The auto mode, "Get it done" and the limit of this conversation.
-    fn auto(&mut self, ui: &mut Ui) {
-        let auto = &mut self.chat.auto;
-        let r = egui::ComboBox::from_id_salt("auto").width(170.0).selected_text(auto.mode.name()).show_ui(ui, |ui| {
-            for m in Mode::ALL {
-                ui.selectable_value(&mut auto.mode, m, m.name()).on_hover_text(m.about());
-            }
-        });
-        r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Auto mode"));
-        r.response.on_hover_text(auto.mode.about());
-        let about =
-            "Claude uses as many helper agents as the work allows, until you untick it. Uses up your limit faster";
-        ui.checkbox(&mut auto.agents, "Get it done").on_hover_text(about);
-        let (now, limit) = (auto.tokens, auto.limit());
-        let shown = format!("{} of {}", now.map_or_else(|| "–".into(), autorun::short), autorun::short(limit));
-        let near = now.is_some_and(|t| t >= limit / 10 * 9);
-        let r = ui.button(RichText::new(shown).color(if near { theme::WARN } else { theme::DIM }));
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Context limit"));
-        let mut about = "How full this conversation is, and its limit. Click to change the limit".to_owned();
-        if let Some(p) = self.context {
-            about += &format!("\n{p:.0}% of what the model can hold");
-        }
-        let r = r.on_hover_text(about);
-        egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-            ui.label("Limit of this conversation, in thousand tokens");
-            let mut k = auto.wanted() / 1000;
-            let range = autorun::LIMITS.start() / 1000..=autorun::LIMITS.end() / 1000;
-            let slider = ui.add(egui::Slider::new(&mut k, range).step_by(10.0).suffix("k"));
-            slider.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Limit"));
-            if slider.changed() {
-                auto.own = Some(k * 1000);
-            }
-            if auto.own.is_some() {
-                let text = format!("Use the project's limit ({})", autorun::short(auto.preset));
-                if ui.button(text).clicked() {
-                    auto.own = None;
-                }
-            } else {
-                ui.label(RichText::new("From the project settings").color(theme::DIM));
-            }
-            if auto.limit() < auto.wanted() {
-                let text = format!("This model has less room, so {} counts", autorun::short(auto.limit()));
-                ui.label(RichText::new(text).color(theme::WARN));
-            }
-        });
-    }
-
     #[cfg(test)]
     pub fn command_names(&self) -> Vec<String> {
         self.info["commands"].as_array().into_iter().flatten().map(|c| lower(&c["name"])).collect()
     }
 
-    /// Only to read: the settings are on their own page.
-    fn state(&self, ui: &mut Ui) {
-        let mode = self.chat.mode.as_ref().map(|m| format!("permissions: {m}")).unwrap_or_default();
-        let r = ui.add(egui::Label::new(RichText::new(mode).color(theme::DIM)).truncate());
-        r.on_hover_text("What Claude may do without asking (Shift+Tab changes it here)");
+    /// The message field in line with the conversation, and the bars to the left of it, or above it if there is no room.
+    fn below(&mut self, ui: &mut Ui) {
+        const GAP: f32 = 16.0;
+        const FIELD: f32 = 290.0;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let auto = &self.chat.auto;
+        let rows = gauges::rows(auto.tokens, auto.limit(), self.context, &self.chat.limits, now);
+        let model = self.chat.model.clone().unwrap_or_default();
+        let mode = self.chat.mode.clone();
+        let state = match () {
+            () if !self.chat.asks.is_empty() => ("NEEDS YOU", theme::WARN),
+            () if self.chat.ended => ("OFFLINE", theme::BAD),
+            () if self.chat.busy => ("WORKING", theme::GOOD),
+            () => ("NOMINAL", theme::ACCENT),
+        };
+        let head = gauges::Head { model: model.trim_start_matches("claude-"), state, mode: mode.as_deref() };
+        ui.ctx().request_repaint_after(Duration::from_secs(30));
+
+        let all = ui.available_rect_before_wrap();
+        let margin = ((all.width() - view::COLUMN) / 2.0).floor();
+        let mut field = all;
+        if margin >= gauges::WIDTH + GAP {
+            field.min.x += margin;
+            field.max.x -= margin;
+        } else if all.width() >= gauges::WIDTH + GAP + FIELD {
+            field.min.x += gauges::WIDTH + GAP;
+            field.max.x = field.max.x.min(field.min.x + view::COLUMN);
+        } else {
+            ui.add_space(4.0);
+            gauges::show(ui, &rows, &head);
+            return self.bottom(ui);
+        }
+        let tall = gauges::height(&rows) + 8.0;
+        let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| {
+            ui.set_min_height(tall);
+            self.bottom(ui);
+        });
+        let width = (field.min.x - all.min.x - GAP).min(gauges::WIDE);
+        let corner = egui::pos2(field.min.x - GAP - width, shown.response.rect.max.y - tall + 4.0);
+        let place = egui::Rect::from_min_size(corner, egui::vec2(width, tall - 8.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows, &head));
     }
 
     /// What fits the command or the `@file` being typed.
@@ -1890,7 +1880,6 @@ impl App {
         if std::mem::take(&mut self.want_focus) {
             ui.memory_mut(|m| m.request_focus(field));
         }
-        ui.horizontal(|ui| self.auto(ui));
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 send |= ui.button(RichText::new("Send").color(theme::ACCENT)).clicked();
@@ -1911,7 +1900,6 @@ impl App {
                         self.want_focus = true;
                     }
                 }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| self.state(ui));
             });
         });
         if (send || self.send_then) && self.loading > 0 {
@@ -2140,7 +2128,7 @@ impl App {
         // Before the message field, which would take Escape to stop Claude.
         self.terminal(ui);
         if !self.tab(ui) {
-            Panel::bottom("bottom").show(ui, |ui| view::column(ui, |ui| self.bottom(ui)));
+            Panel::bottom("bottom").show(ui, |ui| self.below(ui));
             egui::CentralPanel::default().show(ui, |ui| {
                 if !self.show_changes(ui) && !self.show_page(ui) {
                     self.conversation(ui);

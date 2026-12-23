@@ -72,7 +72,7 @@ pub fn markdown(ui: &mut Ui, md: &mut CommonMarkCache, text: &str) {
 }
 
 /// The widest line that is still easy to read; code and tables need more than plain text would.
-const COLUMN: f32 = 760.0;
+pub const COLUMN: f32 = 760.0;
 
 /// Draws in a centred column.
 pub fn column<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {

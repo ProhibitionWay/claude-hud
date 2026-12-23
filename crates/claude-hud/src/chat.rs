@@ -56,6 +56,28 @@ pub struct Task {
     pub stopping: bool,
 }
 
+/// One of the plan's limits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Limit {
+    /// As Claude calls it: `five_hour`.
+    pub name: String,
+    /// Share, 0 to 1.
+    pub used: f64,
+    /// When it starts again, in seconds since 1970.
+    pub resets: Option<u64>,
+}
+
+impl Limit {
+    pub fn title(&self) -> String {
+        self.name.replace('_', " ").to_uppercase()
+    }
+
+    /// Claude tells a new number only with its next answer, but after the reset the old one is wrong.
+    pub fn used_at(&self, now: u64) -> f64 {
+        if self.resets.is_some_and(|r| r <= now) { 0.0 } else { self.used }
+    }
+}
+
 const COMPACTED: &str = "Conversation compacted";
 
 /// How much of Claude's work is on screen.
@@ -102,8 +124,7 @@ pub struct Chat {
     pub mode: Option<String>,
     pub terminal_commands: Vec<String>,
     pub cost_usd: f64,
-    /// Name, share used (0 to 1).
-    pub limits: Vec<(String, f64)>,
+    pub limits: Vec<Limit>,
     pub auto: Auto,
 }
 
@@ -317,7 +338,10 @@ impl Chat {
                 if let Some(windows) = v["unifiedWindows"].as_object() {
                     self.limits = windows
                         .iter()
-                        .filter_map(|(name, w)| Some((name.replace('_', " "), w["utilization"].as_f64()?)))
+                        .filter_map(|(name, w)| {
+                            let (used, resets) = (w["utilization"].as_f64()?, w["resetsAt"].as_u64());
+                            Some(Limit { name: name.clone(), used, resets })
+                        })
                         .collect();
                 }
             }

@@ -44,6 +44,10 @@ impl Rules {
         json!({"allow": self.0[0], "ask": self.0[1], "deny": self.0[2]})
     }
 
+    pub fn len(&self) -> usize {
+        Kind::ALL.iter().map(|k| self.of(*k).len()).sum()
+    }
+
     pub fn of(&self, kind: Kind) -> &[String] {
         &self.0[kind as usize]
     }
@@ -167,7 +171,6 @@ pub fn show(
     refused: &[String],
     in_project: bool,
 ) -> bool {
-    ui.label(RichText::new("PERMISSION RULES").color(theme::ACCENT));
     let about = "For single tools and commands. Never allow wins over Always ask, and that \
                  over Always allow. The easy way: when Claude asks in the chat, press \"Always allow\" there.";
     ui.label(RichText::new(about).color(theme::DIM));

@@ -4,7 +4,8 @@
 
 use crate::{
     app::name_of,
-    attach, autorun,
+    attach,
+    autorun::{self, Auto, Mode},
     chat::Detail,
     rules::{self, Rules},
     theme,
@@ -33,6 +34,9 @@ pub struct Choices {
     pub detail: Option<Detail>,
     /// How full a conversation gets before it is compacted, in tokens.
     pub limit: Option<u64>,
+    pub auto: Option<Mode>,
+    /// "Get it done".
+    pub agents: Option<bool>,
     pub skills: BTreeMap<String, bool>,
     /// Added to those of the defaults and of Claude's own settings.
     pub rules: Rules,
@@ -49,6 +53,8 @@ impl Choices {
             mode: text("mode"),
             detail,
             limit: v["context_limit"].as_u64().map(|n| n.clamp(*autorun::LIMITS.start(), *autorun::LIMITS.end())),
+            auto: v["auto_mode"].as_str().and_then(Mode::read),
+            agents: v["get_it_done"].as_bool(),
             skills: skills.filter_map(|(name, on)| Some((name.clone(), on.as_bool()?))).collect(),
             rules: Rules::read(&v["rules"]),
         }
@@ -57,7 +63,7 @@ impl Choices {
     fn written(&self) -> Value {
         let detail = self.detail.map(Detail::name);
         json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail,
-            "context_limit": self.limit, "skills": self.skills, "rules": self.rules.written()})
+            "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents, "skills": self.skills, "rules": self.rules.written()})
     }
 
     /// These, and the defaults where nothing was chosen.
@@ -71,9 +77,18 @@ impl Choices {
             mode: or(&self.mode, &defaults.mode),
             detail: self.detail.or(defaults.detail),
             limit: self.limit.or(defaults.limit),
+            auto: self.auto.or(defaults.auto),
+            agents: self.agents.or(defaults.agents),
             skills,
             rules: self.rules.and(&defaults.rules),
         }
+    }
+
+    /// Gives a conversation what was chosen for it.
+    pub fn tune(&self, auto: &mut Auto) {
+        auto.mode = self.auto.unwrap_or_default();
+        auto.agents = self.agents.unwrap_or_default();
+        auto.wanted = self.limit.unwrap_or(autorun::LIMIT);
     }
 
     /// Not turned off here.
@@ -379,6 +394,8 @@ pub struct Page {
     pub asking: bool,
     /// Rules of ours that Claude can't read.
     pub refused: Vec<String>,
+    /// Unfolds the rules, once.
+    pub show_rules: bool,
     rule: rules::Draft,
     search: String,
 }
@@ -424,7 +441,7 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
     let details: Vec<_> = Detail::ALL.iter().map(|d| same(d.name())).collect();
     let of = |f: fn(&Choices) -> Option<String>| defaults.and_then(f);
 
-    egui::Grid::new("choices").num_columns(2).spacing([24.0, 8.0]).show(ui, |ui| {
+    egui::Grid::new("choices").num_columns(2).min_col_width(115.0).spacing([24.0, 8.0]).show(ui, |ui| {
         let none = open(of(|d| d.model.clone()).map(|m| title(&m)));
         pick(ui, "Model", "", &mut choices.model, &models, &none);
         pick(ui, "Effort", "How long Claude thinks", &mut choices.effort, &levels, &open(of(|d| d.effort.clone())));
@@ -441,8 +458,21 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
         };
         pick(ui, "Detail", "How much of Claude's work you see (Ctrl+O)", &mut detail, &details, &none);
         choices.detail = Detail::ALL.into_iter().find(|d| detail.as_deref() == Some(d.name()));
-        let about = "How full a conversation gets before Claude compacts it by itself, in tokens. The button below a \
-                     conversation changes it for that one. A model with less room compacts earlier";
+    });
+    if now.mode.as_deref() == Some("bypassPermissions") {
+        ui.label(RichText::new("In this mode Claude does everything without asking you.").color(theme::WARN));
+    }
+    ui.add_space(10.0);
+    ui.label(RichText::new("WORKING BY ITSELF").color(theme::ACCENT));
+    egui::Grid::new("by itself").num_columns(2).min_col_width(115.0).spacing([24.0, 8.0]).show(ui, |ui| {
+        let modes: Vec<_> = Mode::ALL.iter().map(|m| (m.key().into(), m.name().into(), m.about().into())).collect();
+        let preset = defaults.and_then(|d| d.auto).unwrap_or_default().name().to_owned();
+        let none = if defaults.is_some() { open(Some(preset)) } else { preset };
+        let mut auto = choices.auto.map(|m| m.key().to_owned());
+        pick(ui, "Auto mode", now.auto.unwrap_or_default().about(), &mut auto, &modes, &none);
+        choices.auto = auto.as_deref().and_then(Mode::read);
+        let about = "How full a conversation gets before Claude compacts it by itself, in tokens. \
+                     A model with less room compacts earlier";
         let limits: Vec<_> = STEPS.iter().map(|k| ((k * 1000).to_string(), format!("{k}k"), String::new())).collect();
         let none = match defaults {
             Some(d) => open(Some(autorun::short(d.limit.unwrap_or(autorun::LIMIT)))),
@@ -451,17 +481,40 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
         let mut limit = choices.limit.map(|n| n.to_string());
         pick(ui, "Context limit", about, &mut limit, &limits, &none);
         choices.limit = limit.and_then(|n| n.parse().ok());
+        let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
+        let both = [true, false].map(|on| (on.to_string(), on_off(on).to_owned(), String::new()));
+        let preset = on_off(defaults.and_then(|d| d.agents).unwrap_or_default()).to_owned();
+        let none = if defaults.is_some() { open(Some(preset)) } else { preset };
+        let mut agents = choices.agents.map(|on| on.to_string());
+        pick(ui, "Get it done", about, &mut agents, &both, &none);
+        choices.agents = agents.and_then(|on| on.parse().ok());
     });
-    if now.mode.as_deref() == Some("bypassPermissions") {
-        ui.label(RichText::new("In this mode Claude does everything without asking you.").color(theme::WARN));
-    }
     ui.add_space(10.0);
     let ours = defaults.map(|d| ("the app's defaults".to_owned(), d.rules.clone()));
     let others: Vec<_> = ours.into_iter().chain(known.rules.iter().cloned()).collect();
     let in_project = defaults.is_some();
-    let files = rules::show(ui, &mut page.rule, &mut choices.rules, &others, &page.refused, in_project);
+    let count = others.iter().map(|o| o.1.len()).sum::<usize>() + choices.rules.len();
+    let mut title = format!("PERMISSION RULES  ·  {count}");
+    if !page.refused.is_empty() {
+        title += &format!("  ·  {} can't be read", page.refused.len());
+    }
+    let open = std::mem::take(&mut page.show_rules).then_some(true);
+    let files = section(ui, "rules", title, open, |ui| {
+        rules::show(ui, &mut page.rule, &mut choices.rules, &others, &page.refused, in_project)
+    });
+    let files = files.unwrap_or_default();
     ui.add_space(10.0);
     skills(ui, page, choices, defaults).or(files.then_some(Click::Rules))
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { "On" } else { "Off" }
+}
+
+/// A long part of the page: closed until it is wanted.
+fn section<R>(ui: &mut Ui, id: &str, title: String, open: Option<bool>, body: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    let title = RichText::new(title).color(theme::ACCENT);
+    egui::CollapsingHeader::new(title).id_salt(id).open(open).show_unindented(ui, body).body_returned
 }
 
 /// One line with a dropdown. `options`: value, what is shown, what it is about.
@@ -492,10 +545,10 @@ fn pick(
 }
 
 fn skills(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&Choices>) -> Option<Click> {
-    let mut click = None;
-    ui.label(RichText::new("SKILLS").color(theme::ACCENT));
+    let title = "SKILLS";
     let known = match &page.known {
         None => {
+            ui.label(RichText::new(title).color(theme::ACCENT));
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(RichText::new("Asking Claude which there are…").color(theme::DIM));
@@ -503,11 +556,21 @@ fn skills(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<
             return None;
         }
         Some(Err(e)) => {
+            ui.label(RichText::new(title).color(theme::ACCENT));
             ui.label(RichText::new(format!("The skills could not be read: {e}")).color(theme::BAD));
             return ui.button("Try again").clicked().then_some(Click::Look);
         }
         Some(Ok(known)) => known,
     };
+    let all = defaults.map_or_else(|| choices.clone(), |d| choices.over(d));
+    let on = known.skills.iter().filter(|s| all.on(s)).count();
+    let title = format!("{title}  ·  {on} of {} on", known.skills.len());
+    section(ui, "skills", title, None, |ui| skill_list(ui, page, choices, defaults)).flatten()
+}
+
+fn skill_list(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&Choices>) -> Option<Click> {
+    let mut click = None;
+    let Some(Ok(known)) = &page.known else { return None };
     let fallback = |s: &Skill| defaults.map_or(s.on, |d| d.on(s));
     let has = |c: &Choices, s: &Skill| c.skills.get(&s.name).copied().unwrap_or_else(|| fallback(s));
     // What is as it would be anyway is not a choice, so it goes on following the default.
@@ -521,11 +584,7 @@ fn skills(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<
 
     let on: Vec<&Skill> = known.skills.iter().filter(|s| has(choices, s)).collect();
     let tokens: u64 = on.iter().filter_map(|s| s.tokens).sum();
-    let text = format!(
-        "{} of {} on. Their list takes about {tokens} tokens of each conversation.",
-        on.len(),
-        known.skills.len()
-    );
+    let text = format!("The list of those that are on takes about {tokens} tokens of each conversation.");
     ui.label(RichText::new(text).color(theme::DIM));
     ui.horizontal(|ui| {
         if defaults.is_some() {
@@ -575,26 +634,29 @@ fn skills(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<
         if group.peek().is_none() {
             continue;
         }
-        ui.add_space(6.0);
-        ui.label(RichText::new(title).strong());
-        for s in group {
-            let mut on = has(choices, s);
-            let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-            ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
-                if ui.checkbox(&mut on, &s.name).on_hover_text(&s.about).changed() {
-                    set(choices, s, on);
-                }
-                let cost = s.tokens.map_or_else(|| "only when you type it".into(), |t| format!("{t} tokens"));
-                ui.label(RichText::new(cost).small().color(theme::DIM));
-                let advice = page.advice.as_ref().and_then(|a| a.as_ref().ok()).and_then(|a| a.get(&s.name));
-                let (text, color) = match advice {
-                    Some(a) if a.keep => (format!("Keep: {}", a.why), theme::GOOD),
-                    Some(a) => (format!("Turn off: {}", a.why), theme::WARN),
-                    None => (s.about.lines().next().unwrap_or_default().to_owned(), theme::DIM),
-                };
-                ui.add(egui::Label::new(RichText::new(text).small().color(color)).truncate());
-            });
-        }
+        let group: Vec<&Skill> = group.collect();
+        let open = (!wanted.is_empty()).then_some(true);
+        let header = egui::CollapsingHeader::new(format!("{title}  ·  {}", group.len()));
+        header.id_salt(title).default_open(true).open(open).show_unindented(ui, |ui| {
+            for s in group {
+                let mut on = has(choices, s);
+                let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+                ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+                    if ui.checkbox(&mut on, &s.name).on_hover_text(&s.about).changed() {
+                        set(choices, s, on);
+                    }
+                    let cost = s.tokens.map_or_else(|| "only when you type it".into(), |t| format!("{t} tokens"));
+                    ui.label(RichText::new(cost).small().color(theme::DIM));
+                    let advice = page.advice.as_ref().and_then(|a| a.as_ref().ok()).and_then(|a| a.get(&s.name));
+                    let (text, color) = match advice {
+                        Some(a) if a.keep => (format!("Keep: {}", a.why), theme::GOOD),
+                        Some(a) => (format!("Turn off: {}", a.why), theme::WARN),
+                        None => (s.about.lines().next().unwrap_or_default().to_owned(), theme::DIM),
+                    };
+                    ui.add(egui::Label::new(RichText::new(text).small().color(color)).truncate());
+                });
+            }
+        });
     }
     click
 }

@@ -7,9 +7,9 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 ## Decided (OmicronVega69420, 2026-12-23)
 
 - New conversations start in **Auto-Compact-Restart**, for everyone. The limit is 400k tokens unless the settings say
-  otherwise (owner, 2026-12-23): the app's defaults, then the project (`Choices::limit`), then the conversation; a click on
-  "212k of 400k" changes it for that one (`Auto::own`). A model with less room lowers it to 80% of what it has.
-- "Get it done" (many helper agents) is a box per conversation, off at the start, on until unticked.
+  otherwise (owner, 2026-12-23): the app's defaults, then the project. Since v0.22.0 the mode and "Get it done" too
+  (`Choices::tune`), and nothing of it is per conversation or at the message field any more. A model with less room lowers it to 80% of what it has.
+- "Get it done" (many helper agents) is off at the start, on until switched off.
 - Auto-Run works from the handoff notes, else it asks. It asks for help when the same test fails twice or something major blocks it;
   otherwise it keeps working. Signs: phone, taskbar, sound.
 - A restart opens the new conversation in the same project tab, the old one stays in the list, and only once all is committed (git or
@@ -21,8 +21,8 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 
 1. **Built, in `main` since v0.21.0:** the limit, Auto-Compact-Restart, Auto-Compact-AutoRun, "Get it done".
 2. Open: Auto-Run and Auto-Restart (a fresh conversation takes over), with the check for work that is not committed.
-3. Open: starting again after the reset, the state on the tabs, the question at X, Continue. Until then the mode and a limit of
-   its own are forgotten when a conversation is closed and opened again.
+3. Open: starting again after the reset, the state on the tabs, the question at X, Continue. The mode and the limit come from the
+   settings, so they are kept.
 
 ## Seen on 2.1.357
 

@@ -23,8 +23,8 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | `#` | Native | - | no special key: Claude reads it as a message and saves the memory itself (tried over the protocol) |
 | Conversations: list, resume, search, new | Native | T L | |
 | `/clear`, `/compact`, `/context`, `/usage` | Native | T | |
-| Usage limits, context share, cost | Native | T | |
-| Compacting by itself at a limit, Auto-Run | Native | T L | limit: app default, project, conversation; `docs/AUTORUN.md` |
+| Usage limits, context share, cost, pace | Native | T | bars left of the message field (`gauges.rs`) |
+| Compacting by itself at a limit, Auto-Run | Native | T L | app default and per project; `docs/AUTORUN.md` |
 | Several conversations at work at once | Native | T L | one that works goes on when another is opened: "At work" |
 | Several projects open | Native | T L | a tab each, with its own Claude, message and terminal; the tab shows asks, working, done |
 | Rewind | Native | T L | "Go back to here" on a message; not past a compaction. Text and pictures of that message come back to the field |

@@ -3,7 +3,7 @@
 //! The commands come from Claude itself. The tables here only sort them; one they don't know goes under "Other".
 
 use crate::theme;
-use eframe::egui::{self, RichText, ScrollArea, Ui};
+use eframe::egui::{self, Align, Layout, RichText, ScrollArea, Ui};
 use serde_json::Value;
 
 /// What a click asks for.
@@ -111,6 +111,9 @@ const SCREENS: &[(&str, &str, bool)] = &[
     ("bug", "Report a bug to Anthropic", false),
     ("help", "Help of the terminal version", true),
 ];
+
+/// Least width of a command's button.
+const TILE: f32 = 115.0;
 
 /// Only the real `claude` has this one, as far as we know.
 pub fn is_screen(name: &str) -> bool {
@@ -233,13 +236,24 @@ pub fn panel(ui: &mut Ui, info: &Value, terminal: &[String], search: &mut String
             none = false;
             let open = (!wanted.is_empty()).then_some(true);
             egui::CollapsingHeader::new(title).default_open(true).open(open).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    for e in shown {
-                        if let Some(a) = tile(ui, e) {
-                            action = Some(a);
+                // All of one width, in as many columns as fit.
+                let gap = 6.0;
+                ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
+                let columns = ((ui.available_width() + gap) / (TILE + gap)).floor().max(1.0);
+                let size = egui::vec2((ui.available_width() + gap) / columns - gap, 26.0);
+                for row in shown.chunks(columns as usize) {
+                    ui.horizontal(|ui| {
+                        for e in row {
+                            let tile = ui.allocate_ui_with_layout(size, Layout::top_down_justified(Align::Min), |ui| {
+                                ui.set_min_size(size);
+                                tile(ui, e)
+                            });
+                            if let Some(a) = tile.inner {
+                                action = Some(a);
+                            }
                         }
-                    }
-                });
+                    });
+                }
             });
         }
         if none {
@@ -259,14 +273,16 @@ fn tile(ui: &mut Ui, e: &Entry) -> Option<Action> {
     };
     let tip = |ui: &mut Ui| {
         ui.set_max_width(320.0);
+        ui.label(RichText::new(&command).strong());
         ui.label(short(&e.about));
         if !e.hint.is_empty() && e.choices.is_empty() {
             ui.label(RichText::new(format!("{command} {}", e.hint)).small().color(theme::DIM));
         }
         ui.label(RichText::new(click).small().color(theme::ACCENT));
     };
+    let button = || egui::Button::new(&command).truncate().min_size(egui::vec2(0.0, 26.0));
     if e.choices.is_empty() {
-        let clicked = ui.button(&command).on_hover_ui(tip).clicked();
+        let clicked = ui.add(button()).on_hover_ui(tip).clicked();
         return clicked.then_some(match (e.run, e.terminal) {
             (true, true) => Action::Terminal(command),
             (true, false) => Action::Run(command),
@@ -274,7 +290,7 @@ fn tile(ui: &mut Ui, e: &Entry) -> Option<Action> {
         });
     }
     let mut action = None;
-    let menu = ui.menu_button(&command, |ui| {
+    let (menu, _) = egui::containers::menu::MenuButton::from_button(button()).ui(ui, |ui| {
         for (shown, value, about) in &e.choices {
             let mut r = ui.button(shown);
             if !about.is_empty() {
@@ -296,6 +312,6 @@ fn tile(ui: &mut Ui, e: &Entry) -> Option<Action> {
             ui.close();
         }
     });
-    menu.response.on_hover_ui(tip);
+    menu.on_hover_ui(tip);
     action
 }

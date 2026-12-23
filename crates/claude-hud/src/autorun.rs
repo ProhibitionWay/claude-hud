@@ -1,7 +1,7 @@
 //! The auto modes of one conversation: compacts at a limit, catches up, keeps working, uses many agents.
 //! Only decides what to tell Claude; `Chat::steer` asks after every step, `app.rs` and `parked.rs` send it.
 
-use crate::chat::Task;
+use crate::chat::{Limit, Task};
 use claude_link::{Block, Event};
 use std::time::{Duration, Instant};
 
@@ -87,6 +87,19 @@ pub enum Mode {
 impl Mode {
     pub const ALL: [Mode; 3] = [Mode::Off, Mode::Compact, Mode::Run];
 
+    /// In the files with the settings: stays the same.
+    pub fn key(self) -> &'static str {
+        match self {
+            Mode::Off => "off",
+            Mode::Compact => "compact",
+            Mode::Run => "run",
+        }
+    }
+
+    pub fn read(key: &str) -> Option<Mode> {
+        Mode::ALL.into_iter().find(|m| m.key() == key)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Mode::Off => "Off",
@@ -144,9 +157,7 @@ pub enum Step {
 pub struct Auto {
     pub mode: Mode,
     /// The limit from the settings, in tokens. What counts is `limit()`: a small model has less room.
-    pub preset: u64,
-    /// The limit chosen for this conversation only.
-    pub own: Option<u64>,
+    pub wanted: u64,
     /// "Get it done".
     pub agents: bool,
     /// What Claude knows of the two.
@@ -173,8 +184,7 @@ impl Default for Auto {
     fn default() -> Auto {
         Auto {
             mode: Mode::default(),
-            preset: LIMIT,
-            own: None,
+            wanted: LIMIT,
             agents: false,
             told_run: false,
             told_agents: false,
@@ -194,13 +204,8 @@ impl Default for Auto {
 }
 
 impl Auto {
-    /// What was chosen, here or in the settings.
-    pub fn wanted(&self) -> u64 {
-        self.own.unwrap_or(self.preset)
-    }
-
     pub fn limit(&self) -> u64 {
-        self.window.map_or(self.wanted(), |w| self.wanted().min(w / 10 * 8))
+        self.window.map_or(self.wanted, |w| self.wanted.min(w / 10 * 8))
     }
 
     /// The owner went back in the conversation: what Claude was told may be gone, and the size is not known.
@@ -210,14 +215,7 @@ impl Auto {
 
     /// What was chosen stays, what happened is forgotten.
     fn again(&self) -> Auto {
-        Auto {
-            mode: self.mode,
-            preset: self.preset,
-            own: self.own,
-            agents: self.agents,
-            window: self.window,
-            ..Auto::default()
-        }
+        Auto { mode: self.mode, wanted: self.wanted, agents: self.agents, window: self.window, ..Auto::default() }
     }
 
     fn over(&self) -> bool {
@@ -398,8 +396,8 @@ pub fn short(tokens: u64) -> String {
 }
 
 /// A share of a plan limit that leaves no room for extra agents.
-pub fn used_up(limits: &[(String, f64)]) -> bool {
-    limits.iter().any(|(_, used)| *used >= 0.95)
+pub fn used_up(limits: &[Limit]) -> bool {
+    limits.iter().any(|l| l.used >= 0.95)
 }
 
 /// The text of a note about something the app told Claude: its first sentence.

@@ -1,6 +1,9 @@
 //! What one conversation looks like. No drawing here, so it can be tested with recorded lines.
 
-use crate::shell::{self, Output};
+use crate::{
+    autorun::{self, Auto, Moment, Step},
+    shell::{self, Output},
+};
 use claude_link::{Ask, Block, Event, ToolResult};
 use serde_json::Value;
 
@@ -101,11 +104,30 @@ pub struct Chat {
     pub cost_usd: f64,
     /// Name, share used (0 to 1).
     pub limits: Vec<(String, f64)>,
+    pub auto: Auto,
 }
 
 impl Chat {
     pub fn note(&mut self, text: impl Into<String>, error: bool) {
         self.items.push(Item::Note { text: text.into(), error });
+    }
+
+    /// What the app tells Claude by itself after this moment, if anything. It counts as sent.
+    pub fn steer(&mut self, moment: &Moment) -> Option<String> {
+        let text = match self.auto.step(moment, &self.tasks, autorun::used_up(&self.limits))? {
+            Step::Say(text) => text,
+            Step::Compact => {
+                let (now, limit) = (self.auto.tokens.unwrap_or(0), self.auto.limit());
+                self.note(format!("{} of {}: compacting", autorun::short(now), autorun::short(limit)), false);
+                autorun::compact("")
+            }
+            Step::Hold(why) => {
+                self.note(why, false);
+                return None;
+            }
+        };
+        self.busy = true;
+        Some(text)
     }
 
     /// Nothing would be lost if this Claude process ended now and another one went on.
@@ -227,6 +249,7 @@ impl Chat {
     }
 
     pub fn apply(&mut self, event: Event) {
+        self.auto.see(&event, self.model.as_deref());
         match event {
             Event::Init(v) => {
                 self.busy = true;
@@ -245,6 +268,11 @@ impl Chat {
                     self.assistant(b, parent.as_deref());
                 }
             }
+            // The summary of a compaction is for Claude.
+            Event::User { raw, parent: None, .. }
+                if raw["isCompactSummary"] == true
+                    || raw["isSynthetic"] == true
+                        && matches!(self.items.last(), Some(Item::Note { text, .. }) if text == COMPACTED) => {}
             Event::User { mut blocks, uuid, replay, parent: None, .. } => {
                 // They ran before the message was written.
                 blocks.sort_by_key(|b| !matches!(b, Block::Text(t) if shell::read(t).is_some()));
@@ -395,7 +423,7 @@ impl Chat {
         match text.trim() {
             t if t.starts_with("<command-name>") || t.starts_with("<command-message>") => {
                 let part = |tag: &str| between(t, tag).unwrap_or_default().trim().to_owned();
-                let command = format!("{} {}", part("command-name"), part("command-args"));
+                let command = format!("{} {}", part("command-name"), autorun::written(&part("command-args")));
                 self.items.push(Item::User { text: command.trim().to_owned(), pictures, uuid });
             }
             t if t.starts_with("<local-command-stdout>") => {
@@ -407,6 +435,7 @@ impl Chat {
             t if t.starts_with("<task-notification>") => {
                 self.note(between(t, "summary").unwrap_or("Background task ended").trim(), false);
             }
+            t if t.starts_with(autorun::TAG) => self.note(autorun::note(t).unwrap_or(t), false),
             t if t.starts_with("<system-reminder>") || t.starts_with("<local-command-caveat>") => {}
             "" if pictures.is_empty() => {}
             _ => self.items.push(Item::User { text, pictures, uuid }),

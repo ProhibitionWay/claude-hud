@@ -2,6 +2,7 @@
 
 use crate::{
     attach::{self, Pick, Picture},
+    autorun::{self, Mode, Moment},
     changes::{self, Click},
     chat::{Chat, Detail, Item, Shell},
     commands::{self, Action},
@@ -1019,12 +1020,13 @@ impl App {
             match msg {
                 Msg::Claude(g, event) if g == self.generation => self.event(*event),
                 Msg::Claude(g, event) if self.parked.iter().any(|p| p.generation == g) => {
-                    self.alert |= self.start.notify.wants(&event);
-                    if matches!(*event, Event::TurnEnd(_)) {
-                        self.news = true;
+                    let (wanted, turn_end) = (self.start.notify.wants(&event), matches!(*event, Event::TurnEnd(_)));
+                    let goes_on = self.parked.iter_mut().find(|p| p.generation == g).is_some_and(|p| p.apply(*event));
+                    self.alert |= wanted && !goes_on;
+                    if turn_end {
+                        self.news |= !goes_on;
                         self.list_sessions();
                     }
-                    self.parked.iter_mut().filter(|p| p.generation == g).for_each(|p| p.apply((*event).clone()));
                 }
                 Msg::Loaded(g, id, chat) if g == self.generation => {
                     self.heights.clear();
@@ -1094,7 +1096,7 @@ impl App {
     }
 
     pub fn event(&mut self, event: Event) {
-        self.alert |= self.start.notify.wants(&event);
+        let wanted = self.start.notify.wants(&event);
         match &event {
             Event::Reply { request_id, result: Ok(v) } if request_id == "hud-0" => {
                 if self.chat.mode.is_none() {
@@ -1133,12 +1135,21 @@ impl App {
             self.heights.clear();
             self.context = None;
         }
+        let moment = Moment::of(&event);
         self.chat.apply(event);
+        let mut goes_on = false;
+        if let Some(s) = &self.session
+            && let Some(text) = self.chat.steer(&moment)
+        {
+            s.say(&text);
+            goes_on = true;
+        }
+        self.alert |= wanted && !goes_on;
         if self.chat.busy {
             self.rewind = None; // Claude began a turn by itself
         }
         if turn_end {
-            self.news = true;
+            self.news |= !goes_on;
             self.context_id = self.session.as_ref().map(|s| s.control("get_context_usage", json!({})));
             self.list_sessions();
             self.read_changes();
@@ -1372,8 +1383,16 @@ impl App {
         }
         self.rewind = None;
         // A command has to stand alone to be one.
-        let shells = if command.is_some() { Vec::new() } else { self.chat.take_shells() };
-        let mut message = request::user_content(attach::content(&text, &pictures, &shells));
+        let mut shells = if command.is_some() { Vec::new() } else { self.chat.take_shells() };
+        self.chat.auto.spoken();
+        if command.is_none() {
+            shells.extend(self.chat.auto.news());
+        }
+        let full = match command {
+            Some("compact") => autorun::compact(text.strip_prefix("/compact").unwrap_or_default()),
+            _ => text.clone(),
+        };
+        let mut message = request::user_content(attach::content(&full, &pictures, &shells));
         // Claude echoes a message with commands in it only if it has an id from us, and a rewind needs one.
         let uuid = (!shells.is_empty()).then(new_uuid);
         if let Some(id) = &uuid {
@@ -1609,6 +1628,43 @@ impl App {
         ui.add_space(4.0);
     }
 
+    /// The auto mode, "Get it done" and the limit of this conversation.
+    fn auto(&mut self, ui: &mut Ui) {
+        let auto = &mut self.chat.auto;
+        let r = egui::ComboBox::from_id_salt("auto").width(170.0).selected_text(auto.mode.name()).show_ui(ui, |ui| {
+            for m in Mode::ALL {
+                ui.selectable_value(&mut auto.mode, m, m.name()).on_hover_text(m.about());
+            }
+        });
+        r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Auto mode"));
+        r.response.on_hover_text(auto.mode.about());
+        let about =
+            "Claude uses as many helper agents as the work allows, until you untick it. Uses up your limit faster";
+        ui.checkbox(&mut auto.agents, "Get it done").on_hover_text(about);
+        let (now, limit) = (auto.tokens, auto.limit());
+        let shown = format!("{} of {}", now.map_or_else(|| "–".into(), autorun::short), autorun::short(limit));
+        let near = now.is_some_and(|t| t >= limit / 10 * 9);
+        let r = ui.button(RichText::new(shown).color(if near { theme::WARN } else { theme::DIM }));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Context limit"));
+        let mut about = "How full this conversation is, and its limit. Click to change the limit".to_owned();
+        if let Some(p) = self.context {
+            about += &format!("\n{p:.0}% of what the model can hold");
+        }
+        let r = r.on_hover_text(about);
+        egui::Popup::menu(&r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.label("Limit of this conversation, in thousand tokens");
+            let mut k = auto.wanted / 1000;
+            let range = autorun::LIMITS.start() / 1000..=autorun::LIMITS.end() / 1000;
+            let slider = ui.add(egui::Slider::new(&mut k, range).step_by(10.0).suffix("k"));
+            slider.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Limit"));
+            auto.wanted = k * 1000;
+            if auto.limit() < auto.wanted {
+                let text = format!("This model has less room, so {} counts", autorun::short(auto.limit()));
+                ui.label(RichText::new(text).color(theme::WARN));
+            }
+        });
+    }
+
     #[cfg(test)]
     pub fn command_names(&self) -> Vec<String> {
         self.info["commands"].as_array().into_iter().flatten().map(|c| lower(&c["name"])).collect()
@@ -1617,11 +1673,8 @@ impl App {
     /// Only to read: the settings are on their own page.
     fn state(&self, ui: &mut Ui) {
         let mode = self.chat.mode.as_ref().map(|m| format!("permissions: {m}")).unwrap_or_default();
-        let context = self.context.map(|p| format!("context {p:.0}%")).unwrap_or_default();
-        let text = [mode, context].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("  ·  ");
-        let color = if self.context.is_some_and(|p| p > 80.0) { theme::WARN } else { theme::DIM };
-        let r = ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
-        r.on_hover_text("What Claude may do without asking (Shift+Tab changes it here), and how full its memory is");
+        let r = ui.add(egui::Label::new(RichText::new(mode).color(theme::DIM)).truncate());
+        r.on_hover_text("What Claude may do without asking (Shift+Tab changes it here)");
     }
 
     /// What fits the command or the `@file` being typed.
@@ -1816,6 +1869,7 @@ impl App {
         if std::mem::take(&mut self.want_focus) {
             ui.memory_mut(|m| m.request_focus(field));
         }
+        ui.horizontal(|ui| self.auto(ui));
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 send |= ui.button(RichText::new("Send").color(theme::ACCENT)).clicked();

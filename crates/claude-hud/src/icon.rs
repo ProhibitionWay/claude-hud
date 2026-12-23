@@ -5,6 +5,13 @@ pub const EYE: [u8; 3] = [255, 130, 35];
 
 /// `size` x `size` pixels, RGBA.
 pub fn rgba(size: u32) -> Vec<u8> {
+    drawn(size, true)
+}
+
+/// `open`: false is for the icon by the clock while the app is closed; then only the eye is lit.
+pub fn drawn(size: u32, open: bool) -> Vec<u8> {
+    let (ring, part) =
+        if open { ([80.0, 215.0, 255.0], [40.0, 150.0, 195.0]) } else { ([120.0; 3], [70.0, 75.0, 80.0]) };
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     let half = size as f32 / 2.0;
     // Small icons need thicker lines and fewer parts to stay readable.
@@ -24,8 +31,8 @@ pub fn rgba(size: u32) -> Vec<u8> {
             let gap = ((0.5 - (place - 0.5).abs() - 0.09) * r * 6.0 / parts / soft + 0.5).clamp(0.0, 1.0);
             let light = [
                 (band(-1.0, 0.98), [8.0, 20.0, 30.0]),
-                (band(0.84, 0.95), [80.0, 215.0, 255.0]),
-                (band(0.50, 0.74) * gap, [40.0, 150.0, 195.0]),
+                (band(0.84, 0.95), ring),
+                (band(0.50, 0.74) * gap, part),
                 (band(-1.0, 0.36), EYE.map(f32::from)),
                 (band(-1.0, 0.15), [255.0, 205.0, 140.0]),
             ];

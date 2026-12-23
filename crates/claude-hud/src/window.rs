@@ -49,6 +49,8 @@ enum Msg {
     Known(Result<Known, String>),
     /// News about Claude's versions.
     Update(State),
+    /// The icon by the clock was clicked, or a project in its menu.
+    Show(Option<PathBuf>),
 }
 
 /// What the app opens by itself.
@@ -349,6 +351,26 @@ impl Window {
             }
         }
         w
+    }
+
+    /// What a click on the icon by the clock does.
+    pub fn on_click(&self) -> impl FnMut(Option<PathBuf>) + Send + 'static {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        move |folder| {
+            let _ = tx.send(Msg::Show(folder));
+            ctx.request_repaint();
+        }
+    }
+
+    /// The owner asked for it, so here it may take the focus.
+    pub fn come_forward(&mut self, folder: Option<PathBuf>) {
+        let id = folder.as_ref().and_then(|f| self.others.iter().find(|p| p.with(f).is_some())).map(|p| p.id);
+        if let Some(folder) = folder {
+            self.open_folder(folder);
+        }
+        let id = id.unwrap_or(ViewportId::ROOT);
+        self.ctx.send_viewport_cmd_to(id, ViewportCommand::Minimized(false));
+        self.ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
     }
 
     fn find_projects(&self) {
@@ -837,6 +859,7 @@ impl Window {
                         new.place = place.to_string_lossy().into_owned();
                     }
                 }),
+                Msg::Show(folder) => self.come_forward(folder),
                 Msg::Known(known) => {
                     self.looking = false;
                     self.page.known = Some(known);

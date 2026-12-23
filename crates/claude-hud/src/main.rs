@@ -43,7 +43,11 @@ fn main() -> eframe::Result {
         // Holds the conversations: `docs/KEEPER.md`.
         Some("--keep") => {
             if let Some(pipe) = std::env::args().nth(2) {
-                let _ = claude_link::keeper::keep(&pipe, alone::decide, std::time::Duration::from_secs(10));
+                let (tx, clicks) = std::sync::mpsc::channel();
+                let tray = claude_link::tray::Tray::new(icon::drawn, tx);
+                let show = |now: claude_link::tray::Status| tray.iter().for_each(|t| t.show(now.clone()));
+                let idle = std::time::Duration::from_secs(10);
+                let _ = claude_link::keeper::keep_shown(&pipe, alone::decide, idle, &clicks, show);
             }
             return Ok(());
         }
@@ -78,6 +82,8 @@ fn main() -> eframe::Result {
     }
     // A picture is for a check, which must leave nothing behind. Without a keeper the conversations end with the window.
     start.host = if start.shot.is_none() { claude_link::Host::of_this_user().ok() } else { None };
+    // For the icon by the clock, which can open the app again.
+    let again = home.iter().flat_map(|d| ["--home".to_owned(), d.to_string_lossy().into_owned()]).collect();
     if let (Some(home), Some(host)) = (&home, &mut start.host) {
         let name: String = home.to_string_lossy().chars().filter(char::is_ascii_alphanumeric).collect();
         host.pipe = format!("{}-{name}", host.pipe);
@@ -136,7 +142,12 @@ fn main() -> eframe::Result {
             start.commands |= cc.storage.and_then(|s| s.get_string("commands")).as_deref() == Some("true");
             // Saved with the settings: a debug run would leave its red boxes to the release build.
             cc.egui_ctx.options_mut(|o| o.warn_on_id_clash = cfg!(debug_assertions));
-            Ok(Box::new(Window::new(&cc.egui_ctx, start, restart, last, folders)))
+            let host = start.host.clone();
+            let window = Window::new(&cc.egui_ctx, start, restart, last, folders);
+            if let (Some(host), Ok(exe)) = (host, std::env::current_exe()) {
+                host.here(exe, again, window.on_click());
+            }
+            Ok(Box::new(window))
         }),
     )
 }

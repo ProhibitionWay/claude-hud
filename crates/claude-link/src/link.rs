@@ -143,13 +143,22 @@ impl Host {
         fs::create_dir_all(&dir)?;
         let exe = dir.join(format!("claude-hud-keeper-{:016x}.exe", hash.finish()));
         // Copies nobody uses any more can go; a running one refuses.
-        for old in fs::read_dir(&dir)?.flatten().map(|f| f.path()).filter(|f| *f != exe) {
+        // Not the unfinished one of an app that starts at the same time.
+        let is_exe = |f: &PathBuf| f.extension().is_some_and(|e| e == "exe");
+        for old in fs::read_dir(&dir)?.flatten().map(|f| f.path()).filter(|f| *f != exe && is_exe(f)) {
             let _ = fs::remove_file(old);
         }
-        if fs::metadata(&exe).map_or(0, |m| m.len()) != bytes.len() as u64 {
+        let there = || fs::metadata(&exe).is_ok_and(|m| m.len() == bytes.len() as u64);
+        if !there() {
             let new = dir.join(format!("{}.new", std::process::id()));
             fs::write(&new, &bytes)?;
-            fs::rename(&new, &exe)?;
+            if let Err(e) = fs::rename(&new, &exe) {
+                let _ = fs::remove_file(&new);
+                // The other one was faster, and it runs already.
+                if !there() {
+                    return Err(e);
+                }
+            }
         }
         Ok(Host { pipe: format!(r"\\.\pipe\claude-hud-keeper-{}", pipe::user()?), exe })
     }
@@ -195,6 +204,35 @@ impl Host {
             answer(&mut BufReader::new(to))
         };
         ask().ok().and_then(|v| v.as_array().cloned()).unwrap_or_default()
+    }
+
+    /// Tells the keeper that the app is open, until our process ends, and how to open it again with `args`.
+    /// `show`: the owner clicked on the icon by the clock, perhaps on a project.
+    pub fn here(&self, exe: PathBuf, args: Vec<String>, mut show: impl FnMut(Option<PathBuf>) + Send + 'static) {
+        let host = self.clone();
+        thread::spawn(move || {
+            loop {
+                let said = host.connect().and_then(|mut to| {
+                    writeln!(to, "{}", json!({"do": "here", "exe": exe, "args": args, "env": our_env()}))?;
+                    let mut from = BufReader::new(to);
+                    answer(&mut from).map(|v| (v, from))
+                });
+                if let Ok((v, from)) = said {
+                    // One of an older version doesn't know this.
+                    if v["here"] != true {
+                        return;
+                    }
+                    for line in from.lines().map_while(Result::ok) {
+                        let v: Value = serde_json::from_str(&line).unwrap_or_default();
+                        if let Some(folder) = v["show"].as_str() {
+                            show(Some(folder).filter(|f| !f.is_empty()).map(PathBuf::from));
+                        }
+                    }
+                }
+                // It has ended. The next one shows the icon again.
+                thread::sleep(Duration::from_secs(2));
+            }
+        });
     }
 
     /// Ends what no window has. The threads end once Claude has.

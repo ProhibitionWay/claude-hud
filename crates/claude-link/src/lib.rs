@@ -13,6 +13,7 @@ pub mod pipe;
 pub mod place;
 pub mod request;
 mod session;
+pub mod tray;
 mod update;
 mod versions;
 

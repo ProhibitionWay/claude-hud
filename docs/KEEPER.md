@@ -8,10 +8,21 @@ close a tab." Branch `feature/chats-survive`, made on v0.23.0, merged with v0.24
 - A small hidden helper program holds the conversations, "must be in Rust code". They outlive closing, a crash and an update of the app.
 - Closing the app stops none of them, idle ones included. Closing a project tab (or the ✖ of one at work) does.
 - While the app is closed they go on as when it is open: Auto-Run, compactions, going on after a reset of the usage limit.
-- One that needs an answer meanwhile: phone notification (Claude's own tool). No icon by the clock, no Windows notification.
+- One that needs an answer meanwhile: phone notification (Claude's own tool). No Windows notification.
 - Within a tab as before: an idle conversation that is left ends and is loaded again on a click.
 - After a restart of the PC all tabs and conversations come back from their files and wait; Auto-Run ones show Continue.
 - The command terminal at the bottom survives too, as a second step.
+
+## Changed by the owner (2026-12-23, v0.27.0)
+
+- **Setting "Keep Claude running when a window or the app closes"**, on by default (`Shared::stop_on_close` is its opposite, `keep_running`
+  in the storage). On: also one of several windows lets go (`App::leave`), and its project finds its Claude again when it is opened
+  (`Window::start` asks the keeper). Off: a window ends what is in it, the last one all the rest (`Host::end_rest`). `"ends"` in `about`
+  tells the keeper, so it holds after a crash too. The cross of a tab always ends its project.
+- **Icon by the clock** (`claude-link/src/tray.rs`), there while the app is open or something runs: the projects, what they do, open or
+  closed (grey ring). Left click: the app; right click: the list. The keeper shows it, so it runs whenever the app is open: the app keeps
+  a connection (`Host::here`), on which the clicks come back.
+- `--home FOLDER`: own settings and own keeper, for checks. `tools/close.ps1` closes the real app with the setting off and on.
 
 ## How
 
@@ -38,7 +49,6 @@ close a tab." Branch `feature/chats-survive`, made on v0.23.0, merged with v0.24
 - `App::finish` (tab closed) ends all, also what is still on its way back (`over`, `fetching`). `App::let_go` (app closed) only lets go;
   a chat in which nothing was said ends.
 - `Window::new` opens a tab for each folder the keeper has something of, whatever "When the app starts" says.
-- With several windows, closing one of them closes its tabs, and asks first as before. Closing the last one lets everything go on.
 - `alone.rs` decides in the keeper: a `Chat` filled from the lines, `steer`, `after_reset`, `saved::uncommitted`.
 - **After a restart of the computer** nothing runs any more: `Kept.behind` (saved with the projects) also names the conversations at work
   behind the one on screen. They come back into "At work" as "stopped", without a process, and wait.

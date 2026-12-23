@@ -219,3 +219,49 @@ fn a_terminal_goes_on_without_the_window() {
     assert!(host.start_console("c", &nothing, &Value::Null).is_err());
     keeper.join().unwrap();
 }
+
+#[test]
+fn the_icon_knows_what_runs_and_brings_the_app() {
+    use claude_link::tray::Doing;
+    use std::sync::mpsc::channel;
+    let pipe = format!(r"\\.\pipe\claude-hud-test-icon-{}", std::process::id());
+    let ((click, clicks), (tx, news)) = (channel(), channel());
+    let there = pipe.clone();
+    let keeper = thread::spawn(move || {
+        let show = move |s| drop(tx.send(s));
+        claude_link::keeper::keep_shown(&there, decide, Duration::from_millis(500), &clicks, show).unwrap();
+    });
+    while claude_link::pipe::connect(&pipe).is_err() {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let host = Host { pipe: pipe.clone(), exe: "none".into() };
+    let until = |what: &str, hit: &dyn Fn(&claude_link::tray::Status) -> bool| {
+        let end = Instant::now() + LONG;
+        while !hit(&news.recv_timeout(LONG).unwrap()) {
+            assert!(Instant::now() < end, "{what}");
+        }
+    };
+    // The app, by hand: it is open as long as its connection is.
+    let mut app = claude_link::pipe::connect(&pipe).unwrap();
+    std::io::Write::write_all(&mut app, b"{\"do\":\"here\",\"exe\":\"none\"}\n").unwrap();
+    until("open, and nothing runs", &|s| s.open && s.projects.is_empty() && s.shown());
+
+    let dir = tempfile::tempdir().unwrap();
+    let (s, events) = host.start("one", &options(&dir), &json!({})).unwrap();
+    let is = |s: &claude_link::tray::Status, d| s.projects == [(dir.path().to_path_buf(), d)];
+    until("ready", &|s| is(s, Doing::Idle));
+    s.say("hi");
+    until("a question", &|s| is(s, Doing::Asks) && s.open);
+
+    click.send(Some(dir.path().into())).unwrap();
+    let mut lines = std::io::BufRead::lines(std::io::BufReader::new(app));
+    let shown =
+        lines.by_ref().map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap()).find(|v| v["show"].is_string());
+    assert_eq!(shown.unwrap()["show"], json!(dir.path()));
+
+    drop((lines, s, events));
+    until("closed, and it goes on", &|s| !s.open && is(s, Doing::Asks) && s.shown());
+    host.end_rest().into_iter().for_each(|t| t.join().unwrap());
+    until("nothing is left", &|s| !s.shown());
+    keeper.join().unwrap();
+}

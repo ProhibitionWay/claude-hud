@@ -7,17 +7,20 @@ use crate::{
     Options,
     console::{Console, Past, Piece, Program, read_env},
     pipe,
-    session::{Process, Raw},
+    session::{CREATE_NO_WINDOW, Process, Raw},
+    tray::{Click, Doing, Status},
 };
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs::File,
     io::{self, BufRead, BufReader, Read, Write},
+    os::windows::process::CommandExt,
     path::PathBuf,
+    process::Command,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        mpsc::{Receiver, Sender, channel},
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
     time::{Duration, Instant},
@@ -88,6 +91,10 @@ struct Keeper {
     screens: Arc<Mutex<BTreeMap<String, Screen>>>,
     open: Mutex<(usize, u64, Instant)>,
     decide: Decide,
+    /// The apps that are open, by the number of their connection.
+    apps: Mutex<BTreeMap<u64, Sender<Value>>>,
+    /// How to open the app: what the last one said about itself.
+    launch: Mutex<Value>,
 }
 
 /// The app wants it to end with the window, however that goes.
@@ -101,9 +108,29 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Runs until there was nothing to hold and nobody connected for the time `idle`. An error: another keeper is there already.
 pub fn keep(name: &str, decide: Decide, idle: Duration) -> io::Result<()> {
+    // Nobody clicks.
+    let (_never, clicks) = channel();
+    keep_shown(name, decide, idle, &clicks, |_| {})
+}
+
+/// The same with an icon: `show` gets the news about once a second, `clicks` are those on it.
+pub fn keep_shown(
+    name: &str,
+    decide: Decide,
+    idle: Duration,
+    clicks: &Receiver<Click>,
+    mut show: impl FnMut(Status),
+) -> io::Result<()> {
     let mut listener = pipe::Listener::bind(name)?;
     let open = Mutex::new((0, 0, Instant::now()));
-    let k = Arc::new(Keeper { held: Mutex::default(), screens: Arc::default(), open, decide });
+    let k = Arc::new(Keeper {
+        held: Mutex::default(),
+        screens: Arc::default(),
+        open,
+        decide,
+        apps: Mutex::default(),
+        launch: Mutex::default(),
+    });
     let server = k.clone();
     thread::spawn(move || {
         loop {
@@ -123,7 +150,12 @@ pub fn keep(name: &str, decide: Decide, idle: Duration) -> io::Result<()> {
         }
     });
     loop {
-        thread::sleep(TICK);
+        match clicks.recv_timeout(TICK) {
+            Ok(folder) => k.open_app(folder),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => thread::sleep(TICK),
+        }
+        show(k.status());
         let all: Vec<Shared> = lock(&k.held).values().cloned().collect();
         for h in &all {
             let mut held = lock(h);
@@ -140,6 +172,59 @@ pub fn keep(name: &str, decide: Decide, idle: Duration) -> io::Result<()> {
 }
 
 impl Keeper {
+    fn status(&self) -> Status {
+        let mut projects: BTreeMap<PathBuf, Doing> = BTreeMap::new();
+        let mut add = |folder: PathBuf, doing| {
+            let now = projects.entry(folder).or_insert(doing);
+            *now = doing.max(*now);
+        };
+        let all: Vec<Shared> = lock(&self.held).values().cloned().collect();
+        for h in all {
+            let held = lock(&h);
+            // One that has ended only waits to be looked at.
+            if held.ended.is_none() {
+                add(held.options.cwd.clone(), held.doing());
+            }
+        }
+        lock(&self.screens).values().for_each(|s| add(s.cwd.clone(), Doing::Terminal));
+        Status { open: !lock(&self.apps).is_empty(), projects: projects.into_iter().collect() }
+    }
+
+    /// Shows the app that is open, or starts it.
+    fn open_app(&self, folder: Click) {
+        let folder = folder.map(|f| f.to_string_lossy().into_owned());
+        let show = json!({"show": folder.as_deref().unwrap_or_default()});
+        if lock(&self.apps).values().next_back().is_some_and(|to| to.send(show).is_ok()) {
+            return;
+        }
+        let launch = lock(&self.launch).clone();
+        let Some(exe) = launch["exe"].as_str() else { return };
+        let mut c = Command::new(exe);
+        c.args(launch["args"].as_array().into_iter().flatten().filter_map(Value::as_str)).args(folder);
+        c.env_clear().envs(read_env(&launch["env"])).current_dir(std::env::temp_dir()).creation_flags(CREATE_NO_WINDOW);
+        let _ = c.spawn();
+    }
+
+    /// An app is open for as long as this connection is.
+    fn app_here(&self, mut to: File, launch: Value) -> io::Result<()> {
+        writeln!(to, "{}", json!({"here": true}))?;
+        *lock(&self.launch) = launch;
+        let (number, (tx, rx)) = (self.number(), channel());
+        lock(&self.apps).insert(number, tx);
+        // The empty ones show whether it is still there.
+        let gone = loop {
+            let say = match rx.recv_timeout(TICK / 2) {
+                Ok(v) => v,
+                Err(_) => json!({}),
+            };
+            if let Err(e) = writeln!(to, "{say}") {
+                break e;
+            }
+        };
+        lock(&self.apps).remove(&number);
+        Err(gone)
+    }
+
     fn serve(&self, mut to: File) -> io::Result<()> {
         let mut from = BufReader::new(to.try_clone()?);
         let mut line = String::new();
@@ -148,6 +233,7 @@ impl Keeper {
         let key = v["key"].as_str().unwrap_or_default().to_owned();
         let find = || lock(&self.held).get(&key).cloned();
         match v["do"].as_str() {
+            Some("here") => self.app_here(to, v),
             Some("list") => {
                 let all: Vec<_> = lock(&self.held).iter().map(|(k, h)| (k.clone(), h.clone())).collect();
                 let all: Vec<Value> = all.iter().map(|(k, h)| lock(h).known(k)).collect();
@@ -402,6 +488,15 @@ impl Held {
     fn tell(&self, v: &Value) {
         if let Some((_, Some(to))) = &self.app {
             let _ = to.send(v.to_string());
+        }
+    }
+
+    fn doing(&self) -> Doing {
+        match self.busy {
+            // An answered question is no longer among the lines.
+            true if self.lines.iter().any(|l| is(l, "control_request")) => Doing::Asks,
+            true => Doing::Working,
+            false => Doing::Idle,
         }
     }
 

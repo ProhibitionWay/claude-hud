@@ -3312,6 +3312,12 @@ fn several_projects_come_back_and_the_demo_is_on_screen() {
     wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
     w.run_steps(12);
     w.get_by_label("Demo 1 of 15");
+    // The one behind comes back in its own time.
+    let end = Instant::now() + Duration::from_secs(20);
+    while !w.state().pane.apps().all(|a| a.session.is_some() && !a.chat.busy && answers(&a.chat) == ["answer 1"]) {
+        assert!(Instant::now() < end, "both come back");
+        w.step();
+    }
     assert_eq!(pids(&w), before, "no new Claude was started");
     assert!(w.state().pane.apps().all(|a| a.chat.mood() == Mood::Idle), "Jarvis is at rest after the replay");
 
@@ -3425,4 +3431,13 @@ fn the_eye_of_the_start_is_that_of_jarvis() {
     };
     assert!(!colors('@').is_empty() && colors('@').iter().all(|c| *c == crate::theme::EYE));
     assert!(colors('#').iter().all(|c| *c == crate::theme::ACCENT));
+}
+
+#[test]
+fn the_icon_by_the_clock_looks_closed_without_the_app() {
+    let (open, closed) = (icon::drawn(32, true), icon::drawn(32, false));
+    let at = |i: &[u8], x: usize| [i[(16 * 32 + x) * 4], i[(16 * 32 + x) * 4 + 1], i[(16 * 32 + x) * 4 + 2]];
+    assert_eq!(at(&open, 16), at(&closed, 16), "the eye is lit: Claude runs");
+    let ([r, _, b], [cr, _, cb]) = (at(&open, 1), at(&closed, 1));
+    assert!(b > r.saturating_add(80) && cb.abs_diff(cr) < 30, "the ring is grey: {:?}", at(&closed, 1));
 }

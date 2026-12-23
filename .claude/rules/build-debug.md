@@ -51,3 +51,4 @@ paths:
 - 2026-12-23: dragging tested on a hidden desktop with posted mouse messages: Windows adds "mouse left" after each move (the real mouse is
   elsewhere), so drop `Event::PointerGone` in an egui plugin (`input_hook`) for the test. `PrintWindow` shows no OpenGL there and eframe
   takes no screenshot of a second window: read the pixels in a paint callback. Kill the app within 30 s, else it saves over the owner's state.
+- 2026-12-23: `tools/hidden.ps1` without `--shot` uses the real keeper and so the conversations of the owner; with `--shot` there is none.

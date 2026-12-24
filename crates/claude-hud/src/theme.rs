@@ -166,9 +166,9 @@ fn now() -> &'static Palette {
     LOOK.get().palette()
 }
 
-/// His name, as wide as his button has room for.
+/// The name of who is in the side panel, as wide as the button has room for: Clawd is the mascot of Claude Code.
 pub fn jarvis() -> &'static str {
-    if terminal() { "JARVIS" } else { "J.A.R.V.I.S" }
+    if terminal() { "CLAWD" } else { "J.A.R.V.I.S" }
 }
 
 /// The eye of Jarvis.

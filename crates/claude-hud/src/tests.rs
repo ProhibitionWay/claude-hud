@@ -4034,6 +4034,28 @@ fn windows_gives_a_terminal_really_admin_rights() {
 }
 
 #[test]
+fn a_keeper_from_before_the_questions_does_not_lose_them() {
+    use crate::autorun::Auto;
+    let mut known = auto(Mode::Run).auto.written();
+    known["told_ask"] = json!(true);
+    known["later"] = json!(["Which port?"]);
+    let whole = Auto::read(&known);
+    let mut about = json!({"auto": whole.written(), "questions": whole.beside()});
+    // What a newer keeper says goes first.
+    about["auto"]["later"] = json!([]);
+    assert_eq!(Auto::back(&about).written(), about["auto"]);
+    // An older one writes only what it knows.
+    let old = about["auto"].as_object_mut().unwrap();
+    old.remove("later");
+    old.remove("told_ask");
+    assert_eq!(Auto::back(&about).written(), known);
+    // A fresh conversation was not told the rule. The questions still wait.
+    about["took_over"] = json!(true);
+    let back = Auto::back(&about).written();
+    assert!(back["told_ask"] == false && back["later"] == known["later"], "{back}");
+}
+
+#[test]
 fn without_a_window_the_same_decisions_are_made() {
     use claude_link::keeper::{Left, Order};
     let dir = tempfile::tempdir().unwrap();

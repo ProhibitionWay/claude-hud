@@ -483,7 +483,7 @@ fn before(cwd: &std::path::Path, about: &Value) -> Chat {
 pub fn caught_up(chat: &mut Chat, busy: bool, base: &Base) {
     chat.busy = busy;
     let (tokens, window) = (chat.auto.tokens, chat.auto.window);
-    chat.auto = Auto::read(&base.told["auto"]);
+    chat.auto = Auto::back(&base.told);
     chat.auto.tokens = tokens.or(chat.auto.tokens);
     chat.auto.window = window.or(chat.auto.window);
 }
@@ -1731,7 +1731,7 @@ impl App {
         let parked = parked.map(|p| (&p.session, &p.chat, &mut p.base, false));
         for (session, chat, base, shown) in here.into_iter().chain(parked) {
             let Some(s) = session else { continue };
-            let now = json!({"auto": chat.auto.written(), "shown": shown, "id": base.id, "bytes": base.bytes,
+            let now = json!({"auto": chat.auto.written(), "questions": chat.auto.beside(), "shown": shown, "id": base.id, "bytes": base.bytes,
                 "resume_at": base.resume_at, "ends": ends, "waiting": chat.waiting_written()});
             if base.told != now {
                 s.about(&now);

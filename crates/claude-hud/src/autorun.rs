@@ -402,6 +402,26 @@ impl Auto {
         }
     }
 
+    /// What a keeper from before the questions drops from [`Auto::written`]. It hands back untouched what stands beside.
+    pub fn beside(&self) -> Value {
+        json!({"told_ask": self.told_ask, "later": self.later})
+    }
+
+    /// As [`Auto::read`], from all that the keeper hands back.
+    pub fn back(about: &Value) -> Auto {
+        let mut auto = about["auto"].clone();
+        if let (Some(auto), Some(beside)) = (auto.as_object_mut(), about["questions"].as_object()) {
+            // Such a keeper does not say that Claude forgot the rule.
+            let forgot = about["took_over"] == true || auto.get("fresh") == Some(&Value::Bool(true));
+            for (key, value) in beside {
+                if !(forgot && key == "told_ask") {
+                    auto.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+        }
+        Auto::read(&auto)
+    }
+
     pub fn limit(&self) -> u64 {
         self.window.map_or(self.wanted, |w| self.wanted.min(w / 10 * 8))
     }

@@ -12,7 +12,7 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, Sender, channel},
 };
@@ -75,8 +75,8 @@ impl Large {
         let ahead = self.at.saturating_sub(Self::AHEAD)..=(self.at + Self::AHEAD).min(self.all.len() - 1);
         self.near.retain(|n, _| ahead.contains(n));
         for n in ahead {
-            if !self.near.contains_key(&n) {
-                self.near.insert(n, None);
+            if let Entry::Vacant(new) = self.near.entry(n) {
+                new.insert(None);
                 let (ctx, source, made) = (ctx.clone(), self.all[n].0.clone(), self.made.0.clone());
                 std::thread::spawn(move || {
                     let _ = made.send((n, source.whole(&ctx)));
@@ -483,9 +483,9 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
             .default_open(all || is_edit(&t.input))
             .show(ui, |ui| {
                 // Its boxes and those of the result need different ids, else they scroll together.
-                ui.push_id("input", |ui| input(ui, &t.name, &t.input));
+                ui.push_id("input", |ui| input_of(ui, t));
                 inner(ui, t);
-                if t.result.is_some() {
+                if told(t).is_some() {
                     ui.separator();
                 }
                 result(ui, t);
@@ -536,6 +536,12 @@ pub fn gist(ui: &mut Ui, t: &Tool) {
     if let Some(command) = t.input["command"].as_str() {
         ui.label(quiet(few(&format!("$ {command}")), theme::dim()));
     }
+    for (q, answer) in questions(t) {
+        ui.label(quiet(few(q["question"].as_str().unwrap_or_default()), theme::dim()));
+        if !answer.is_empty() {
+            ui.label(quiet(few(&format!("You: {answer}")), theme::accent()));
+        }
+    }
     inner(ui, t);
     if let Some(r) = told(t) {
         ui.label(quiet(few(&r.text), if r.is_error { theme::bad() } else { theme::dim() }));
@@ -558,7 +564,7 @@ pub fn result(ui: &mut Ui, t: &Tool) {
 
 /// The result, if it says more than what is there already.
 fn told(t: &Tool) -> Option<&claude_link::ToolResult> {
-    let known = is_edit(&t.input) || !chat::sent(t).is_empty();
+    let known = is_edit(&t.input) || !chat::sent(t).is_empty() || chat::answers(t).is_some();
     t.result.as_ref().filter(|r| !r.text.is_empty() && (r.is_error || !known))
 }
 
@@ -576,6 +582,46 @@ pub fn sent(ui: &mut Ui, cache: &mut Cache, t: &Tool) {
 
 pub fn is_edit(input: &Value) -> bool {
     input["old_string"].is_string() && input["new_string"].is_string()
+}
+
+/// The questions of Claude in this call, each with what was answered, if it was.
+fn questions(t: &Tool) -> impl Iterator<Item = (&Value, String)> {
+    let all = t.input["questions"].as_array().filter(|_| t.name == "AskUserQuestion");
+    let mut answers = chat::answers(t).unwrap_or_default().into_iter();
+    all.into_iter().flatten().map(move |q| (q, answers.next().unwrap_or_default()))
+}
+
+/// What it was asked to do. Questions once, with what was chosen marked, and below it what was written instead.
+pub fn input_of(ui: &mut Ui, t: &Tool) {
+    let mut any = false;
+    for (n, (q, answer)) in questions(t).enumerate() {
+        if n > 0 {
+            ui.add_space(8.0);
+        }
+        any = true;
+        ui.label(RichText::new(q["question"].as_str().unwrap_or_default()).color(theme::strong()));
+        let mut rest = answer.as_str();
+        for o in q["options"].as_array().into_iter().flatten() {
+            let label = o["label"].as_str().unwrap_or_default();
+            // More than one is told as "one, two".
+            let after = rest.strip_prefix(label).filter(|r| r.is_empty() || r.starts_with([',', '\n']));
+            let on = !label.is_empty() && after.is_some();
+            if let Some(after) = after.filter(|_| on) {
+                rest = after.trim_start_matches(", ").trim_start();
+            }
+            let (mark, color) = if on { ("✔", theme::accent()) } else { ("•", theme::dim()) };
+            let r = ui.label(RichText::new(format!("{mark} {label}")).color(color));
+            if let Some(about) = o["description"].as_str() {
+                r.on_hover_text(about);
+            }
+        }
+        if !rest.is_empty() {
+            ui.label(RichText::new(format!("You: {rest}")).color(theme::accent()));
+        }
+    }
+    if !any {
+        input(ui, &t.name, &t.input);
+    }
 }
 
 /// What a tool is asked to do, in the form that is easiest to check.

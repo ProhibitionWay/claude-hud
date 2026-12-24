@@ -766,6 +766,34 @@ pub fn sent(t: &Tool) -> Vec<std::path::PathBuf> {
     t.input["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(Into::into)).collect()
 }
 
+/// What was answered to each question of this call, taken out of the result, which repeats the questions. `None`: it has no
+/// questions or answers, or is written in a way we don't know, and then the result itself is shown.
+pub fn answers(t: &Tool) -> Option<Vec<String>> {
+    let questions = t.input["questions"].as_array().filter(|_| t.name == "AskUserQuestion")?;
+    let text = &t.result.as_ref().filter(|r| !r.is_error)?.text;
+    // Where each begins: `"question"="answer"`.
+    let place = |q: &Value| {
+        let mark = format!("\"{}\"=\"", q["question"].as_str().filter(|q| !q.is_empty())?);
+        text.find(&mark).map(|at| (at, at + mark.len()))
+    };
+    let places: Vec<Option<(usize, usize)>> = questions.iter().map(place).collect();
+    if places.iter().all(Option::is_none) {
+        return None;
+    }
+    let answer = |place: &Option<(usize, usize)>| {
+        let Some((_, from)) = *place else { return String::new() };
+        let next = places.iter().flatten().map(|p| p.0).filter(|at| *at >= from).min();
+        let told = match next {
+            Some(at) => text[from..at].trim_end().trim_end_matches(','),
+            // What Claude Code tells Claude to do with them comes last.
+            None => text[from..].rfind("\". ").map_or(&text[from..], |end| &text[from..=from + end]),
+        };
+        let told = told.strip_suffix('"').unwrap_or(told);
+        told.replace("\" user notes: ", "\nNotes: ").replace("\" selected preview:", "\nPreview:")
+    };
+    Some(places.iter().map(answer).collect())
+}
+
 /// The one input value that tells what a tool call does. Unknown tools show their first text value.
 pub fn summary(input: &Value) -> String {
     const TELLING: [&str; 9] =

@@ -1939,6 +1939,83 @@ fn pictures_are_drawn_in_the_chat_and_come_back() {
     }
 }
 
+/// The result of Claude Code repeats each question.
+#[test]
+fn an_answered_question_is_there_once_with_its_answer() {
+    use crate::theme::Look;
+    let options = json!([{"label":"Red","description":"like fire"},{"label":"Blue","description":"like the sky"}]);
+    let ask = |text: &str, many: bool| json!({"question":text,"header":"H","multiSelect":many,"options":options});
+    let (one, two) = ("It is \"ready\".\n\nWhich color?", "Which of these, too?");
+    let cases = [
+        (
+            vec![ask(one, false)],
+            format!(
+                "Your questions have been answered: \"{one}\"=\"Red\". You can now continue with these answers in mind."
+            ),
+            vec!["Red"],
+        ),
+        (
+            vec![ask(one, false)],
+            format!(
+                "The user answered: \"{one}\"=\"Green. Say \"hi\". Then go\". Read the answers carefully — they may request changes."
+            ),
+            vec!["Green. Say \"hi\". Then go"],
+        ),
+        (
+            vec![ask(one, false), ask(two, true)],
+            format!(
+                "Your questions have been answered: \"{one}\"=\"Blue\", \"{two}\"=\"Red, Blue, and more\". You can now continue."
+            ),
+            vec!["Blue", "Red, Blue, and more"],
+        ),
+    ];
+    for look in [Look::Jarvis, Look::Terminal] {
+        for (questions, result, answers) in &cases {
+            for open in [false, true] {
+                let mut w = window(Start { look, ..no_claude() });
+                w.set_size(egui::vec2(1200.0, 1000.0));
+                w.state_mut().chat = Chat::default();
+                let call =
+                    json!([{"type":"tool_use","id":"q","name":"AskUserQuestion","input":{"questions":questions}}]);
+                w.state_mut().event(Event::parse(&saved("a", None, "assistant", call)));
+                let told = json!([{"type":"tool_result","tool_use_id":"q","content":result}]);
+                w.state_mut().event(Event::parse(&saved("r", None, "user", told)));
+                w.run_steps(12);
+                if open {
+                    w.get_by_label_contains("AskUserQuestion").click();
+                    w.run_steps(20);
+                }
+                let tool = w.state().chat.items.iter().find_map(|i| if let Item::Tool(t) = i { Some(t) } else { None });
+                assert_eq!(crate::chat::answers(tool.unwrap()).unwrap(), *answers);
+                let count = |text: &str| w.query_all_by_label_contains(text).count();
+                assert_eq!(count("Which color?"), 1, "{look:?} {open}");
+                assert_eq!(count("have been answered") + count("The user answered") + count("carefully"), 0);
+                if open {
+                    let first = answers[0];
+                    assert_eq!(
+                        count("✔ Red"),
+                        usize::from(first == "Red" || answers.len() == 2),
+                        "{look:?} {answers:?}"
+                    );
+                    assert_eq!(count("You: Green"), usize::from(first.starts_with("Green")));
+                    assert_eq!(count("You: and more"), usize::from(answers.len() == 2));
+                } else {
+                    assert_eq!(count(&format!("You: {}", answers[0])), 1, "{look:?} {answers:?}");
+                }
+            }
+        }
+    }
+    // Written in another way: then all of it is shown.
+    let mut w = window(Start { detail: Detail::Everything, ..no_claude() });
+    let call = json!([{"type":"tool_use","id":"q","name":"AskUserQuestion","input":{"questions":[ask(two, false)]}}]);
+    w.state_mut().event(Event::parse(&saved("a", None, "assistant", call)));
+    let told = json!([{"type":"tool_result","tool_use_id":"q","content":"Some new form: Red"}]);
+    w.state_mut().event(Event::parse(&saved("r", None, "user", told)));
+    w.run_steps(12);
+    w.get_by_label_contains("Some new form: Red");
+    crate::theme::apply(&egui::Context::default(), Default::default());
+}
+
 #[test]
 fn the_arrow_keys_go_through_the_pictures_of_a_message() {
     use crate::theme::Look;

@@ -161,7 +161,7 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
         let open = opens(ui, ui.scope_id().with((&t.id, all)), all || view::is_edit(&t.input), &title, theme::strong());
         beside(ui, "└", theme::dim(), |ui| {
             if open {
-                ui.push_id("input", |ui| view::input(ui, &t.name, &t.input));
+                ui.push_id("input", |ui| view::input_of(ui, t));
                 view::inner(ui, t);
                 view::result(ui, t);
             } else {

@@ -20,7 +20,7 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
-- **Themes** (your user's branch `feature/themes`) are merged into `main`, with the collapsed side panel.
+- v0.37.0: **themes** (your user's branch `feature/themes`), with the collapsed side panel, and the fixes named below.
 - v0.36.1: a held or doubled Enter no longer sends a queued message at once and interrupts Claude.
 - v0.36.0: your user's tab shapes, "Rename…" and version in the title bar; a click on a picture in the chat shows it large; Jarvis stays in
   place while a message waits; no more "Unknown message: tool_progress".

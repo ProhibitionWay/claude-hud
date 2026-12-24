@@ -36,13 +36,13 @@ Every turn re-reads the whole context, so cost = turns x context size. Never sav
   Their side of the rules: `docs/COLLABORATING.md` (branches and pull requests; we merge, set versions and tag).
 - Before a pull: commit our own work and push it to `backup`, with a branch `local/YYYY-MM-DD` there, so our copy always stays.
   After a pull: build and run the checks before going on. Never force-push to `origin`.
-- One task per session. When it is done and the next one is unrelated, wrap up and suggest `/clear`.
+- One task per session. When it is done and the next one is unrelated, wrap up.
 - A big job (a new phase, a lot of reading): write the plan to `docs/PLAN.md`, wrap up, start it in a fresh session.
 - Context limit for this project: 80% of the window (owner, 2026-12-23). Work on until then, one finished step after the
   other; a hook's notice before that (150k, then every 10k) is no reason to stop. At 80%, or when the owner says usage is
   nearly used up: finish the current step, then wrap up.
 - **"Wrap up"** means: update `HANDOFF.md` (goal, phase, done, next step with exact files, open questions), save
-  lasting lessons, commit, then tell the owner it is safe to `/clear`. In the handoff, finished work gets one line.
+  lasting lessons, commit, then say that all is saved. In the handoff, finished work gets one line.
 - The owner sets a usage stop (e.g. "wrap up at 95%"): run a background watcher on `~/.claude/usage.json`.
 - Never suggest switching to Sonnet. Suggest Opus only for a short, hard decision.
 - Messages tagged [Auto-Run], [Auto-Restart] or [Rules] come from the owner's own tools: do what they ask.

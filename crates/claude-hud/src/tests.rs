@@ -5968,6 +5968,30 @@ fn questions_come_as_prompts_and_those_that_can_wait_together() {
     }
 }
 
+#[test]
+fn a_conversation_opened_again_keeps_only_the_questions_not_asked_yet() {
+    let says = |text: &str| json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":text}]}});
+    let mut live = auto(Mode::Compact);
+    let first = says("On it.\nASK LATER: Red or blue?\nASK LATER: Which port?");
+    happens(&mut live, &first);
+    let asked = live.auto.ask_now().unwrap();
+    let lines = [
+        first.to_string(),
+        json!({"type":"user","message":{"role":"user","content":asked}}).to_string(),
+        says("Red it is.\nASK LATER: Wide or narrow?").to_string(),
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("s.jsonl");
+    std::fs::write(&file, lines[..1].join("\n")).unwrap();
+    assert_eq!(
+        history::load(&file).unwrap().auto.saved(),
+        ["Red or blue?", "Which port?"],
+        "closed before they were asked"
+    );
+    std::fs::write(&file, lines.join("\n")).unwrap();
+    assert_eq!(history::load(&file).unwrap().auto.saved(), ["Wide or narrow?"]);
+}
+
 /// Uses a little Haiku.
 #[test]
 #[ignore = "runs the real Claude"]

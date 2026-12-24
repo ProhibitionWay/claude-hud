@@ -55,6 +55,8 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   that keep working at the end of the work, when it waits, or after the owner has said something.
   After a reset of the usage limit they wait longer (2026-12-24): there the owner counts as away, and Auto-Compact-Restart asks only once
   no command that Claude started since still runs (`Auto::returned`). Each can be switched off in the settings, under WORKING BY ITSELF. Urgent questions always come at once.
+  A conversation read from its file (opened again, also as admin) collects its old lines anew: those in an `ASK_NOW` message were asked and
+  are dropped (`Auto::told`).
 - The sign for "done" comes only once nothing goes on by itself (`Chat::stopped`): no work in the background, no wait for the reset.
 
 ## Seen on 2.1.357

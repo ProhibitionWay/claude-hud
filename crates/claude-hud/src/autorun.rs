@@ -521,6 +521,13 @@ impl Auto {
         Some(format!("{TAG} {ASK_NOW}\n{}", list.join("\n")))
     }
 
+    /// Claude was told to ask these. A conversation read from its file collects them all again, also those asked long ago.
+    pub fn told(&mut self, text: &str) {
+        if let Some((_, list)) = text.split_once(ASK_NOW) {
+            self.later.retain(|q| !list.lines().any(|l| l.strip_prefix("- ") == Some(q)));
+        }
+    }
+
     /// Keeps the questions that can wait.
     fn collect(&mut self, text: &str) {
         if self.mode == Mode::Off {

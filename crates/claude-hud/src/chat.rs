@@ -717,7 +717,10 @@ impl Chat {
             t if t.starts_with("<task-notification>") => {
                 self.note(between(t, "summary").unwrap_or("Background task ended").trim(), false);
             }
-            t if t.starts_with(autorun::TAG) => self.note(autorun::note(t).unwrap_or(t), false),
+            t if t.starts_with(autorun::TAG) => {
+                self.auto.told(t);
+                self.note(autorun::note(t).unwrap_or(t), false);
+            }
             t if t.starts_with("<system-reminder>") || t.starts_with("<local-command-caveat>") => {}
             "" if pictures.is_empty() => {}
             _ => {

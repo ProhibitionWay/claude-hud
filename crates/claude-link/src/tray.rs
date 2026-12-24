@@ -37,6 +37,20 @@ pub enum Doing {
     Asks,
 }
 
+impl Doing {
+    const ALL: [(Doing, &str); 4] =
+        [(Doing::Terminal, "terminal"), (Doing::Idle, "idle"), (Doing::Working, "working"), (Doing::Asks, "asks")];
+
+    /// As one keeper tells it another.
+    pub(crate) fn written(self) -> &'static str {
+        Doing::ALL.iter().find(|d| d.0 == self).map_or("", |d| d.1)
+    }
+
+    pub(crate) fn read(text: &str) -> Option<Doing> {
+        Doing::ALL.iter().find(|d| d.1 == text).map(|d| d.0)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Status {
     /// The app is open.
@@ -45,12 +59,20 @@ pub struct Status {
     pub projects: Vec<(PathBuf, Doing)>,
     /// They run with admin rights.
     pub admin: bool,
+    /// Those of the keeper with admin rights, for which this icon stands too.
+    pub admins: Vec<(PathBuf, Doing)>,
+    /// The icon of the other keeper shows ours.
+    pub elsewhere: bool,
 }
 
 impl Status {
     /// With the app closed and nothing running there is no icon.
     pub fn shown(&self) -> bool {
-        self.open || !self.projects.is_empty()
+        !self.elsewhere && (self.open || self.all().next().is_some())
+    }
+
+    fn all(&self) -> impl Iterator<Item = &(PathBuf, Doing)> {
+        self.projects.iter().chain(&self.admins)
     }
 
     pub fn title(&self) -> &'static str {
@@ -63,7 +85,7 @@ impl Status {
     }
 
     pub fn lines(&self) -> Vec<String> {
-        let line = |(folder, doing): &(PathBuf, Doing)| {
+        let line = |(n, (folder, doing)): (usize, &(PathBuf, Doing))| {
             let name = folder.file_name().map_or_else(|| folder.to_string_lossy(), |n| n.to_string_lossy());
             let doing = match doing {
                 Doing::Terminal => "terminal open",
@@ -71,9 +93,10 @@ impl Status {
                 Doing::Working => "working",
                 Doing::Asks => "asks you",
             };
-            format!("{name}: {doing}")
+            let rights = if n < self.projects.len() { "" } else { " (admin)" };
+            format!("{name}{rights}: {doing}")
         };
-        self.projects.iter().map(line).collect()
+        self.all().enumerate().map(line).collect()
     }
 
     /// Windows shows at most 127 characters.
@@ -261,7 +284,7 @@ fn menu(window: HWND) {
         for (n, line) in status.lines().iter().enumerate() {
             AppendMenuW(menu, MF_STRING, n + 2, text(line).as_ptr());
         }
-        if status.projects.is_empty() {
+        if status.all().next().is_none() {
             AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, text("No project is running").as_ptr());
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
@@ -279,7 +302,7 @@ fn menu(window: HWND) {
     match chosen {
         0 => {}
         1 => click(None),
-        n => click(status.projects.get(n - 2).map(|p| p.0.clone())),
+        n => click(status.all().nth(n - 2).map(|p| p.0.clone())),
     }
 }
 
@@ -296,13 +319,19 @@ mod tests {
         s = Status {
             open: false,
             projects: vec![(r"C:\a\one".into(), Doing::Working), (r"C:\two".into(), Doing::Idle)],
-            admin: false,
+            ..Status::default()
         };
         assert!(s.shown());
         assert_eq!(s.tip(), "Claude HUD is closed\none: working\ntwo: ready");
         s.admin = true;
         assert_eq!(s.tip(), "Projects with admin rights, Claude HUD is closed\none: working\ntwo: ready");
-        s.admin = false;
+        s.elsewhere = true;
+        assert!(!s.shown(), "the other icon has them");
+        s = Status { admin: false, elsewhere: false, admins: vec![(r"C:\two".into(), Doing::Asks)], ..s };
+        assert_eq!(s.tip(), "Claude HUD is closed\none: working\ntwo: ready\ntwo (admin): asks you");
+        s.projects.clear();
+        assert!(s.shown() && s.tip() == "Claude HUD is closed\ntwo (admin): asks you");
+        s.admins.clear();
         s.projects = (0..20).map(|n| (format!(r"C:\a-longer-name-{n}").into(), Doing::Asks)).collect();
         let tip = s.tip();
         assert!(tip.encode_utf16().count() <= 127 && tip.ends_with(" more"), "{tip}");

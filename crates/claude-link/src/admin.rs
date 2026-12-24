@@ -24,6 +24,11 @@ use windows_sys::Win32::{
 /// The end of the pipe's name of a keeper with admin rights.
 const NAME: &str = "-admin";
 
+/// The pipe of the keeper with admin rights beside the one with this pipe.
+pub(crate) fn beside(pipe: &str) -> String {
+    format!("{pipe}{NAME}")
+}
+
 pub(crate) fn is_admin(pipe: &str) -> bool {
     pipe.ends_with(NAME)
 }
@@ -48,7 +53,7 @@ pub fn elevated() -> bool {
 impl Host {
     /// The keeper with admin rights that belongs to this one. It starts only with [`Host::raise`].
     pub fn admin(&self) -> Host {
-        Host { pipe: format!("{}{NAME}", self.pipe), exe: self.exe.clone(), admin: true }
+        Host { pipe: beside(&self.pipe), exe: self.exe.clone(), admin: true }
     }
 
     /// Whether it runs. Does not start it.

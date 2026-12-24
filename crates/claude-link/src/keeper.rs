@@ -19,7 +19,7 @@ use std::{
     path::PathBuf,
     process::Command,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError, Weak,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
@@ -27,6 +27,10 @@ use std::{
 };
 
 const TICK: Duration = Duration::from_secs(1);
+/// So long the keeper with admin rights waits with an icon of its own: the other one mostly takes that over.
+const PATIENCE: Duration = Duration::from_secs(3);
+/// One of an older version does not know the question for its projects. Each one keeps it from its end for a while, so not often.
+const LATER: Duration = Duration::from_secs(60);
 
 /// What to do for a conversation that is alone.
 #[derive(Debug, PartialEq)]
@@ -97,6 +101,11 @@ struct Keeper {
     launch: Mutex<Value>,
     /// We have admin rights, and what we hold gets them.
     admin: bool,
+    /// What the keeper with admin rights holds, as long as it tells us.
+    admins: Mutex<Vec<(PathBuf, Doing)>>,
+    /// How many show our projects in their icon.
+    shown_by: Mutex<usize>,
+    since: Instant,
 }
 
 /// The app wants it to end with the window, however that goes.
@@ -133,7 +142,22 @@ pub fn keep_shown(
         apps: Mutex::default(),
         launch: Mutex::default(),
         admin: admin::is_admin(name),
+        admins: Mutex::default(),
+        shown_by: Mutex::default(),
+        since: Instant::now(),
     });
+    // Until we return.
+    let runs = Arc::new(());
+    if !k.admin {
+        let (k, pipe, runs) = (k.clone(), admin::beside(name), Arc::downgrade(&runs));
+        // We ask, not the one with the rights: it must not trust whoever has our pipe.
+        thread::spawn(move || {
+            while runs.strong_count() > 0 {
+                let knows = follow_admin(&k, &pipe, &runs).unwrap_or(true);
+                thread::sleep(if knows { TICK } else { LATER });
+            }
+        });
+    }
     let server = k.clone();
     thread::spawn(move || {
         loop {
@@ -174,8 +198,53 @@ pub fn keep_shown(
     }
 }
 
+/// Hears what the keeper with admin rights holds until it ends. Does not start it. `false`: it does not know the question.
+fn follow_admin(k: &Keeper, pipe: &str, runs: &Weak<()>) -> io::Result<bool> {
+    let mut to = pipe::connect(pipe)?;
+    writeln!(to, "{}", json!({"do": "icon"}))?;
+    let mut knows = false;
+    // It says something about twice a second.
+    for line in BufReader::new(to).lines().map_while(Result::ok).take_while(|_| runs.strong_count() > 0) {
+        let v: Value = serde_json::from_str(&line).unwrap_or_default();
+        let Some(all) = v["projects"].as_array() else { break };
+        knows = true;
+        let one = |p: &Value| Some((PathBuf::from(p["folder"].as_str()?), Doing::read(p["doing"].as_str()?)?));
+        *lock(&k.admins) = all.iter().filter_map(one).collect();
+    }
+    lock(&k.admins).clear();
+    Ok(knows)
+}
+
 impl Keeper {
     fn status(&self) -> Status {
+        Status {
+            open: !lock(&self.apps).is_empty(),
+            projects: self.projects(),
+            admin: self.admin,
+            admins: lock(&self.admins).clone(),
+            elsewhere: self.admin && (*lock(&self.shown_by) > 0 || self.since.elapsed() < PATIENCE),
+        }
+    }
+
+    /// Another keeper shows our projects for as long as this connection is.
+    fn shown_elsewhere(&self, mut to: File) -> io::Result<()> {
+        *lock(&self.shown_by) += 1;
+        // It must not keep us from our end.
+        lock(&self.open).0 -= 1;
+        let gone = loop {
+            let one = |(folder, doing): &(PathBuf, Doing)| json!({"folder": folder, "doing": doing.written()});
+            let all: Vec<Value> = self.projects().iter().map(one).collect();
+            if let Err(e) = writeln!(to, "{}", json!({"projects": all})) {
+                break e;
+            }
+            thread::sleep(TICK / 2);
+        };
+        lock(&self.open).0 += 1;
+        *lock(&self.shown_by) -= 1;
+        Err(gone)
+    }
+
+    fn projects(&self) -> Vec<(PathBuf, Doing)> {
         let mut projects: BTreeMap<PathBuf, Doing> = BTreeMap::new();
         let mut add = |folder: PathBuf, doing| {
             let now = projects.entry(folder).or_insert(doing);
@@ -190,7 +259,7 @@ impl Keeper {
             }
         }
         lock(&self.screens).values().for_each(|s| add(s.cwd.clone(), Doing::Terminal));
-        Status { open: !lock(&self.apps).is_empty(), projects: projects.into_iter().collect(), admin: self.admin }
+        projects.into_iter().collect()
     }
 
     /// Shows the app that is open, or starts it.
@@ -242,6 +311,7 @@ impl Keeper {
         let find = || lock(&self.held).get(&key).cloned();
         match v["do"].as_str() {
             Some("here") => self.app_here(to, v),
+            Some("icon") => self.shown_elsewhere(to),
             Some("list") => {
                 let all: Vec<_> = lock(&self.held).iter().map(|(k, h)| (k.clone(), h.clone())).collect();
                 let all: Vec<Value> = all.iter().map(|(k, h)| lock(h).known(k)).collect();

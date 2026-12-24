@@ -267,6 +267,74 @@ fn the_icon_knows_what_runs_and_brings_the_app() {
     keeper.join().unwrap();
 }
 
+/// One icon for all: that of the keeper without rights also has the projects of the one with them, which has one only when alone.
+#[test]
+fn one_icon_shows_the_projects_of_both_keepers() {
+    thread::scope(|s| {
+        s.spawn(|| one_icon(true));
+        s.spawn(|| one_icon(false));
+    });
+}
+
+/// `app_first`: the app is closed before the project with admin rights ends.
+fn one_icon(app_first: bool) {
+    use claude_link::tray::{Doing, Status};
+    use std::sync::mpsc::{Receiver, channel};
+    let pipe = format!(r"\\.\pipe\claude-hud-test-one-icon-{app_first}-{}", std::process::id());
+    let plain = Host { pipe, exe: "none".into(), admin: false };
+    let admin = plain.admin();
+    let run = |host: &Host| {
+        let ((click, clicks), (tx, news)) = (channel(), channel());
+        let pipe = host.pipe.clone();
+        let keeper = thread::spawn(move || {
+            let show = move |s| drop(tx.send(s));
+            claude_link::keeper::keep_shown(&pipe, decide, Duration::from_millis(1500), &clicks, show).unwrap();
+        });
+        while !host.runs() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        (keeper, news, click)
+    };
+    let until = |news: &Receiver<Status>, what: &str, hit: &dyn Fn(&Status) -> bool| {
+        let end = Instant::now() + LONG;
+        while !hit(&news.recv_timeout(LONG).expect(what)) {
+            assert!(Instant::now() < end, "{what}");
+        }
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let with_rights = run(&admin);
+    let (s, _events) = admin.start("one", &options(&dir), &json!({})).unwrap();
+    let ours = [(dir.path().to_path_buf(), Doing::Idle)];
+    until(&with_rights.1, "alone it has its own icon", &|s| s.shown() && s.projects == ours);
+
+    let without = run(&plain);
+    let mut app = claude_link::pipe::connect(&plain.pipe).unwrap();
+    std::io::Write::write_all(&mut app, b"{\"do\":\"here\",\"exe\":\"none\"}\n").unwrap();
+    until(&without.1, "the other one has it too", &|s| s.shown() && s.projects.is_empty() && s.admins == ours);
+    until(&with_rights.1, "and its own is gone", &|s| !s.shown() && s.projects == ours);
+
+    // Clicks on such a project go to the app like all others.
+    without.2.send(Some(dir.path().into())).unwrap();
+    let mut lines = std::io::BufRead::lines(std::io::BufReader::new(app));
+    let said = lines.by_ref().map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap());
+    assert_eq!(said.into_iter().find(|v| v["show"].is_string()).unwrap()["show"], json!(dir.path()));
+
+    if app_first {
+        drop(lines);
+        without.0.join().unwrap();
+        until(&with_rights.1, "back when the other one has ended", &|s| s.shown() && s.projects == ours);
+        s.close(LONG);
+        with_rights.0.join().unwrap();
+    } else {
+        s.close(LONG);
+        // Held by nobody, though the other keeper still listens to it.
+        with_rights.0.join().unwrap();
+        until(&without.1, "nothing is left", &|s| s.shown() && s.admins.is_empty());
+        drop(lines);
+        without.0.join().unwrap();
+    }
+}
+
 /// The keeper here has no admin rights; it only has the name of one that does.
 #[test]
 fn one_with_admin_rights_never_starts_by_itself_and_is_left_when_not_needed() {

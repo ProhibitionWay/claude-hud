@@ -60,6 +60,8 @@ fn card(all: f32) -> f32 {
 
 /// Height of all buttons under the message field.
 const TALL: f32 = 24.0;
+/// What the line between two groups of them takes, without the gaps.
+const APART: f32 = 2.0;
 
 /// How the buttons under the message field are drawn: all of one height, each as wide as its text.
 struct Buttons {
@@ -106,13 +108,17 @@ impl Buttons {
 
     fn width(&self) -> f32 {
         let all = self.options.iter().chain(&self.actions);
-        all.map(|w| w + self.gap).sum::<f32>()
+        all.map(|w| w + self.gap).sum::<f32>() + 2.0 * (APART + self.gap)
     }
 
     /// The places of the options from here to the right, in a new line where this width ends.
     fn places(&self, from: egui::Pos2, room: f32) -> Vec<egui::Rect> {
         let mut at = from;
-        let place = |w: &f32| {
+        let place = |(n, w): (usize, &f32)| {
+            // The line between the modes and "Get it done".
+            if n == autorun::Mode::ALL.len() {
+                at.x += APART + self.gap;
+            }
             if at.x > from.x && at.x + w > from.x + room {
                 at = egui::pos2(from.x, at.y + TALL + 4.0);
             }
@@ -120,7 +126,15 @@ impl Buttons {
             at.x += w + self.gap;
             place
         };
-        self.options.iter().map(place).collect()
+        self.options.iter().enumerate().map(place).collect()
+    }
+
+    /// A line between two groups, left of this button.
+    fn apart(&self, ui: &mut Ui, button: egui::Rect) {
+        let middle = egui::pos2(button.left() - self.gap - APART / 2.0, button.center().y);
+        let place = egui::Rect::from_center_size(middle, egui::vec2(12.0, TALL));
+        let mut own = ui.new_child(egui::UiBuilder::new().id_salt("apart").max_rect(place));
+        own.put(place, egui::Label::new(RichText::new("|").color(theme::dim())).selectable(false));
     }
 
     fn show(
@@ -3168,14 +3182,19 @@ impl App {
         self.buttons_left = if beside { left } else { from };
 
         let mut end = right;
-        let mut places = look.actions.iter().rev().map(|w| {
+        let mut places = look.actions.iter().rev().enumerate().map(|(n, w)| {
             let place = egui::Rect::from_min_max(egui::pos2(end - w, top), egui::pos2(end, top + TALL));
             end -= w + look.gap;
+            // The line left of the microphone.
+            if n == 2 {
+                end -= APART + look.gap;
+            }
             place
         });
         let mut next = || places.next().unwrap_or(egui::Rect::NOTHING);
         let (at_send, at_add, at_speak, at_stop) = (next(), next(), next(), next());
 
+        look.apart(ui, at_speak);
         let send = look.show(ui, at_send, "Send", Some(theme::accent()), false).clicked();
         let about = "Send a picture along or mention a file. You can also drop it here, or paste a picture";
         if look.show(ui, at_add, "Add file", None, false).on_hover_text(about).clicked() {
@@ -3230,6 +3249,11 @@ impl App {
             let first = egui::pos2(left, if one { top } else { bottom + 4.0 });
             let places = look.places(first, if one { f32::INFINITY } else { right - from });
             self.by_itself(ui, &look, &places);
+            if let [.., mode, done] = places[..]
+                && mode.top() == done.top()
+            {
+                look.apart(ui, done);
+            }
             bottom = places.last().map_or(bottom, |p| p.bottom());
         }
         let all = egui::Rect::from_min_max(egui::pos2(left.min(from), top), egui::pos2(right, bottom));

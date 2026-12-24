@@ -1594,6 +1594,16 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
                     if width > 1000.0 {
                         assert!(all.iter().all(|r| (r.min.y - all[0].min.y).abs() < 0.6), "{at}: one line, {all:?}");
                         assert!(all.windows(2).all(|r| r[0].right() < r[1].left()), "{at}: {all:?}");
+                        // Lines between the groups: the modes, "Get it done", and what belongs to the message.
+                        let mut lines: Vec<f32> = w.get_all_by_label("|").map(|n| n.rect().center().x).collect();
+                        lines.sort_by(f32::total_cmp);
+                        let speak = all.len() - 3;
+                        assert_eq!(lines.len(), 2, "{at}");
+                        assert!((all[4].right()..all[5].left()).contains(&lines[0]), "{at}: {lines:?} {all:?}");
+                        assert!(
+                            (all[speak - 1].right()..all[speak].left()).contains(&lines[1]),
+                            "{at}: {lines:?} {all:?}"
+                        );
                     }
                 }
             }

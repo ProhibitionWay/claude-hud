@@ -85,6 +85,17 @@ impl Drawing {
         self.around(middle, &radii, turns, |turn| shine(color(turn), 1.0));
     }
 
+    /// A square that stands on a corner.
+    pub fn square(&mut self, middle: Pos2, r: f32, color: Color32) {
+        let points = [vec2(-r, 0.0), vec2(0.0, r), vec2(r, 0.0)].map(|v| (middle.x + v.x, v.y));
+        self.between(points.into_iter().map(|(x, half)| (x, middle.y - half, middle.y + half)), color);
+    }
+
+    /// A piece of one line of a picture: from the top down, from where to where, in which color.
+    pub fn slat(&mut self, rows: [(Pos2, Pos2, Color32); 6]) {
+        self.sheet(2, rows.into_iter().flat_map(|(a, b, color)| [(a, color), (b, color)]));
+    }
+
     pub fn ring(&mut self, middle: Pos2, r: f32, wide: f32, color: Color32) {
         self.arc(middle, (r - wide / 2.0, r + wide / 2.0), (0.0, 1.0), |_| color);
     }

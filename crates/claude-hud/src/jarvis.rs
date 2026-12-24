@@ -14,7 +14,7 @@ const SIZE: f32 = 116.0;
 /// Pictures in a second while something moves.
 const RATE: f32 = 30.0;
 /// At rest a light goes round once in so many seconds, and takes so long for it.
-const REST: f32 = 9.0;
+pub const REST: f32 = 9.0;
 const ROUND: f32 = 1.5;
 /// The tail of that light, as a part of the way round.
 const TAIL: f32 = 0.12;
@@ -90,7 +90,7 @@ impl Mood {
         }
     }
 
-    fn color(self) -> Color32 {
+    pub fn color(self) -> Color32 {
         match self {
             Mood::Asking | Mood::Limit => theme::warn(),
             Mood::Retrying => theme::bad(),
@@ -104,7 +104,7 @@ impl Mood {
 const IRIS: f32 = 0.36;
 
 /// How far that eye is open, 0 to 1, and how far it looks to the right, where the question is.
-fn look(t: f32) -> (f32, f32) {
+pub fn look(t: f32) -> (f32, f32) {
     let t = t % 5.0;
     // It blinks twice.
     let blink = [0.3, 0.75].map(|at| 1.0 - (t - at).abs() / 0.18).into_iter().fold(0.0, f32::max);
@@ -129,7 +129,7 @@ pub fn core(d: &mut Drawing, middle: Pos2, size: f32, strength: f32, color: Colo
 }
 
 /// A light on its way round, with a tail of `long`. `from`: the tail does not reach behind this turn.
-fn comet(d: &mut Drawing, at: (Pos2, f32, f32), head: f32, long: f32, from: f32, color: Color32) {
+pub fn comet(d: &mut Drawing, at: (Pos2, f32, f32), head: f32, long: f32, from: f32, color: Color32) {
     let (middle, r, wide) = at;
     let (start, end) = ((head - long).max(from), head.min(from + 1.0));
     if end <= start {
@@ -420,6 +420,7 @@ pub fn show(ui: &mut Ui, mood: Mood, more: &str, light: f32) -> egui::Rect {
     ui.expand_to_include_rect(all);
     let orb = egui::Rect::from_min_size(pos2(all.left(), all.center().y - SIZE / 2.0), egui::Vec2::splat(SIZE));
     if light > 0.0 {
+        let draw = if theme::night() { crate::face::draw } else { draw };
         let mut mesh = draw(mood, t, orb, ui.ctx().pixels_per_point()).mesh;
         for v in &mut mesh.vertices {
             v.color = v.color.gamma_multiply(light);

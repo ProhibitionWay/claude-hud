@@ -1,7 +1,8 @@
 //! The start: a ring of light powers up. Short, any key or click ends it, and it can be switched off.
-//! With Jarvis in the side panel the ring then goes down into his place (`land`). In "Claude terminal" it is Clawd: `clawd.rs`.
+//! With Jarvis in the side panel the ring then goes down into his place (`land`). In "Claude terminal" it is Clawd: `clawd.rs`,
+//! in "Night City" a face: `face.rs`.
 
-use crate::{clawd, jarvis, theme, vector::Drawing};
+use crate::{clawd, face, jarvis, theme, vector::Drawing};
 use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Rect, Ui, vec2};
 use std::time::{Duration, Instant};
 
@@ -78,7 +79,8 @@ fn name(ui: &Ui, (middle, size): (Pos2, f32), t: f32, strength: f32) {
 fn show_ring(ui: &Ui, room: Rect, t: f32, strength: f32, name_strength: f32) {
     let (middle, size) = place(room);
     let t = t / 0.88;
-    let mut mesh = ring(t, middle, size, ui.ctx().pixels_per_point()).mesh;
+    let picture = if theme::night() { face::start } else { ring };
+    let mut mesh = picture(t, middle, size, ui.ctx().pixels_per_point()).mesh;
     for v in &mut mesh.vertices {
         v.color = v.color.gamma_multiply(strength);
     }
@@ -132,7 +134,15 @@ fn drawn_in(from: Pos2, to: Pos2, hole: Pos2, near: f32, t: f32) -> (Pos2, f32) 
 
 /// The whole ring, `t` from 0 to 1 on its way to its place.
 pub fn on_the_way((middle, size): (Pos2, f32), place: Option<Rect>, t: f32, pixels_per_point: f32) -> Mesh {
-    let mut mesh = ring(1.0, middle, size, pixels_per_point).mesh;
+    if theme::night()
+        && let Some(place) = place
+    {
+        let mut mesh = face::start(1.0, middle, size, pixels_per_point).mesh;
+        face::on_the_way(&mut mesh, (middle, size), place, t);
+        return mesh;
+    }
+    let whole = if theme::night() { face::start } else { ring };
+    let mut mesh = whole(1.0, middle, size, pixels_per_point).mesh;
     let hole = place.map(|p| p.center());
     let far = |p: Pos2| hole.map_or(0.0, |h| h.distance(p));
     let (nearest, farthest) =

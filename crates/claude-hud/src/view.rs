@@ -51,6 +51,15 @@ impl Source {
         }
     }
 
+    /// The size of the whole one, known before it is made.
+    fn size(&self) -> Option<egui::Vec2> {
+        let size = match self {
+            Source::Data(data, _) => claude_media::size(data, WHOLE),
+            Source::File(path) => claude_media::size_of_file(path, WHOLE),
+        };
+        size.map(|s| egui::vec2(s[0] as f32, s[1] as f32))
+    }
+
     fn path(&self) -> Option<&Path> {
         match self {
             Source::Data(_, path) => path.as_deref(),
@@ -66,6 +75,8 @@ struct Large {
     at: usize,
     /// The whole ones near to it. `None`: being made, or it can't be.
     near: HashMap<usize, Option<egui::TextureHandle>>,
+    /// The size of the whole ones that were shown, if it can be known.
+    sizes: HashMap<usize, Option<egui::Vec2>>,
     made: (Sender<Made>, Receiver<Made>),
 }
 
@@ -95,16 +106,17 @@ impl Large {
     }
 
     /// This one, and its size in `room`.
-    fn picture(&self, room: egui::Vec2) -> Option<(egui::TextureId, egui::Vec2)> {
+    fn picture(&mut self, room: egui::Vec2) -> Option<(egui::TextureId, egui::Vec2)> {
         let fit = |size: egui::Vec2, most: f32| size * (room / size).min_elem().min(most);
         if let Some(Some(p)) = self.near.get(&self.at) {
             return Some((p.id(), fit(p.resolution_vec2(), 1.0)));
         }
         let p = self.all[self.at].1.as_ref()?;
         let size = p.resolution_vec2();
-        // One that was made smaller stands where the whole one will be.
-        let less = size.max_elem() >= SHARP as f32;
-        Some((p.id(), fit(size, if less { WHOLE as f32 / SHARP as f32 } else { 1.0 })))
+        // It stands exactly where the whole one will be: if the window changed its size when that one is there, a click
+        // on an arrow could go beside it, and that closes it.
+        let whole = *self.sizes.entry(self.at).or_insert_with(|| self.all[self.at].0.size());
+        Some((p.id(), fit(whole.unwrap_or(size), 1.0)))
     }
 }
 
@@ -207,7 +219,7 @@ impl Cache {
         // The clicked one at once, as sharp as it is.
         let Some(first) = all.get(before).and_then(|(source, _)| source.whole(ctx)) else { return };
         let near = HashMap::from([(before, Some(first))]);
-        self.large = Some(Large { all, at: before, near, made: channel() });
+        self.large = Some(Large { all, at: before, near, sizes: HashMap::new(), made: channel() });
         ctx.request_repaint();
     }
 

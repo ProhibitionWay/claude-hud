@@ -5,8 +5,8 @@ use crate::{
     picture,
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
-use image::{DynamicImage, RgbaImage};
-use std::path::Path;
+use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
+use std::{io::Cursor, path::Path};
 
 /// Longest side in pixels.
 const SIZE: u32 = 1568;
@@ -39,6 +39,26 @@ pub fn preview(base64: &str, side: u32) -> Result<([usize; 2], Vec<u8>), String>
 /// As [`preview`], of a file.
 pub fn preview_file(path: &std::path::Path, side: u32) -> Result<([usize; 2], Vec<u8>), String> {
     Ok(raw(crate::picture(path)?, side))
+}
+
+/// How large [`preview`] will make it, without making it.
+pub fn size(base64: &str, side: u32) -> Option<[u32; 2]> {
+    let bytes = BASE64_STANDARD.decode(base64).ok()?;
+    let from = ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
+    Some(within(from.into_dimensions().ok()?, side))
+}
+
+/// As [`size`], for [`preview_file`].
+pub fn size_of_file(path: &Path, side: u32) -> Option<[u32; 2]> {
+    let mut from = ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    let (width, height) = from.dimensions();
+    let turned = from.orientation().ok()?.to_exif() >= 5;
+    Some(within(if turned { (height, width) } else { (width, height) }, side))
+}
+
+fn within((width, height): (u32, u32), side: u32) -> [u32; 2] {
+    let less = (f64::from(side) / f64::from(width.max(height).max(1))).min(1.0);
+    [width, height].map(|n| ((f64::from(n) * less).round() as u32).max(1))
 }
 
 fn raw(image: DynamicImage, side: u32) -> ([usize; 2], Vec<u8>) {

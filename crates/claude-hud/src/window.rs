@@ -1675,10 +1675,12 @@ impl Window {
                 let there = self.panes().any(|o| o.with(p).is_some());
                 let mut text = egui::text::LayoutJob::default();
                 let font = TextStyle::Button.resolve(ui.style());
-                text.append(&name_of(p), 0.0, egui::TextFormat::simple(font, ui.visuals().text_color()));
+                let on = theme::chosen().filter(|_| i == self.pane.pick);
+                let color = on.unwrap_or(ui.visuals().text_color());
+                text.append(&name_of(p), 0.0, egui::TextFormat::simple(font, color));
                 let small = TextStyle::Small.resolve(ui.style());
                 let about = format!("{}{}", p.display(), if there { "  (open)" } else { "" });
-                text.append(&about, 14.0, egui::TextFormat::simple(small, theme::dim()));
+                text.append(&about, 14.0, egui::TextFormat::simple(small, on.unwrap_or(theme::dim())));
                 let row = egui::Button::selectable(i == self.pane.pick, (text, egui::Atom::grow())).truncate();
                 let r = ui.add_sized([ui.available_width(), 28.0], row);
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Open {}", p.display())));
@@ -2240,6 +2242,11 @@ impl eframe::App for Window {
         // At the start it is the only one, with the title of `main`.
         if self.pane.handle.is_none() && self.others.is_empty() {
             self.pane.handle = place::titled(TITLE);
+        }
+        for pane in std::iter::once(&self.pane).chain(&self.others) {
+            if let Some(window) = pane.handle {
+                place::hold_keys(window);
+            }
         }
         self.receive();
         self.wake();

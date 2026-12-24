@@ -321,7 +321,7 @@ impl Select {
     /// Over the texts, see-through: their cards are painted together with them.
     fn paint(&self, ui: &Ui) {
         let Some(range) = self.range() else { return };
-        let color = theme::accent().gamma_multiply(0.35);
+        let color = theme::veil();
         for (unit, all) in self.units.range(range.0.0..=range.1.0) {
             let Some(top) = self.tops.get(unit) else { continue };
             for (n, b) in all.iter().enumerate() {

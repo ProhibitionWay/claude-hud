@@ -10,11 +10,16 @@ pub enum Look {
     Jarvis,
     /// As Claude Code in a new Windows Terminal: its dark theme, their colours and font.
     Terminal,
+    /// After the game Cyberpunk 2077: nearly black, red lines, yellow, also for what is chosen, and cut corners.
+    Night,
 }
 
 impl Look {
-    pub const ALL: [(Look, &str, &str); 2] =
-        [(Look::Jarvis, "jarvis", "JARVIS"), (Look::Terminal, "terminal", "Claude terminal")];
+    pub const ALL: [(Look, &str, &str); 3] = [
+        (Look::Jarvis, "jarvis", "JARVIS"),
+        (Look::Terminal, "terminal", "Claude terminal"),
+        (Look::Night, "night", "Night City"),
+    ];
 
     pub fn read(text: &str) -> Look {
         Look::ALL.iter().find(|l| l.1 == text).map_or_else(Look::default, |l| l.0)
@@ -28,6 +33,7 @@ impl Look {
         match self {
             Look::Jarvis => &JARVIS,
             Look::Terminal => &TERMINAL,
+            Look::Night => &NIGHT,
         }
     }
 }
@@ -50,8 +56,9 @@ struct Palette {
     deep: Color32,
     back: Color32,
     line: Color32,
+    /// Behind a button that is on, and behind selected text.
     marked: Color32,
-    /// The text of a button that is on.
+    /// The text of a button that is on, and in "Night City" selected text.
     chosen: Color32,
     /// The bars of the usage limits.
     fill: Color32,
@@ -157,6 +164,48 @@ const TERMINAL: Palette = Palette {
     ],
 };
 
+const NIGHT: Palette = Palette {
+    eye: rgb(110, 240, 250),
+    accent: rgb(248, 230, 50),
+    dim: rgb(172, 118, 130),
+    warn: rgb(255, 160, 50),
+    admin: rgb(255, 120, 200),
+    bad: rgb(255, 88, 96),
+    good: rgb(70, 230, 170),
+    card: rgb(24, 12, 24),
+    text: rgb(230, 218, 222),
+    strong: rgb(250, 240, 242),
+    strip: rgb(9, 5, 13),
+    edge: rgb(128, 36, 54),
+    deep: rgb(7, 4, 11),
+    back: rgb(11, 7, 17),
+    line: rgb(92, 28, 44),
+    marked: rgb(236, 220, 128),
+    chosen: rgb(26, 12, 25),
+    fill: rgb(222, 204, 110),
+    buttons: [rgb(34, 14, 28), rgb(62, 20, 38), rgb(92, 26, 48), rgb(48, 16, 32)],
+    letters: rgb(230, 218, 222),
+    cursor: rgb(248, 230, 50),
+    ansi: [
+        rgb(38, 22, 38),
+        rgb(240, 70, 85),
+        rgb(65, 205, 150),
+        rgb(225, 205, 50),
+        rgb(90, 135, 245),
+        rgb(225, 80, 180),
+        rgb(70, 205, 220),
+        rgb(210, 198, 204),
+        rgb(135, 100, 118),
+        rgb(255, 110, 120),
+        rgb(100, 245, 185),
+        rgb(252, 240, 100),
+        rgb(130, 170, 255),
+        rgb(255, 125, 210),
+        rgb(125, 242, 252),
+        rgb(250, 242, 246),
+    ],
+};
+
 thread_local! {
     /// All windows are drawn by one thread. Tests run side by side, each with its own.
     static LOOK: Cell<Look> = const { Cell::new(Look::Jarvis) };
@@ -168,7 +217,20 @@ fn now() -> &'static Palette {
 
 /// The name of who is in the side panel, as wide as the button has room for: Clawd is the mascot of Claude Code.
 pub fn jarvis() -> &'static str {
-    if terminal() { "CLAWD" } else { "J.A.R.V.I.S" }
+    match LOOK.get() {
+        Look::Jarvis => "J.A.R.V.I.S",
+        Look::Terminal => "CLAWD",
+        Look::Night => "CYBER",
+    }
+}
+
+/// Whether it is "Night City", with the face of `face.rs`.
+pub fn night() -> bool {
+    LOOK.get() == Look::Night
+}
+/// The light that face is made of.
+pub fn figure() -> Color32 {
+    rgb(255, 64, 118)
 }
 
 /// The eye of Jarvis.
@@ -231,6 +293,14 @@ pub fn line() -> Color32 {
 pub fn marked() -> Color32 {
     now().marked
 }
+/// Selected text itself, where it does not keep its color: "Night City" has a light color behind it.
+pub fn chosen() -> Option<Color32> {
+    night().then(|| now().chosen)
+}
+/// Over selected text that keeps its color.
+pub fn veil() -> Color32 {
+    if night() { marked() } else { accent() }.gamma_multiply(0.35)
+}
 pub fn fill() -> Color32 {
     now().fill
 }
@@ -261,7 +331,59 @@ pub fn apply(ctx: &egui::Context, look: Look) {
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(9.0, 4.0);
     });
+    ctx.add_plugin(Corners);
     wear(ctx, look);
+}
+
+/// In "Night City" each box has its lower right corner cut off. Done when all is drawn, so that nothing is left out:
+/// the boxes of the app are the ones with this rounding.
+struct Corners;
+
+const ROUND: CornerRadius = CornerRadius::same(3);
+
+impl egui::Plugin for Corners {
+    fn debug_name(&self) -> &'static str {
+        "cut corners"
+    }
+
+    fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
+        if night() {
+            let pixels = ctx.pixels_per_point();
+            output.shapes.iter_mut().for_each(|s| cut(&mut s.shape, pixels));
+        }
+    }
+}
+
+fn cut(shape: &mut egui::Shape, pixels: f32) {
+    use egui::{StrokeKind, emath::GuiRounding, pos2};
+    let r = match shape {
+        egui::Shape::Vec(all) => return all.iter_mut().for_each(|s| cut(s, pixels)),
+        egui::Shape::Rect(r) if r.corner_radius == ROUND && r.blur_width == 0.0 && r.brush.is_none() => r,
+        _ => return,
+    };
+    // egui outlines the field one writes in with the color of selected text, and that is dark here.
+    if r.stroke.color == NIGHT.chosen {
+        r.stroke.color = NIGHT.marked;
+    }
+    let size = r.rect.size();
+    if size.min_elem() < 5.0 {
+        return;
+    }
+    let off = match r.stroke_kind {
+        StrokeKind::Inside => -0.5,
+        StrokeKind::Middle => 0.0,
+        StrokeKind::Outside => 0.5,
+    };
+    let all = r.rect.round_to_pixels(pixels).expand(off * r.stroke.width);
+    let less = (size.min_elem() * 0.34).min(9.0);
+    let points = vec![
+        all.left_top(),
+        all.right_top(),
+        pos2(all.right(), all.bottom() - less),
+        pos2(all.right() - less, all.bottom()),
+        all.left_bottom(),
+    ];
+    *shape = egui::Shape::convex_polygon(points, r.fill, r.stroke);
 }
 
 /// Another look, at once.
@@ -273,7 +395,7 @@ pub fn wear(ctx: &egui::Context, look: Look) {
         s.text_styles = egui::Style::default().text_styles;
         for (style, font) in &mut s.text_styles {
             font.size *= match (look, style) {
-                (Look::Jarvis, _) => 1.08,
+                (Look::Jarvis | Look::Night, _) => 1.08,
                 // A terminal has one size; only what is beside the conversation is a little smaller.
                 (_, egui::TextStyle::Heading) => 0.85,
                 (_, egui::TextStyle::Small) => 1.3,
@@ -281,6 +403,11 @@ pub fn wear(ctx: &egui::Context, look: Look) {
             };
         }
         let mut v = Visuals::dark();
+        if look == Look::Night {
+            (v.window_corner_radius, v.menu_corner_radius) = (ROUND, ROUND);
+            // Around tables.
+            v.widgets.noninteractive.corner_radius = ROUND;
+        }
         v.panel_fill = p.back;
         v.window_fill = p.card;
         v.window_stroke = Stroke::new(1.0, p.line);
@@ -304,7 +431,7 @@ pub fn wear(ctx: &egui::Context, look: Look) {
             state.weak_bg_fill = fill;
             state.bg_stroke = Stroke::new(1.0, line);
             state.fg_stroke = Stroke::new(1.0, p.text);
-            state.corner_radius = CornerRadius::same(3);
+            state.corner_radius = ROUND;
         }
         // What egui takes for strong text.
         v.widgets.active.fg_stroke.color = p.strong;
@@ -328,6 +455,10 @@ fn fonts(look: Look) -> FontDefinitions {
     };
     add(FontFamily::Proportional, "segoeui.ttf", true);
     add(FontFamily::Monospace, "consola.ttf", true);
+    // Narrow and square, as the letters of that game.
+    if look == Look::Night {
+        add(FontFamily::Proportional, "bahnschrift.ttf", true);
+    }
     // Not on every PC; then it stays with the others.
     if look == Look::Terminal {
         add(FontFamily::Proportional, "CascadiaMono.ttf", true);
@@ -335,6 +466,10 @@ fn fonts(look: Look) -> FontDefinitions {
     }
     add(FontFamily::Proportional, "seguisym.ttf", false);
     add(FontFamily::Monospace, "seguisym.ttf", false);
+    // Its letters stand higher in their line than those of the others.
+    if let Some(font) = f.font_data.get_mut("bahnschrift.ttf") {
+        Arc::make_mut(font).tweak.y_offset_factor = 0.08;
+    }
     // The terminal keeps the letters where the font has them: lines and blocks must meet from cell to cell.
     let mut plain = f.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
     if let Some(font) = f.font_data.get("consola.ttf").cloned() {

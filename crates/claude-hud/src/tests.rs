@@ -1714,11 +1714,16 @@ fn a_sign_comes_only_when_wanted_and_the_window_is_not_in_use() {
     assert!(flashes(&mut w, false, done) && flashes(&mut w, false, ask));
     assert!(!flashes(&mut w, true, done) && !flashes(&mut w, true, ask), "the owner is looking");
     assert!(!flashes(&mut w, false, r#"{"type":"result","terminal_reason":"aborted_streaming"}"#), "stopped by hand");
+    let running = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b","task_type":"local_bash","description":"build"}]}"#;
+    w.state_mut().event(Event::parse(running));
+    assert_eq!(w.state().chat.tasks.len(), 1);
+    assert!(!flashes(&mut w, false, done), "work in the background wakes Claude again");
+    assert!(flashes(&mut w, false, ask), "a question always");
     w.state_mut().chat = Chat::default();
     w.run_steps(3);
     w.get_by_label("Settings").click();
     w.run_steps(12);
-    w.get_by_label("is done").click();
+    w.get_by_label("is done and nothing goes on by itself").click();
     w.run_steps(3);
     assert!(!flashes(&mut w, false, done), "switched off");
 }
@@ -2987,7 +2992,7 @@ fn auto(mode: Mode) -> Chat {
 
 #[test]
 fn at_the_limit_it_compacts_catches_up_and_waits() {
-    let mut chat = Chat::default();
+    let mut chat = Chat { auto: Auto::default().knows_how_to_ask(), ..Chat::default() };
     assert_eq!((chat.auto.mode, chat.auto.limit()), (Mode::Compact, 400_000), "every new conversation");
     assert_eq!(reply(&mut chat, 399_999, false, "ok"), None);
     let sent = reply(&mut chat, 400_000, false, "ok").unwrap();
@@ -3043,7 +3048,7 @@ fn a_conversation_that_compacts_itself_is_told_so() {
         assert!(happens(&mut chat, &json!({"type":"result","result":"ok"})).unwrap().starts_with("/compact"));
         let sent = compacted(&mut chat, "manual", 30_000).unwrap();
         assert!(sent.contains("Catch up now") && sent.contains("never stop"), "again after a compaction: {sent}");
-        assert_eq!(happens(&mut chat, &tool(60_000)), None);
+        assert!(happens(&mut chat, &tool(60_000)).is_none_or(|n| n.contains("Questions to the user")));
         assert!(happens(&mut chat, &tool(290_000)).unwrap().contains("filling up"), "and again");
         chat.auto.mode = Mode::Off;
         assert!(chat.auto.news().unwrap().contains("no longer compacts itself"));
@@ -3124,7 +3129,7 @@ fn auto_run_goes_on_until_it_is_done_stopped_or_idle() {
     assert!(rules.contains("the same test fails twice") && rules.contains("AUTO-RUN DONE"));
     assert_eq!(chat.auto.news(), None, "told once");
     assert!(reply(&mut chat, 1000, true, "step 1").unwrap().contains("Go on with the next step"));
-    for end in ["All good.\nAUTO-RUN DONE", "Which one?\n**AUTO-RUN WAITING**\n"] {
+    for end in ["All good.\nAUTO-RUN DONE", "It needs the key.\n**AUTO-RUN WAITING**\n"] {
         assert_eq!(reply(&mut chat, 1000, false, end), None, "{end}");
     }
     // Stopped by the owner: quiet until they speak.
@@ -5321,6 +5326,90 @@ fn two_clicks_take_the_word_and_three_the_paragraph() {
     };
     assert_eq!(click(2).unwrap(), "bold");
     assert_eq!(click(3).unwrap(), "Some bold words here.");
+}
+
+#[test]
+fn questions_come_as_prompts_and_those_that_can_wait_together() {
+    let used = json!({"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{}}});
+    let later = |q: &str| json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":format!("On it.\n**ASK LATER: {q}**")}]}});
+    for mode in Mode::ALL {
+        let mut chat = auto(mode);
+        chat.auto.news();
+        let sent = reply(&mut chat, 1000, false, "Built.\n\nShould I push it?");
+        if mode == Mode::Off {
+            assert_eq!(sent, None);
+            happens(&mut chat, &later("Red or blue?"));
+            assert_eq!(reply(&mut chat, 1000, false, "Done."), None);
+            continue;
+        }
+        assert!(sent.unwrap().contains("asks the user something in its text"), "{mode:?}");
+        let again = reply(&mut chat, 1000, false, "Should I push it?");
+        assert!(again.is_none_or(|t| !t.contains("in its text")), "{mode:?}: only once");
+        // Asked with the tool, the words around it do not matter.
+        chat.auto.spoken();
+        happens(&mut chat, &used);
+        chat.asks.clear();
+        let after = reply(&mut chat, 1000, false, "What else would you like?");
+        assert!(after.is_none_or(|t| !t.contains("in its text")), "{mode:?}: asked with the tool");
+
+        // The owner is away: a mode that keeps working does so, and asks when it is done.
+        for q in ["Red or blue?", "Which port?", "Red or blue?"] {
+            assert_eq!(happens(&mut chat, &later(q)), None);
+        }
+        chat.auto = Auto::read(&chat.auto.written());
+        if mode.runs() {
+            assert!(reply(&mut chat, 1000, true, "Step done.").unwrap().contains("Go on"), "{mode:?}");
+            assert_eq!(chat.successor().auto.written()["later"], json!(["Red or blue?", "Which port?"]));
+        }
+        let sent = reply(&mut chat, 1000, false, "All done.\nAUTO-RUN DONE").unwrap();
+        assert!(sent.ends_with("The questions:\n- Red or blue?\n- Which port?"), "{mode:?}: {sent}");
+        assert_eq!(reply(&mut chat, 1000, false, "All done.\nAUTO-RUN DONE"), None, "{mode:?}: asked once");
+        // The owner is here: at the end of the turn.
+        happens(&mut chat, &later("Now?"));
+        chat.auto.spoken();
+        assert!(reply(&mut chat, 1000, false, "Ok.").unwrap().contains("- Now?"), "{mode:?}");
+    }
+    for text in [
+        "Which one?",
+        "Two things:\n1. Red or blue?\n2. Which **port?**\n\nTell me.",
+        "Push it? I would.\nAUTO-RUN WAITING",
+    ] {
+        assert!(autorun::asks_in_text(text), "{text}");
+    }
+    for text in [
+        "Done.",
+        "Why did it fail? The port was taken.\n\nFixed.",
+        "It runs `a ? b : c?` now.",
+        "```\nok?\n```",
+        "See x.com/?a=b now.",
+        "ASK LATER: red?",
+    ] {
+        assert!(!autorun::asks_in_text(text), "{text}");
+    }
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_questions_come_as_prompts() {
+    let asked =
+        |a: &App| a.chat.asks.iter().find(|a| a.tool == "AskUserQuestion").map(|a| a.input["questions"].clone());
+    let dir = tempfile::tempdir().unwrap();
+    let say = "Reply with only this text and use no tool: The page is ready. Should its title be red or blue?";
+    let start = Start { say: Some(say.into()), ..haiku_start(dir.path(), "Read,AskUserQuestion") };
+    let mut w = window(start);
+    wait(&mut w, |a| asked(a).is_some() || !a.chat.busy);
+    println!("{:#?}\n{:?}", asked(w.state()), texts(&w.state().chat));
+    assert!(asked(w.state()).is_some(), "sent back, it asks with the tool");
+
+    let dir = tempfile::tempdir().unwrap();
+    let say = "Reply with only these three lines and use no tool:\nASK LATER: Should the title be red or blue?\n\
+        ASK LATER: Should the page be wide or narrow?\nThe page is ready.";
+    let start = Start { say: Some(say.into()), ..haiku_start(dir.path(), "Read,AskUserQuestion") };
+    let mut w = window(start);
+    wait(&mut w, |a| asked(a).is_some() || !a.chat.busy);
+    println!("{:#?}\n{:?}", asked(w.state()), texts(&w.state().chat));
+    assert_eq!(asked(w.state()).unwrap().as_array().unwrap().len(), 2, "both in one prompt");
 }
 
 #[test]

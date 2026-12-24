@@ -232,6 +232,11 @@ impl Chat {
         Some(Do::Send(text))
     }
 
+    /// Nothing goes on by itself: no turn, no work in the background, no wait for the reset of the usage limit.
+    pub fn stopped(&self) -> bool {
+        !self.busy && !self.auto.checking && self.auto.waits().is_none() && self.tasks.is_empty()
+    }
+
     /// Nothing would be lost if this Claude process ended now and another one went on.
     pub fn idle(&self) -> bool {
         // Its timers live in the process.

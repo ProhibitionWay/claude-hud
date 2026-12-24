@@ -1707,6 +1707,39 @@ fn the_boxes_have_a_cut_corner() {
     }
 }
 
+/// The name of a chosen button must be readable on what is behind it, and so must the outline of the field one writes in.
+#[test]
+fn what_is_chosen_can_be_read_in_all_looks() {
+    use crate::theme::Look;
+    let light = |c: egui::Color32| {
+        let c = egui::Rgba::from(c);
+        0.2126 * c.r() + 0.7152 * c.g() + 0.0722 * c.b() + 0.05
+    };
+    let apart = |a, b| (light(a) / light(b)).max(light(b) / light(a));
+    for look in Look::ALL.map(|l| l.0) {
+        let mut w = window(Start { look, ..no_claude() });
+        w.run_steps(12);
+        let s = w.ctx.global_style().visuals.selection;
+        assert!(apart(s.bg_fill, s.stroke.color) > 4.0, "{look:?}");
+        w.get_by_role(egui::accesskit::Role::MultilineTextInput).focus();
+        w.run_steps(4);
+        let field = w.get_by_role(egui::accesskit::Role::MultilineTextInput).rect();
+        let back = w.ctx.global_style().visuals.panel_fill;
+        let seen = w.output().shapes.iter().any(|s| {
+            let (rect, color) = match &s.shape {
+                egui::Shape::Rect(r) => (r.rect, r.stroke.color),
+                egui::Shape::Path(p) => match p.stroke.color {
+                    egui::epaint::ColorMode::Solid(c) => (s.shape.visual_bounding_rect(), c),
+                    _ => return false,
+                },
+                _ => return false,
+            };
+            rect.expand(3.0).contains_rect(field) && rect.height() < field.height() + 40.0 && apart(color, back) > 3.0
+        });
+        assert!(seen || look == Look::Terminal, "{look:?}");
+    }
+}
+
 /// Around what is seen of the ring of the start, which is one mesh with far more in it than all others.
 fn ring_on_screen(w: &Harness<'static, Window>) -> egui::Rect {
     let mut all = egui::Rect::NOTHING;
@@ -2101,6 +2134,8 @@ fn the_arrow_keys_go_through_the_pictures_of_a_message() {
             let (width, height) = sizes[n];
             let shape = width as f32 / height as f32;
             assert!((size.x / size.y / shape - 1.0).abs() < 0.03, "{look:?} {n}: {size:?}");
+            // Also while the small one stands in: else the arrows move away from under the mouse.
+            assert!((size.x - width as f32).abs() < 1.5, "{look:?} {n}: {size:?}");
         };
         w.get_all_by_label("Picture").nth(1).unwrap().click();
         shows(&mut w, 1);

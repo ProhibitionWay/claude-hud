@@ -540,7 +540,7 @@ impl Terminal {
                 (fg, bg, filled) = (bg, fg, true);
             }
             if content.selection.is_some_and(|s| s.contains(c.point)) {
-                (bg, filled) = (theme::marked(), true);
+                (fg, bg, filled) = (theme::chosen().unwrap_or(fg), theme::marked(), true);
             }
             if block && c.point == cursor.point {
                 (fg, bg, filled) = (palette(NamedColor::Background as usize), theme::cursor(), true);

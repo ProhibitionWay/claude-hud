@@ -56,8 +56,9 @@ struct Palette {
     deep: Color32,
     back: Color32,
     line: Color32,
+    /// Behind a button that is on, and behind selected text.
     marked: Color32,
-    /// The text of a button that is on.
+    /// The text of a button that is on, and in "Night City" selected text.
     chosen: Color32,
     /// The bars of the usage limits.
     fill: Color32,
@@ -179,8 +180,8 @@ const NIGHT: Palette = Palette {
     deep: rgb(7, 4, 11),
     back: rgb(11, 7, 17),
     line: rgb(92, 28, 44),
-    marked: rgb(104, 90, 38),
-    chosen: rgb(255, 240, 158),
+    marked: rgb(236, 220, 128),
+    chosen: rgb(26, 12, 25),
     fill: rgb(222, 204, 110),
     buttons: [rgb(34, 14, 28), rgb(62, 20, 38), rgb(92, 26, 48), rgb(48, 16, 32)],
     letters: rgb(230, 218, 222),
@@ -292,6 +293,14 @@ pub fn line() -> Color32 {
 pub fn marked() -> Color32 {
     now().marked
 }
+/// Selected text itself, where it does not keep its color: "Night City" has a light color behind it.
+pub fn chosen() -> Option<Color32> {
+    night().then(|| now().chosen)
+}
+/// Over selected text that keeps its color.
+pub fn veil() -> Color32 {
+    if night() { marked() } else { accent() }.gamma_multiply(0.35)
+}
 pub fn fill() -> Color32 {
     now().fill
 }
@@ -352,6 +361,10 @@ fn cut(shape: &mut egui::Shape, pixels: f32) {
         egui::Shape::Rect(r) if r.corner_radius == ROUND && r.blur_width == 0.0 && r.brush.is_none() => r,
         _ => return,
     };
+    // egui outlines the field one writes in with the color of selected text, and that is dark here.
+    if r.stroke.color == NIGHT.chosen {
+        r.stroke.color = NIGHT.marked;
+    }
     let size = r.rect.size();
     if size.min_elem() < 5.0 {
         return;

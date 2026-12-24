@@ -209,7 +209,7 @@ impl Chat {
     pub fn successor(&self) -> Chat {
         let mut next =
             Chat { mode: self.mode.clone(), limits: self.limits.clone(), auto: self.auto.fresh(), ..Chat::default() };
-        next.note("A fresh conversation took over. The old one is in the list on the left.", false);
+        next.note("A fresh conversation took over. The old one is in the chat list (Search Conversations).", false);
         next
     }
 

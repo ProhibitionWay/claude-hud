@@ -397,6 +397,7 @@ impl Window {
                 notify: base.notify,
                 defaults: base.defaults.clone(),
                 commands: base.commands,
+                chat_list: base.chat_list,
                 stop_on_close: base.stop_on_close,
                 no_suggestions: base.no_suggestions,
                 ..Shared::default()
@@ -2097,7 +2098,7 @@ impl Window {
             let short = app.short;
             let (jarvis, narrow, folder) = (app.jarvis_on, app.narrow, app.wants_folder.take());
             let rights = std::mem::take(&mut app.wants_rights);
-            let hit = app.wants_hit.take().zip(app.find.as_ref().map(|f| f.text.trim().to_owned()));
+            let hit = app.wants_hit.take();
             self.pane.jarvis = jarvis;
             self.pane.narrow = narrow;
             self.pane.short = short;
@@ -2276,6 +2277,7 @@ impl eframe::App for Window {
         storage.set_string("jarvis", self.pane.jarvis.to_string());
         storage.set_string("narrow", self.pane.narrow.to_string());
         storage.set_string("short", self.pane.short.to_string());
+        storage.set_string("chat_list", self.shared.chat_list.to_string());
         storage.set_string("commands", self.shared.commands.to_string());
         storage.set_string("terminal_commands", self.base.terminal_commands.join(" "));
     }
@@ -2461,6 +2463,6 @@ pub fn plain(p: &Path) -> String {
 }
 
 /// The same folder, however it is written.
-fn same(a: &Path, b: &Path) -> bool {
+pub fn same(a: &Path, b: &Path) -> bool {
     plain(a) == plain(b)
 }

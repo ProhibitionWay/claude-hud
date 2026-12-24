@@ -58,15 +58,29 @@ pub fn is_open(id: &str) -> bool {
 pub fn sessions(cwd: &Path) -> Vec<Saved> {
     let Some(claude) = claude_dir() else { return Vec::new() };
     let open = open_ids(&claude.join("sessions"));
-    let mut found: Vec<Saved> = jsonl(&claude.join("projects").join(folder_name(cwd)))
-        .into_iter()
-        .filter_map(|(file, changed)| {
-            let id = file.file_stem()?.to_str()?.to_owned();
-            let title = title(&file)?;
-            Some(Saved { open_elsewhere: open.contains(&id), id, title, file, changed })
-        })
-        .collect();
+    let mut found = saved(jsonl(&claude.join("projects").join(folder_name(cwd))), &open);
     found.sort_by_key(|s| std::cmp::Reverse(s.changed));
+    found
+}
+
+fn saved(files: Files, open: &[String]) -> Vec<Saved> {
+    let one = |(file, changed): (PathBuf, SystemTime)| {
+        let id = file.file_stem()?.to_str()?.to_owned();
+        let title = title(&file)?;
+        Some(Saved { open_elsewhere: open.contains(&id), id, title, file, changed })
+    };
+    files.into_iter().filter_map(one).collect()
+}
+
+/// Sessions of all projects with their folders, newest first.
+pub fn all_sessions() -> Vec<(PathBuf, Saved)> {
+    let Some(claude) = claude_dir() else { return Vec::new() };
+    let open = open_ids(&claude.join("sessions"));
+    let mut found: Vec<(PathBuf, Saved)> = folders(&claude.join("projects"))
+        .into_iter()
+        .flat_map(|(_, cwd, files)| saved(files, &open).into_iter().map(move |s| (cwd.clone(), s)))
+        .collect();
+    found.sort_by_key(|s| std::cmp::Reverse(s.1.changed));
     found
 }
 
@@ -87,20 +101,25 @@ fn named_as_project(folder: &Path, temp: &Path) -> bool {
 /// Folders Claude was used in and that still exist, last used first. Temp folders are left out.
 pub fn projects() -> Vec<PathBuf> {
     let Some(dir) = claude_dir().map(|d| d.join("projects")) else { return Vec::new() };
-    let temp = std::env::temp_dir();
-    let mut found: Vec<(SystemTime, PathBuf)> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|d| {
-            let (file, changed) = jsonl(&d.path()).into_iter().max_by_key(|f| f.1)?;
-            let cwd = PathBuf::from(first(&file, |v| v["cwd"].as_str().map(str::to_owned))?);
-            (is_project(&cwd, &temp) && cwd.is_dir()).then_some((changed, cwd))
-        })
-        .collect();
+    let mut found: Vec<(SystemTime, PathBuf)> = folders(&dir).into_iter().map(|f| (f.0, f.1)).collect();
     found.sort_by(|a, b| b.cmp(a));
     found.dedup_by(|a, b| a.1 == b.1);
     found.into_iter().map(|f| f.1).collect()
+}
+
+/// Saved sessions and when they were changed.
+type Files = Vec<(PathBuf, SystemTime)>;
+
+/// When each project was last used, its folder, and the files of its sessions.
+fn folders(dir: &Path) -> Vec<(SystemTime, PathBuf, Files)> {
+    let temp = std::env::temp_dir();
+    let one = |d: fs::DirEntry| {
+        let files = jsonl(&d.path());
+        let (file, changed) = files.iter().max_by_key(|f| f.1)?;
+        let cwd = PathBuf::from(first(file, |v| v["cwd"].as_str().map(str::to_owned))?);
+        (is_project(&cwd, &temp) && cwd.is_dir()).then_some((*changed, cwd, files))
+    };
+    fs::read_dir(dir).into_iter().flatten().flatten().filter_map(one).collect()
 }
 
 pub fn load(file: &Path) -> std::io::Result<Chat> {

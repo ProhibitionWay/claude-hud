@@ -3,12 +3,13 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.49.0 (text: `select.rs`); admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.49.0; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
 
 **The owner works on this app inside this app** (since 2026-12-23): the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1` does it, `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).
 
 ## Next steps
+0. Owner's yes: once both keepers are v0.49.0 (PC restart), back up `~/.claude/settings.json`, take out the hooks of design-check, cause-check, mistake-rules. Library Tycoon: `checks.docs` still set?
 1. **What the owner saw** while using the app comes first; the rest of the phone test is under "Not checked".
 2. "Gaps found" in `docs/PARITY.md`, if the owner names one. Nothing is to be moved around (owner).
 
@@ -42,13 +43,13 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - Picture of the window, always hidden:
   `pwsh -File tools/hidden.ps1 '"<folder>" --model haiku --say "..." --shot "out.png"'` (quits by itself);
   `--page` opens the project settings, `--settings` those of the app; `--demo` shows all of Jarvis; `--terminal "command"` opens the terminal section and runs it; `--file F` puts a file in the message; `--say /diff` shows the changes.
-- Closing the real app (keeper, setting, icon): `pwsh -File tools/close.ps1`; its own `--home`, so the owner's chats are safe.
+- Closing the real app (keeper, setting, icon): `pwsh -File tools/close.ps1`; own `--home`.
 
 ## Not checked
 - `code` in real Unreal sessions: compare usage.
 - The "Admin" switch with a real yes to Windows: `docs/KEEPER.md`, "Real check".
 - Voice with real speech: Windows' "Online speech recognition" was still off on 2026-12-23.
-- More by hand: the archive, "Handoff, v0.34.0" and "Not checked, v0.21.0"; end of `docs/KEEPER.md`.
+- More: archive, "Handoff, v0.34.0", "Not checked, v0.21.0"; `docs/KEEPER.md`.
 
 ## Known gaps
 - Terminal tests time out on a busy PC (a game): `cargo test -- --test-threads=4`. Leftovers: `docs/archive/2026-12-24.md`.

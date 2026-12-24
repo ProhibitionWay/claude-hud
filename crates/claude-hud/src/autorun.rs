@@ -95,6 +95,17 @@ const GO_ON: &str = "Auto-Run is on. Go on with the next step.";
 const GO_ON_TASKS: &str = "Auto-Run is on and something still runs in the background. If there is other work that does not depend on \
     it, do that now. If you have to wait for it, say so in one line and end your turn: you are woken when it ends. If it can't go on \
     before the user does something (such as closing a program that blocks it), ask them for that with AskUserQuestion.";
+const LOOK: &str = "Look once whether it really works: does its output or log grow, does its process use the CPU? If it hangs, stop it, treat it \
+    as a failed run and go on. If it is fine, say so in one line and end your turn: you are woken when it ends, and the app checks again \
+    later, so start no timer of your own. If all of it is meant to stay open (a server, a program the user tests in), end with the line \
+    STAYS OPEN: then it is not checked again.";
+/// Minutes without news until Claude looks after what runs in the background, if none are chosen.
+pub const CHECK: u64 = 15;
+/// Each look that finds all well makes the wait longer, but not longer than this: after an hour the conversation is no longer cached,
+/// and Claude has to pay for all of it again.
+const LONGEST_CHECK: u64 = 55;
+/// The last line of a reply about something that is meant to go on.
+const STAYS: &str = "STAYS OPEN";
 const AGENTS: &str = "Get it done is ON: until the user unticks it, use as many helper agents as the work allows.
 - Split each piece of work first. What can be done independently goes to agents at the same time: searching, reading, looking into \
 causes, reviewing a change, checking results, separate small jobs.
@@ -243,6 +254,16 @@ pub struct Auto {
     /// After a reset of the usage limit the questions that can wait do so, in either mode.
     pub hold_compact: bool,
     pub hold_run: bool,
+    /// So many minutes without news, and it looks after what runs in the background. 0: never.
+    pub check: u64,
+    /// When, in seconds since 1970, and how often it has looked at these same tasks.
+    look_at: Option<u64>,
+    looks: u64,
+    looked_at: Vec<String>,
+    /// Tasks that are meant to go on, such as a server.
+    stays: Vec<String>,
+    /// This turn is such a look.
+    looking: bool,
     /// What Claude knows of the mode and the box.
     told_compacts: bool,
     told_run: bool,
@@ -298,6 +319,12 @@ impl Default for Auto {
             agents: false,
             hold_compact: true,
             hold_run: true,
+            check: CHECK,
+            look_at: None,
+            looks: 0,
+            looked_at: Vec::new(),
+            stays: Vec::new(),
+            looking: false,
             told_compacts: false,
             told_run: false,
             told_agents: false,
@@ -336,6 +363,12 @@ impl Auto {
             "empty_rounds": self.empty_rounds,
             "hold_compact": self.hold_compact,
             "hold_run": self.hold_run,
+            "check": self.check,
+            "look_at": self.look_at,
+            "looks": self.looks,
+            "looked_at": self.looked_at,
+            "stays": self.stays,
+            "looking": self.looking,
             "told_compacts": self.told_compacts,
             "told_run": self.told_run,
             "told_agents": self.told_agents,
@@ -367,6 +400,9 @@ impl Auto {
     pub fn read(v: &Value) -> Auto {
         let on = |key: &str| v[key] == true;
         let small = |key: &str| v[key].as_u64().map(|n| n as u8);
+        let texts = |key: &str| {
+            v[key].as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)).collect::<Vec<_>>()
+        };
         Auto {
             mode: v["mode"].as_str().and_then(Mode::read).unwrap_or_default(),
             wanted: v["wanted"].as_u64().unwrap_or(LIMIT),
@@ -375,6 +411,12 @@ impl Auto {
             empty_rounds: small("empty_rounds").unwrap_or_default(),
             hold_compact: v["hold_compact"] != false,
             hold_run: v["hold_run"] != false,
+            check: v["check"].as_u64().unwrap_or(CHECK),
+            look_at: v["look_at"].as_u64(),
+            looks: v["looks"].as_u64().unwrap_or_default(),
+            looked_at: texts("looked_at"),
+            stays: texts("stays"),
+            looking: on("looking"),
             told_compacts: on("told_compacts"),
             told_run: on("told_run"),
             told_agents: on("told_agents"),
@@ -443,6 +485,7 @@ impl Auto {
             window: self.window,
             hold_compact: self.hold_compact,
             hold_run: self.hold_run,
+            check: self.check,
             ..Auto::default()
         }
     }
@@ -555,6 +598,50 @@ impl Auto {
         self.resume_at = None;
         self.returned = None;
         self.reopened = false;
+        (self.look_at, self.looks, self.looking) = (None, 0, false);
+    }
+
+    /// How long until it looks after what runs in the background.
+    pub fn next_look(&self) -> Option<Duration> {
+        let at = self.look_at.filter(|_| self.mode != Mode::Off && self.check > 0)?;
+        Some(Duration::from_secs(at.saturating_sub(seconds())))
+    }
+
+    /// Nothing was heard of the tasks for long: what to say. One that hangs would else hold up the work for good.
+    pub fn look(&mut self, tasks: &[Task]) -> Option<String> {
+        self.next_look().filter(Duration::is_zero)?;
+        self.look_at = None;
+        let now = seconds();
+        let list = tasks.iter().filter(|t| !self.stays.contains(&t.id)).map(|t| {
+            let since =
+                t.started.map(|s| format!(" (runs for {})", time(Duration::from_secs(now.saturating_sub(s / 1000)))));
+            format!("- {}{}", t.about, since.unwrap_or_default())
+        });
+        let list: Vec<String> = list.collect();
+        if list.is_empty() {
+            return None;
+        }
+        self.looks += 1;
+        self.looking = true;
+        Some(format!(
+            "{TAG} Health check: no news for a while, and this still runs in the background:\n{}\n{LOOK}",
+            list.join("\n")
+        ))
+    }
+
+    /// The turn is over and nothing follows by itself: when to look after the tasks.
+    fn plan_look(&mut self, text: &str, tasks: &[Task], looked: bool, waits: bool) {
+        let ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
+        if looked && text.trim_end().lines().last().is_some_and(|l| l.contains(STAYS)) {
+            self.stays.clone_from(&ids);
+        }
+        if ids != self.looked_at {
+            self.looks = 0;
+        }
+        let wanted = waits && !self.held && self.mode != Mode::Off && self.check > 0;
+        let minutes = (self.check * (self.looks + 1)).min(self.check.max(LONGEST_CHECK));
+        self.look_at = (wanted && ids.iter().any(|id| !self.stays.contains(id))).then(|| seconds() + minutes * 60);
+        self.looked_at = ids;
     }
 
     /// Only the owner can move it on, though no question of Claude is open.
@@ -654,6 +741,7 @@ impl Auto {
                 Some(Step::Refuse(id.clone(), format!("{TAG} {NO_STOP}")))
             }
             Moment::Broken | Moment::Failed => {
+                (self.look_at, self.looking) = (None, false);
                 (self.warned, self.compacting, self.compacted, self.held) = (false, false, false, true);
                 // The owner knows of a turn they stopped.
                 self.needs = *moment == Moment::Failed;
@@ -666,11 +754,16 @@ impl Auto {
                 }
                 None
             }
-            Moment::Ended(text) => self.ended(text, tasks, plan_used_up),
+            Moment::Ended(text) => {
+                let looked = std::mem::take(&mut self.looking);
+                let step = self.ended(text, tasks, plan_used_up, looked);
+                self.plan_look(text, tasks, looked, step.is_none() && !plan_used_up);
+                step
+            }
         }
     }
 
-    fn ended(&mut self, text: &str, tasks: &[Task], plan_used_up: bool) -> Option<Step> {
+    fn ended(&mut self, text: &str, tasks: &[Task], plan_used_up: bool, looked: bool) -> Option<Step> {
         (self.warned, self.refused) = (false, false);
         self.needs = needs_in_text(text);
         let worked = std::mem::take(&mut self.worked);
@@ -742,7 +835,7 @@ impl Auto {
             return None;
         }
         if !tasks.is_empty() {
-            return if worked { say(GO_ON_TASKS) } else { None };
+            return if worked && !looked { say(GO_ON_TASKS) } else { None };
         }
         self.present = false;
         self.empty_rounds = if worked { 0 } else { self.empty_rounds + 1 };
@@ -951,6 +1044,11 @@ impl Auto {
     /// The limit has reset.
     pub fn later(&mut self) {
         self.resume_at = self.resume_at.map(|_| seconds());
+    }
+
+    /// The time until the next look is over.
+    pub fn quiet(&mut self) {
+        self.look_at = self.look_at.map(|_| seconds());
     }
 
     pub fn room(&mut self, usage: serde_json::Value) {

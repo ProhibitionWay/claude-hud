@@ -222,6 +222,16 @@ impl Chat {
         Some(Do::Send(text))
     }
 
+    /// What to say if something runs in the background and nothing was heard for long. It counts as sent.
+    pub fn look(&mut self) -> Option<Do> {
+        if self.busy || self.ended || !self.asks.is_empty() || !self.waiting.is_empty() {
+            return None;
+        }
+        let text = self.auto.look(&self.tasks)?;
+        self.busy = true;
+        Some(Do::Send(text))
+    }
+
     fn take(&mut self, step: Step) -> Option<Do> {
         let text = match step {
             Step::Say(text) => text,

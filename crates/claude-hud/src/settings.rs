@@ -43,6 +43,8 @@ pub struct Choices {
     /// Questions that can wait do so after a reset of the usage limit: in Auto-Compact-Restart, and in Auto-Compact-AutoRun.
     pub hold_compact: Option<bool>,
     pub hold_run: Option<bool>,
+    /// Minutes without news until Claude looks after what runs in the background. 0: never.
+    pub check: Option<u64>,
     pub skills: BTreeMap<String, bool>,
     /// MCP servers, by name.
     pub servers: BTreeMap<String, bool>,
@@ -101,6 +103,7 @@ impl Choices {
             agents: v["get_it_done"].as_bool(),
             hold_compact: v["hold_after_reset"].as_bool(),
             hold_run: v["hold_after_reset_autorun"].as_bool(),
+            check: v["check_background"].as_u64().map(|n| n.min(24 * 60)),
             skills: switches("skills"),
             servers: switches("mcp_servers"),
             rules: Rules::read(&v["rules"]),
@@ -118,6 +121,7 @@ impl Choices {
         json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail,
             "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents,
             "hold_after_reset": self.hold_compact, "hold_after_reset_autorun": self.hold_run,
+            "check_background": self.check,
             "skills": self.skills, "mcp_servers": self.servers, "rules": self.rules.written(),
             "checks": self.checks.written(),
             "remote_control": self.remote, "options": self.options.written(), "admin": self.admin, "name": self.name, "titled": self.titled})
@@ -140,6 +144,7 @@ impl Choices {
             agents: self.agents.or(defaults.agents),
             hold_compact: self.hold_compact.or(defaults.hold_compact),
             hold_run: self.hold_run.or(defaults.hold_run),
+            check: self.check.or(defaults.check),
             skills,
             servers,
             rules: self.rules.and(&defaults.rules),
@@ -158,6 +163,7 @@ impl Choices {
         auto.agents = self.agents.unwrap_or_default();
         auto.hold_compact = self.hold_compact.unwrap_or(true);
         auto.hold_run = self.hold_run.unwrap_or(true);
+        auto.check = self.check.unwrap_or(autorun::CHECK);
         auto.wanted = self.limit.unwrap_or(autorun::LIMIT);
     }
 
@@ -627,7 +633,7 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
     }
     ui.add_space(10.0);
     // The auto mode and "Get it done" of a project are at its message field. Here are only their defaults.
-    let title = if defaults.is_some() { "CONTEXT" } else { "WORKING BY ITSELF" };
+    let title = if defaults.is_some() { "CONTEXT AND BACKGROUND JOBS" } else { "WORKING BY ITSELF" };
     ui.label(RichText::new(title).color(theme::accent()));
     egui::Grid::new("by itself").num_columns(2).min_col_width(115.0).spacing([24.0, 8.0]).show(ui, |ui| {
         let modes: Vec<_> = Mode::ALL.iter().map(|m| (m.key().into(), m.name().into(), m.about().into())).collect();
@@ -646,6 +652,15 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
         let mut limit = choices.limit.map(|n| n.to_string());
         pick(ui, "Context limit", about, &mut limit, &limits, &none);
         choices.limit = limit.and_then(|n| n.parse().ok());
+        let about = "When something runs in the background and nothing was heard for so long, Claude looks once whether it hangs. \
+                     Finds it all well, it waits longer before the next look. Not in the auto mode \"Off\"";
+        let name = |n: u64| if n == 0 { on_off(false).to_owned() } else { format!("after {n} min") };
+        let times = [0, 10, 15, 20, 30, 60].map(|n| (n.to_string(), name(n), String::new()));
+        let preset = name(defaults.and_then(|d| d.check).unwrap_or(autorun::CHECK));
+        let none = if defaults.is_some() { open(Some(preset)) } else { preset };
+        let mut check = choices.check.map(|n| n.to_string());
+        pick(ui, "Check background jobs", about, &mut check, &times, &none);
+        choices.check = check.and_then(|n| n.parse().ok());
         if defaults.is_none() {
             let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
             let both = [true, false].map(|on| (on.to_string(), on_off(on).to_owned(), String::new()));

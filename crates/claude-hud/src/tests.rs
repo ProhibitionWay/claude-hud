@@ -7248,6 +7248,123 @@ fn a_tab_needs_the_owner_only_when_nothing_goes_on_without_them() {
     assert!(sign(&chat).sign == Sign::Done);
 }
 
+fn runs(chat: &mut Chat, ids: &[&str]) {
+    let tasks: Vec<_> =
+        ids.iter().map(|id| json!({"task_id":id,"task_type":"local_bash","description":format!("job {id}")})).collect();
+    happens(chat, &json!({"type":"system","subtype":"background_tasks_changed","tasks":tasks}));
+}
+
+#[test]
+fn claude_looks_after_a_job_in_the_background_that_is_quiet_for_long() {
+    let minutes = |chat: &Chat| chat.auto.next_look().map(|d| d.as_secs().div_ceil(60));
+    for mode in Mode::ALL {
+        let mut chat = auto(mode);
+        chat.auto = std::mem::take(&mut chat.auto).knows_how_to_ask();
+        chat.auto.news();
+        assert_eq!(reply(&mut chat, 1000, false, "Done.\nAUTO-RUN DONE"), None);
+        assert_eq!(minutes(&chat), None, "{mode:?}: nothing runs");
+        runs(&mut chat, &["a"]);
+        chat.auto.news();
+        reply(&mut chat, 1000, false, "The build runs.");
+        chat.busy = false;
+        if mode == Mode::Off {
+            assert_eq!(minutes(&chat), None);
+            continue;
+        }
+        let mut waits = Vec::new();
+        for _ in 0..5 {
+            waits.push(minutes(&chat).unwrap());
+            assert_eq!(chat.look(), None, "not yet");
+            chat.auto.quiet();
+            chat.auto = Auto::read(&chat.auto.written());
+            let Some(Do::Send(sent)) = chat.look() else { panic!("{mode:?}") };
+            assert!(sent.starts_with(autorun::TAG) && sent.contains("- job a") && chat.busy, "{sent}");
+            assert_eq!(chat.look(), None, "once");
+            // It worked to find that out. Nobody has to tell it to go on.
+            assert_eq!(reply(&mut chat, 1000, true, "It is fine."), None, "{mode:?}");
+            chat.busy = false;
+        }
+        assert_eq!(waits, [15, 30, 45, 55, 55], "{mode:?}");
+        // Another job, and one that is meant to stay.
+        runs(&mut chat, &["a", "b"]);
+        reply(&mut chat, 1000, false, "Both run.");
+        chat.busy = false;
+        assert_eq!(minutes(&chat), Some(15));
+        chat.auto.quiet();
+        assert!(chat.look().is_some());
+        reply(&mut chat, 1000, false, "Two servers.\nSTAYS OPEN");
+        chat.busy = false;
+        assert_eq!(minutes(&chat), None, "{mode:?}");
+        runs(&mut chat, &["a", "b", "c"]);
+        reply(&mut chat, 1000, false, "A test runs too.");
+        chat.busy = false;
+        chat.auto.quiet();
+        let Some(Do::Send(sent)) = chat.look() else { panic!("{mode:?}") };
+        assert!(sent.contains("- job c") && !sent.contains("- job a"), "{sent}");
+        // The job ended, the owner wrote, it is switched off.
+        reply(&mut chat, 1000, false, "It runs.");
+        chat.busy = false;
+        chat.auto.quiet();
+        let now = chat.auto.written();
+        runs(&mut chat, &[]);
+        assert_eq!(chat.look(), None, "{mode:?}: nothing runs any more");
+        runs(&mut chat, &["c"]);
+        chat.auto = Auto::read(&now);
+        chat.auto.check = 0;
+        assert_eq!(chat.look(), None, "{mode:?}: off");
+        chat.auto = Auto::read(&now);
+        chat.auto.spoken();
+        assert_eq!(chat.look(), None, "{mode:?}: the owner is here");
+    }
+}
+
+#[test]
+fn the_check_of_background_jobs_is_a_setting_of_the_app_and_of_a_project() {
+    let (dir, [one, _]) = folders(["one", "two"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let role = egui::accesskit::Role::ComboBox;
+    for (button, preset) in [("Settings", "after 15 min"), ("Project settings", "App default: after 30 min")] {
+        let mut w = window(Start {
+            cwd: one.clone(),
+            store: store.clone(),
+            defaults: store.defaults().unwrap_or_default(),
+            ..no_claude()
+        });
+        w.run_steps(3);
+        w.get_by_label(button).click();
+        w.run_steps(12);
+        w.get_by_role_and_label(role, "Check background jobs").scroll_to_me();
+        w.run_steps(12);
+        w.get_by_role_and_label(role, "Check background jobs").click();
+        w.run_steps(12);
+        assert!(w.query_all_by_label_contains(preset).count() > 0, "{button}");
+        w.get_all_by_label(if button == "Settings" { "after 30 min" } else { "Off" }).last().unwrap().click();
+        w.run_steps(12);
+        assert_eq!(w.state().chat.auto.check, if button == "Settings" { 30 } else { 0 }, "at once");
+    }
+    assert_eq!((store.defaults().unwrap().check, store.project(&one).check), (Some(30), Some(0)));
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_claude_looks_after_its_server_and_leaves_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let say = "Start this server with the Bash tool and run_in_background, for me to test in the browser: \
+               python -m http.server 48290 --bind 127.0.0.1 . Then say that it runs, and end your turn.";
+    let mut start = Start { say: Some(say.into()), ..haiku_start(dir.path(), "Bash,PowerShell,Read") };
+    start.extra_args.extend(["--allowedTools", "Bash,PowerShell,Read"].map(str::to_owned));
+    let mut w = window(start);
+    wait(&mut w, |a| !a.chat.busy && a.chat.auto.next_look().is_some());
+    w.state_mut().chat.auto.quiet();
+    wait(&mut w, |a| a.chat.busy);
+    wait(&mut w, |a| !a.chat.busy);
+    println!("{:#?}", texts(&w.state().chat));
+    let chat = &w.state().chat;
+    assert!(notes(chat).iter().any(|n| n.contains("Health check")));
+    assert!(chat.tasks.len() == 1 && chat.auto.next_look().is_none(), "it stays, and is not checked again");
+}
+
 #[test]
 fn holding_questions_after_a_reset_is_chosen_for_each_mode_in_the_settings() {
     let dir = tempfile::tempdir().unwrap();

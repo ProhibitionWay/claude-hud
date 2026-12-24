@@ -57,6 +57,11 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   no command that Claude started since still runs (`Auto::returned`). Each can be switched off in the settings, under WORKING BY ITSELF. Urgent questions always come at once.
   A conversation read from its file (opened again, also as admin) collects its old lines anew: those in an `ASK_NOW` message were asked and
   are dropped (`Auto::told`).
+- Health check (OmicronVega69420, 2026-12-24): when a turn has ended, something still runs in the background and nothing was heard for 15 minutes,
+  the app has Claude look once whether it hangs (`Auto::look`), in every mode but Off, also without a window. A look that finds all well
+  makes the next wait longer (15, 30, 45, then 55 minutes: later the cache is gone and the look dear). `STAYS OPEN` as the last line: a server,
+  not checked again until other tasks run. The time is a setting, also per project ("Check background jobs"). In the terminal Claude set
+  itself a timer every 5 minutes: on 2026-12-23 about 90 wake-ups only looked, 2 to 3% of that day's use.
 - The sign for "done" comes only once nothing goes on by itself (`Chat::stopped`): no work in the background, no wait for the reset.
 
 ## Seen on 2.1.357

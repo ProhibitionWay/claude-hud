@@ -1874,17 +1874,17 @@ impl App {
         self.end_all()
     }
 
-    /// Conversations that the usage limit stopped go on once it has reset.
+    /// Conversations that the usage limit stopped go on once it has reset, and Claude looks after what runs in the background.
     fn after_reset(&mut self) {
         let mut due = Vec::new();
         let here = self.session.as_ref().map(|_| (self.generation, &mut self.chat));
         let parked = self.parked.iter_mut().filter(|p| p.session.is_some()).map(|p| (p.generation, &mut p.chat));
         for (generation, chat) in here.into_iter().chain(parked) {
-            if let Some(left) = chat.auto.waits() {
+            if let Some(left) = chat.auto.waits().or(chat.auto.next_look().filter(|_| !chat.busy)) {
                 // Not in one go: the computer may sleep in between.
                 self.ctx.request_repaint_after(left.clamp(Duration::from_secs(1), Duration::from_secs(60)));
             }
-            due.extend(chat.after_reset().map(|what| (generation, what)));
+            due.extend(chat.after_reset().or_else(|| chat.look()).map(|what| (generation, what)));
         }
         for (generation, what) in due {
             self.act(generation, what);

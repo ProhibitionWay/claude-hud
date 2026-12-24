@@ -6,8 +6,9 @@ use crate::{
     changes::{self, Click},
     chat::{Chat, Detail, Do, Item, Shell, Waiting},
     commands::{self, Action},
+    find::{self, Find, Scope},
     gauges,
-    history::{self, Saved},
+    history::{self, Hit, Saved},
     jarvis::{self, Mood},
     notify::Notify,
     options,
@@ -96,6 +97,8 @@ enum Msg {
     /// The same for one that only waits in the list.
     Waits(u64, String, std::io::Result<Box<Chat>>),
     Sessions(PathBuf, Vec<Saved>),
+    /// A saved conversation with what was searched for; `None`: all were looked through.
+    Found(u64, Option<Hit>),
     Modes(Vec<String>),
     /// Files of this folder, for `@`.
     Files(PathBuf, Vec<String>),
@@ -403,6 +406,10 @@ pub struct App {
     draft_options: options::Draft,
     /// To be opened as a project, by the window.
     pub wants_folder: Option<PathBuf>,
+    /// The search, while it is open.
+    pub find: Option<Find>,
+    /// A conversation from the search that is to be shown, wherever it is.
+    pub wants_hit: Option<Hit>,
     /// The switch for admin rights was clicked. The window does it, as all of this starts again.
     pub wants_rights: bool,
     /// He is on screen: a low window has no room for him.
@@ -577,6 +584,8 @@ impl App {
             first: None,
             draft_options: options::Draft::default(),
             wants_folder: None,
+            find: None,
+            wants_hit: None,
             wants_rights: false,
             jarvis_shown: false,
             jarvis_at: None,
@@ -1085,6 +1094,60 @@ impl App {
     fn list_sessions(&self) {
         let cwd = self.start.cwd.clone();
         self.background(move || Msg::Sessions(cwd.clone(), history::sessions(&cwd)));
+    }
+
+    /// Opens the search above the conversation, or goes back to its field.
+    pub fn search(&mut self) {
+        self.find.get_or_insert_default().open();
+    }
+
+    /// The row of the search, if it is open.
+    fn search_bar(&mut self, ui: &mut Ui) {
+        let Some(find) = &mut self.find else { return };
+        find.read(&self.chat.items, self.generation);
+        match Panel::top("search").resizable(false).show(ui, |ui| find.bar(ui)).inner {
+            Some(find::Do::Close) => {
+                self.find = None;
+                self.want_focus = true;
+            }
+            Some(find::Do::Look) => {
+                let (id, stop) = find.start();
+                let (text, tx, ctx) = (find.text.trim().to_owned(), self.tx.clone(), self.ctx.clone());
+                let project = (find.scope == Scope::Project).then(|| self.start.cwd.clone());
+                thread::spawn(move || {
+                    let tell = |hit| {
+                        let _ = tx.send(Msg::Found(id, hit));
+                        ctx.request_repaint();
+                    };
+                    find::look(&text, project.as_deref(), &stop, |hit| tell(Some(hit)));
+                    tell(None);
+                });
+            }
+            None => {}
+        }
+    }
+
+    /// The conversations that were found, in the place of the one on screen.
+    fn show_found(&mut self, ui: &mut Ui) -> bool {
+        let Some(find) = self.find.as_ref().filter(|f| f.scope != Scope::Chat) else { return false };
+        if let Some(hit) = view::column(ui, |ui| find.list(ui)) {
+            self.wants_hit = Some(hit);
+        }
+        true
+    }
+
+    /// Whether this conversation is open here: on screen or in the background.
+    pub fn has(&self, id: &str) -> bool {
+        self.chat.session_id.as_deref() == Some(id) || self.parked.iter().any(|p| p.is(id))
+    }
+
+    /// Shows a conversation from the search, at the place that has the text. `comes`: it is being opened already.
+    pub fn show_hit(&mut self, hit: Hit, text: String, comes: bool) {
+        (self.page, self.changes) = (None, None);
+        if !(comes && !self.coming_back) && self.chat.session_id.as_deref() != Some(&hit.id) {
+            self.resume(hit.id, hit.file);
+        }
+        self.find.get_or_insert_default().go_in(text);
     }
 
     /// Shows or hides the changes in the project.
@@ -1754,6 +1817,11 @@ impl App {
                     }
                 }
                 Msg::Worktree(Ok(folder)) => self.wants_folder = Some(folder),
+                Msg::Found(id, hit) => {
+                    if let Some(find) = &mut self.find {
+                        find.take(id, hit);
+                    }
+                }
                 Msg::Worktree(Err(e)) => self.chat.note(format!("There is no new worktree: {e}"), true),
                 Msg::Claude(g, event) if g == self.generation => self.event(*event),
                 Msg::Claude(g, event) if self.parked.iter().any(|p| p.generation == g) => {
@@ -3507,12 +3575,24 @@ impl App {
             self.heights.clear();
         }
         self.select.begin(ui, self.generation);
+        let first = select::next(ui);
+        let here = self.find.as_ref().filter(|f| f.scope == Scope::Chat);
+        let (current, wanted) = (here.and_then(Find::current), here.map(|f| f.text.trim().to_owned()));
+        let jump = self.find.as_mut().and_then(Find::take_jump);
         let mut back = None;
         for unit in units {
             let top = ui.cursor().top();
+            let go = |ui: &Ui, high: f32| {
+                if let Some((_, part)) = jump.filter(|j| unit.contains(&j.0)) {
+                    let place = egui::pos2(ui.cursor().left(), top + high * part);
+                    let none = egui::style::ScrollAnimation::none();
+                    ui.scroll_to_rect_animation(egui::Rect::from_pos(place), Some(Align::Center), none);
+                }
+            };
             if let Some(h) = self.heights.get(&unit.start)
                 && !ui.clip_rect().y_range().intersects(egui::Rangef::new(top, top + h))
             {
+                go(ui, *h);
                 ui.allocate_space(egui::vec2(width, *h));
                 continue;
             }
@@ -3524,8 +3604,13 @@ impl App {
             view::unit(&mut own, &mut self.cache, items, self.start.detail);
             self.select.unit(ui, unit.start, start, room.min);
             let size = egui::vec2(width, own.min_rect().height());
+            go(ui, size.y);
             let rect = ui.allocate_space(size).1;
             self.heights.insert(unit.start, size.y);
+            if current.is_some_and(|c| unit.contains(&c.0)) {
+                let x = rect.left() - view::MARGIN / 2.0;
+                ui.painter().vline(x, rect.y_range(), egui::Stroke::new(2.0, theme::warn()));
+            }
             // In the free margin, so it covers no text. It stays while the mouse is on its way there.
             let row = egui::Rect::from_min_max(rect.min, rect.max + egui::vec2(view::MARGIN, 0.0));
             if let [Item::Text(text)] = &self.chat.items[unit.clone()]
@@ -3557,6 +3642,9 @@ impl App {
         }
         if let Some(index) = back {
             self.ask_rewind(index);
+        }
+        if let Some(wanted) = wanted {
+            select::mark(ui, first, &wanted);
         }
         let (start, top) = (select::next(ui), ui.cursor().min);
         if !self.chat.live_thinking.is_empty() && self.start.detail != Detail::Normal {
@@ -3649,6 +3737,9 @@ impl App {
             let detail = Some(self.start.detail.next());
             self.choose(Choices { detail, ..self.mine.clone() });
         }
+        if key(ctrl, Key::F) {
+            self.search();
+        }
         if key(ctrl, Key::L) {
             self.want_focus = true;
         }
@@ -3736,6 +3827,7 @@ impl App {
         // Before the message field, which would take Escape to stop Claude.
         self.terminal(ui);
         if !self.tab(ui) {
+            self.search_bar(ui);
             let shown = Panel::bottom("bottom").show_separator_line(!theme::terminal()).show(ui, |ui| self.below(ui));
             let area = shown.response.rect;
             let (top, bottom) = shown.inner.map_or((Foot::default().top, Foot::default().bottom), |card| {
@@ -3755,7 +3847,7 @@ impl App {
             }
             self.passing(ui);
             egui::CentralPanel::default().show(ui, |ui| {
-                if !self.show_changes(ui) && !self.show_page(ui) {
+                if !self.show_found(ui) && !self.show_changes(ui) && !self.show_page(ui) {
                     self.conversation(ui);
                 }
             });
@@ -3787,7 +3879,7 @@ fn short_ago(t: std::time::SystemTime) -> String {
     ago(t).replace("just now", "now").replace(" days ago", "d").replace(" min ago", "m").replace(" h ago", "h")
 }
 
-fn ago(t: std::time::SystemTime) -> String {
+pub fn ago(t: std::time::SystemTime) -> String {
     let s = t.elapsed().unwrap_or_default().as_secs();
     match s {
         0..60 => "just now".into(),

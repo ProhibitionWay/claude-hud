@@ -8,6 +8,7 @@ mod autorun;
 mod changes;
 mod chat;
 mod commands;
+mod find;
 mod form;
 mod gauges;
 mod history;

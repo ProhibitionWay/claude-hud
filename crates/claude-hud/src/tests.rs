@@ -5608,3 +5608,128 @@ fn saved_questions_are_counted_and_asked_at_a_click() {
     w.run_steps(12);
     assert!(w.query_by_label("Ask me now").is_none());
 }
+
+#[test]
+fn a_saved_conversation_is_searched_for_what_was_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cwd, file) = (dir.path().join("one"), dir.path().join("abc.jsonl"));
+    std::fs::create_dir(&cwd).unwrap();
+    let line = |v: serde_json::Value| v.to_string() + "\n";
+    let said = |kind: &str, text: &str| {
+        line(json!({"type":kind,"cwd":cwd,"uuid":"u","message":{"role":kind,"content":[{"type":"text","text":text}]}}))
+    };
+    let mut all = said("user", "Dig a TUNNEL out of the base");
+    all += &said("assistant", "The path \"C:\\rock\\cave\" is wide.\nTwo tunnels, one Über-tunnel.");
+    all += &line(
+        json!({"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"helper word"}]}}),
+    );
+    all += &line(json!({"type":"user","message":{"content":[{"type":"tool_result","content":"output word"}]}}));
+    all += &line(json!({"type":"user","isMeta":true,"message":{"content":"meta word"}}));
+    std::fs::write(&file, all).unwrap();
+    let (now, go) = (std::time::SystemTime::now(), std::sync::atomic::AtomicBool::new(false));
+    let look = |text: &str, project: Option<&Path>| history::search(&file, now, text, project, &go);
+    let hit = look("tunnel", None).unwrap();
+    assert_eq!((hit.id.as_str(), hit.count, hit.cwd.as_path()), ("abc", 2, cwd.as_path()));
+    assert_eq!(hit.title, "Dig a TUNNEL out of the base");
+    assert_eq!((hit.hit.as_str(), hit.after.as_str()), ("tunnel", "."), "the last place");
+    assert!(hit.before.starts_with('…') && hit.before.ends_with("one Über-"), "{}", hit.before);
+    assert_eq!(look("über-TUNNEL", Some(&cwd)).unwrap().hit, "Über-tunnel");
+    assert_eq!(look(r#""c:\rock\cave" is"#, None).unwrap().count, 1, "what JSON writes in another way");
+    assert_eq!(look("wide.\nTwo", None).unwrap().hit, "wide. Two");
+    for not in ["helper word", "output word", "meta word", "isSidechain", "tunnel vision"] {
+        assert_eq!(look(not, None), None, "{not}");
+    }
+    go.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(look("tunnel", None), None, "stopped");
+}
+
+#[test]
+fn the_search_goes_through_the_conversation() {
+    let mut all: Vec<String> = (0..120).map(|n| format!("Answer {n} says something.")).collect();
+    all[3] += " A Badger lives here, one badger.";
+    all[70] += " **badger** again";
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    for look in [crate::theme::Look::Jarvis, crate::theme::Look::Terminal] {
+        let (_dir, mut w) = talk(&all, look);
+        w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::F);
+        w.run_steps(4);
+        w.event(egui::Event::Text("BADGER".into()));
+        w.run_steps(4);
+        let count = |w: &Harness<'static, Window>| w.state().find.as_ref().unwrap().count();
+        let seen = |w: &Harness<'static, Window>, label: &str| {
+            let area = w.state().shown_at;
+            w.query_by_label_contains(label).is_some_and(|n| area.contains(n.rect().center()))
+        };
+        assert_eq!(count(&w), (2, 3), "{look:?}: the newest first");
+        w.get_by_label("3 of 3");
+        assert!(
+            seen(&w, "Answer 70 "),
+            "{look:?}: {:?} {:?}",
+            w.state().shown_at,
+            w.query_by_label_contains("Answer 70 ").map(|n| n.rect())
+        );
+        w.key_press(egui::Key::Enter);
+        w.run_steps(4);
+        assert!(count(&w) == (1, 3) && seen(&w, "Answer 3 "), "{look:?}");
+        w.get_by_label("Later").click();
+        w.run_steps(4);
+        assert!(count(&w) == (2, 3) && seen(&w, "Answer 70 "), "{look:?}");
+        // New text neither moves it nor changes the place.
+        w.state_mut().chat.items.push(Item::Text("One more badger.".into()));
+        w.run_steps(4);
+        assert!(count(&w) == (2, 4) && seen(&w, "Answer 70 "), "{look:?}");
+        // Escape closes the search and does not stop Claude.
+        w.state_mut().chat.busy = true;
+        w.run_steps(2);
+        w.key_press(egui::Key::Escape);
+        w.run_steps(4);
+        assert!(w.state().find.is_none() && w.state().chat.busy && w.state().input.is_empty(), "{look:?}");
+    }
+}
+
+#[test]
+fn what_the_search_finds_is_listed_the_newest_first() {
+    let (_dir, mut w) = talk(&["Hello."], crate::theme::Look::Terminal);
+    w.get_by_label("Search").click();
+    w.run_steps(4);
+    w.get_by_label("All projects").click();
+    w.run_steps(4);
+    let hit = |n: u64| history::Hit {
+        cwd: PathBuf::from(format!("C:/code/p{n}")),
+        id: format!("id{n}"),
+        file: PathBuf::new(),
+        title: format!("Chat {n}"),
+        changed: std::time::UNIX_EPOCH + Duration::from_secs(n),
+        count: n as usize,
+        before: "…a ".into(),
+        hit: "cave".into(),
+        after: " here".into(),
+    };
+    let find = w.state_mut().find.as_mut().unwrap();
+    let (old, stop) = find.start();
+    let (id, _) = find.start();
+    assert!(stop.load(std::sync::atomic::Ordering::Relaxed), "the one before ends");
+    for (id, n) in [(id, 2), (old, 9), (id, 3), (id, 1)] {
+        find.take(id, Some(hit(n)));
+    }
+    find.take(id, None);
+    let titles: Vec<&str> = find.found().iter().map(|h| h.title.as_str()).collect();
+    assert!(titles == ["Chat 3", "Chat 2", "Chat 1"] && find.is_done(), "{titles:?}");
+    w.run_steps(1);
+    w.get_by_label("p3: Chat 3");
+}
+
+/// Reads the owner's own conversations and prints only numbers: `cargo test real_search -- --ignored --nocapture`.
+#[test]
+#[ignore = "reads the owner's files"]
+fn how_long_a_real_search_takes() {
+    for text in ["the", "server", "zzqqxx"] {
+        let (start, count) = (Instant::now(), std::sync::atomic::AtomicUsize::new(0));
+        let first = std::sync::Mutex::new(None);
+        crate::find::look(text, None, &std::sync::atomic::AtomicBool::new(false), |_| {
+            first.lock().unwrap().get_or_insert_with(|| start.elapsed());
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+        println!("{text}: {count:?} chats, first after {:?}, all after {:?}", first.lock().unwrap(), start.elapsed());
+    }
+}

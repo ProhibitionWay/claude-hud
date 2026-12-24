@@ -7,6 +7,7 @@ use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
     time::SystemTime,
 };
 
@@ -205,6 +206,142 @@ pub fn before(file: &Path, uuid: &str) -> Result<Option<String>, String> {
         }
     }
     Ok(None)
+}
+
+/// A saved conversation with the text that was searched for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hit {
+    pub cwd: PathBuf,
+    pub id: String,
+    pub file: PathBuf,
+    pub title: String,
+    pub changed: SystemTime,
+    /// So many messages have it.
+    pub count: usize,
+    /// Around the last place.
+    pub before: String,
+    pub hit: String,
+    pub after: String,
+}
+
+/// The name of the project for a list.
+pub fn short_name(cwd: &Path) -> String {
+    cwd.file_name().unwrap_or(cwd.as_os_str()).to_string_lossy().into_owned()
+}
+
+/// The saved conversations of a project, or of all, the newest first.
+pub fn files(project: Option<&Path>) -> Vec<(PathBuf, SystemTime)> {
+    let Some(all) = claude_dir().map(|d| d.join("projects")) else { return Vec::new() };
+    let mut files = match project {
+        Some(cwd) => jsonl(&all.join(folder_name(cwd))),
+        None => fs::read_dir(all).into_iter().flatten().flatten().flat_map(|d| jsonl(&d.path())).collect(),
+    };
+    files.sort_by_key(|f| std::cmp::Reverse(f.1));
+    files
+}
+
+/// Whether what was said in this conversation has the text; small and capital letters are the same.
+pub fn search(file: &Path, changed: SystemTime, text: &str, project: Option<&Path>, stop: &AtomicBool) -> Option<Hit> {
+    let wanted = text.to_lowercase();
+    // Reading a line as JSON takes long. So first a part of the text that looks the same there.
+    let part = wanted.split(['"', '\\', '\n', '\t']).max_by_key(|p| p.len())?;
+    let mut from = BufReader::with_capacity(1 << 20, File::open(file).ok()?);
+    let (mut line, mut count, mut last) = (Vec::new(), 0, None);
+    while !stop.load(Ordering::Relaxed) {
+        line.clear();
+        if from.read_until(b'\n', &mut line).ok()? == 0 {
+            break;
+        }
+        let said = has(&line, b"\"type\":\"user\"") || has(&line, b"\"type\":\"assistant\"");
+        if !said || !has_text(&line, part) {
+            continue;
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(&line) else { continue };
+        for said in said_in(&v) {
+            // Letters may take other room in lower case, so places are counted in letters.
+            let lower: Vec<char> = said.chars().map(lower).collect();
+            let wanted: Vec<char> = wanted.chars().collect();
+            if let Some(at) = lower.windows(wanted.len()).rposition(|w| w == wanted) {
+                count += 1;
+                last = Some((said.to_owned(), at, wanted.len()));
+            }
+        }
+    }
+    let (said, at, len) = last?;
+    let cwd = match project {
+        Some(cwd) => cwd.to_owned(),
+        None => PathBuf::from(first(file, |v| v["cwd"].as_str().map(str::to_owned))?),
+    };
+    // One whose folder is gone can't be opened.
+    if project.is_none() && !cwd.is_dir() {
+        return None;
+    }
+    let letters: Vec<char> = said.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
+    let cut = |from: usize, to: usize| letters[from..to.min(letters.len())].iter().collect::<String>();
+    let start = at.saturating_sub(40);
+    let before = format!("{}{}", if start > 0 { "…" } else { "" }, cut(start, at));
+    Some(Hit {
+        cwd,
+        id: file.file_stem()?.to_str()?.to_owned(),
+        file: file.to_owned(),
+        title: title(file)?,
+        changed,
+        count,
+        before,
+        hit: cut(at, at + len),
+        after: cut(at + len, at + len + 200),
+    })
+}
+
+/// One letter for one letter.
+pub fn lower(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+fn has(line: &[u8], part: &[u8]) -> bool {
+    let Some((first, rest)) = part.split_first() else { return true };
+    let mut at = 0;
+    while let Some(next) = line[at..].iter().position(|b| b == first) {
+        at += next + 1;
+        if line[at..].starts_with(rest) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `part` is in lower case.
+fn has_text(line: &[u8], part: &str) -> bool {
+    if part.is_ascii() {
+        let part = part.as_bytes();
+        let Some(first) = part.first() else { return true };
+        let both = [*first, first.to_ascii_uppercase()];
+        let mut at = 0;
+        while let Some(next) = line[at..].iter().position(|b| both.contains(b)) {
+            at += next;
+            if line.len() - at >= part.len() && line[at..at + part.len()].eq_ignore_ascii_case(part) {
+                return true;
+            }
+            at += 1;
+        }
+        return false;
+    }
+    String::from_utf8_lossy(line).to_lowercase().contains(part)
+}
+
+/// What the owner or Claude said in this line, in the main conversation.
+fn said_in(v: &Value) -> Vec<&str> {
+    let talk = (v["type"] == "user" || v["type"] == "assistant")
+        && v["isSidechain"] != true
+        && v["isMeta"] != true
+        && v["isCompactSummary"] != true;
+    if !talk {
+        return Vec::new();
+    }
+    let content = &v["message"]["content"];
+    let blocks = content.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str());
+    let all = content.as_str().into_iter().chain(blocks);
+    all.filter(|t| !t.trim_start().starts_with('<')).collect()
 }
 
 fn jsonl(dir: &Path) -> Vec<(PathBuf, SystemTime)> {

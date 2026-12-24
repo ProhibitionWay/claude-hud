@@ -4,7 +4,8 @@
 use crate::{
     app::{App, Shared, Sign, Start, name_of, save_png},
     attach::Picture,
-    history, intro,
+    history::{self, Hit},
+    intro,
     overview::{self, Row},
     servers::{Ask, Server},
     settings::{self, Choices, Known, Page},
@@ -627,9 +628,12 @@ impl Window {
     }
 
     /// The projects that run, in all windows.
+    fn panes_mut(&mut self) -> impl Iterator<Item = &mut Pane> {
+        std::iter::once(&mut self.pane).chain(&mut self.others)
+    }
+
     fn apps_mut(&mut self) -> impl Iterator<Item = &mut App> {
-        let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
-        panes.flat_map(|p| &mut p.open).filter_map(|p| p.app.as_mut())
+        self.panes_mut().flat_map(|p| &mut p.open).filter_map(|p| p.app.as_mut())
     }
 
     /// Shows the folder if it is open in another window.
@@ -1382,6 +1386,14 @@ impl Window {
                     if ui.button("Keys").on_hover_text("Keyboard shortcuts (Ctrl+/)").clicked() {
                         self.pane.keys = !self.pane.keys;
                     }
+                    let open = self.app().is_some_and(|a| a.find.is_some());
+                    let search = ui.add_enabled(self.app().is_some(), egui::Button::new("Search").selected(open));
+                    let about = "In this chat, in the project or in all projects (Ctrl+F)";
+                    if search.on_hover_text(about).clicked()
+                        && let Some(app) = self.app_mut()
+                    {
+                        if open { app.find = None } else { app.search() }
+                    }
                     let rows = self.rows();
                     let asks = rows.iter().filter(|r| r.sign == Sign::Asks).count();
                     let text = if asks > 0 { format!("Overview ({asks})") } else { "Overview".into() };
@@ -1918,6 +1930,32 @@ impl Window {
         }
     }
 
+    /// Shows a conversation that the search found, at the place that has the text.
+    pub fn open_hit(&mut self, hit: Hit, text: String) {
+        let here = self.panes().flat_map(|p| &p.open).find(|p| p.app.as_ref().is_some_and(|a| a.has(&hit.id)));
+        let here = here.map(|p| (p.key, p.cwd.clone()));
+        // Two at once would mix up the file.
+        if here.is_none() && history::is_open(&hit.id) {
+            if let Some(app) = self.app_mut() {
+                app.find.get_or_insert_default().refuse(&hit.id);
+            }
+            return;
+        }
+        // Its own folder may be written in another way, and belongs to the tab then.
+        let cwd = here.map_or_else(|| hit.cwd.clone(), |h| h.1);
+        let known = self.panes().find_map(|p| p.with(&cwd));
+        if known.is_none() {
+            // It starts with this conversation, not with a new one.
+            let key = self.add(cwd.clone(), Some(hit.id.clone()));
+            self.go(key);
+        }
+        self.open_by_hand(cwd.clone());
+        let app = self.panes_mut().flat_map(|p| &mut p.open).find(|p| same(&p.cwd, &cwd)).and_then(|p| p.app.as_mut());
+        if let Some(app) = app {
+            app.show_hit(hit, text, known.is_none());
+        }
+    }
+
     /// Shows a conversation, in whatever window its tab is.
     pub fn go_to(&mut self, tab: u64, generation: u64) {
         let act = |w: &mut Window| {
@@ -1957,6 +1995,7 @@ impl Window {
             ("Ctrl+Shift+O", "All conversations of all tabs"),
             ("Ctrl+N", "New chat"),
             ("Alt+Up / Down", "The conversation above or below"),
+            ("Ctrl+F", "Search in this chat, the project or all projects"),
             ("Ctrl+O", "More or less detail"),
             ("Ctrl+D", "Changes in the project"),
             ("Ctrl+,", "Settings of the project"),
@@ -2046,6 +2085,7 @@ impl Window {
             let short = app.short;
             let (jarvis, narrow, folder) = (app.jarvis_on, app.narrow, app.wants_folder.take());
             let rights = std::mem::take(&mut app.wants_rights);
+            let hit = app.wants_hit.take().zip(app.find.as_ref().map(|f| f.text.trim().to_owned()));
             self.pane.jarvis = jarvis;
             self.pane.narrow = narrow;
             self.pane.short = short;
@@ -2055,6 +2095,9 @@ impl Window {
             }
             if let Some(folder) = folder {
                 self.open_by_hand(folder);
+            }
+            if let Some((hit, text)) = hit {
+                self.open_hit(hit, text);
             }
         } else if self.pane.shown().is_some_and(|p| p.raise.is_some()) {
             egui::CentralPanel::default().show(ui, |ui| view::centred(ui, |ui| self.without_rights(ui)));

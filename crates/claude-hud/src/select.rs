@@ -365,6 +365,49 @@ impl Select {
     }
 }
 
+/// Marks each place on the screen that has this text, among what was painted since `start`. Small and capital letters are the same.
+pub fn mark(ui: &Ui, start: ShapeIdx, wanted: &str) -> usize {
+    let wanted: Vec<char> = wanted.chars().map(crate::history::lower).collect();
+    if wanted.is_empty() {
+        return 0;
+    }
+    let mut all = Vec::new();
+    ui.ctx().graphics(|g| {
+        let shapes = g.get(ui.layer_id()).into_iter().flat_map(|l| l.all_entries()).skip(start.0);
+        shapes.for_each(|s| read(&s.shape, s.clip_rect, Vec2::ZERO, &mut all));
+    });
+    let color = theme::warn().gamma_multiply(0.4);
+    let mut count = 0;
+    for b in &all {
+        let Some(clip) = b.clip.filter(|_| b.text.is_some()) else { continue };
+        // The letters of all lines in a row, so that words are also found where the text wraps.
+        let mut letters: Vec<(char, usize, usize)> = Vec::new();
+        for row in 0..b.rows() {
+            letters.extend(b.row(row).chars().enumerate().map(|(col, c)| (crate::history::lower(c), row, col)));
+            if b.breaks_after(row) {
+                letters.push(('\n', row, b.len(row)));
+            }
+        }
+        let mut at = 0;
+        while at + wanted.len() <= letters.len() {
+            let hit = &letters[at..at + wanted.len()];
+            if !hit.iter().zip(&wanted).all(|(l, w)| l.0 == *w) {
+                at += 1;
+                continue;
+            }
+            count += 1;
+            at += wanted.len();
+            for line in hit.chunk_by(|a, b| a.1 == b.1) {
+                let ((_, row, from), (_, _, to)) = (line[0], line[line.len() - 1]);
+                let x = b.x(row, from)..=b.x(row, to + 1);
+                let rect = Rect::from_x_y_ranges(x, b.row_rect(row).y_range());
+                ui.painter().with_clip_rect(clip).rect_filled(rect, 0.0, color);
+            }
+        }
+    }
+    count
+}
+
 /// One after the last unit with a number.
 fn raw_end(units: &BTreeMap<usize, Vec<Block>>) -> usize {
     units.keys().rev().find(|u| **u != LIVE).map_or(0, |u| u + 1)

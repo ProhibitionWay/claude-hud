@@ -5717,6 +5717,8 @@ fn sending_goes_to_the_end_and_what_claude_does_never_covers_it() {
         w.run_steps(5);
         assert!(w.query_by_label("Latest").is_none(), "{look:?}: at the end");
 
+        // Its end takes a line away again, at any time.
+        wait(&mut w, |a| shell(a).is_some_and(|s| s.output.is_some()));
         // What Claude does appears, and the answer grows. No picture shows the end covered.
         w.state_mut().chat.said("My question.", Vec::new(), None);
         w.run_steps(12);
@@ -6051,4 +6053,30 @@ fn jarvis_never_moves_with_long_or_short_bars_in_both_looks() {
     }
     crate::theme::apply(&egui::Context::default(), Default::default());
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn a_hit_is_shown_whenever_the_conversation_is_ready() {
+    let mut all: Vec<String> = (0..90).map(|n| format!("Line {n}.")).collect();
+    all[5] = "The badger is here.".into();
+    let mut lost = Vec::new();
+    for frames in 0..12 {
+        for note_later in [0, 1, 2] {
+            let (_dir, [one]) = folders(["one"]);
+            let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
+            w.run_steps(12);
+            w.state_mut().new_chat();
+            w.state_mut().find.get_or_insert_default().go_in("badger".into());
+            w.run_steps(frames);
+            w.state_mut().chat.items = all.iter().map(|t| Item::Text(t.clone())).collect();
+            w.run_steps(note_later);
+            w.state_mut().chat.note("Claude did not start", true);
+            w.run_steps(12);
+            let area = w.state().shown_at;
+            if w.query_by_label("The badger is here.").is_none_or(|n| !area.contains(n.rect().center())) {
+                lost.push((frames, note_later));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{lost:?}");
 }

@@ -3627,9 +3627,6 @@ impl App {
         let here = self.find.as_ref().filter(|f| f.scope == Scope::Chat);
         let (current, wanted) = (here.and_then(Find::current), here.map(|f| f.text.trim().to_owned()));
         let jump = self.find.as_mut().and_then(Find::take_jump);
-        if jump.is_some() {
-            ui.ctx().request_repaint();
-        }
         let mut back = None;
         for unit in units {
             let top = ui.cursor().top();

@@ -17,7 +17,6 @@ use std::{
 
 /// Typing pauses this long before the saved conversations are searched.
 const PAUSE: Duration = Duration::from_millis(400);
-const JUMPS: u8 = 3;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Scope {
@@ -74,8 +73,8 @@ pub struct Find {
     /// The items with the text, once for each time it is there, and how far down in the item.
     hits: Vec<(usize, f32)>,
     at: usize,
-    /// In so many pictures the conversation still goes to the hit: the first of a conversation can't scroll yet.
-    jump: u8,
+    /// The conversation has to go to the hit.
+    jump: bool,
     /// Opened from the list: goes to its last hit as soon as it is loaded.
     opened: bool,
     /// This conversation is open in another program.
@@ -122,8 +121,9 @@ impl Find {
         // The newest is what one looks for most.
         if typed || self.opened && !self.hits.is_empty() {
             self.at = self.hits.len().saturating_sub(1);
-            self.jump = if self.hits.is_empty() { 0 } else { JUMPS };
-            self.opened = false;
+            self.jump = !self.hits.is_empty();
+            // While it still loads there is nothing to go to.
+            self.opened &= self.hits.is_empty();
         }
         self.at = self.at.min(self.hits.len().saturating_sub(1));
         self.made = Some(now);
@@ -132,7 +132,7 @@ impl Find {
     pub fn step(&mut self, by: i32) {
         if !self.hits.is_empty() {
             self.at = (self.at as i32 + by).rem_euclid(self.hits.len() as i32) as usize;
-            self.jump = JUMPS;
+            self.jump = true;
         }
     }
 
@@ -142,8 +142,7 @@ impl Find {
     }
 
     pub fn take_jump(&mut self) -> Option<(usize, f32)> {
-        self.jump = self.jump.checked_sub(1)?;
-        self.current()
+        std::mem::take(&mut self.jump).then(|| self.current()).flatten()
     }
 
     #[cfg(test)]

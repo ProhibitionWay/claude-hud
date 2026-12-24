@@ -395,6 +395,9 @@ pub struct App {
     pub terminal: Option<Terminal>,
     /// Hidden, the shell goes on.
     terminal_open: bool,
+    /// When a terminal that did not start is tried again, and how often it was.
+    terminal_again: Option<Instant>,
+    terminal_tries: u8,
     /// Jarvis is on. The window tells it and looks after drawing whether it was changed: each has its own choice.
     pub jarvis_on: bool,
     /// Upper edge of the buttons under the message field.
@@ -585,6 +588,8 @@ impl App {
             sessions: Vec::new(),
             terminal: None,
             terminal_open: false,
+            terminal_again: None,
+            terminal_tries: 0,
             jarvis_on: false,
             buttons_at: 0.0,
             sure: false,
@@ -1062,17 +1067,53 @@ impl App {
             return;
         }
         if self.terminal.is_none() {
-            match Terminal::shell(&self.ctx, self.start.host.as_ref(), &self.start.cwd) {
-                Ok(t) => self.terminal = Some(t),
-                Err(e) => {
-                    self.terminal_open = false;
-                    self.chat.note(format!("The terminal did not start: {e}"), true);
-                }
-            }
+            self.terminal_tries = 0;
+            self.start_shell();
+        } else {
+            self.focus_terminal();
         }
+    }
+
+    fn focus_terminal(&mut self) {
         if let Some(t) = &mut self.terminal {
             t.focus();
             self.want_focus = false;
+        }
+    }
+
+    fn start_shell(&mut self) {
+        let made = Terminal::shell(&self.ctx, self.start.host.as_ref(), &self.start.cwd);
+        self.shell_made(made);
+    }
+
+    /// One that Windows refused only for the moment is tried again without a word.
+    pub fn shell_made(&mut self, made: std::io::Result<Terminal>) {
+        self.terminal_again = None;
+        match made {
+            Ok(t) => {
+                self.terminal = Some(t);
+                self.focus_terminal();
+            }
+            Err(e) if shell::passes(&e) && self.terminal_tries < shell::TRIES => {
+                self.terminal_tries += 1;
+                self.terminal_again = Some(Instant::now() + shell::AGAIN);
+                self.ctx.request_repaint_after(shell::AGAIN);
+            }
+            Err(e) => {
+                self.terminal_open = false;
+                self.chat.note(format!("The terminal did not start: {e}"), true);
+            }
+        }
+    }
+
+    fn shell_again(&mut self) {
+        let Some(at) = self.terminal_again else { return };
+        if !self.terminal_open || self.terminal.is_some() {
+            self.terminal_again = None; // closed in the meantime
+        } else if Instant::now() >= at {
+            self.start_shell();
+        } else {
+            self.ctx.request_repaint_after(at - Instant::now());
         }
     }
 
@@ -3846,6 +3887,7 @@ impl App {
     /// Runs also while the project or the window is not on screen.
     pub fn logic(&mut self, ctx: &egui::Context, window: egui::ViewportId) {
         self.receive();
+        self.shell_again();
         self.time();
         self.move_over();
         self.look_at_tab();

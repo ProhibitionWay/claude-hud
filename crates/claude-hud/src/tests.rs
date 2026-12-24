@@ -6080,3 +6080,29 @@ fn a_hit_is_shown_whenever_the_conversation_is_ready() {
     }
     assert!(lost.is_empty(), "{lost:?}");
 }
+
+/// Runs the real PowerShell.
+#[test]
+fn a_terminal_that_windows_refuses_for_a_moment_is_tried_again() {
+    let refused = || std::io::Error::from_raw_os_error(1920);
+    // As the keeper passes it on.
+    assert!(crate::shell::passes(&std::io::Error::other(refused().to_string())));
+    assert!(!crate::shell::passes(&std::io::Error::from_raw_os_error(2)));
+    let (_dir, mut w) = talk(&["Hello."], crate::theme::Look::Jarvis);
+    w.get_by_label("Terminal").click();
+    w.run_steps(3);
+    wait(&mut w, |a| a.terminal.is_some());
+    // As if the first try had failed.
+    w.state_mut().terminal = None;
+    w.state_mut().shell_made(Err(refused()));
+    w.run_steps(1);
+    assert!(w.state().terminal.is_none() && w.state().chat.items.len() == 1, "no word about it");
+    wait(&mut w, |a| a.terminal.is_some());
+    // It never works: then it says so.
+    w.state_mut().terminal = None;
+    for _ in 0..=crate::shell::TRIES {
+        w.state_mut().shell_made(Err(refused()));
+    }
+    let last = w.state().chat.items.last();
+    assert!(matches!(last, Some(Item::Note { text, error: true }) if text.contains("1920")));
+}

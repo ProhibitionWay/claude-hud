@@ -20,6 +20,9 @@ pub struct Row {
     pub color: Color32,
     /// The first counts most: the others are left out if there is no room.
     pub texts: Vec<(String, Color32)>,
+    /// The first text and the time that is left, for all in one line.
+    pub short: String,
+    pub left: Option<String>,
     pub about: String,
 }
 
@@ -50,6 +53,8 @@ fn unknown(name: String) -> Row {
         even: None,
         color: theme::fill(),
         texts,
+        short: "–".into(),
+        left: None,
         about: "Claude tells it with its first answer".into(),
     }
 }
@@ -62,11 +67,14 @@ pub fn rows(tokens: Option<u64>, limit: u64, share: Option<f64>, limits: &[Limit
         Some(t) => (format!("{} / {} ({:.0}%)", autorun::short(t), autorun::short(limit), used * 100.0), text),
         None => (format!("– / {}", autorun::short(limit)), theme::dim()),
     };
+    let part = tokens.map_or_else(|| "–".to_owned(), |_| format!("{:.0}%", used * 100.0));
+    let short = format!("({part}) {}", autorun::short(limit));
     let mut about = "How full this conversation is, against its context limit (Project settings)".to_owned();
     if let Some(p) = share {
         about += &format!("\n{p:.0}% of what the model can hold");
     }
-    let mut rows = vec![Row { name: "Context".into(), used, even: None, color, texts: vec![text], about }];
+    let texts = vec![text];
+    let mut rows = vec![Row { name: "Context".into(), used, even: None, color, texts, short, left: None, about }];
 
     let limit = |name: &str| limits.iter().find(|l| l.name == name);
     let known = ["five_hour", "seven_day"];
@@ -81,11 +89,13 @@ pub fn rows(tokens: Option<u64>, limit: u64, share: Option<f64>, limits: &[Limit
         let (color, text) = colors(used);
         let mut texts = vec![(format!("{:.0}% used", used * 100.0), text)];
         let mut about = "Your plan's limit".to_owned();
-        if let Some(left) = l.resets.and_then(|r| r.checked_sub(now)).filter(|s| *s > 0).map(span) {
+        let left = l.resets.and_then(|r| r.checked_sub(now)).filter(|s| *s > 0).map(span);
+        if let Some(left) = &left {
             texts.push((format!("resets in {left}"), theme::dim()));
             about += &format!(". It starts again in {left}");
         }
-        rows.push(Row { name, used, even: None, color, texts, about });
+        let short = format!("{:.0}%", used * 100.0);
+        rows.push(Row { name, used, even: None, color, texts, short, left, about });
     }
     rows.insert(3, limit(known[1]).and_then(|w| pace(w, now)).unwrap_or_else(|| unknown("Pace".into())));
     rows
@@ -102,6 +112,11 @@ fn pace(week: &Limit, now: u64) -> Option<Row> {
         -2.. => ("On pace".into(), theme::good(), "It lasts just until the reset"),
         _ => (format!("Under by {} pts", -points), theme::accent(), "There is room for more"),
     };
+    let short = match points {
+        3.. => format!("{points} over"),
+        -2.. => "on".to_owned(),
+        _ => format!("{} under", -points),
+    };
     let left = span(left);
     let about = format!(
         "{:.0}% used, {:.0}% of the week gone, {left} left. {advice}.\nThe mark is where an even use would be now",
@@ -109,7 +124,49 @@ fn pace(week: &Limit, now: u64) -> Option<Row> {
         gone * 100.0
     );
     let texts = vec![(text, color), (format!("{left} left"), theme::dim())];
-    Some(Row { name: "Pace".into(), used: week.used, even: Some(gone), color, texts, about })
+    // The time is that of the week, which stands beside it.
+    Some(Row { name: "Pace".into(), used: week.used, even: Some(gone), color, texts, short, left: None, about })
+}
+
+/// All of them in one line, without bars. What is left until a reset gives way first if there is no room.
+pub fn line(ui: &mut Ui, rows: &[Row]) {
+    let font = TextStyle::Body.resolve(ui.style());
+    let part = |row: &Row, left: bool| {
+        let color = if theme::terminal() { crate::plain::hue(row) } else { row.texts[0].1 };
+        let mut job = egui::text::LayoutJob::default();
+        let mut add = |text: String, color| job.append(&text, 0.0, egui::TextFormat::simple(font.clone(), color));
+        add(format!("{} ", row.name.split(' ').next_back().unwrap_or_default()), theme::dim());
+        add(row.short.clone(), color);
+        if let Some(left) = row.left.as_ref().filter(|_| left) {
+            add(format!(" {left}"), theme::dim());
+        }
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
+    let bar = ui.painter().layout_no_wrap(" | ".into(), font.clone(), theme::dim());
+    let room = ui.available_width();
+    let wide = |parts: &[std::sync::Arc<egui::Galley>]| {
+        parts.iter().map(|p| p.size().x + bar.size().x).sum::<f32>() - bar.size().x
+    };
+    // All times, only that of the 5 hours, none; then the last ones go.
+    let mut parts = Vec::new();
+    for times in [rows.len(), 2, 0] {
+        parts = rows.iter().enumerate().map(|(n, r)| part(r, n < times)).collect();
+        if wide(&parts) <= room {
+            break;
+        }
+    }
+    while parts.len() > 1 && wide(&parts) > room {
+        parts.pop();
+    }
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        for (n, (part, row)) in parts.into_iter().zip(rows).enumerate() {
+            if n > 0 {
+                ui.add(egui::Label::new(bar.clone()).selectable(false));
+            }
+            ui.add(egui::Label::new(part).selectable(false).sense(Sense::hover())).on_hover_text(&row.about);
+        }
+    });
 }
 
 pub fn height(rows: &[Row]) -> f32 {

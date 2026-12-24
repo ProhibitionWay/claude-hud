@@ -167,6 +167,8 @@ pub struct Start {
     pub jarvis: bool,
     /// The side panel is collapsed.
     pub narrow: bool,
+    /// Context, limits and pace are one line.
+    pub short: bool,
     pub look: crate::theme::Look,
     /// The animation at the start.
     pub intro: bool,
@@ -393,6 +395,8 @@ pub struct App {
     buttons_left: f32,
     /// The side panel is only a narrow button. As with Jarvis, each window has its own choice.
     pub narrow: bool,
+    /// Context, limits and pace are one line. As with Jarvis, each window has its own choice.
+    pub short: bool,
     draft_options: options::Draft,
     /// To be opened as a project, by the window.
     pub wants_folder: Option<PathBuf>,
@@ -565,6 +569,7 @@ impl App {
             sure: false,
             buttons_left: 0.0,
             narrow: false,
+            short: false,
             first: None,
             draft_options: options::Draft::default(),
             wants_folder: None,
@@ -2729,7 +2734,7 @@ impl App {
         let rows = gauges::rows(auto.tokens, auto.limit(), self.context, &self.chat.limits, now);
         ui.ctx().request_repaint_after(Duration::from_secs(30));
 
-        if theme::terminal() {
+        if theme::terminal() || self.short {
             view::column(ui, |ui| self.below_plain(ui, &rows));
             return None;
         }
@@ -2749,6 +2754,7 @@ impl App {
                 let size = egui::vec2(all.width(), gauges::height(&rows));
                 let place = egui::Rect::from_min_size(ui.cursor().min, size);
                 ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
+                self.shorten(ui, place.left(), place.top() + 7.0);
                 self.state(ui);
                 self.bottom(ui, 0.0);
             });
@@ -2761,6 +2767,7 @@ impl App {
         let corner = egui::pos2(field.min.x - GAP - width, shown.max.y - tall);
         let place = egui::Rect::from_min_size(corner, egui::vec2(width, tall));
         ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
+        self.shorten(ui, place.left(), place.top() + 7.0);
         let line = egui::vec2(width, ui.spacing().interact_size.y);
         let below = egui::Rect::from_min_size(place.left_bottom() + egui::vec2(0.0, ui.spacing().item_spacing.y), line);
         let line = egui::UiBuilder::new().max_rect(below).layout(Layout::left_to_right(Align::Center));
@@ -2768,7 +2775,25 @@ impl App {
         Some(place)
     }
 
-    /// As in a terminal: the bars under the message field, and the buttons at their right.
+    /// The button left of "Context", in what is free there: nothing else moves for it.
+    fn shorten(&mut self, ui: &mut Ui, right: f32, top: f32) {
+        let room = (right - ui.clip_rect().left()).clamp(0.0, 20.0);
+        // Without a margin it is on the free edge of the card.
+        let (left, right) = if room >= 14.0 { (right - room, right - 2.0) } else { (right, right + 10.0) };
+        let place = egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, top + 20.0));
+        let (mark, name) = if self.short { ("▶", "Show the bars") } else { ("▼", "Shorten to one line") };
+        let mut own = ui.new_child(egui::UiBuilder::new().id_salt("shorten").max_rect(place));
+        own.spacing_mut().button_padding = egui::Vec2::ZERO;
+        let button = egui::Button::new(RichText::new(mark).small().color(theme::accent())).frame(false);
+        let r = own.put(place, button);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        if r.on_hover_text(name).clicked() {
+            self.short = !self.short;
+            self.want_focus = true;
+        }
+    }
+
+    /// As in a terminal: the bars under the message field, and the buttons at their right. Also for the one line.
     fn below_plain(&mut self, ui: &mut Ui, rows: &[gauges::Row]) {
         self.bottom(ui, 0.0);
         let left = ui.max_rect().left() + plain::indent(ui);
@@ -2781,9 +2806,14 @@ impl App {
         let place = egui::Rect::from_min_size(egui::pos2(left, row), size);
         ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
-            plain::gauges(ui, rows);
-            self.state_plain(ui);
+            if self.short {
+                gauges::line(ui, rows)
+            } else {
+                plain::gauges(ui, rows)
+            }
+            if theme::terminal() { self.state_plain(ui) } else { self.state(ui) }
         });
+        self.shorten(ui, left, row);
         ui.add_space(4.0);
     }
 
@@ -3258,7 +3288,7 @@ impl App {
         }
         self.buttons_at = ui.cursor().top();
         let widths = option_widths(ui);
-        let keep = if theme::terminal() { BARS } else { 0.0 };
+        let keep = if theme::terminal() || self.short { BARS } else { 0.0 };
         let (mut beside, mut left) = (false, ui.max_rect().right());
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

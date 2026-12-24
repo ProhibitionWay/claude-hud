@@ -96,6 +96,7 @@ fn main() -> eframe::Result {
             // For pictures: `terminal`, `jarvis`.
             "--look" => look = args.next(),
             "--narrow" => start.narrow = true,
+            "--short" => start.short = true,
             // For pictures: the start on its way into the place of Jarvis, 0 to 1.
             "--landing" => start.landing = args.next().and_then(|t| t.parse().ok()),
             "--shot" => start.shot = args.next().map(PathBuf::from),
@@ -174,6 +175,7 @@ fn main() -> eframe::Result {
             start.stop_on_close = cc.storage.and_then(|s| s.get_string("keep_running")).as_deref() == Some("false");
             start.no_suggestions = cc.storage.and_then(|s| s.get_string("suggestions")).as_deref() == Some("false");
             start.narrow |= text("narrow") == "true";
+            start.short |= text("short") == "true";
             start.jarvis = cc.storage.and_then(|s| s.get_string("jarvis")).as_deref() != Some("false") || start.demo;
             let notify = cc.storage.and_then(|s| s.get_string("notify"));
             start.notify = notify.map(|n| notify::Notify::read(&n)).unwrap_or_default();

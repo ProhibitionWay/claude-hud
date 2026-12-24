@@ -1447,6 +1447,59 @@ fn jarvis_is_switched_for_each_window() {
 }
 
 #[test]
+fn the_bars_shorten_to_one_line_and_back() {
+    use crate::theme::Look;
+    let (_dir, [one]) = folders(["one"]);
+    for look in [Look::Jarvis, Look::Terminal] {
+        let mut w = windows(Start { look, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one.clone()));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let limit = |name: &str, used, left: u64| Limit { name: name.into(), used, resets: Some(now + left + 30) };
+        w.state_mut().chat.auto.tokens = Some(360_000);
+        w.state_mut().chat.mode = Some("auto".into());
+        w.state_mut().chat.limits =
+            vec![limit("five_hour", 0.45, 6120), limit("seven_day", 0.3, 4 * 86_400 + 16 * 3600)];
+        for (width, height) in [(640.0, 430.0), (960.0, 480.0), (1200.0, 800.0), (1900.0, 800.0)] {
+            w.set_size(egui::vec2(width, height));
+            w.run_steps(12);
+            let at = format!("{look:?} at {width}");
+            let long = w.get_by_label_contains("360k / 400k (90%)").rect();
+            let button = w.get_by_label("Shorten to one line").rect();
+            assert!(button.left() < long.left() + 1.0 && button.right() <= long.left() + 10.5, "{at}: {button} {long}");
+            assert!(long.y_range().contains(button.center().y), "{at}: beside the first line, {button} {long}");
+            w.get_by_label("Shorten to one line").click();
+            w.run_steps(12);
+            assert!(w.query_by_label_contains("360k").is_none(), "{at}");
+            let mut line =
+                vec![w.get_by_label("Context (90%) 400k").rect(), w.get_by_label_contains("5-hour 45%").rect()];
+            if width > 1500.0 {
+                line.push(w.get_by_label("5-hour 45% 1h 42m").rect());
+                line.push(w.get_by_label("Weekly 30% 4d 16h").rect());
+                line.push(w.get_by_label("Pace 3 under").rect());
+            }
+            assert!(line.iter().all(|r| (r.top() - line[0].top()).abs() < 1.0), "{at}: one line, {line:?}");
+            let back = w.get_by_label("Show the bars").rect();
+            assert!(back.right() <= line[0].left() && back.left() >= 0.0, "{at}: {back} {line:?}");
+            line.push(
+                w.get_by_label_contains(if look == Look::Terminal { "auto mode on" } else { "permissions" }).rect(),
+            );
+            let radio =
+                crate::autorun::Mode::ALL.map(|m| w.get_by_role_and_label(egui::Role::RadioButton, m.name()).rect());
+            let right = ["Send", "Add file", "Get it done"].map(|n| w.get_by_label(n).rect());
+            assert!(line.iter().all(|l| l.max.x <= width && l.max.y <= height), "{at}: cut off, {line:?}");
+            for r in radio.iter().chain(&right) {
+                assert!(line.iter().all(|l| !l.shrink(1.0).intersects(r.shrink(1.0))), "{at}: covered, {line:?} {r}");
+            }
+            let mut kept = Saved::default();
+            eframe::App::save(w.state_mut(), &mut kept);
+            assert_eq!(kept.0["short"], "true", "at the next start too");
+            w.get_by_label("Show the bars").click();
+            w.run_steps(12);
+            assert_eq!(w.get_by_label_contains("360k / 400k (90%)").rect(), long, "{at}: as before");
+        }
+    }
+}
+
+#[test]
 fn the_side_panel_collapses_to_a_high_button() {
     let (_dir, [one, two]) = folders(["one", "two"]);
     let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));

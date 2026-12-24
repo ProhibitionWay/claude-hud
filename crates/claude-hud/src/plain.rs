@@ -256,21 +256,26 @@ pub fn bar(share: f64) -> String {
     format!("[{}{}]", "#".repeat(full), "-".repeat(20 - full))
 }
 
+/// The colour of what a bar tells.
+pub fn hue(row: &Row) -> Color32 {
+    let pace = row.even.is_some();
+    match row.used {
+        _ if row.texts.first().is_none_or(|t| t.0 == "–") => theme::dim(),
+        _ if pace && row.color == theme::bad() => theme::ansi(1),
+        _ if pace && row.color == theme::warn() => theme::ansi(3),
+        _ if pace && row.color == theme::accent() => theme::ansi(6),
+        u if !pace && u >= 0.9 => theme::ansi(1),
+        u if !pace && u >= 0.7 => theme::ansi(3),
+        _ => theme::ansi(2),
+    }
+}
+
 /// The bars as lines of text.
 pub fn gauges(ui: &mut Ui, rows: &[Row]) {
     let wide = ui.available_width();
     for (i, row) in rows.iter().enumerate() {
         let pace = row.even.is_some();
-        let known = row.texts.first().is_some_and(|t| t.0 != "–");
-        let color = match row.used {
-            _ if !known => theme::dim(),
-            _ if pace && row.color == theme::bad() => theme::ansi(1),
-            _ if pace && row.color == theme::warn() => theme::ansi(3),
-            _ if pace && row.color == theme::accent() => theme::ansi(6),
-            u if !pace && u >= 0.9 => theme::ansi(1),
-            u if !pace && u >= 0.7 => theme::ansi(3),
-            _ => theme::ansi(2),
-        };
+        let color = hue(row);
         let name = row.name.split(' ').next_back().unwrap_or_default();
         let mut text = format!("{name:<8}");
         if !pace {

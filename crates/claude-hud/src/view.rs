@@ -1,7 +1,7 @@
 //! Draws one part of a conversation.
 
 use crate::{
-    chat::{self, Detail, Item, Shell, Tool, images, summary},
+    chat::{self, Detail, Item, Shell, Tool, looked_at, summary},
     rules,
     table::{self, Part},
     theme,
@@ -32,6 +32,8 @@ pub struct Cache {
     made: u64,
     /// The picture that was clicked, over the whole window.
     pub large: Option<egui::TextureHandle>,
+    /// The file of that one, if it is known.
+    large_file: Option<PathBuf>,
 }
 
 /// Longest side of a picture over the whole window. Those sent along are not larger.
@@ -42,13 +44,14 @@ const SMALL: egui::Vec2 = egui::vec2(180.0, 96.0);
 const SHARP: u32 = 360;
 
 impl Cache {
-    pub fn pictures<'a>(&mut self, ui: &mut Ui, all: impl Iterator<Item = &'a str>) {
-        let all: Vec<&str> = all.collect();
+    /// Each with its file, if that is known.
+    pub fn pictures<'a>(&mut self, ui: &mut Ui, all: impl Iterator<Item = (&'a str, Option<PathBuf>)>) {
+        let all: Vec<_> = all.collect();
         if all.is_empty() {
             return;
         }
         ui.horizontal_wrapped(|ui| {
-            for data in all {
+            for (data, path) in all {
                 let key = (data.as_ptr() as usize, data.len());
                 let frame = ui.ctx().cumulative_frame_nr();
                 if !self.pictures.contains_key(&key) {
@@ -63,8 +66,9 @@ impl Cache {
                 }
                 match &self.pictures[&key] {
                     Some(p) => {
-                        if small(ui, p) {
+                        if small(ui, p, path.as_deref()) {
                             self.enlarge(ui.ctx(), data);
+                            self.large_file = path;
                         }
                     }
                     None => drop(ui.label(RichText::new("A picture that can't be shown").small().color(theme::dim()))),
@@ -94,7 +98,8 @@ impl Cache {
                 }
                 match &self.files[path] {
                     Some(p) => {
-                        if small(ui, p) {
+                        if small(ui, p, Some(path)) {
+                            self.large_file = Some(path.clone());
                             self.large = claude_media::preview_file(path, WHOLE).ok().map(|p| load(ui.ctx(), p));
                             ui.ctx().request_repaint();
                         }
@@ -107,13 +112,14 @@ impl Cache {
 
     /// Those that Claude took or looked at in these steps.
     pub fn pictures_of(&mut self, ui: &mut Ui, items: &[Item]) {
-        let results = items.iter().filter_map(|i| if let Item::Tool(t) = i { t.result.as_ref() } else { None });
-        self.pictures(ui, results.flat_map(|r| images(&r.content)));
+        let tools = items.iter().filter_map(|i| if let Item::Tool(t) = i { Some(t) } else { None });
+        self.pictures(ui, tools.flat_map(looked_at));
     }
 
     /// Shows this one over the whole window.
     pub fn enlarge(&mut self, ctx: &egui::Context, data: &str) {
         self.large = texture(ctx, data, WHOLE);
+        self.large_file = None;
         ctx.request_repaint();
     }
 
@@ -131,7 +137,9 @@ impl Cache {
             let right = egui::Layout::right_to_left(egui::Align::Center);
             let x = ui.allocate_ui_with_layout(line, right, |ui| ui.button("✖").on_hover_text("Close (Esc)")).inner;
             x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close the picture"));
-            ui.vertical_centered(|ui| ui.add(egui::Image::new((p.id(), size)).alt_text("Large picture")));
+            let picture = egui::Image::new((p.id(), size)).alt_text("Large picture").sense(egui::Sense::click());
+            let picture = ui.vertical_centered(|ui| ui.add(picture)).inner;
+            picture.context_menu(|ui| folder_of(ui, self.large_file.as_deref()));
             x.clicked()
         });
         close |= shown.inner || shown.backdrop_response.clicked();
@@ -152,11 +160,52 @@ fn load(ctx: &egui::Context, (size, rgba): ([usize; 2], Vec<u8>)) -> egui::Textu
     ctx.load_texture("picture", image, egui::TextureOptions::LINEAR)
 }
 
-/// A picture in the chat. Returns whether it was clicked.
-fn small(ui: &mut Ui, p: &egui::TextureHandle) -> bool {
+/// A picture in the chat, with its file, if that is known. Returns whether it was clicked.
+fn small(ui: &mut Ui, p: &egui::TextureHandle, path: Option<&Path>) -> bool {
     let small = egui::Image::new(p).max_size(SMALL).corner_radius(4).alt_text("Picture");
     let r = ui.add(small.sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::ZoomIn);
-    r.on_hover_text("Click to see it large").clicked()
+    r.context_menu(|ui| folder_of(ui, path));
+    r.on_hover_text("Click to see it large, right click for its folder").clicked()
+}
+
+/// In the menu of a picture.
+fn folder_of(ui: &mut Ui, path: Option<&Path>) {
+    let (there, about) = match path {
+        Some(p) if p.is_file() => (true, p.display().to_string()),
+        Some(p) if p.parent().is_some_and(Path::is_dir) => {
+            (true, format!("{}\nThe picture is no longer there, only its folder", p.display()))
+        }
+        Some(p) => (false, format!("{}\nIt is no longer there", p.display())),
+        None => (false, "It was put into the message, so only the picture is known and not its file".into()),
+    };
+    let r = ui.add_enabled(there, egui::Button::new("Open its folder"));
+    if r.on_hover_text(&about).on_disabled_hover_text(&about).clicked()
+        && let Some(path) = path
+    {
+        show_in_folder(path);
+    }
+}
+
+/// Explorer with the file selected, or only its folder if the file is gone.
+fn show_in_folder(path: &Path) {
+    #[cfg(not(test))]
+    use std::os::windows::process::CommandExt;
+    let arg = match path.parent() {
+        Some(folder) if !path.is_file() => format!("\"{}\"", folder.display()),
+        _ => format!("/select,\"{}\"", path.display()),
+    };
+    // Explorer knows only this way of writing it.
+    let arg = arg.replace('/', "\\").replacen("\\select,", "/select,", 1);
+    #[cfg(test)]
+    SHOWN.with_borrow_mut(|s| s.push(arg));
+    #[cfg(not(test))]
+    let _ = std::process::Command::new("explorer.exe").raw_arg(arg).spawn();
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What Explorer would have been started with.
+    pub static SHOWN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// A file by its name; a click shows it in its folder.
@@ -166,9 +215,7 @@ fn file(ui: &mut Ui, path: &Path) {
     let r = ui.add_enabled(there, egui::Button::new(name));
     let r = r.on_disabled_hover_text(format!("{}\nIt is no longer there", path.display()));
     if r.on_hover_text(format!("{}\nClick to see it in its folder", path.display())).clicked() {
-        use std::os::windows::process::CommandExt;
-        let arg = format!("/select,\"{}\"", path.display());
-        let _ = std::process::Command::new("explorer.exe").raw_arg(arg).spawn();
+        show_in_folder(path);
     }
 }
 
@@ -301,7 +348,7 @@ fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
                 if !text.is_empty() {
                     ui.label(text);
                 }
-                cache.pictures(ui, pictures.iter().map(String::as_str));
+                cache.pictures(ui, pictures.iter().map(|p| (p.as_str(), None)));
             });
         }
         Item::Text(text) => markdown(ui, &mut cache.md, text),
@@ -373,9 +420,7 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
             gist(ui, t);
         }
         sent(ui, cache, t);
-        if let Some(r) = &t.result {
-            cache.pictures(ui, images(&r.content));
-        }
+        cache.pictures(ui, looked_at(t));
     });
 }
 

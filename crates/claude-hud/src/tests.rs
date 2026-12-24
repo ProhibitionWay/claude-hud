@@ -1612,7 +1612,7 @@ fn the_buttons_are_as_high_and_in_the_same_place_in_both_looks() {
                 w.state_mut().pane.short = short;
                 w.set_size(egui::vec2(width, height));
                 w.run_steps(12);
-                let jarvis = if look == Look::Terminal { "JARVIS" } else { "J.A.R.V.I.S" };
+                let jarvis = if look == Look::Terminal { "CLAWD" } else { "J.A.R.V.I.S" };
                 ["Terminal", "Changes", "Commands", jarvis, "Collapse", "Get it done", "Speak", "Add file", "Send"]
                     .map(|n| w.get_by_role_and_label(egui::Role::Button, n).rect().y_range())
             });
@@ -6486,6 +6486,63 @@ fn pictures_claude_took_are_small_in_the_chat_without_opening_anything() {
         w.get_by_label("Close the picture").click();
         w.run_steps(12);
         assert!(w.query_by_label("Large picture").is_none(), "{look:?}");
+    }
+}
+
+#[test]
+fn a_right_click_on_a_picture_opens_its_folder() {
+    use crate::{theme::Look, view::SHOWN};
+    for look in [Look::Jarvis, Look::Terminal] {
+        let (dir, mut w) = talk(&["Look."], look);
+        paste(&mut w, egui::Color32::BLUE);
+        wait(&mut w, |a| a.pictures.len() == 1);
+        let data = w.state().pictures[0].data.clone();
+        w.state_mut().pictures.clear();
+        let file = dir.path().join("my picture.png");
+        std::fs::write(&file, "x").unwrap();
+        let path = file.to_str().unwrap();
+        // As Claude may write it.
+        let slashes = path.replace('\\', "/");
+        let image = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}});
+        let source = json!({"type":"text","text":format!("[Image: source: {path}]")});
+        for (id, input, content) in [
+            ("asked", json!({"path": slashes}), json!([image])),
+            ("written", json!({}), json!([image, source])),
+            ("unknown", json!({}), json!([image])),
+        ] {
+            let call = json!([{"type":"tool_use","id":id,"name":"Shot","input":input}]);
+            let result = json!([{"type":"tool_result","tool_use_id":id,"content":content}]);
+            w.state_mut().event(Event::parse(&saved(&format!("a{id}"), None, "assistant", call)));
+            w.state_mut().event(Event::parse(&saved(&format!("r{id}"), None, "user", result)));
+            w.run_steps(12);
+        }
+        let choose = |w: &mut Harness<'static, Window>, n: usize| {
+            SHOWN.take();
+            w.get_all_by_label("Picture").nth(n).unwrap().click_secondary();
+            w.run_steps(6);
+            w.get_by_label("Open its folder").click();
+            w.run_steps(6);
+            w.key_press(egui::Key::Escape);
+            w.run_steps(6);
+            SHOWN.take()
+        };
+        let selected = format!("/select,\"{path}\"");
+        assert_eq!(choose(&mut w, 0), std::slice::from_ref(&selected), "{look:?}");
+        assert_eq!(choose(&mut w, 1), std::slice::from_ref(&selected), "{look:?}");
+        assert!(choose(&mut w, 2).is_empty(), "{look:?}: nobody knows its file");
+        // Also when it is large.
+        w.get_all_by_label("Picture").next().unwrap().click();
+        w.run_steps(12);
+        w.get_by_label("Large picture").click_secondary();
+        w.run_steps(6);
+        w.get_by_label("Open its folder").click();
+        w.run_steps(6);
+        assert_eq!(SHOWN.take(), [selected], "{look:?}");
+        w.get_by_label("Close the picture").click();
+        w.run_steps(12);
+        // The file is gone, its folder is not.
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(choose(&mut w, 0), [format!("\"{}\"", dir.path().display())], "{look:?}");
     }
 }
 

@@ -1,7 +1,7 @@
 //! The look "Claude terminal": the conversation, the message field and the bars drawn as Claude Code does it in a terminal.
 
 use crate::{
-    chat::{Detail, Item, Shell, Tool, images},
+    chat::{Detail, Item, Shell, Tool, looked_at},
     gauges::Row,
     theme,
     view::{self, Cache},
@@ -118,7 +118,7 @@ fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
                     if !text.is_empty() {
                         ui.label(RichText::new(text).color(theme::strong()));
                     }
-                    cache.pictures(ui, pictures.iter().map(String::as_str));
+                    cache.pictures(ui, pictures.iter().map(|p| (p.as_str(), None)));
                 });
             });
         }
@@ -168,8 +168,7 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
                 view::gist(ui, t);
             }
             view::sent(ui, cache, t);
-            let Some(r) = &t.result else { return };
-            cache.pictures(ui, images(&r.content));
+            cache.pictures(ui, looked_at(t));
         });
     });
 }

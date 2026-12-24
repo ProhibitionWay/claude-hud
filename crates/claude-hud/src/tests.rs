@@ -1543,10 +1543,7 @@ fn the_modes_are_left_of_the_microphone() {
     let speak = w.get_by_label("Speak").rect();
     assert!(all.windows(2).all(|r| r[0].right() < r[1].left()) && all[4].right() < done.left(), "{all:?} {done}");
     assert!(all.iter().all(|r| (r.center().y - speak.center().y).abs() < 1.0), "on one line: {all:?} {speak}");
-    let mut lines: Vec<f32> = w.get_all_by_label("|").map(|n| n.rect().center().x).collect();
-    lines.sort_by(f32::total_cmp);
-    assert_eq!(lines.len(), 2, "between the three groups");
-    assert!((all[4].right()..done.left()).contains(&lines[0]) && (done.right()..speak.left()).contains(&lines[1]));
+    assert!(done.right() < speak.left());
     w.get_by_role_and_label(egui::Role::RadioButton, "Auto-Compact-AutoRun").click();
     w.run_steps(3);
     for answer in ["Cancel", "Yes, turn it on"] {
@@ -1566,6 +1563,65 @@ fn the_modes_are_left_of_the_microphone() {
     w.get_by_role_and_label(egui::Role::Button, "Get it done").click();
     w.run_steps(3);
     assert_eq!(store.project(&one), Choices::default(), "the default of the app is no choice");
+}
+
+#[test]
+fn the_buttons_are_in_one_line_and_of_one_height() {
+    use crate::theme::Look;
+    for look in [Look::Jarvis, Look::Terminal] {
+        let mut w = window(Start { look, ..no_claude() });
+        // The first is the owner's window.
+        for (width, height) in [(1094.86, 1155.43), (1200.0, 800.0), (1500.0, 900.0), (1900.0, 800.0), (640.0, 800.0)] {
+            for short in [false, true] {
+                let mut before = Vec::new();
+                for busy in [false, true] {
+                    w.state_mut().pane.short = short;
+                    w.state_mut().chat.busy = busy;
+                    w.set_size(egui::vec2(width, height));
+                    w.run_steps(12);
+                    let at = format!("{look:?} {width} short {short} busy {busy}");
+                    let mut all: Vec<_> = crate::autorun::Mode::ALL
+                        .map(|m| w.get_by_role_and_label(egui::Role::RadioButton, m.name()).rect())
+                        .into();
+                    all.extend(["Get it done", "Speak", "Add file", "Send"].map(|n| w.get_by_label(n).rect()));
+                    assert!(!busy || before == all, "{at}: nothing jumps");
+                    before.clone_from(&all);
+                    if busy {
+                        all.insert(6, w.get_by_label("Stop").rect());
+                    }
+                    assert!(all.iter().all(|r| (r.height() - 24.0).abs() < 0.6), "{at}: one height, {all:?}");
+                    assert!(all.iter().all(|r| r.min.x >= 0.0 && r.max.x <= width && r.max.y <= height), "{at}");
+                    if width > 1000.0 {
+                        assert!(all.iter().all(|r| (r.min.y - all[0].min.y).abs() < 0.6), "{at}: one line, {all:?}");
+                        assert!(all.windows(2).all(|r| r[0].right() < r[1].left()), "{at}: {all:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The owner, 2026-12-23: consistent over the themes.
+#[test]
+fn the_buttons_are_as_high_and_in_the_same_place_in_both_looks() {
+    use crate::theme::Look;
+    for (width, height) in [(1094.86, 1155.43), (1200.0, 800.0), (1900.0, 800.0)] {
+        for short in [false, true] {
+            let [one, two] = [Look::Jarvis, Look::Terminal].map(|look| {
+                let mut w = window(Start { look, ..no_claude() });
+                w.state_mut().pane.short = short;
+                w.set_size(egui::vec2(width, height));
+                w.run_steps(12);
+                let jarvis = if look == Look::Terminal { "JARVIS" } else { "J.A.R.V.I.S" };
+                ["Terminal", "Changes", "Commands", jarvis, "Collapse", "Get it done", "Speak", "Add file", "Send"]
+                    .map(|n| w.get_by_role_and_label(egui::Role::Button, n).rect().y_range())
+            });
+            for (a, b) in one.iter().zip(&two) {
+                let near = (a.min - b.min).abs() < 0.6 && (a.max - b.max).abs() < 0.6;
+                assert!(near, "{width} short {short}: {one:?} {two:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -3608,8 +3664,13 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
             if width > 1100.0 || width > 900.0 && !commands {
                 assert!(context.max.x < add.min.x && context.min.y > height - 240.0, "beside the field at {width}");
                 let pace = w.get_by_label("Pace: –").rect();
-                assert!(pace.max.y < add.min.y && (mode.center().y - add.center().y).abs() < 4.0, "in line at {width}");
-                assert!(shown.unwrap().max.y > height - 20.0, "no empty space below at {width}");
+                assert!(pace.max.y < add.min.y, "under the bars at {width}");
+                if width > 1500.0 {
+                    assert!((mode.center().y - add.center().y).abs() < 4.0, "in line at {width}");
+                } else {
+                    assert!(mode.min.y >= add.max.y && mode.max.y > height - 20.0, "below the buttons at {width}");
+                }
+                assert!(shown.unwrap().max.y.max(mode.max.y) > height - 20.0, "no empty space below at {width}");
                 let (first, last) = (w.get_by_label("Terminal").rect(), w.get_by_label("J.A.R.V.I.S").rect());
                 let near = |a: f32, b: f32| (a - b).abs() < 1.0;
                 assert!(near(context.min.y - first.min.y, last.max.y - pace.max.y), "as high as the card at {width}");
@@ -3929,7 +3990,12 @@ fn a_held_or_doubled_enter_does_not_hurry_what_it_just_queued() {
     std::thread::sleep(Duration::from_millis(700));
     enter(&mut w, true);
     wait(&mut w, |a| answers(&a.chat).len() == 6);
-    std::thread::sleep(Duration::from_millis(500)); // it reads an interrupt after that
+    // On a busy PC it reads the interrupt late.
+    let from = std::time::Instant::now();
+    while interrupts() == 0 && from.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(500));
     assert_eq!(interrupts(), 1, "a press of its own");
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }

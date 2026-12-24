@@ -3,7 +3,7 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.42.0 (text: `select.rs`); admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. What is not native works in the `claude` tab: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.43.0 (text: `select.rs`); admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 **The owner works on this app inside this app** (since 2026-12-23): the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1` does it, `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).

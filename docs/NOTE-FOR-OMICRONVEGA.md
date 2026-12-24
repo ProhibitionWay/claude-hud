@@ -20,10 +20,20 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.43.0: your user's branch `omicronvega` up to `501d46a` (search, overview, "While you were away", background work, small pictures).
+  Changed on top, please keep:
+  - "Admin:" stays on a tab that has its own name (ProhibitionWay asked for it).
+  - **Both looks tell the same** (ProhibitionWay: "perfect parity between both themes"). What a tool did is drawn by the same functions for both
+    (`view::gist`, `title`, `result`, `sent`); with Jarvis on only he says what Claude does. A new detail in one look goes into the other too:
+    test `both_looks_tell_the_same`.
+  - The line above the message field and that of the side panel are one line in every state (`App::lines`, `rule_at`, `raised`), and the hint of
+    the empty field never needs more lines (`shortened`; `hint_more` is gone).
+  - Files Claude sends (`SendUserFile`) show in the chat, pictures as pictures.
+  Your `5369fef` (chat list hidden) is not in: ProhibitionWay wants to see pictures of it first.
 - v0.42.0: questions come as prompts, those that can wait together, and the sign only once all has stopped (your user's branch
-  `feature/ask-with-prompts`), as it was. Your branch `omicronvega` is not in it yet: bring `main` into it first.
+  `feature/ask-with-prompts`), as it was.
 - v0.41.1: sending goes to the end of the conversation and stays there (your user's branch `feature/stay-at-end`), as it was. Fixed on top: Jarvis moved when
-  the hint of the empty message field took more lines than usual (`App::hint_more`; test `jarvis_never_moves_with_long_or_short_bars_in_both_looks`).
+  the hint of the empty message field took more lines than usual (test `jarvis_never_moves_with_long_or_short_bars_in_both_looks`).
 - v0.41.0: the usage bars can be one line (your user's branch `feature/short-meters`), as it was, nothing changed.
 - v0.40.0: selecting text in the conversation as in a browser, and the block cursor (your user's branches `feature/chat-selection` and
   `feature/block-cursor`). Fixed on top, please keep: a cut or copy in the message field no longer puts the selected conversation on the

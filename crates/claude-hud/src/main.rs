@@ -27,7 +27,6 @@ mod plain;
 mod release;
 mod rewind;
 mod rules;
-mod saved;
 mod season;
 mod select;
 mod servers;

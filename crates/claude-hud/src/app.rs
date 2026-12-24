@@ -19,7 +19,7 @@ use crate::{
     plain,
     rewind::{self, Choice, Files, Rewind},
     rules::{Kind, Rules},
-    saved, select,
+    select,
     servers::{self, Ask, Server},
     settings::{self, Advice, Choices, Known, MODE, Page, Skill, Store},
     shell,
@@ -65,7 +65,7 @@ const SPACE: f32 = 6.0;
 /// What that line takes itself.
 const APART: f32 = 2.0;
 /// The place of "Stop" among the buttons, and of "Continue".
-const STOP: usize = 6;
+const STOP: usize = autorun::Mode::ALL.len() + 1;
 
 /// From the line above the message field down to the buttons: the same in both looks, so that all beside it is too.
 fn above_buttons(rows: &[gauges::Row], short: bool) -> f32 {
@@ -211,8 +211,6 @@ enum Msg {
     Advice(Result<BTreeMap<String, Advice>, String>),
     /// The MCP servers in this folder, from a look of its own.
     Servers(PathBuf, Result<Vec<Server>, String>),
-    /// What is not committed, for the wrap-up of this conversation.
-    Saved(u64, Vec<String>),
     /// A conversation the keeper held is ours again; what was said in it follows. Or why not.
     Attached(u64, Box<Result<Attached, String>>),
     /// The microphone that was opened as this one.
@@ -579,6 +577,7 @@ fn before(cwd: &std::path::Path, about: &Value) -> Chat {
     let mut chat = Chat { busy: false, ..chat.unwrap_or_default() };
     chat.session_id = about["id"].as_str().map(str::to_owned);
     chat.read_waiting(&about["waiting"]);
+    // A keeper from before v0.49, see `Mode::read`.
     if about["took_over"] == true {
         chat.note("A fresh conversation took over. The old one is in the chat list (Search Conversations).", false);
     }
@@ -592,16 +591,6 @@ pub fn caught_up(chat: &mut Chat, busy: bool, base: &Base) {
     chat.auto = Auto::back(&base.told);
     chat.auto.tokens = tokens.or(chat.auto.tokens);
     chat.auto.window = window.or(chat.auto.window);
-}
-
-/// What a conversation that took over begins with, if it does not wait for the owner.
-fn first_words(session: Option<&Session>, chat: &mut Chat) {
-    if let Some(s) = session
-        && let Some(text) = chat.auto.first()
-    {
-        s.say(&text);
-        chat.busy = true;
-    }
 }
 
 /// All of them each time, see [`Rules::written`]. Gives back the id of the question which ones Claude took.
@@ -1934,58 +1923,7 @@ impl App {
                     s.send(reply);
                 });
             }
-            Do::Check => {
-                let cwd = self.start.cwd.clone();
-                self.background(move || Msg::Saved(generation, saved::uncommitted(&cwd)));
-            }
-            Do::Restart => self.take_over(parked),
         }
-    }
-
-    /// A fresh conversation in the place of this one, whose process ends: nothing of it may go on beside the new one.
-    fn take_over(&mut self, parked: Option<usize>) {
-        let chat = if let Some(i) = parked {
-            let mut chat = self.parked[i].chat.successor();
-            self.last_generation += 1;
-            let generation = self.last_generation;
-            let session = self
-                .start_claude(generation, None, None, chat.mode.clone())
-                .inspect_err(|e| {
-                    chat.ended = true;
-                    chat.note(format!("Claude did not start: {e}"), true);
-                })
-                .ok();
-            let next = Parked {
-                generation,
-                exe: self.start.exe.clone(),
-                session,
-                chat,
-                context: None,
-                resume_at: None,
-                busy_since: None,
-                worked: None,
-                coming_back: false,
-                base: Base::default(),
-            };
-            let old = std::mem::replace(&mut self.parked[i], next);
-            self.end(old.session);
-            let p = &mut self.parked[i];
-            first_words(p.session.as_ref(), &mut p.chat);
-            &p.chat
-        } else {
-            let old = self.session.take();
-            self.end(old);
-            self.show(self.chat.successor());
-            self.launch(None);
-            first_words(self.session.as_ref(), &mut self.chat);
-            &self.chat
-        };
-        // It waits for the owner, or did not start.
-        if !chat.busy {
-            self.alert = true;
-            self.news = true;
-        }
-        self.list_sessions();
     }
 
     fn receive(&mut self) {
@@ -2060,21 +1998,6 @@ impl App {
                 | Msg::Back(..)
                 | Msg::Switched(..)
                 | Msg::Rewound(..) => {}
-                Msg::Saved(g, left) => {
-                    // Without a process it has ended, or gone on in the terminal.
-                    let here = (g == self.generation && self.session.is_some()).then_some(&mut self.chat);
-                    let parked = self.parked.iter_mut().find(|p| p.generation == g && p.session.is_some());
-                    if let Some(chat) = here.or(parked.map(|p| &mut p.chat)) {
-                        let what = chat.checked(&left);
-                        if let Some(what) = what {
-                            self.act(g, what);
-                        } else if !chat.busy {
-                            // It gave up.
-                            self.alert = true;
-                            self.news = true;
-                        }
-                    }
-                }
                 Msg::Changes(cwd, files) => {
                     if let Some(c) = self.changes.as_mut().filter(|_| cwd == self.start.cwd) {
                         c.fill(files);

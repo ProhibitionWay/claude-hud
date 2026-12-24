@@ -13,8 +13,6 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 - "Get it done" (many helper agents) is off at the start, on until switched off.
 - Auto-Run works from the handoff notes, else it asks. It asks for help when the same test fails twice or something major blocks it;
   otherwise it keeps working. Signs: phone, taskbar, sound.
-- A restart opens the new conversation in the same project tab, the old one stays in the list, and only once all is committed (git or
-  Mercurial; Claude may give a reason). Pushing is Claude's own call under the project's rules.
 - After the 5-hour reset only Auto-Run and unfinished conversations start again. X asks first if something works. After a start of the
   app, Auto-Run conversations wait for a click on Continue.
 - A tab is amber ("Needs you") only when nothing goes on without the owner: an open question, a last line AUTO-RUN WAITING or words like
@@ -23,11 +21,9 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 ## Steps
 
 1. **Built, in `main` since v0.21.0:** the limit, Auto-Compact-Restart, Auto-Compact-AutoRun, "Get it done".
-2. **Built, in `main` since v0.23.0:** Auto-Run and Auto-Restart. At the limit, and in Auto-Run after a
-   finished phase, Claude wraps up and ends with `AUTO-RUN WRAPPED`. `saved.rs` then asks git or Mercurial. Changed files or work that
-   still runs: Claude is told, up to three times, then the conversation stays and says so. A line `UNCOMMITTED-OK: <why>` lets changes
-   through. All saved: a fresh conversation takes over in the same place, on screen or in the background; Auto-Run goes on from the
-   handoff notes, Auto-Restart waits.
+2. Auto-Run and Auto-Restart, in which a fresh conversation took over at the limit (v0.23.0 to v0.48.2). **Removed 2026-12-24**
+   (OmicronVega69420): the modes that compact do the same without losing the thread. Settings that name them count as
+   Auto-Compact-AutoRun and Auto-Compact-Restart (`Mode::read`). `Order::Restart` in `claude-link/src/keeper.rs` is left from it, unused.
 3. **Built, in `main` since v0.23.0:**
    - Mode, "Get it done" and the limit come from the settings of the project (owner, 2026-12-23), so `auto.json` was left out in the merge.
    - An Auto-Run conversation that is opened again, was stopped or paused shows **Continue** next to Send and does nothing before.
@@ -38,10 +34,7 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 
 ## Good to know
 
-- Files git or Mercurial does not know yet do not count as unsaved: they stay on the disk. Only the repo the project folder lies in is
-  looked at, not other repos inside it.
-- Four Auto-Run conversations in a row that hand over within two minutes each: it pauses, or it would restart without end.
-- The old process is ended at a takeover, so its timers and background work end too.
+
 
 - The two modes that compact tell Claude so: from the first reply on, at 70% and after each compaction (`COMPACTS`, `FILLING`).
   Not with the first message: Haiku then forgot half of a question in two parts, and every reopened conversation showed the note.
@@ -61,7 +54,7 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   lines (`Auto::later`), also over a compaction and a takeover, and has them asked together (`ASK_NOW`): at the end of the turn; in the modes
   that keep working at the end of the work, when it waits, or after the owner has said something.
   After a reset of the usage limit they wait longer (2026-12-24): there the owner counts as away, and Auto-Compact-Restart asks only once
-  no command that Claude started since still runs (`Auto::returned`). Urgent questions always come at once.
+  no command that Claude started since still runs (`Auto::returned`). Each can be switched off in the settings, under WORKING BY ITSELF. Urgent questions always come at once.
 - The sign for "done" comes only once nothing goes on by itself (`Chat::stopped`): no work in the background, no wait for the reset.
 
 ## Seen on 2.1.357
@@ -73,7 +66,6 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 
 ## For the owner's Claude
 
-- `app.rs` (step 2): `launch` is split, `start_claude` starts a process for any conversation; new are `act`, `take_over`, `Msg::Saved`.
 - `app.rs` (step 1): only `event`, `receive` (the parked part), `tell`, the new `auto` and one line in `bottom`. The "context 25%" text moved from `state` into
   the hover of the limit button.
 - The summary after a compaction is no longer shown as a message of the user (`chat.rs`, `Event::User`).

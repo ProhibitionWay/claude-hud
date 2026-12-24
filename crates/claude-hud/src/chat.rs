@@ -133,10 +133,6 @@ pub enum Do {
     Send(String),
     /// What to say first, so that it is there when Claude reads the answer to its question behind it.
     Reply(String, Value),
-    /// Look what is not committed, for `Chat::checked`.
-    Check,
-    /// Go on in `Chat::successor`.
-    Restart,
 }
 
 #[derive(Default)]
@@ -211,16 +207,6 @@ impl Chat {
         self.take(step)
     }
 
-    /// The project was looked at for the wrap-up.
-    pub fn checked(&mut self, left: &[String]) -> Option<Do> {
-        if self.busy || !self.asks.is_empty() {
-            self.auto.checking = false; // the end of this turn asks again
-            return None;
-        }
-        let step = self.auto.checked(left, &self.tasks)?;
-        self.take(step)
-    }
-
     /// Nothing goes on before the owner does something.
     pub fn needs_owner(&self) -> bool {
         !self.asks.is_empty() || !self.busy && !self.ended && self.tasks.is_empty() && self.auto.needs()
@@ -236,14 +222,6 @@ impl Chat {
         Some(Do::Send(text))
     }
 
-    /// The conversation that takes over from this one.
-    pub fn successor(&self) -> Chat {
-        let mut next =
-            Chat { mode: self.mode.clone(), limits: self.limits.clone(), auto: self.auto.fresh(), ..Chat::default() };
-        next.note("A fresh conversation took over. The old one is in the chat list (Search Conversations).", false);
-        next
-    }
-
     fn take(&mut self, step: Step) -> Option<Do> {
         let text = match step {
             Step::Say(text) => text,
@@ -256,8 +234,6 @@ impl Chat {
                 );
                 return Some(Do::Reply(why, reply));
             }
-            Step::Check => return Some(Do::Check),
-            Step::Restart => return Some(Do::Restart),
             Step::Compact => {
                 let (now, limit) = (self.auto.tokens.unwrap_or(0), self.auto.limit());
                 self.note(format!("{} of {}: compacting", autorun::short(now), autorun::short(limit)), false);
@@ -274,7 +250,7 @@ impl Chat {
 
     /// Nothing goes on by itself: no turn, no work in the background, no wait for the reset of the usage limit.
     pub fn stopped(&self) -> bool {
-        !self.busy && !self.auto.checking && self.auto.waits().is_none() && self.tasks.is_empty()
+        !self.busy && self.auto.waits().is_none() && self.tasks.is_empty()
     }
 
     /// Nothing would be lost if this Claude process ended now and another one went on.
@@ -283,7 +259,6 @@ impl Chat {
         let timer =
             |i: &Item| matches!(i, Item::Tool(t) if ["CronCreate", "ScheduleWakeup"].contains(&t.name.as_str()));
         !self.busy
-            && !self.auto.checking
             && self.auto.waits().is_none()
             && self.asks.is_empty()
             && self.tasks.is_empty()

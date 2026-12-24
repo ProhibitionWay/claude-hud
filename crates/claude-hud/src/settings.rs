@@ -40,6 +40,9 @@ pub struct Choices {
     pub auto: Option<Mode>,
     /// "Get it done".
     pub agents: Option<bool>,
+    /// Questions that can wait do so after a reset of the usage limit: in Auto-Compact-Restart, and in Auto-Compact-AutoRun.
+    pub hold_compact: Option<bool>,
+    pub hold_run: Option<bool>,
     pub skills: BTreeMap<String, bool>,
     /// MCP servers, by name.
     pub servers: BTreeMap<String, bool>,
@@ -96,6 +99,8 @@ impl Choices {
             limit: v["context_limit"].as_u64().map(|n| n.clamp(*autorun::LIMITS.start(), *autorun::LIMITS.end())),
             auto: v["auto_mode"].as_str().and_then(Mode::read),
             agents: v["get_it_done"].as_bool(),
+            hold_compact: v["hold_after_reset"].as_bool(),
+            hold_run: v["hold_after_reset_autorun"].as_bool(),
             skills: switches("skills"),
             servers: switches("mcp_servers"),
             rules: Rules::read(&v["rules"]),
@@ -111,7 +116,9 @@ impl Choices {
     fn written(&self) -> Value {
         let detail = self.detail.map(Detail::name);
         json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail,
-            "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents, "skills": self.skills, "mcp_servers": self.servers, "rules": self.rules.written(),
+            "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents,
+            "hold_after_reset": self.hold_compact, "hold_after_reset_autorun": self.hold_run,
+            "skills": self.skills, "mcp_servers": self.servers, "rules": self.rules.written(),
             "checks": self.checks.written(),
             "remote_control": self.remote, "options": self.options.written(), "admin": self.admin, "name": self.name, "titled": self.titled})
     }
@@ -131,6 +138,8 @@ impl Choices {
             limit: self.limit.or(defaults.limit),
             auto: self.auto.or(defaults.auto),
             agents: self.agents.or(defaults.agents),
+            hold_compact: self.hold_compact.or(defaults.hold_compact),
+            hold_run: self.hold_run.or(defaults.hold_run),
             skills,
             servers,
             rules: self.rules.and(&defaults.rules),
@@ -147,6 +156,8 @@ impl Choices {
     pub fn tune(&self, auto: &mut Auto) {
         auto.mode = self.auto.unwrap_or_default();
         auto.agents = self.agents.unwrap_or_default();
+        auto.hold_compact = self.hold_compact.unwrap_or(true);
+        auto.hold_run = self.hold_run.unwrap_or(true);
         auto.wanted = self.limit.unwrap_or(autorun::LIMIT);
     }
 
@@ -645,6 +656,20 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
                 page.sure = true;
             } else {
                 choices.agents = agents;
+            }
+            let until = [
+                ("Restart", Mode::Compact, "until its current task is finished", &mut choices.hold_compact),
+                ("AutoRun", Mode::Run, "until all the work is done or nothing goes on without you", &mut choices.hold_run),
+            ];
+            for (short, mode, until, chosen) in until {
+                let about = format!(
+                    "{}: when a chat goes on after the 5-hour limit has reset, questions that can wait are held {until}. \
+                     Urgent questions always come at once",
+                    mode.name()
+                );
+                let mut hold = chosen.map(|on| on.to_string());
+                pick(ui, &format!("Hold questions, {short}"), &about, &mut hold, &both, on_off(true));
+                *chosen = hold.and_then(|on| on.parse().ok());
             }
         }
     });

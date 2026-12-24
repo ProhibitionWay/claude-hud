@@ -3,19 +3,16 @@
 use crate::{
     autorun::{Auto, Moment},
     chat::{Chat, Do},
-    saved,
 };
 use claude_link::{
     Event,
     keeper::{Alone, Left, Order},
     request,
 };
-use serde_json::{Value, json};
-use std::path::PathBuf;
+use serde_json::Value;
 
 struct Lone {
     chat: Chat,
-    cwd: PathBuf,
     /// What the window needs to know when it is back.
     about: Value,
 }
@@ -26,7 +23,7 @@ pub fn decide(left: &Left) -> Box<dyn Alone> {
     left.lines.iter().for_each(|l| chat.apply(Event::parse(l)));
     chat.auto = Auto::back(left.about);
     chat.busy = left.busy;
-    Box::new(Lone { chat, cwd: left.options.cwd.clone(), about: left.about.clone() })
+    Box::new(Lone { chat, about: left.about.clone() })
 }
 
 impl Lone {
@@ -35,20 +32,6 @@ impl Lone {
             None => Vec::new(),
             Some(Do::Send(text)) => vec![Order::Send(request::user_text(&text))],
             Some(Do::Reply(why, reply)) => vec![Order::Send(request::user_text(&why)), Order::Send(reply)],
-            Some(Do::Check) => {
-                let what = self.chat.checked(&saved::uncommitted(&self.cwd));
-                self.act(what)
-            }
-            Some(Do::Restart) => {
-                self.chat = self.chat.successor();
-                let first = self.chat.auto.first();
-                self.chat.busy = first.is_some();
-                for old in ["id", "bytes", "resume_at"] {
-                    self.about[old] = Value::Null;
-                }
-                self.about["took_over"] = json!(true);
-                vec![Order::Restart(first.map(|t| request::user_text(&t)))]
-            }
         }
     }
 }
@@ -70,8 +53,7 @@ impl Alone for Lone {
         if self.chat.ended {
             return Vec::new();
         }
-        // The window went away while it looked at the project.
-        let what = if self.chat.auto.checking { Some(Do::Check) } else { self.chat.after_reset() };
+        let what = self.chat.after_reset();
         self.act(what)
     }
 

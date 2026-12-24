@@ -12,8 +12,9 @@ use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     path::{Path, PathBuf},
+    sync::mpsc::{Receiver, Sender, channel},
 };
 
 const MAX_SHOWN: usize = 20_000;
@@ -31,9 +32,80 @@ pub struct Cache {
     /// The frame in which the last one was made.
     made: u64,
     /// The picture that was clicked, over the whole window.
-    pub large: Option<egui::TextureHandle>,
-    /// The file of that one, if it is known.
-    large_file: Option<PathBuf>,
+    large: Option<Large>,
+}
+
+/// Where a picture comes from.
+#[derive(Clone)]
+pub enum Source {
+    /// With its file, if that is known.
+    Data(String, Option<PathBuf>),
+    File(PathBuf),
+}
+
+impl Source {
+    fn file(&self) -> Option<&Path> {
+        match self {
+            Source::Data(_, file) => file.as_deref(),
+            Source::File(path) => Some(path),
+        }
+    }
+
+    fn whole(&self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
+        match self {
+            Source::Data(data, _) => texture(ctx, data, WHOLE),
+            Source::File(path) => Some(load(ctx, claude_media::preview_file(path, WHOLE).ok()?)),
+        }
+    }
+}
+
+/// The picture over the whole window, and those that came with it.
+struct Large {
+    /// Each with the small one, which stands in until the whole one is made.
+    all: Vec<(Source, Option<egui::TextureHandle>)>,
+    at: usize,
+    /// The whole ones near to it. `None`: being made, or it can't be.
+    near: HashMap<usize, Option<egui::TextureHandle>>,
+    made: (Sender<Made>, Receiver<Made>),
+}
+
+type Made = (usize, Option<egui::TextureHandle>);
+
+impl Large {
+    /// So many before and after are made ahead, so that a held arrow key goes through them at once.
+    const AHEAD: usize = 2;
+
+    fn go(&mut self, ctx: &egui::Context, by: isize) {
+        self.at = self.at.saturating_add_signed(by).min(self.all.len() - 1);
+        for (n, picture) in self.made.1.try_iter() {
+            self.near.entry(n).and_modify(|p| *p = picture);
+        }
+        let ahead = self.at.saturating_sub(Self::AHEAD)..=(self.at + Self::AHEAD).min(self.all.len() - 1);
+        self.near.retain(|n, _| ahead.contains(n));
+        for n in ahead {
+            if let Entry::Vacant(new) = self.near.entry(n) {
+                new.insert(None);
+                let (ctx, source, made) = (ctx.clone(), self.all[n].0.clone(), self.made.0.clone());
+                std::thread::spawn(move || {
+                    let _ = made.send((n, source.whole(&ctx)));
+                    ctx.request_repaint();
+                });
+            }
+        }
+    }
+
+    /// This one, and its size in `room`.
+    fn picture(&self, room: egui::Vec2) -> Option<(egui::TextureId, egui::Vec2)> {
+        let fit = |size: egui::Vec2, most: f32| size * (room / size).min_elem().min(most);
+        if let Some(Some(p)) = self.near.get(&self.at) {
+            return Some((p.id(), fit(p.resolution_vec2(), 1.0)));
+        }
+        let p = self.all[self.at].1.as_ref()?;
+        let size = p.resolution_vec2();
+        // One that was made smaller stands where the whole one will be.
+        let less = size.max_elem() >= SHARP as f32;
+        Some((p.id(), fit(size, if less { WHOLE as f32 / SHARP as f32 } else { 1.0 })))
+    }
 }
 
 /// Longest side of a picture over the whole window. Those sent along are not larger.
@@ -50,8 +122,9 @@ impl Cache {
         if all.is_empty() {
             return;
         }
+        let mut clicked = None;
         ui.horizontal_wrapped(|ui| {
-            for (data, path) in all {
+            for (n, (data, path)) in all.iter().enumerate() {
                 let key = (data.as_ptr() as usize, data.len());
                 let frame = ui.ctx().cumulative_frame_nr();
                 if !self.pictures.contains_key(&key) {
@@ -67,20 +140,25 @@ impl Cache {
                 match &self.pictures[&key] {
                     Some(p) => {
                         if small(ui, p, path.as_deref()) {
-                            self.enlarge(ui.ctx(), data);
-                            self.large_file = path;
+                            clicked = Some(n);
                         }
                     }
                     None => drop(ui.label(RichText::new("A picture that can't be shown").small().color(theme::dim()))),
                 }
             }
         });
+        if let Some(n) = clicked {
+            let small = |d: &str| self.pictures.get(&(d.as_ptr() as usize, d.len())).cloned();
+            let group = all.into_iter().map(|(d, path)| (Source::Data(d.to_owned(), path), small(d))).collect();
+            self.enlarge(ui.ctx(), group, n);
+        }
     }
 
     /// The files that Claude has sent: pictures as such, others by name.
     fn files(&mut self, ui: &mut Ui, all: &[PathBuf]) {
+        let mut clicked = None;
         ui.horizontal_wrapped(|ui| {
-            for path in all {
+            for (n, path) in all.iter().enumerate() {
                 if !claude_media::is_picture(path) {
                     file(ui, path);
                     continue;
@@ -99,15 +177,19 @@ impl Cache {
                 match &self.files[path] {
                     Some(p) => {
                         if small(ui, p, Some(path)) {
-                            self.large_file = Some(path.clone());
-                            self.large = claude_media::preview_file(path, WHOLE).ok().map(|p| load(ui.ctx(), p));
-                            ui.ctx().request_repaint();
+                            clicked = Some(n);
                         }
                     }
                     None => file(ui, path),
                 }
             }
         });
+        if let Some(n) = clicked {
+            // Files that are no pictures are not among them.
+            let small = |p: &PathBuf| if claude_media::is_picture(p) { self.files.get(p).cloned() } else { Some(None) };
+            let group = all.iter().map(|p| (Source::File(p.clone()), small(p))).collect();
+            self.enlarge(ui.ctx(), group, n);
+        }
     }
 
     /// Those that Claude took or looked at in these steps.
@@ -116,32 +198,75 @@ impl Cache {
         self.pictures(ui, tools.flat_map(looked_at));
     }
 
-    /// Shows this one over the whole window.
-    pub fn enlarge(&mut self, ctx: &egui::Context, data: &str) {
-        self.large = texture(ctx, data, WHOLE);
-        self.large_file = None;
+    /// Shows the one at `at` over the whole window; the arrow keys go through all that came with it. Each has the small
+    /// one: `None` if it is not made yet, `Some(None)` if it can't be, and then it is left out.
+    pub fn enlarge(&mut self, ctx: &egui::Context, all: Vec<(Source, Option<Option<egui::TextureHandle>>)>, at: usize) {
+        let fine = |small: &Option<Option<egui::TextureHandle>>| !matches!(small, Some(None));
+        let before = all[..at].iter().filter(|(_, small)| fine(small)).count();
+        let all: Vec<_> = all.into_iter().filter(|(_, s)| fine(s)).map(|(source, s)| (source, s.flatten())).collect();
+        // The clicked one at once, as sharp as it is.
+        let Some(first) = all.get(before).and_then(|(source, _)| source.whole(ctx)) else { return };
+        let near = HashMap::from([(before, Some(first))]);
+        self.large = Some(Large { all, at: before, near, made: channel() });
         ctx.request_repaint();
     }
 
-    /// The clicked picture, as large as it is or fits. The X, a click beside it or Escape puts it back.
-    /// Goes before all else that listens to Escape.
+    /// The clicked picture, as large as it is or fits. The X, a click beside it or Escape puts it back, and the arrow keys
+    /// go to the one before and the next. Goes before all else that listens to these keys.
     pub fn show_large(&mut self, ui: &mut Ui) {
-        let Some(p) = &self.large else { return };
-        let mut close = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let Some(large) = &mut self.large else { return };
+        let key = |k| ui.input_mut(|i| i.count_and_consume_key(egui::Modifiers::NONE, k)) as isize;
+        let mut close = key(egui::Key::Escape) > 0;
+        let by = key(egui::Key::ArrowRight) - key(egui::Key::ArrowLeft);
+        if by != 0 {
+            // Else they also go from button to button.
+            ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
+        }
+        large.go(ui.ctx(), by);
         let room = (ui.ctx().content_rect().size() - egui::vec2(60.0, 100.0)).max(egui::Vec2::splat(50.0));
-        let size = p.resolution_vec2();
-        let size = size * (room / size).min_elem().min(1.0);
+        let (picture, many) = (large.picture(room), large.all.len());
+        let mut by = 0;
         let shown = egui::Modal::new(egui::Id::unique("large picture")).show(ui.ctx(), |ui| {
-            ui.set_width(size.x.max(ui.spacing().interact_size.x));
+            let size = picture.map_or(egui::Vec2::splat(200.0), |(_, size)| size);
+            let least = if many > 1 { 180.0_f32.min(room.x) } else { ui.spacing().interact_size.x };
+            ui.set_width(size.x.max(least));
             let line = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
             let right = egui::Layout::right_to_left(egui::Align::Center);
-            let x = ui.allocate_ui_with_layout(line, right, |ui| ui.button("✖").on_hover_text("Close (Esc)")).inner;
+            let x = ui.allocate_ui_with_layout(line, right, |ui| {
+                let x = ui.button("✖").on_hover_text("Close (Esc)");
+                if many > 1 {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        for (sign, name, key, step, on) in [
+                            ("◀", "The picture before", "Left arrow", -1, large.at > 0),
+                            ("▶", "The next picture", "Right arrow", 1, large.at + 1 < many),
+                        ] {
+                            let r =
+                                ui.add_enabled(on, egui::Button::new(sign)).on_hover_text(format!("{name} ({key})"));
+                            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, name));
+                            if r.clicked() {
+                                by = step;
+                            }
+                        }
+                        ui.label(RichText::new(format!("{} of {many}", large.at + 1)).color(theme::dim()));
+                    });
+                }
+                x
+            });
+            let x = x.inner;
             x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close the picture"));
-            let picture = egui::Image::new((p.id(), size)).alt_text("Large picture").sense(egui::Sense::click());
-            let picture = ui.vertical_centered(|ui| ui.add(picture)).inner;
-            picture.context_menu(|ui| folder_of(ui, self.large_file.as_deref()));
+            ui.vertical_centered(|ui| match picture {
+                Some(p) => {
+                    let p = egui::Image::new(p).alt_text("Large picture").sense(egui::Sense::click());
+                    ui.add(p).context_menu(|ui| folder_of(ui, large.all[large.at].0.file()));
+                }
+                None => drop(ui.add_sized(size, egui::Spinner::new())),
+            });
             x.clicked()
         });
+        if by != 0 {
+            large.go(ui.ctx(), by);
+            ui.ctx().request_repaint();
+        }
         close |= shown.inner || shown.backdrop_response.clicked();
         if close {
             self.large = None;
@@ -409,9 +534,9 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
             .default_open(all || is_edit(&t.input))
             .show(ui, |ui| {
                 // Its boxes and those of the result need different ids, else they scroll together.
-                ui.push_id("input", |ui| input(ui, &t.name, &t.input));
+                ui.push_id("input", |ui| input_of(ui, t));
                 inner(ui, t);
-                if t.result.is_some() {
+                if told(t).is_some() {
                     ui.separator();
                 }
                 result(ui, t);
@@ -460,6 +585,12 @@ pub fn gist(ui: &mut Ui, t: &Tool) {
     if let Some(command) = t.input["command"].as_str() {
         ui.label(quiet(few(&format!("$ {command}")), theme::dim()));
     }
+    for (q, answer) in questions(t) {
+        ui.label(quiet(few(q["question"].as_str().unwrap_or_default()), theme::dim()));
+        if !answer.is_empty() {
+            ui.label(quiet(few(&format!("You: {answer}")), theme::accent()));
+        }
+    }
     inner(ui, t);
     if let Some(r) = told(t) {
         ui.label(quiet(few(&r.text), if r.is_error { theme::bad() } else { theme::dim() }));
@@ -482,7 +613,7 @@ pub fn result(ui: &mut Ui, t: &Tool) {
 
 /// The result, if it says more than what is there already.
 fn told(t: &Tool) -> Option<&claude_link::ToolResult> {
-    let known = is_edit(&t.input) || !chat::sent(t).is_empty();
+    let known = is_edit(&t.input) || !chat::sent(t).is_empty() || chat::answers(t).is_some();
     t.result.as_ref().filter(|r| !r.text.is_empty() && (r.is_error || !known))
 }
 
@@ -500,6 +631,46 @@ pub fn sent(ui: &mut Ui, cache: &mut Cache, t: &Tool) {
 
 pub fn is_edit(input: &Value) -> bool {
     input["old_string"].is_string() && input["new_string"].is_string()
+}
+
+/// The questions of Claude in this call, each with what was answered, if it was.
+fn questions(t: &Tool) -> impl Iterator<Item = (&Value, String)> {
+    let all = t.input["questions"].as_array().filter(|_| t.name == "AskUserQuestion");
+    let mut answers = chat::answers(t).unwrap_or_default().into_iter();
+    all.into_iter().flatten().map(move |q| (q, answers.next().unwrap_or_default()))
+}
+
+/// What it was asked to do. Questions once, with what was chosen marked, and below it what was written instead.
+pub fn input_of(ui: &mut Ui, t: &Tool) {
+    let mut any = false;
+    for (n, (q, answer)) in questions(t).enumerate() {
+        if n > 0 {
+            ui.add_space(8.0);
+        }
+        any = true;
+        ui.label(RichText::new(q["question"].as_str().unwrap_or_default()).color(theme::strong()));
+        let mut rest = answer.as_str();
+        for o in q["options"].as_array().into_iter().flatten() {
+            let label = o["label"].as_str().unwrap_or_default();
+            // More than one is told as "one, two".
+            let after = rest.strip_prefix(label).filter(|r| r.is_empty() || r.starts_with([',', '\n']));
+            let on = !label.is_empty() && after.is_some();
+            if let Some(after) = after.filter(|_| on) {
+                rest = after.trim_start_matches(", ").trim_start();
+            }
+            let (mark, color) = if on { ("✔", theme::accent()) } else { ("•", theme::dim()) };
+            let r = ui.label(RichText::new(format!("{mark} {label}")).color(color));
+            if let Some(about) = o["description"].as_str() {
+                r.on_hover_text(about);
+            }
+        }
+        if !rest.is_empty() {
+            ui.label(RichText::new(format!("You: {rest}")).color(theme::accent()));
+        }
+    }
+    if !any {
+        input(ui, &t.name, &t.input);
+    }
 }
 
 /// What a tool is asked to do, in the form that is easiest to check.

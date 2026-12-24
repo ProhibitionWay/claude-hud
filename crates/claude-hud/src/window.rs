@@ -1997,6 +1997,7 @@ impl Window {
             ("Up / Down", "Earlier messages, in an empty field"),
             ("Up / Enter", "Edit a message Claude has not read yet / send it now, in an empty field"),
             ("Esc", "Stop Claude"),
+            ("Left / Right", "The picture before or the next one, while one is shown large"),
             ("Alt+Y / Alt+N", "Allow or deny what Claude asks"),
             ("Shift+Tab", "Next permission mode"),
             ("Ctrl+T", "New tab"),

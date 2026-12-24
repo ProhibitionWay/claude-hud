@@ -1586,14 +1586,23 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
                     all.extend(["Get it done", "Speak", "Add file", "Send"].map(|n| w.get_by_label(n).rect()));
                     assert!(!busy || before == all, "{at}: nothing jumps");
                     before.clone_from(&all);
-                    if busy {
-                        all.insert(6, w.get_by_label("Stop").rect());
-                    }
+                    all.insert(6, w.get_by_label("Stop").rect());
                     assert!(all.iter().all(|r| (r.height() - 24.0).abs() < 0.6), "{at}: one height, {all:?}");
                     assert!(all.iter().all(|r| r.min.x >= 0.0 && r.max.x <= width && r.max.y <= height), "{at}");
                     if width > 1000.0 {
                         assert!(all.iter().all(|r| (r.min.y - all[0].min.y).abs() < 0.6), "{at}: one line, {all:?}");
                         assert!(all.windows(2).all(|r| r[0].right() < r[1].left()), "{at}: {all:?}");
+                        // Lines between the groups: the modes, "Get it done", and what belongs to the message.
+                        let mut lines: Vec<f32> = w.get_all_by_label("|").map(|n| n.rect().center().x).collect();
+                        lines.sort_by(f32::total_cmp);
+                        assert_eq!(lines.len(), 2, "{at}");
+                        assert!((all[4].right()..all[5].left()).contains(&lines[0]), "{at}: {lines:?} {all:?}");
+                        assert!((all[5].right()..all[6].left()).contains(&lines[1]), "{at}: {lines:?} {all:?}");
+                        // Even: the same between all, also to the lines.
+                        for (n, r) in all.windows(2).enumerate() {
+                            let gap = r[1].left() - r[0].right() - if n == 4 || n == 5 { 8.0 } else { 0.0 };
+                            assert!((gap - 6.0).abs() < 1.2, "{at}: {gap} after {n}, {all:?}");
+                        }
                     }
                 }
             }
@@ -1613,6 +1622,13 @@ fn the_buttons_are_as_high_and_in_the_same_place_in_both_looks() {
                 w.set_size(egui::vec2(width, height));
                 w.run_steps(12);
                 let jarvis = if look == Look::Terminal { "CLAWD" } else { "J.A.R.V.I.S" };
+                // The line above goes on over the side panel, and its buttons begin right below.
+                let (panel, line) = w.state().lines;
+                let top = w.get_by_role_and_label(egui::Role::Button, "Terminal").rect().top();
+                assert!(
+                    (panel - line).abs() < 0.6 && (top - line - 6.0).abs() < 1.5,
+                    "{look:?} {width} {short}: {line} {top}"
+                );
                 ["Terminal", "Changes", "Commands", jarvis, "Collapse", "Get it done", "Speak", "Add file", "Send"]
                     .map(|n| w.get_by_role_and_label(egui::Role::Button, n).rect().y_range())
             });
@@ -1921,6 +1937,154 @@ fn pictures_are_drawn_in_the_chat_and_come_back() {
         assert!(w.query_by_label("Large picture").is_none(), "closed by {way}");
         assert_eq!(w.query_all_by_label("Picture").count(), 2);
     }
+}
+
+/// The result of Claude Code repeats each question.
+#[test]
+fn an_answered_question_is_there_once_with_its_answer() {
+    use crate::theme::Look;
+    let options = json!([{"label":"Red","description":"like fire"},{"label":"Blue","description":"like the sky"}]);
+    let ask = |text: &str, many: bool| json!({"question":text,"header":"H","multiSelect":many,"options":options});
+    let (one, two) = ("It is \"ready\".\n\nWhich color?", "Which of these, too?");
+    let cases = [
+        (
+            vec![ask(one, false)],
+            format!(
+                "Your questions have been answered: \"{one}\"=\"Red\". You can now continue with these answers in mind."
+            ),
+            vec!["Red"],
+        ),
+        (
+            vec![ask(one, false)],
+            format!(
+                "The user answered: \"{one}\"=\"Green. Say \"hi\". Then go\". Read the answers carefully — they may request changes."
+            ),
+            vec!["Green. Say \"hi\". Then go"],
+        ),
+        (
+            vec![ask(one, false), ask(two, true)],
+            format!(
+                "Your questions have been answered: \"{one}\"=\"Blue\", \"{two}\"=\"Red, Blue, and more\". You can now continue."
+            ),
+            vec!["Blue", "Red, Blue, and more"],
+        ),
+    ];
+    for look in [Look::Jarvis, Look::Terminal] {
+        for (questions, result, answers) in &cases {
+            for open in [false, true] {
+                let mut w = window(Start { look, ..no_claude() });
+                w.set_size(egui::vec2(1200.0, 1000.0));
+                w.state_mut().chat = Chat::default();
+                let call =
+                    json!([{"type":"tool_use","id":"q","name":"AskUserQuestion","input":{"questions":questions}}]);
+                w.state_mut().event(Event::parse(&saved("a", None, "assistant", call)));
+                let told = json!([{"type":"tool_result","tool_use_id":"q","content":result}]);
+                w.state_mut().event(Event::parse(&saved("r", None, "user", told)));
+                w.run_steps(12);
+                if open {
+                    w.get_by_label_contains("AskUserQuestion").click();
+                    w.run_steps(20);
+                }
+                let tool = w.state().chat.items.iter().find_map(|i| if let Item::Tool(t) = i { Some(t) } else { None });
+                assert_eq!(crate::chat::answers(tool.unwrap()).unwrap(), *answers);
+                let count = |text: &str| w.query_all_by_label_contains(text).count();
+                assert_eq!(count("Which color?"), 1, "{look:?} {open}");
+                assert_eq!(count("have been answered") + count("The user answered") + count("carefully"), 0);
+                if open {
+                    let first = answers[0];
+                    assert_eq!(
+                        count("✔ Red"),
+                        usize::from(first == "Red" || answers.len() == 2),
+                        "{look:?} {answers:?}"
+                    );
+                    assert_eq!(count("You: Green"), usize::from(first.starts_with("Green")));
+                    assert_eq!(count("You: and more"), usize::from(answers.len() == 2));
+                } else {
+                    assert_eq!(count(&format!("You: {}", answers[0])), 1, "{look:?} {answers:?}");
+                }
+            }
+        }
+    }
+    // Written in another way: then all of it is shown.
+    let mut w = window(Start { detail: Detail::Everything, ..no_claude() });
+    let call = json!([{"type":"tool_use","id":"q","name":"AskUserQuestion","input":{"questions":[ask(two, false)]}}]);
+    w.state_mut().event(Event::parse(&saved("a", None, "assistant", call)));
+    let told = json!([{"type":"tool_result","tool_use_id":"q","content":"Some new form: Red"}]);
+    w.state_mut().event(Event::parse(&saved("r", None, "user", told)));
+    w.run_steps(12);
+    w.get_by_label_contains("Some new form: Red");
+    crate::theme::apply(&egui::Context::default(), Default::default());
+}
+
+#[test]
+fn the_arrow_keys_go_through_the_pictures_of_a_message() {
+    use crate::theme::Look;
+    let dir = tempfile::tempdir().unwrap();
+    // Each of another shape, so that one sees which it is. Larger than the small ones in the chat.
+    let sizes = [(400, 100), (400, 200), (400, 400), (100, 400), (200, 400)];
+    let mut names = Vec::new();
+    for (n, (width, height)) in sizes.into_iter().enumerate() {
+        let path = dir.path().join(format!("{n}.png"));
+        crate::app::save_png(&path, &egui::ColorImage::filled([width, height], egui::Color32::RED)).unwrap();
+        names.push(path);
+    }
+    // One that is no picture, and one that is gone.
+    std::fs::write(dir.path().join("list.txt"), "a").unwrap();
+    names.insert(1, dir.path().join("list.txt"));
+    names.insert(3, dir.path().join("gone.png"));
+    for look in [Look::Jarvis, Look::Terminal] {
+        let mut w = window(Start { look, ..no_claude() });
+        w.set_size(egui::vec2(1200.0, 900.0));
+        w.state_mut().chat = Chat::default();
+        let call = json!([{"type":"tool_use","id":"s","name":"SendUserFile","input":{"files":names}}]);
+        w.state_mut().event(Event::parse(&saved("a", None, "assistant", call)));
+        let sent: Vec<String> = names.iter().map(|p| format!("  {} → file_uuid: x", p.display())).collect();
+        let result = json!([{"type":"tool_result","tool_use_id":"s","content":sent.join("\n")}]);
+        w.state_mut().event(Event::parse(&saved("r", None, "user", result)));
+        w.state_mut().input = "a message".into();
+        w.run_steps(20);
+        assert_eq!(w.query_all_by_label("Picture").count(), 5, "{look:?}");
+        // Until the whole one is there the small one stands in, in the same shape.
+        let shows = |w: &mut Harness<'static, Window>, n: usize| {
+            w.run_steps(3);
+            w.get_by_label(&format!("{} of 5", n + 1));
+            let size = w.get_by_label("Large picture").rect().size();
+            let (width, height) = sizes[n];
+            let shape = width as f32 / height as f32;
+            assert!((size.x / size.y / shape - 1.0).abs() < 0.03, "{look:?} {n}: {size:?}");
+        };
+        w.get_all_by_label("Picture").nth(1).unwrap().click();
+        shows(&mut w, 1);
+        for (key, n) in [
+            (egui::Key::ArrowRight, 2),
+            (egui::Key::ArrowRight, 3),
+            (egui::Key::ArrowRight, 4),
+            (egui::Key::ArrowRight, 4),
+            (egui::Key::ArrowLeft, 3),
+            (egui::Key::ArrowLeft, 2),
+            (egui::Key::ArrowLeft, 1),
+            (egui::Key::ArrowLeft, 0),
+            (egui::Key::ArrowLeft, 0),
+        ] {
+            w.key_press(key);
+            shows(&mut w, n);
+        }
+        // Held.
+        for _ in 0..12 {
+            let (key, modifiers) = (egui::Key::ArrowRight, egui::Modifiers::NONE);
+            w.event(egui::Event::Key { key, physical_key: None, pressed: true, repeat: true, modifiers });
+        }
+        shows(&mut w, 4);
+        w.get_by_label("The picture before").click();
+        shows(&mut w, 3);
+        w.get_by_label("The next picture").click();
+        shows(&mut w, 4);
+        w.key_press(egui::Key::Escape);
+        w.run_steps(12);
+        assert!(w.query_by_label("Large picture").is_none());
+        assert_eq!(w.state().input, "a message", "the keys did nothing else");
+    }
+    crate::theme::apply(&egui::Context::default(), Default::default());
 }
 
 /// Uses a little Haiku and Sonnet.
@@ -5920,10 +6084,15 @@ fn the_chat_list_is_hidden_until_the_search_shows_it() {
         changed: std::time::SystemTime::now(),
         open_elsewhere: false,
     };
-    // Again before each look: the app reads the real, empty list in the background.
+    // Again before each look: the app reads the real, empty list in the background, and that may come in the same step.
     let fill = |w: &mut Harness<'static, Window>| {
-        w.state_mut().sessions = vec![saved("a"), saved("b")];
-        w.step();
+        for _ in 0..20 {
+            w.state_mut().sessions = vec![saved("a"), saved("b")];
+            w.step();
+            if w.state().sessions.len() == 2 {
+                break;
+            }
+        }
     };
     w.run_steps(4);
     fill(&mut w);
@@ -5965,11 +6134,17 @@ fn the_chat_list_follows_the_search_to_all_projects() {
         changed: std::time::SystemTime::now() - Duration::from_secs(age),
         open_elsewhere: false,
     };
-    // Again before each look: the app reads the real ones in the background.
+    // Again before each look: the app reads the real ones in the background, and those may come in the same step.
     let fill = |w: &mut Harness<'static, Window>| {
-        w.state_mut().sessions = vec![saved("a", 60)];
-        w.state_mut().everywhere = vec![(two.clone(), saved("b", 5)), (one.clone(), saved("a", 60))];
-        w.step();
+        for _ in 0..20 {
+            w.state_mut().sessions = vec![saved("a", 60)];
+            w.state_mut().everywhere = vec![(two.clone(), saved("b", 5)), (one.clone(), saved("a", 60))];
+            w.step();
+            let ours = |s: &[history::Saved]| s.len() == 1 && s[0].id == "a";
+            if ours(&w.state().sessions) && w.state().everywhere.first().is_some_and(|(_, s)| s.id == "b") {
+                break;
+            }
+        }
     };
     w.get_by_label("Search Conversations").click();
     w.run_steps(4);
@@ -6501,10 +6676,12 @@ fn a_right_click_on_a_picture_opens_its_folder() {
         let file = dir.path().join("my picture.png");
         std::fs::write(&file, "x").unwrap();
         let path = file.to_str().unwrap();
+        let other = dir.path().join("other.png");
+        std::fs::write(&other, "x").unwrap();
         // As Claude may write it.
         let slashes = path.replace('\\', "/");
         let image = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}});
-        let source = json!({"type":"text","text":format!("[Image: source: {path}]")});
+        let source = json!({"type":"text","text":format!("[Image: source: {}]", other.display())});
         for (id, input, content) in [
             ("asked", json!({"path": slashes}), json!([image])),
             ("written", json!({}), json!([image, source])),
@@ -6528,16 +6705,21 @@ fn a_right_click_on_a_picture_opens_its_folder() {
         };
         let selected = format!("/select,\"{path}\"");
         assert_eq!(choose(&mut w, 0), std::slice::from_ref(&selected), "{look:?}");
-        assert_eq!(choose(&mut w, 1), std::slice::from_ref(&selected), "{look:?}");
+        let second = format!("/select,\"{}\"", other.display());
+        assert_eq!(choose(&mut w, 1), std::slice::from_ref(&second), "{look:?}");
         assert!(choose(&mut w, 2).is_empty(), "{look:?}: nobody knows its file");
-        // Also when it is large.
+        // Also when it is large, and then of the one that the arrow keys went to.
         w.get_all_by_label("Picture").next().unwrap().click();
         w.run_steps(12);
-        w.get_by_label("Large picture").click_secondary();
-        w.run_steps(6);
-        w.get_by_label("Open its folder").click();
-        w.run_steps(6);
-        assert_eq!(SHOWN.take(), [selected], "{look:?}");
+        for file in [selected, second] {
+            w.get_by_label("Large picture").click_secondary();
+            w.run_steps(6);
+            w.get_by_label("Open its folder").click();
+            w.run_steps(6);
+            assert_eq!(SHOWN.take(), [file], "{look:?}");
+            w.key_press(egui::Key::ArrowRight);
+            w.run_steps(6);
+        }
         w.get_by_label("Close the picture").click();
         w.run_steps(12);
         // The file is gone, its folder is not.

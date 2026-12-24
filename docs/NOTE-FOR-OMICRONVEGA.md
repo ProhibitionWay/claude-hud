@@ -20,6 +20,7 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.49.2: one icon by the clock for both keepers (`follow_admin` in `keeper.rs`, `docs/KEEPER.md`); it needs both keepers to be new.
 - v0.49.1: the time beside Jarvis is that of the action it names (`Chat::tick`, `action_time`), no longer of the whole turn. A timer that looks for new versions was added and taken back unreleased (`3597f4f`, `da12068`).
 - v0.49.0: your user's commits up to `23b5486`, unchanged. Seen while reading: the design check does not see code changed by a command in Bash or PowerShell.
 - v0.48.2: a failed step of Claude is amber and a refused or skipped one grey, in every look (`chat::outcome`, `view::went`); red is only for what the user has to know. New rule in `CLAUDE.md`, "No false alarms".

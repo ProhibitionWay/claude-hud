@@ -44,17 +44,17 @@ pub enum Source {
 }
 
 impl Source {
-    fn file(&self) -> Option<&Path> {
-        match self {
-            Source::Data(_, file) => file.as_deref(),
-            Source::File(path) => Some(path),
-        }
-    }
-
     fn whole(&self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
         match self {
             Source::Data(data, _) => texture(ctx, data, WHOLE),
             Source::File(path) => Some(load(ctx, claude_media::preview_file(path, WHOLE).ok()?)),
+        }
+    }
+
+    fn path(&self) -> Option<&Path> {
+        match self {
+            Source::Data(_, path) => path.as_deref(),
+            Source::File(path) => Some(path),
         }
     }
 }
@@ -149,7 +149,7 @@ impl Cache {
         });
         if let Some(n) = clicked {
             let small = |d: &str| self.pictures.get(&(d.as_ptr() as usize, d.len())).cloned();
-            let group = all.into_iter().map(|(d, path)| (Source::Data(d.to_owned(), path), small(d))).collect();
+            let group = all.iter().map(|(d, path)| (Source::Data((*d).to_owned(), path.clone()), small(d))).collect();
             self.enlarge(ui.ctx(), group, n);
         }
     }
@@ -256,8 +256,8 @@ impl Cache {
             x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close the picture"));
             ui.vertical_centered(|ui| match picture {
                 Some(p) => {
-                    let p = egui::Image::new(p).alt_text("Large picture").sense(egui::Sense::click());
-                    ui.add(p).context_menu(|ui| folder_of(ui, large.all[large.at].0.file()));
+                    let picture = egui::Image::new(p).alt_text("Large picture").sense(egui::Sense::click());
+                    ui.add(picture).context_menu(|ui| folder_of(ui, large.all[large.at].0.path()));
                 }
                 None => drop(ui.add_sized(size, egui::Spinner::new())),
             });

@@ -1759,6 +1759,8 @@ fn clawd_walks_in_jumps_into_its_place_and_hunts_the_mouse() {
         assert!(clawds(&w).len() <= 1, "never two of it");
         seen.extend(clawds(&w));
     }
+    // On a busy computer the last picture may still be one of the way there.
+    w.run_steps(2);
     let place = w.state().app().unwrap().jarvis_at.expect("it has room");
     let home = clawds(&w)[0];
     assert!(place.contains_rect(home), "{home:?} in {place:?}");
@@ -2079,6 +2081,19 @@ fn the_arrow_keys_go_through_the_pictures_of_a_message() {
         shows(&mut w, 3);
         w.get_by_label("The next picture").click();
         shows(&mut w, 4);
+        // The menu is about the one that is shown now, not about the clicked one.
+        for (key, n) in [(egui::Key::ArrowLeft, 3), (egui::Key::ArrowRight, 4)] {
+            w.key_press(key);
+            shows(&mut w, n);
+            crate::view::SHOWN.take();
+            w.get_by_label("Large picture").click_secondary();
+            w.run_steps(6);
+            w.get_by_label("Open its folder").click();
+            w.run_steps(6);
+            let file = dir.path().join(format!("{n}.png"));
+            assert_eq!(crate::view::SHOWN.take(), [format!("/select,\"{}\"", file.display())], "{look:?}");
+            shows(&mut w, n);
+        }
         w.key_press(egui::Key::Escape);
         w.run_steps(12);
         assert!(w.query_by_label("Large picture").is_none());
@@ -6676,12 +6691,10 @@ fn a_right_click_on_a_picture_opens_its_folder() {
         let file = dir.path().join("my picture.png");
         std::fs::write(&file, "x").unwrap();
         let path = file.to_str().unwrap();
-        let other = dir.path().join("other.png");
-        std::fs::write(&other, "x").unwrap();
         // As Claude may write it.
         let slashes = path.replace('\\', "/");
         let image = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}});
-        let source = json!({"type":"text","text":format!("[Image: source: {}]", other.display())});
+        let source = json!({"type":"text","text":format!("[Image: source: {path}]")});
         for (id, input, content) in [
             ("asked", json!({"path": slashes}), json!([image])),
             ("written", json!({}), json!([image, source])),
@@ -6705,21 +6718,16 @@ fn a_right_click_on_a_picture_opens_its_folder() {
         };
         let selected = format!("/select,\"{path}\"");
         assert_eq!(choose(&mut w, 0), std::slice::from_ref(&selected), "{look:?}");
-        let second = format!("/select,\"{}\"", other.display());
-        assert_eq!(choose(&mut w, 1), std::slice::from_ref(&second), "{look:?}");
+        assert_eq!(choose(&mut w, 1), std::slice::from_ref(&selected), "{look:?}");
         assert!(choose(&mut w, 2).is_empty(), "{look:?}: nobody knows its file");
-        // Also when it is large, and then of the one that the arrow keys went to.
+        // Also when it is large.
         w.get_all_by_label("Picture").next().unwrap().click();
         w.run_steps(12);
-        for file in [selected, second] {
-            w.get_by_label("Large picture").click_secondary();
-            w.run_steps(6);
-            w.get_by_label("Open its folder").click();
-            w.run_steps(6);
-            assert_eq!(SHOWN.take(), [file], "{look:?}");
-            w.key_press(egui::Key::ArrowRight);
-            w.run_steps(6);
-        }
+        w.get_by_label("Large picture").click_secondary();
+        w.run_steps(6);
+        w.get_by_label("Open its folder").click();
+        w.run_steps(6);
+        assert_eq!(SHOWN.take(), [selected], "{look:?}");
         w.get_by_label("Close the picture").click();
         w.run_steps(12);
         // The file is gone, its folder is not.

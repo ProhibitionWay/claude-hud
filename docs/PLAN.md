@@ -2,7 +2,7 @@
 
 Owner's request (2026-12-23): "an application for using you that has all the features of this terminal, but with a GUI
 written in rust"; "update when claude updates and pull those updates without breaking the application".
-Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired ASCII animation at startup.
+Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired animation at startup (clean shapes since 2026-12-23, `vector.rs`).
 
 ## How it works
 

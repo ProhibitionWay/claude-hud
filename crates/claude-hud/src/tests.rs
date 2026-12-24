@@ -1278,10 +1278,20 @@ fn every_state_of_claude_has_its_own_name() {
 
 #[test]
 fn jarvis_moves_differently_in_every_state() {
+    let place = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::Vec2::splat(116.0));
     let picture = |mood, t| {
-        let rows = jarvis::frame(mood, t);
-        rows.iter().flatten().map(|c| (c.0, (c.1 * 10.0) as u8)).collect::<Vec<_>>()
+        let mesh = jarvis::draw(mood, t, place, 1.75).mesh;
+        assert!(mesh.is_valid() && mesh.vertices.iter().all(|v| v.pos.is_finite()), "{mood:?} at {t}");
+        let seen = mesh.vertices.iter().filter(|v| v.color != egui::Color32::TRANSPARENT);
+        assert!(seen.clone().all(|v| place.expand(8.0).contains(v.pos)), "{mood:?} at {t} stays in its place");
+        seen.map(|v| (v.pos.x.to_bits(), v.pos.y.to_bits(), v.color)).collect::<Vec<_>>()
     };
+    // All the way round, for something that is only wrong at one moment.
+    for mood in Mood::ALL {
+        for n in 0..300 {
+            assert!(!picture(mood, n as f32 * 0.043).is_empty(), "{mood:?}");
+        }
+    }
     for (n, mood) in Mood::ALL.into_iter().enumerate() {
         let times = [0.3, 0.9, 1.4, 2.2];
         let moves = times.windows(2).any(|t| picture(mood, t[0]) != picture(mood, t[1]));
@@ -1640,6 +1650,19 @@ fn the_buttons_are_as_high_and_in_the_same_place_in_both_looks() {
     }
 }
 
+/// Around what is seen of the ring of the start, which is one mesh with far more in it than all others.
+fn ring_on_screen(w: &Harness<'static, Window>) -> egui::Rect {
+    let mut all = egui::Rect::NOTHING;
+    for s in &w.output().shapes {
+        if let egui::Shape::Mesh(m) = &s.shape
+            && m.vertices.len() > 9000
+        {
+            m.vertices.iter().filter(|v| v.color.a() > 40).for_each(|v| all.extend_with(v.pos));
+        }
+    }
+    all
+}
+
 #[test]
 fn the_ring_of_the_start_is_round() {
     let mut w = window(Start { intro: true, ..no_claude() });
@@ -1647,41 +1670,15 @@ fn the_ring_of_the_start_is_round() {
         w.set_size(size.into());
         w.set_pixels_per_point(scale);
         w.run_steps(2);
-        let ring = w.output().shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text().contains("####") => Some(t.galley.clone()),
-            _ => None,
-        });
-        let ring = ring.expect("the animation is on screen");
-        let mut all = egui::Rect::NOTHING;
-        for row in &ring.rows {
-            for g in row.glyphs.iter().filter(|g| g.chr == '#') {
-                all.extend_with(row.pos + egui::vec2(g.pos.x + g.advance_width / 2.0, row.size.y / 2.0));
-            }
-        }
-        // From the middle of the outer characters: 60 across and 30 lines down.
+        let all = ring_on_screen(&w);
         let shape = all.width() / all.height();
-        assert!((shape - 1.0).abs() < 0.03, "{shape} at {size:?} x {scale}");
+        assert!(all.is_positive() && (shape - 1.0).abs() < 0.01, "{shape} at {size:?} x {scale}");
     }
 }
 
 #[test]
 fn the_ring_of_the_start_lands_in_the_place_of_jarvis() {
-    // Where the `#` of the outer ring are on screen: around what, and how big.
-    let ring = |w: &Harness<'static, Window>| {
-        let mut all = egui::Rect::NOTHING;
-        for s in &w.output().shapes {
-            let egui::Shape::Text(t) = &s.shape else { continue };
-            if t.galley.text() == "#" || t.galley.text().contains("####") {
-                for row in &t.galley.rows {
-                    for g in row.glyphs.iter().filter(|g| g.chr == '#') {
-                        let middle = egui::vec2(g.advance_width / 2.0, -g.font_height * 0.3);
-                        all.extend_with(t.pos + row.pos.to_vec2() + g.pos.to_vec2() + middle);
-                    }
-                }
-            }
-        }
-        all
-    };
+    let ring = ring_on_screen;
     let through = |jarvis: bool, narrow: bool, intro: bool| {
         let mut w = window(Start { intro, jarvis, narrow, ..no_claude() });
         w.step();
@@ -1706,7 +1703,8 @@ fn the_ring_of_the_start_lands_in_the_place_of_jarvis() {
     let place = w.state().app().unwrap().jarvis_at.expect("he is on screen");
     let last = seen.iter().rfind(|s| s.0.is_positive()).unwrap().0;
     let far = |r: egui::Rect| r.center().distance(place.center());
-    assert!(far(last) < far(first) / 2.0, "{last:?} is not on its way to {place:?}");
+    // How far it comes is checked in `intro.rs`: here a busy computer may show only a few pictures of it.
+    assert!(far(last) < far(first), "{last:?} is not on its way to {place:?}");
     assert_eq!(seen.last().unwrap().1, 1.0, "then he is there as always");
     assert!(!ring(&w).is_positive(), "and the ring is gone");
 
@@ -1802,19 +1800,13 @@ fn live_clawd_is_still_the_one_of_claude() {
 
 #[test]
 fn the_start_powers_up_and_the_first_letter_is_kept() {
-    let lit = |t| intro::frame(t).iter().flatten().filter(|c| c.1 != intro::Light::Off).count();
-    let steps: Vec<usize> = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0].map(lit).into();
+    let ring = |t| intro::ring(t, egui::pos2(300.0, 300.0), 250.0, 1.0).mesh.vertices;
+    let dark = ring(-1.0);
+    let seen = dark.iter().filter(|v| v.color.a() > 0).count();
+    let lit = |t| ring(t).iter().zip(&dark).filter(|(now, dark)| dark.color.a() > 0 && now.color != dark.color).count();
+    let steps: Vec<usize> = [0.0, 0.2, 0.4, 0.6, 0.8].map(lit).into();
     assert!(steps.is_sorted_by(|a, b| a < b), "{steps:?}");
-    for t in [0.3, 1.0] {
-        for row in intro::frame(t) {
-            let shown = |c: &(char, intro::Light)| if c.0 != ' ' && c.1 == intro::Light::Off { '.' } else { c.0 };
-            println!("{}", row.iter().map(shown).collect::<String>());
-        }
-    }
-    assert!(
-        intro::frame(1.0).iter().flatten().all(|c| c.0 == ' ' || c.1 != intro::Light::Off),
-        "all is lit at the end"
-    );
+    assert_eq!(lit(1.0), seen, "all is lit at the end");
 
     let dir = tempfile::tempdir().unwrap();
     let start = || Start { exe: "no-such.exe".into(), cwd: dir.path().into(), intro: true, ..Start::default() };
@@ -4648,26 +4640,18 @@ fn the_owner_chooses_whether_claude_goes_on_without_a_window() {
 
 #[test]
 fn the_eye_of_the_start_is_that_of_jarvis() {
-    // Always the same moment, however slow the computer is.
-    let mut w = Harness::builder().with_size([1200.0, 800.0]).build_ui(move |ui| {
-        intro::show(ui, Instant::now().checked_sub(intro::LENGTH.mul_f32(0.85)).unwrap(), false);
-    });
-    w.step();
-    let colors = |c: char| {
-        let texts = w.output().shapes.iter().filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) => Some(t.galley.job.clone()),
-            _ => None,
-        });
-        let runs = texts.flat_map(|j| {
-            j.sections
-                .iter()
-                .map(|s| (j.text[s.byte_range.start.0..s.byte_range.end.0].contains(c), s.format.color))
-                .collect::<Vec<_>>()
-        });
-        runs.filter(|r| r.0).map(|r| r.1).collect::<Vec<_>>()
-    };
-    assert!(!colors('@').is_empty() && colors('@').iter().all(|c| *c == crate::theme::eye()));
-    assert!(colors('#').iter().all(|c| *c == crate::theme::accent()));
+    // The same core in both, in its colour, and the ring around it in that of the look.
+    let middle = egui::pos2(300.0, 300.0);
+    let orb = egui::Rect::from_center_size(middle, egui::Vec2::splat(500.0));
+    for mesh in [intro::ring(1.0, middle, 250.0, 1.0).mesh, jarvis::draw(Mood::Thinking, 1.0, orb, 1.0).mesh] {
+        let of = |from: f32, to: f32| {
+            let there = move |v: &&egui::epaint::Vertex| (from..to).contains(&(v.pos.distance(middle) / 250.0));
+            mesh.vertices.iter().filter(there).map(|v| v.color).filter(|c| c.a() > 100).collect::<Vec<_>>()
+        };
+        let like = |c: &egui::Color32, other: egui::Color32| (c.r() > c.b()) == (other.r() > other.b());
+        assert!(!of(0.1, 0.28).is_empty() && of(0.1, 0.28).iter().all(|c| like(c, crate::theme::eye())));
+        assert!(!of(0.9, 1.0).is_empty() && of(0.9, 1.0).iter().all(|c| like(c, crate::theme::accent())));
+    }
 }
 
 #[test]

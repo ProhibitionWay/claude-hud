@@ -1,105 +1,89 @@
-//! The start: a ring of characters powers up. Short, any key or click ends it, and it can be switched off.
+//! The start: a ring of light powers up. Short, any key or click ends it, and it can be switched off.
 //! With Jarvis in the side panel the ring then goes down into his place (`land`). In "Claude terminal" it is Clawd: `clawd.rs`.
 
-use crate::{clawd, theme};
-use eframe::egui::{self, Color32, FontId, Galley, Pos2, Rect, TextFormat, Ui, text::LayoutJob};
-use std::{
-    collections::HashMap,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use crate::{clawd, jarvis, theme, vector::Drawing};
+use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Rect, Ui, vec2};
+use std::time::{Duration, Instant};
 
 pub const LENGTH: Duration = Duration::from_millis(2125);
 /// The way of the ring into the place of Jarvis.
 pub const LANDING: Duration = Duration::from_millis(900);
-const COLUMNS: usize = 66;
-const ROWS: usize = 31;
-const NAME: &str = "C L A U D E   H U D";
+const NAME: &str = "CLAUDE HUD";
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Light {
-    Off,
-    On,
-    /// Just switched on.
-    New,
-}
-
-/// From the middle to the right and down; 1 is the edge. A line is twice as high as a character is wide; `show` sees to that.
-fn place(x: usize, y: usize) -> (f32, f32) {
-    ((x as f32 - (COLUMNS - 1) as f32 / 2.0) / 30.5, (y as f32 - (ROWS - 1) as f32 / 2.0) / 15.0)
-}
-
-/// Part of the eye, the same as that of Jarvis.
-pub fn eye(x: usize, y: usize) -> bool {
-    let (dx, dy) = place(x, y);
-    dx.hypot(dy) < 0.27
-}
-
-/// The picture at `t` (0 to 1).
-pub fn frame(t: f32) -> Vec<Vec<(char, Light)>> {
-    // How long ago it was switched on, as a light.
-    let since = |at: f32| match t - at {
-        d if d < 0.0 => Light::Off,
-        d if d < 0.07 => Light::New,
-        _ => Light::On,
-    };
-    let cell = |x: usize, y: usize| {
-        let (dx, dy) = place(x, y);
-        let r = dx.hypot(dy);
-        // From the top, clockwise, 0 to 1.
-        let turn = (dx.atan2(-dy) / std::f32::consts::TAU).rem_euclid(1.0);
-        let part = turn * 10.0;
-        match r {
-            0.90..1.01 => ('#', since(turn * 0.35)),
-            0.58..0.80 if (0.14..0.86).contains(&part.fract()) => ('=', since(0.25 + part.floor() * 0.03)),
-            0.38..0.47 => ('o', since(0.5 + (1.0 - turn) * 0.18)),
-            // The core grows from the middle.
-            0.0..0.27 => (if r < 0.1 { '@' } else { 'o' }, since(0.62 + r)),
-            _ => (' ', Light::Off),
-        }
-    };
-    let mut rows: Vec<Vec<_>> = (0..ROWS).map(|y| (0..COLUMNS).map(|x| cell(x, y)).collect()).collect();
-    let side = (COLUMNS - NAME.len()) / 2;
-    let letters = NAME.chars().enumerate().map(|(n, c)| match since(0.6 + n as f32 * 0.01) {
-        Light::Off => (' ', Light::Off),
-        light => (c, light),
-    });
-    rows.push(Vec::new());
-    rows.push(std::iter::repeat_n((' ', Light::Off), side).chain(letters).collect());
-    rows
-}
-
-/// The picture at `t` in the middle of `room`, and where it goes. `ring` and `name`: how bright they are.
-fn picture(ui: &Ui, room: Rect, t: f32, ring: f32, name: f32) -> (Pos2, Arc<Galley>) {
-    let size = (room.height() / 42.0).min(room.width() / 40.0).clamp(5.0, 16.0);
-    let font = FontId::monospace(size);
-    // Measured, for the ring to be round in any font.
-    let line = ui.painter().layout_no_wrap("#".repeat(COLUMNS), font.clone(), theme::accent());
-    let wide = line.size().x / COLUMNS as f32;
-    // Lines are whole pixels high, so the rest goes between the characters.
-    let pixel = ui.ctx().pixels_per_point();
-    let line = (2.0 * wide * pixel).ceil() / pixel;
-    let mut job = LayoutJob::default();
-    let format = |light, eye, strength| {
-        let color = match light {
-            Light::Off => theme::dim().gamma_multiply(0.35),
-            Light::On if eye => theme::eye(),
-            Light::On => theme::accent(),
-            Light::New => Color32::WHITE,
-        };
-        let format = TextFormat::simple(font.clone(), color.gamma_multiply(strength));
-        TextFormat { line_height: Some(line), extra_letter_spacing: line / 2.0 - wide, ..format }
-    };
-    for (y, row) in frame(t / 0.88).into_iter().enumerate() {
-        let strength = if y < ROWS { ring } else { name };
-        let row: Vec<_> = row.into_iter().enumerate().map(|(x, c)| (c.0, c.1, eye(x, y))).collect();
-        for run in row.chunk_by(|a, b| (a.1, a.2) == (b.1, b.2)) {
-            job.append(&run.iter().map(|c| c.0).collect::<String>(), 0.0, format(run[0].1, run[0].2, strength));
-        }
-        job.append("\n", 0.0, format(Light::Off, false, strength));
+/// The colour of a part that was switched on so long ago (a part of the whole start): white at first, then its own.
+fn lit(since: f32, color: Color32) -> Color32 {
+    match since {
+        s if s < 0.0 => theme::dim().gamma_multiply(0.22),
+        s => Color32::WHITE.lerp_to_gamma(color, ((s - 0.02) / 0.06).clamp(0.0, 1.0)),
     }
-    let picture = ui.painter().layout_job(job);
-    (room.center() - picture.size() / 2.0, picture)
+}
+
+/// The ring at `t` (0 to 1), around `middle` and with this radius.
+pub fn ring(t: f32, middle: Pos2, size: f32, pixels_per_point: f32) -> Drawing {
+    let mut drawing = Drawing::new(pixels_per_point);
+    let d = &mut drawing;
+    let part = |from: f32, to: f32| (size * from, size * to);
+    let color = theme::accent();
+    // The outer one, clockwise from the top, with marks as on a dial.
+    d.arc(middle, part(0.955, 1.0), (0.0, 1.0), |turn| lit(t - turn * 0.35, color));
+    for n in 0..120 {
+        let turn = n as f32 / 120.0;
+        let (long, strong) = if n % 10 == 0 { (0.05, 0.9) } else { (0.022, 0.45) };
+        let turns = (turn - 0.0007, turn + 0.0007);
+        d.arc(middle, part(0.93 - long, 0.93), turns, |_| lit(t - turn * 0.35, color).gamma_multiply(strong));
+    }
+    // Ten pieces, one after the other.
+    for n in 0..10 {
+        let turns = ((n as f32 + 0.1) / 10.0, (n as f32 + 0.9) / 10.0);
+        let light = lit(t - 0.25 - n as f32 * 0.03, color);
+        d.arc(middle, part(0.62, 0.8), turns, |_| light.gamma_multiply(0.3));
+        d.arc(middle, part(0.785, 0.8), turns, |_| light);
+        d.arc(middle, part(0.62, 0.635), turns, |_| light.gamma_multiply(0.7));
+    }
+    // The inner one, the other way round.
+    d.arc(middle, part(0.41, 0.45), (0.0, 1.0), |turn| lit(t - 0.5 - (1.0 - turn) * 0.18, color));
+    // The core grows from the middle.
+    let grown = ((t - 0.62) / 0.27).clamp(0.0, 1.0);
+    if grown > 0.0 {
+        // It overshoots a little and comes back.
+        let size = size * (grown + 0.25 * (grown * std::f32::consts::PI).sin());
+        jarvis::core(d, middle, size, 0.9, lit(t - 0.68, theme::eye()));
+    } else {
+        d.ring(middle, size * 0.27, size * 0.008, lit(-1.0, color));
+    }
+    drawing
+}
+
+/// The middle of the ring in `room`, and its radius.
+fn place(room: Rect) -> (Pos2, f32) {
+    let size = (room.height() * 0.36).min(room.width() * 0.42).clamp(40.0, 290.0);
+    (room.center() - vec2(0.0, size * 0.1), size)
+}
+
+/// The name under the ring, letter by letter.
+fn name(ui: &Ui, (middle, size): (Pos2, f32), t: f32, strength: f32) {
+    let font = FontId::proportional((size * 0.1).clamp(12.0, 28.0));
+    let wide = font.size * 1.15;
+    let first = middle + vec2(-wide * (NAME.len() - 1) as f32 / 2.0, size * 1.22);
+    for (n, c) in NAME.chars().enumerate() {
+        let since = t - 0.6 - n as f32 * 0.02;
+        if since >= 0.0 && c != ' ' {
+            let color = lit(since, theme::accent()).gamma_multiply(strength * (since / 0.03).min(1.0));
+            ui.painter().text(first + vec2(wide * n as f32, 0.0), Align2::CENTER_CENTER, c, font.clone(), color);
+        }
+    }
+}
+
+/// Its own time ends a little earlier, so that the whole ring stands for a moment.
+fn show_ring(ui: &Ui, room: Rect, t: f32, strength: f32, name_strength: f32) {
+    let (middle, size) = place(room);
+    let t = t / 0.88;
+    let mut mesh = ring(t, middle, size, ui.ctx().pixels_per_point()).mesh;
+    for v in &mut mesh.vertices {
+        v.color = v.color.gamma_multiply(strength);
+    }
+    ui.painter().add(mesh);
+    name(ui, (middle, size), t, name_strength);
 }
 
 /// `false`: it is over. `stays`: the ring does not fade at the end, as `land` goes on with it.
@@ -113,8 +97,7 @@ pub fn show(ui: &mut Ui, since: Instant, stays: bool) -> bool {
             return clawd::start(ui, t, stays);
         }
         let fade = ((1.0 - t) / 0.12).min(1.0);
-        let (place, picture) = picture(ui, ui.max_rect(), t, if stays { 1.0 } else { fade }, fade);
-        ui.painter().galley(place, picture, theme::accent());
+        show_ring(ui, ui.max_rect(), t, if stays { 1.0 } else { fade }, fade);
     });
     ui.ctx().request_repaint();
     true
@@ -135,8 +118,8 @@ pub fn arrived(t: f32) -> f32 {
     ((t - 0.65) / 0.35).clamp(0.0, 1.0)
 }
 
-/// Where a character of the ring is, `t` from 0 to 1, and how far it has come, 0 to 1. `from` is its place in the ring, `to` that
-/// in the small one around `hole`. `near`: 0 for the character nearest to the hole, 1 for the farthest.
+/// Where a point of the ring is, `t` from 0 to 1, and how far it has come, 0 to 1. `from` is its place in the ring, `to` that
+/// in the small one around `hole`. `near`: 0 for the point nearest to the hole, 1 for the farthest.
 fn drawn_in(from: Pos2, to: Pos2, hole: Pos2, near: f32, t: f32) -> (Pos2, f32) {
     const LAST: f32 = 0.45;
     let s = ((t - near * LAST) / (1.0 - LAST)).clamp(0.0, 1.0);
@@ -145,6 +128,30 @@ fn drawn_in(from: Pos2, to: Pos2, hole: Pos2, near: f32, t: f32) -> (Pos2, f32) 
     // It comes in with a turn, as water does.
     let to = hole + egui::emath::Rot2::from_angle((1.0 - s) * 2.5) * (to - hole);
     (from + (to - from) * s, s)
+}
+
+/// The whole ring, `t` from 0 to 1 on its way to its place.
+pub fn on_the_way((middle, size): (Pos2, f32), place: Option<Rect>, t: f32, pixels_per_point: f32) -> Mesh {
+    let mut mesh = ring(1.0, middle, size, pixels_per_point).mesh;
+    let hole = place.map(|p| p.center());
+    let far = |p: Pos2| hole.map_or(0.0, |h| h.distance(p));
+    let (nearest, farthest) =
+        mesh.vertices.iter().map(|v| far(v.pos)).fold((f32::MAX, 1.0_f32), |(a, b), d| (a.min(d), b.max(d)));
+    // Each point goes its own way, so that the ring is drawn out like water.
+    for v in &mut mesh.vertices {
+        let light = match place {
+            Some(p) => {
+                let to = p.center() + (v.pos - middle) / size * p.width() / 2.0;
+                let near = (far(v.pos) - nearest) / (farthest - nearest).max(1.0);
+                let (at, s) = drawn_in(v.pos, to, p.center(), near, t);
+                v.pos = at;
+                ((1.0 - s) / 0.2).min(1.0)
+            }
+            None => 1.0 - (t / 0.5).min(1.0),
+        };
+        v.color = v.color.gamma_multiply(light);
+    }
+    mesh
 }
 
 /// After `show`: the ring is sucked down into the place of Jarvis, over the main screen. Without a place it only fades.
@@ -158,53 +165,30 @@ pub fn land(ui: &Ui, t: f32, place: Option<Rect>) {
     if theme::terminal() {
         return clawd::land(ui, &paint, all - frame.total_margin(), t, place);
     }
-    let (corner, ring) = picture(ui, all - frame.total_margin(), 1.0, 1.0, 0.0);
-    let big = ring.rows.first().and_then(|r| r.glyphs.first()).map_or(8.0, |g| g.font_height);
-    let size = ring.job.sections[0].format.font_id.size;
-    // The middle of each character, and whether it is part of the eye.
-    let cells = ring.rows.iter().take(ROWS).enumerate().flat_map(|(y, row)| {
-        row.glyphs.iter().enumerate().filter(|(_, g)| g.chr != ' ').map(move |(x, g)| {
-            let middle = egui::vec2(g.advance_width / 2.0, -big * 0.3);
-            (corner + row.pos.to_vec2() + g.pos.to_vec2() + middle, g.chr, eye(x, y), self::place(x, y))
-        })
-    });
-    let cells: Vec<_> = cells.collect();
-    let hole = place.map(|p| p.center());
-    let far = |p: Pos2| hole.map_or(0.0, |h| h.distance(p));
-    let (nearest, farthest) =
-        cells.iter().map(|c| far(c.0)).fold((f32::MAX, 1.0_f32), |(a, b), d| (a.min(d), b.max(d)));
-    // Few sizes and one colour, so that each character is laid out only once.
-    let mut known: HashMap<(char, u32), (Arc<Galley>, egui::Vec2)> = HashMap::new();
-    for (from, c, eye, (dx, dy)) in cells {
-        let (at, light, small) = match place {
-            Some(p) => {
-                let to = p.center() + egui::vec2(dx, dy) * p.width() / 2.0;
-                let near = (far(from) - nearest) / (farthest - nearest).max(1.0);
-                let (at, s) = drawn_in(from, to, p.center(), near, t);
-                (at, ((1.0 - s) / 0.2).min(1.0), size + (5.0_f32.min(size) - size) * s)
-            }
-            None => (from, 1.0 - (t / 0.5).min(1.0), size),
-        };
-        if light <= 0.0 {
-            continue;
-        }
-        let small = if small > size - 0.5 { size } else { small.round() };
-        let (galley, middle) = known.entry((c, small.to_bits())).or_insert_with(|| {
-            let galley = paint.layout_no_wrap(c.into(), FontId::monospace(small), Color32::PLACEHOLDER);
-            let glyph = galley.rows.first().and_then(|r| r.glyphs.first().map(|g| (r.pos.to_vec2(), *g)));
-            let middle = glyph.map_or(egui::Vec2::ZERO, |(row, g)| {
-                row + g.pos.to_vec2() + egui::vec2(g.advance_width / 2.0, -g.font_height * 0.3)
-            });
-            (galley, middle)
-        });
-        let color = if eye { theme::eye() } else { theme::accent() };
-        paint.galley(at - *middle, galley.clone(), color.gamma_multiply(light));
-    }
+    let (middle, size) = self::place(all - frame.total_margin());
+    paint.add(on_the_way((middle, size), place, t, ctx.pixels_per_point()));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ring_is_drawn_into_its_place() {
+        let (middle, place) =
+            (egui::pos2(600.0, 370.0), Rect::from_min_size(egui::pos2(8.0, 500.0), vec2(116.0, 116.0)));
+        let seen = |t| {
+            let mut all = Rect::NOTHING;
+            let mesh = on_the_way((middle, 280.0), Some(place), t, 1.0);
+            mesh.vertices.iter().filter(|v| v.color.a() > 40).for_each(|v| all.extend_with(v.pos));
+            all
+        };
+        assert!((seen(0.0).center() - middle).length() < 1.0 && (seen(0.0).width() - 560.0).abs() < 2.0);
+        let far: Vec<f32> = [0.0, 0.3, 0.5, 0.7, 0.9].map(|t| seen(t).center().distance(place.center())).into();
+        assert!(far.is_sorted_by(|a, b| a > b), "{far:?}");
+        assert!(far[4] < far[0] / 2.0, "{far:?}");
+        assert!(!seen(1.0).is_positive(), "then only Jarvis is there");
+    }
 
     #[test]
     fn the_nearest_goes_first_and_all_arrive() {

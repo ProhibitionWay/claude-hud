@@ -1,7 +1,7 @@
 //! Draws one part of a conversation.
 
 use crate::{
-    chat::{self, Detail, Item, Shell, Tool, looked_at, summary},
+    chat::{self, Detail, Item, Outcome, Shell, Tool, looked_at, summary},
     rules,
     table::{self, Part},
     theme,
@@ -527,11 +527,13 @@ fn shell(ui: &mut Ui, s: &Shell) {
 }
 
 fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
-    let (mark, color) = match &t.result {
-        None => ("…", theme::warn()),
-        Some(r) if r.is_error => ("✖", theme::bad()),
-        Some(_) => ("✔", theme::good()),
+    let mark = match chat::outcome(t) {
+        Outcome::Running => "…",
+        Outcome::Good => "✔",
+        Outcome::Failed => "✖",
+        Outcome::NotRun => "–",
     };
+    let color = went(t);
     card(ui.visuals().widgets.noninteractive.bg_stroke.color).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let mut title = egui::text::LayoutJob::default();
@@ -559,6 +561,15 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
         sent(ui, cache, t);
         cache.pictures(ui, looked_at(t));
     });
+}
+
+/// The color of the mark of a step. Never red, in no look.
+pub fn went(t: &Tool) -> Color32 {
+    match chat::outcome(t) {
+        Outcome::Running | Outcome::Failed => theme::warn(),
+        Outcome::Good => theme::good(),
+        Outcome::NotRun => theme::dim(),
+    }
 }
 
 /// Whether Claude has said in words what its command does.
@@ -605,7 +616,7 @@ pub fn gist(ui: &mut Ui, t: &Tool) {
     }
     inner(ui, t);
     if let Some(r) = told(t) {
-        ui.label(quiet(few(&r.text), if r.is_error { theme::bad() } else { theme::dim() }));
+        ui.label(quiet(few(&r.text), theme::dim()));
     }
 }
 
@@ -619,7 +630,7 @@ pub fn inner(ui: &mut Ui, t: &Tool) {
 /// All of the result.
 pub fn result(ui: &mut Ui, t: &Tool) {
     if let Some(r) = told(t) {
-        output(ui, &r.text, r.is_error);
+        output(ui, &r.text, false);
     }
 }
 

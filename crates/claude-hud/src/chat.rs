@@ -174,6 +174,29 @@ pub struct Chat {
     pub auto: Auto,
 }
 
+/// How a step of Claude went.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Outcome {
+    Running,
+    Good,
+    /// Claude reads why and mostly mends it itself. So it is no red: that is for what the user has to know.
+    Failed,
+    /// Refused by a check or the user, or skipped.
+    NotRun,
+}
+
+pub fn outcome(t: &Tool) -> Outcome {
+    let Some(r) = &t.result else { return Outcome::Running };
+    if !r.is_error {
+        return Outcome::Good;
+    }
+    let text = r.text.trim_start().trim_start_matches("<tool_use_error>").trim_start();
+    let first = text.lines().next().unwrap_or_default();
+    let starts = ["[Tool call skipped", "The user said no", "The user doesn't want", "Claude HUD closed", "Cancelled:"];
+    let refused = first.starts_with("PreToolUse:") && first.contains("hook error");
+    if refused || starts.iter().any(|s| first.starts_with(s)) { Outcome::NotRun } else { Outcome::Failed }
+}
+
 impl Chat {
     pub fn note(&mut self, text: impl Into<String>, error: bool) {
         self.items.push(Item::Note { text: text.into(), error });
@@ -574,7 +597,8 @@ impl Chat {
                 "compact_boundary" => self.note(COMPACTED, false),
                 "task_notification" => {
                     if let Some(s) = raw["summary"].as_str() {
-                        self.note(s, raw["status"] == "failed");
+                        // Of a task in the background, also one that failed: Claude hears of it and sees to it.
+                        self.note(s, false);
                     }
                 }
                 _ => {}

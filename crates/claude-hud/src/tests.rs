@@ -275,6 +275,60 @@ fn command_panel_has_every_command() {
     assert!(w.query_by_label("/brand-new").is_none(), "hidden");
 }
 
+/// The owner, 2026-12-24: too much red, and most of it nothing to worry about.
+#[test]
+fn a_failed_step_is_not_red_in_any_look() {
+    use crate::{
+        chat::{Outcome, outcome},
+        theme,
+    };
+    let step = |text: &str, bad: bool| {
+        let mut chat = Chat::default();
+        let call = json!({"type":"tool_use","id":"1","name":"Bash","input":{"command":"c"}});
+        let result = json!({"type":"tool_result","tool_use_id":"1","content":text,"is_error":bad});
+        for (kind, block) in [("assistant", call), ("user", result)] {
+            chat.apply(Event::parse(&json!({"type":kind,"message":{"content":[block]}}).to_string()));
+        }
+        match chat.items.pop() {
+            Some(Item::Tool(t)) => t,
+            _ => panic!("no step"),
+        }
+    };
+    let cases = [
+        ("fine", false, Outcome::Good),
+        ("Exit code 1\nBUILD FAILED", true, Outcome::Failed),
+        ("Exit code 1\nPreToolUse:Bash hook error", true, Outcome::Failed),
+        ("PreToolUse:Write hook error: [Design check] Not passed yet", true, Outcome::NotRun),
+        ("[Tool call skipped: the turn paused before this call ran.]", true, Outcome::NotRun),
+        ("<tool_use_error>Cancelled: parallel tool call failed</tool_use_error>", true, Outcome::NotRun),
+        ("The user said no.", true, Outcome::NotRun),
+    ];
+    for (text, bad, wanted) in cases {
+        let t = step(text, bad);
+        assert_eq!(outcome(&t), wanted, "{text}");
+        for look in theme::Look::ALL.map(|l| l.0) {
+            let (_dir, mut w) = talk(&["Before."], look);
+            w.state_mut().chat.items.push(Item::Tool(step(text, bad)));
+            w.run_steps(4);
+            let red = |c: egui::Color32| c == theme::bad();
+            let mut seen = false;
+            for shape in &w.output().shapes {
+                if let egui::Shape::Text(s) = &shape.shape {
+                    let ours = s.galley.text().contains(text.lines().next().unwrap());
+                    seen |= ours;
+                    let colors = s.galley.job.sections.iter().map(|x| x.format.color);
+                    assert!(!ours || !colors.chain([s.fallback_color]).any(red), "{text} in {look:?}");
+                }
+            }
+            assert!(seen, "{text} in {look:?}");
+        }
+    }
+    let mut chat = Chat::default();
+    let ended = json!({"type":"system","subtype":"task_notification","status":"failed","summary":"Build it"});
+    chat.apply(Event::parse(&ended.to_string()));
+    assert!(matches!(chat.items.last(), Some(Item::Note { text, error: false }) if text == "Build it"));
+}
+
 #[test]
 fn quiet_steps_fold_and_the_rest_stays() {
     let mut chat = Chat::default();

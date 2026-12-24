@@ -142,11 +142,7 @@ pub fn reply(ui: &mut Ui, cache: &mut Cache, text: &str) {
 }
 
 fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
-    let color = match &t.result {
-        None => theme::dim(),
-        Some(r) if r.is_error => theme::bad(),
-        Some(_) => theme::good(),
-    };
+    let color = if t.result.is_none() { theme::dim() } else { view::went(t) };
     let title = match view::title(t) {
         (name, about) if about.is_empty() || view::says(t) => {
             if about.is_empty() {

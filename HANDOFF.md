@@ -9,6 +9,8 @@ without breaking.
 keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1` does it, `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).
 
 ## Next steps
+0. Less red (owner, 2026-12-24): a failed step is amber, a refused one grey (`chat::outcome`, `view::went`): built, in no release yet. Still to do:
+   the rule against false alarms in `~/.claude/CLAUDE.md` "Short output" and our copy in `CLAUDE.md`; note for OmicronVega; ask about the release.
 1. **What the owner saw** while using the app comes first; the rest of the phone test is under "Not checked".
 2. "Gaps found" in `docs/PARITY.md`, if the owner names one. Nothing is to be moved around (owner).
 

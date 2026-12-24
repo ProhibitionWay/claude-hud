@@ -5,7 +5,7 @@ use crate::{
     jarvis::Mood,
     shell::{self, Output},
 };
-use claude_link::{Ask, Block, Event, ToolResult};
+use claude_link::{Ask, Block, Event, ToolResult, request};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -131,6 +131,8 @@ impl Detail {
 #[derive(Debug, PartialEq)]
 pub enum Do {
     Send(String),
+    /// What to say first, so that it is there when Claude reads the answer to its question behind it.
+    Reply(String, Value),
     /// Look what is not committed, for `Chat::checked`.
     Check,
     /// Go on in `Chat::successor`.
@@ -217,6 +219,15 @@ impl Chat {
     fn take(&mut self, step: Step) -> Option<Do> {
         let text = match step {
             Step::Say(text) => text,
+            Step::Refuse(id, why) => {
+                let reply = request::deny(self.asks.iter().find(|a| a.request_id == id)?, autorun::CLOSED);
+                self.answered(&id);
+                self.note(
+                    "Claude asked whether to stop or go on in another session. It was told to go on here.",
+                    false,
+                );
+                return Some(Do::Reply(why, reply));
+            }
             Step::Check => return Some(Do::Check),
             Step::Restart => return Some(Do::Restart),
             Step::Compact => {

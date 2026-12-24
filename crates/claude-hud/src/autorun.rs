@@ -53,8 +53,10 @@ const WARN: &str = "The context limit of this conversation is reached. Bring the
 
 /// Without it Claude followed project rules to wrap up at a context limit, and asked the owner for a new session (2026-12-23).
 const COMPACTS: &str = "This conversation compacts itself at its context limit and goes on right here. So never stop, wrap up, hold back \
-    work or ask for a new session, /clear or \"continue\" because of context. The user chose this; it goes before project rules about \
-    stopping or handing over at a context limit. Do commit finished steps and keep the handoff notes current as you go.";
+    work or ask for a new session, /clear or \"continue\" because of context, because a phase is finished or because the next job is \
+    big. Do not offer that in a question or as one of its options either. The user chose this; it goes before project rules about a \
+    context limit, one task per session or a handover to a fresh one. When all the user asked for is done, say so and wait. Do commit \
+    finished steps and keep the handoff notes current as you go.";
 const COMPACTS_OFF: &str =
     "This conversation no longer compacts itself at a limit: the project's own rules about context count again.";
 const FILLING: &str = "The context is filling up, and that is fine: this conversation compacts itself at the limit, keeps what matters and \
@@ -63,6 +65,17 @@ const FILLING: &str = "The context is filling up, and that is fine: this convers
 const NOT_NEEDED: &str = "You ask the user for a new session or to say \"continue\". That is not needed: this conversation compacts itself at \
     the context limit and goes on right here. If work the user asked for is left, go on with it now. If nothing is left, only the user's \
     answer can move it on, they told you to stop, or you meant something else, say so in one line and end your turn.";
+
+/// The answer to a question that offers to stop. No more than that: Claude does not take orders from the result of a tool, and is
+/// right in that.
+pub const CLOSED: &str =
+    "Claude HUD closed this question, the user has not seen it. The message from the app says why.";
+/// So this goes with it, as a message.
+const NO_STOP: &str = "You asked whether to wrap up or go on in another session. In the mode the user chose for this conversation the \
+    app does not pass that on: it compacts itself at the context limit and goes on right here, also with the next phase or a big job. \
+    This goes before project rules that have you stop or ask after a phase or a task. So do not ask it again, also not in your text. If \
+    work the user asked for is left, go on with it now. If all of it is done, or the user's own message told you to stop, say so and end \
+    your turn. A decision about the work itself you can still ask for, without the offer to stop.";
 
 /// The start of what follows the owner's own words after `/compact`.
 const SUMMARY: &str =
@@ -180,8 +193,13 @@ impl Mode {
                     Starts with your next message"
             }
             Mode::Restart => "At the limit Claude saves its work, and a fresh conversation waits for you",
-            Mode::Compact => "At the limit Claude compacts, catches up, finishes the job and waits for you",
-            Mode::Run => "Claude keeps working by itself, and compacts at the limit. Starts with your next message",
+            Mode::Compact => {
+                "At the limit Claude compacts, catches up, finishes the job and waits for you. It never stops to ask for a new session"
+            }
+            Mode::Run => {
+                "Claude keeps working by itself, and compacts at the limit. It never stops to ask for a new session. \
+                    Starts with your next message"
+            }
         }
     }
 
@@ -207,6 +225,8 @@ pub enum Moment {
     /// Claude uses a tool, so the turn goes on and a message still reaches it.
     Tool,
     Ended(String),
+    /// It asks the owner whether to stop, wrap up or go on in another session: the id of the question.
+    Stopping(String),
     /// Stopped by the owner.
     Broken,
     /// Ended by an error, such as a used up limit.
@@ -222,6 +242,9 @@ impl Moment {
             {
                 Moment::Tool
             }
+            Event::Ask(ask) if ask.tool == "AskUserQuestion" && offers_to_stop(&ask.input) => {
+                Moment::Stopping(ask.request_id.clone())
+            }
             Event::TurnEnd(t) if t.reason.as_ref().is_some_and(|r| r.starts_with("aborted")) => Moment::Broken,
             Event::TurnEnd(t) if t.is_error => Moment::Failed,
             Event::TurnEnd(t) => Moment::Ended(t.text.clone().unwrap_or_default()),
@@ -233,6 +256,8 @@ impl Moment {
 #[derive(Debug, PartialEq)]
 pub enum Step {
     Say(String),
+    /// The question with this id does not reach the owner, and Claude is told this.
+    Refuse(String, String),
     Compact,
     /// Look whether all is committed, then call `checked`.
     Check,
@@ -274,6 +299,8 @@ pub struct Auto {
     told_filling: bool,
     /// Its last reply asked for a new session and was sent back.
     sent_back: bool,
+    /// A question in this turn offered to stop and was refused. The next one reaches the owner.
+    refused: bool,
     compacting: bool,
     compacted: bool,
     /// Wrapping up, and how often it was asked to.
@@ -317,6 +344,7 @@ impl Default for Auto {
             warned: false,
             told_filling: false,
             sent_back: false,
+            refused: false,
             compacting: false,
             compacted: false,
             wrapping: None,
@@ -351,6 +379,7 @@ impl Auto {
             "warned": self.warned,
             "told_filling": self.told_filling,
             "sent_back": self.sent_back,
+            "refused": self.refused,
             "compacting": self.compacting,
             "compacted": self.compacted,
             "checking": self.checking,
@@ -388,6 +417,7 @@ impl Auto {
             warned: on("warned"),
             told_filling: on("told_filling"),
             sent_back: on("sent_back"),
+            refused: on("refused"),
             compacting: on("compacting"),
             compacted: on("compacted"),
             checking: on("checking"),
@@ -535,6 +565,7 @@ impl Auto {
         self.checking = false;
         self.short_lives = 0;
         self.sent_back = false;
+        self.refused = false;
         self.resume_at = None;
         self.reopened = false;
     }
@@ -631,8 +662,9 @@ impl Auto {
         let run = self.mode.runs();
         let mut news = Vec::new();
         let compacts = self.mode.compacts();
-        // Not at once: behind a first message it made a small model forget half of the question.
-        let matters = self.tokens.is_some_and(|t| t >= self.limit() / 2);
+        // Not at once: behind a first message it made a small model forget half of the question. But soon: rules like "one task
+        // per session" stop the work long before the context is full.
+        let matters = self.tokens.is_some();
         if compacts != self.told_compacts && (matters || !compacts) {
             self.told_compacts = compacts;
             news.push(if compacts { COMPACTS } else { COMPACTS_OFF }.to_owned());
@@ -674,6 +706,14 @@ impl Auto {
                 }
                 None
             }
+            Moment::Stopping(id) => {
+                // With the plan used up there is a reason to stop.
+                if !self.mode.compacts() || self.refused || self.held || plan_used_up {
+                    return None;
+                }
+                (self.refused, self.prompted) = (true, false);
+                Some(Step::Refuse(id.clone(), format!("{TAG} {NO_STOP}")))
+            }
             Moment::Broken | Moment::Failed => {
                 (self.warned, self.compacting, self.compacted, self.held) = (false, false, false, true);
                 self.wrapping = None;
@@ -691,7 +731,7 @@ impl Auto {
     }
 
     fn ended(&mut self, text: &str, tasks: &[Task], plan_used_up: bool) -> Option<Step> {
-        self.warned = false;
+        (self.warned, self.refused) = (false, false);
         let worked = std::mem::take(&mut self.worked);
         let asked = std::mem::take(&mut self.compacting);
         let prompted = std::mem::take(&mut self.prompted);
@@ -815,6 +855,34 @@ pub fn asks_for_new_session(text: &str) -> bool {
         })
     };
     asked && (text.contains("/clear") || new() || full())
+}
+
+/// "Phase 2 is done. What next? Wrap up (Recommended)": one of the questions, or the option it recommends, is about stopping or
+/// another session. Of 1,150 real questions 84 are found; the few that are about something else get through when asked again.
+pub fn offers_to_stop(input: &Value) -> bool {
+    let stops = |text: &str| {
+        let text = text.to_lowercase();
+        let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        let talk = |w: &str| ["session", "window", "chat", "conversation"].contains(&w);
+        let pair = |w: &[&str]| {
+            ["wrap", "wrapped", "wrapping"].contains(&w[0]) && w[1] == "up"
+                || ["new", "fresh", "next", "another"].contains(&w[0]) && talk(w[1])
+        };
+        let full = |(i, w): (usize, &&str)| {
+            let near = |n: usize| &words[i + 1..words.len().min(i + 1 + n)];
+            let ends = |w: &&str| ["full", "limit", "filling", "left", "almost", "nearly"].contains(w);
+            *w == "context" && near(6).iter().any(ends) || talk(w) && near(3).contains(&"full")
+        };
+        text.contains("/clear") || words.windows(2).any(pair) || words.iter().enumerate().any(full)
+    };
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    input["questions"].as_array().into_iter().flatten().any(|q| {
+        let options = q["options"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let advised = |o: &&Value| text(&o["label"]).to_lowercase().contains("(recommended)");
+        let first = options.iter().find(advised).or(options.first());
+        stops(&text(&q["question"]))
+            || first.is_some_and(|o| stops(&text(&o["label"])) || stops(&text(&o["description"])))
+    })
 }
 
 /// The end of the reply, or a point of a list in it, is a question. Code and what waits for later do not count.

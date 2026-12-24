@@ -1925,6 +1925,13 @@ impl App {
                 let session = parked.map_or(self.session.as_ref(), |i| self.parked[i].session.as_ref());
                 session.inspect(|s| s.say(&text));
             }
+            Do::Reply(why, reply) => {
+                let session = parked.map_or(self.session.as_ref(), |i| self.parked[i].session.as_ref());
+                session.inspect(|s| {
+                    s.say(&why);
+                    s.send(reply);
+                });
+            }
             Do::Check => {
                 let cwd = self.start.cwd.clone();
                 self.background(move || Msg::Saved(generation, saved::uncommitted(&cwd)));

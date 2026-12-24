@@ -41,11 +41,18 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 - Four Auto-Run conversations in a row that hand over within two minutes each: it pauses, or it would restart without end.
 - The old process is ended at a takeover, so its timers and background work end too.
 
-- The two modes that compact tell Claude so: from half the limit on, at 70% and after each compaction (`COMPACTS`, `FILLING`).
+- The two modes that compact tell Claude so: from the first reply on, at 70% and after each compaction (`COMPACTS`, `FILLING`).
   Not with the first message: Haiku then forgot half of a question in two parts, and every reopened conversation showed the note.
   In the terminal version Claude did not know it, followed project rules to wrap up at a context limit, and asked for a new session at 376k
   to 392k of 400k. In Auto-Compact-Restart a reply that still asks for one goes back once per turn (`asks_for_new_session`, compared
   with the terminal's pattern on 6,400 real replies: 56 of its 57 hits, none more).
+
+- The same offer as a question (OmicronVega69420, 2026-12-23: it stops ProhibitionWay's work too): "Phase 2 is done. What next? Wrap up
+  (Recommended)". In the two modes that compact the app answers the first one of a turn itself (`offers_to_stop`, `NO_STOP`,
+  `Step::Refuse`) and leaves a note in the chat; asked again it reaches the owner, so no real question is lost. Not with the plan used up
+  (95%). Of 1,150 real questions 84 are found. Project rules such as "one task per session, suggest `/clear`" cause it: `COMPACTS` names them.
+  English only; in other languages just the told rule helps. The answer to the question only says that it was closed (`CLOSED`); why comes
+  as a message with it: Claude took no orders from the result of a tool (Haiku, 2 of 8 runs still stopped; as a message 0 of 12).
 
 - Questions (OmicronVega69420, 2026-12-23), in every mode but Off: Claude is told to ask with `AskUserQuestion` (`ASK`), and a reply that
   asks in its text goes back once (`asks_in_text`). A question that can wait is a line `ASK LATER: <question>`. The app keeps these

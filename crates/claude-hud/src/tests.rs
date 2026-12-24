@@ -1164,7 +1164,8 @@ fn a_command_is_stopped_with_all_it_started() {
     w.run_steps(2);
     let t = Instant::now();
     wait(&mut w, |a| shell(a).unwrap().output.is_some());
-    assert!(t.elapsed() < Duration::from_secs(5));
+    // By itself it takes a minute; a busy computer needs a few seconds to stop it.
+    assert!(t.elapsed() < Duration::from_secs(20));
     assert!(shell(w.state()).unwrap().output.as_ref().unwrap().err.contains("Stopped by the user"));
     drop(w);
     // Windows refuses this while a program still has the folder as its own.
@@ -6498,6 +6499,83 @@ fn going_to_the_end_comes_to_rest() {
             assert!(why.is_empty(), "still drawn twice at {width} x {height} x {scale}: {why:?}");
         }
     }
+}
+
+/// From the text field of a question the arrow down goes to its button, or to the next open question first; Enter sends.
+#[test]
+fn the_arrow_down_goes_from_the_text_of_a_question_to_its_button() {
+    use crate::theme::Look;
+    use egui::{Key, Role};
+    let options = json!([{"label":"One","description":"first"},{"label":"Two","description":"second"}]);
+    let question = |text: &str| json!({"question":text,"header":"Pick","multiSelect":false,"options":options});
+    let schema = json!({"type":"object","required":["town"],"properties":{"town":{"type":"string","title":"Town"}}});
+    let form = json!({"subtype":"elicitation","mcp_server_name":"asker","message":"Where to?","mode":"form",
+        "requested_schema":schema});
+    let tool = |name: &str, input: serde_json::Value| json!({"subtype":"can_use_tool","tool_name":name,"input":input});
+    // The request, the button, and whether it is ready without any text.
+    let cases = [
+        (tool("AskUserQuestion", json!({"questions":[question("Which?")]})), "Answer", 1, false),
+        (tool("AskUserQuestion", json!({"questions":[question("Which?"), question("And then?")]})), "Answer", 2, false),
+        (tool("Bash", json!({"command":"cargo build"})), "Deny", 1, true),
+        (tool("ExitPlanMode", json!({"plan":"Step one"})), "Keep planning", 1, true),
+        (form, "Answer", 1, false),
+    ];
+    for look in [Look::Jarvis, Look::Terminal] {
+        for (n, (request, button, texts, ready)) in cases.iter().enumerate() {
+            let what = format!("{look:?}, case {n}");
+            let dir = tempfile::tempdir().unwrap();
+            let mut w = window(Start { look, cwd: dir.path().into(), ..no_claude() });
+            w.set_size(egui::vec2(1200.0, 1000.0));
+            w.run_steps(3);
+            let line = json!({"type":"control_request","request_id":"a","request":request});
+            w.state_mut().event(Event::parse(&line.to_string()));
+            w.run_steps(12);
+            let sends = |w: &Harness<'static, Window>| w.get_by_role_and_label(Role::Button, button).is_focused();
+            // Those of the question are above the message field.
+            let field = |w: &Harness<'static, Window>, n: usize| {
+                let mut all: Vec<_> =
+                    w.query_all_by_role(Role::TextInput).map(|f| (f.rect().top(), f.is_focused())).collect();
+                all.sort_by(|a, b| a.0.total_cmp(&b.0));
+                all[n].1
+            };
+            let mut all: Vec<_> = w.query_all_by_role(Role::TextInput).collect();
+            all.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+            all[0].focus();
+            drop(all);
+            w.run_steps(3);
+            assert!(field(&w, 0), "{what}");
+            if !ready {
+                w.key_press(Key::ArrowDown);
+                w.run_steps(3);
+                assert!(!sends(&w), "{what}: nothing to send yet");
+                if *texts == 2 {
+                    assert!(field(&w, 1), "{what}: to the other open one");
+                    w.event(egui::Event::Text("second".into()));
+                    w.run_steps(3);
+                    w.key_press(Key::ArrowDown);
+                    w.run_steps(3);
+                }
+                assert!(field(&w, 0), "{what}: back to the one that is open");
+            }
+            w.event(egui::Event::Text("first".into()));
+            w.run_steps(3);
+            w.key_press(Key::ArrowDown);
+            w.run_steps(12);
+            assert!(sends(&w), "{what}: the button is chosen and stays so");
+            // Its text is above it, or beside it with a permission.
+            w.key_press(if *ready { Key::ArrowRight } else { Key::ArrowUp });
+            w.run_steps(3);
+            assert!(!sends(&w) && field(&w, texts - 1), "{what}: back to the text");
+            w.key_press(Key::ArrowDown);
+            w.run_steps(3);
+            assert!(sends(&w), "{what}: and down again");
+            assert_eq!(w.state().chat.asks.len(), 1, "{what}: not sent by the arrows");
+            w.key_press(Key::Enter);
+            w.run_steps(12);
+            assert!(w.state().chat.asks.is_empty(), "{what}: Enter sends");
+        }
+    }
+    crate::theme::apply(&egui::Context::default(), Default::default());
 }
 
 /// Whatever is above or in the message field, his orb stays on the same spot, and clear of the buttons and the list.

@@ -138,4 +138,12 @@ mod tests {
         assert_eq!((news.due(), news.due()), (Some(ours), None));
         assert_eq!(News::default().due(), None);
     }
+
+    #[test]
+    #[ignore = "asks the real GitHub, with the right of this PC to read it"]
+    fn live_release() {
+        let r = latest(&source(&std::env::current_exe().unwrap()).unwrap()).expect("network and the right to read it");
+        println!("{r:?}");
+        assert!(r.version >= [0, 45, 0] && r.page.unwrap().starts_with("https://github.com/"));
+    }
 }

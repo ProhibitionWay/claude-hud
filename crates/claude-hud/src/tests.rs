@@ -7125,9 +7125,15 @@ fn the_checks_are_on_the_settings_page_and_follow_the_defaults() {
         assert!(w.query_by_label("Cause check").is_none(), "the page stays short");
         w.get_by_label("CHECKS  ·  all on  ·  1 too large  ·  1 from mistakes").click();
         w.run_steps(12);
-        for text in
-            ["Design check", "Cause check", "Mistake rules", "Large note files", "Too large from", "Design documents"]
-        {
+        for text in [
+            "Design check",
+            "Cause check",
+            "Mistake rules",
+            "Close test programs",
+            "Large note files",
+            "Too large from",
+            "Design documents",
+        ] {
             assert!(w.query_all_by_label(text).count() > 0, "{look:?}: {text}");
         }
         assert!(w.query_by_label_contains("CLAUDE.md is large: 30 KB").is_some(), "{look:?}");
@@ -7150,7 +7156,7 @@ fn the_checks_are_on_the_settings_page_and_follow_the_defaults() {
     w.run_steps(12);
     assert_eq!(store.project(&one).checks.cause, Some(false), "saved at once");
     assert_eq!(store.project(&one).checks.design, None);
-    assert!(w.query_by_label_contains("3 of 4 on").is_some());
+    assert!(w.query_by_label_contains("4 of 5 on").is_some());
     w.get_by_label("Remove").scroll_to_me();
     w.run_steps(12);
     w.get_by_label("Remove").click();

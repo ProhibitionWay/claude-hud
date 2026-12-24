@@ -9,6 +9,7 @@ A switch counts at once, also in a conversation at work.
 | Cause check | When Claude says why something happens, it has to name the line of code that decides it. The app looks whether that line stands there; if not, Claude is sent back to read. Also in questions to the owner. |
 | Mistake rules | An error that comes up in 3 conversations of a project: Claude writes a rule against it. The app tries it on the calls of the last conversations, then lets it only watch for 5 more. No false alarm: it refuses such calls from then on and says what to do instead. One false alarm: it is off for good. The rules are on the settings page and can be removed there. |
 | Large note files | Says in the chat when a file that is in every conversation (`CLAUDE.md`, rules without `paths:`) is over 10 KB. Once, then again after a week or when it has grown by a tenth. |
+| Close test programs | Claude is told once in each conversation, and again after a compaction, to close a game, editor or server that it opened for a test once it no longer needs it. One that waits for the owner's own test stays open. Only told: the app ends no program itself, since it can't know whether one is still needed or whose it is. |
 
 ## How it works
 

@@ -1,5 +1,5 @@
 //! Checks of what Claude does, on in every project unless it is switched off there: the design check, the cause check, the rules
-//! from repeated mistakes, and the size of the note files. `docs/CHECKS.md`.
+//! from repeated mistakes, the size of the note files, and that test programs are closed. `docs/CHECKS.md`.
 //! Claude asks the app before and after its steps (hooks given with `initialize`), so nobody's own hooks or files are touched. The
 //! process that holds Claude answers, so it works without a window too. Whatever goes wrong here lets Claude go on.
 
@@ -27,6 +27,7 @@ pub struct Checks {
     pub cause: Option<bool>,
     pub mistakes: Option<bool>,
     pub sizes: Option<bool>,
+    pub close: Option<bool>,
     /// Folders or files with the design documents, with commas between. Empty: found by their names.
     pub docs: String,
     /// A note file larger than this is told, in KB.
@@ -43,14 +44,15 @@ impl Checks {
             cause: on("cause"),
             mistakes: on("mistakes"),
             sizes: on("sizes"),
+            close: on("close"),
             docs: v["docs"].as_str().unwrap_or_default().to_owned(),
             largest: v["largest"].as_u64().filter(|n| *n > 0),
         }
     }
 
     pub fn written(&self) -> Value {
-        json!({"design": self.design, "cause": self.cause, "mistakes": self.mistakes, "sizes": self.sizes, "docs": self.docs,
-            "largest": self.largest})
+        json!({"design": self.design, "cause": self.cause, "mistakes": self.mistakes, "sizes": self.sizes, "close": self.close,
+            "docs": self.docs, "largest": self.largest})
     }
 
     pub fn over(&self, defaults: &Checks) -> Checks {
@@ -59,6 +61,7 @@ impl Checks {
             cause: self.cause.or(defaults.cause),
             mistakes: self.mistakes.or(defaults.mistakes),
             sizes: self.sizes.or(defaults.sizes),
+            close: self.close.or(defaults.close),
             docs: if self.docs.trim().is_empty() { defaults.docs.clone() } else { self.docs.clone() },
             largest: self.largest.or(defaults.largest),
         }
@@ -92,6 +95,11 @@ const CAUSE_RULE: &str = "[Cause check] The user wants every cause proven from t
     guess, also in an AskUserQuestion prompt): first open the code that decides it, then add one line: Code: `file.rs:123` `the code on \
     that line`. The app compares it with the file. A log or a note shows what happened, not why. If the cause really is not in code, \
     write: No code: <what proves it>. If you have not found it yet, say \"I don't know the cause yet\" and go and read.";
+const CLOSE_RULE: &str = "[Close test programs] When you opened a program to test (game, editor, server, client) and no longer need it, close \
+    it, at the latest before you end your turn: it takes memory from the user. Leave it open only while a test of yours still uses it, or \
+    the user was asked for a manual test in it and has not finished; then say that it is open and why. Save first what is not saved. Close \
+    only what you started yourself, by its process id, never a program of the user or of another Claude. Not sure whose it is: leave it \
+    and ask.";
 const DESIGN_FORM: &str = "## Design check
 Covers: <the files or folders you are going to change, with commas between>
 User's view: <what the user of the result sees or does differently>
@@ -649,6 +657,7 @@ impl Judge {
             "PreCompact" => {
                 let mut s = self.session(session);
                 s["told"] = false.into();
+                s["told_close"] = false.into();
                 self.keep(session, &s);
                 None
             }
@@ -766,6 +775,11 @@ impl Judge {
                     news.push(design_rule(&docs, session));
                 }
             }
+        }
+        // Apart from the others: conversations from before it was there hear of it too.
+        if checks.close != Some(false) && s["told_close"] != true && self.files.has_code() {
+            s["told_close"] = true.into();
+            news.push(CLOSE_RULE.to_owned());
         }
         if s != before {
             self.keep(session, &s);
@@ -1044,11 +1058,11 @@ impl Looked {
 
 /// The line of the folded part. `now`: with the defaults.
 pub fn title(looked: Option<&Looked>, now: &Checks) -> String {
-    let on = [now.design, now.cause, now.mistakes, now.sizes].iter().filter(|c| **c != Some(false)).count();
+    let on = [now.design, now.cause, now.mistakes, now.sizes, now.close].iter().filter(|c| **c != Some(false)).count();
     let mut text = match on {
-        4 => "CHECKS  ·  all on".to_owned(),
+        5 => "CHECKS  ·  all on".to_owned(),
         0 => "CHECKS  ·  off".to_owned(),
-        n => format!("CHECKS  ·  {n} of 4 on"),
+        n => format!("CHECKS  ·  {n} of 5 on"),
     };
     let Some(l) = looked else { return text };
     let most = now.largest.unwrap_or(LARGEST) * 1024;
@@ -1081,6 +1095,9 @@ pub fn show(ui: &mut Ui, looked: Option<&mut Looked>, checks: &mut Checks, defau
         let about = "A mistake that Claude makes in several conversations becomes a rule that stops it. \
                      A new rule only watches at first";
         switch("Mistake rules", about, &mut checks.mistakes, of(|d| d.mistakes));
+        let about = "Claude closes a game, editor or server that it opened for a test once it no longer needs it. \
+                     One that waits for your own test stays open";
+        switch("Close test programs", about, &mut checks.close, of(|d| d.close));
         let about = "Tells you when a file that Claude reads in every conversation, such as CLAUDE.md, gets too large";
         switch("Large note files", about, &mut checks.sizes, of(|d| d.sizes));
         let sizes = [5_u64, 10, 15, 20, 30, 50].map(|n| (n.to_string(), format!("{n} KB"), String::new()));

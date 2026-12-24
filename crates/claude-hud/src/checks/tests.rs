@@ -116,6 +116,26 @@ fn a_cause_needs_its_line_of_code() {
 }
 
 #[test]
+fn claude_is_told_to_close_its_test_programs() {
+    let place = Place::new();
+    let told = |a: Value| a.to_string().contains("[Close test programs]");
+    let mut ask = place.judge();
+    assert!(told(ask(says("test it"))));
+    assert!(!told(ask(says("again"))), "once");
+    ask(json!({"hook_event_name": "PreCompact"}));
+    assert!(told(ask(says("go on"))), "the summary may have dropped it");
+    let other = |id: &str| json!({"hook_event_name": "UserPromptSubmit", "prompt": "test it", "session_id": id});
+    // A conversation that was told the other rules by a version without this one.
+    let from_before = place.store.0.as_ref().unwrap().join("checks/sessions/s2.json");
+    write(from_before, r#"{"told":true}"#).unwrap();
+    let answer = ask(other("s2"));
+    assert!(!answer.to_string().contains("[Cause check]") && told(answer));
+    place.choose(Checks { close: Some(false), ..Checks::default() });
+    let answer = ask(other("s3"));
+    assert!(answer.to_string().contains("[Cause check]") && !told(answer));
+}
+
+#[test]
 fn the_words_of_the_owner_count_and_not_what_the_app_adds() {
     let place = Place::new();
     let mut ask = place.judge();

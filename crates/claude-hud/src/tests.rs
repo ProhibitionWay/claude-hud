@@ -1422,8 +1422,12 @@ fn the_side_panel_collapses_to_a_high_button() {
     assert!(button.top() >= orb.bottom() && (button.center().x - orb.center().x).abs() < 2.0, "{orb} {button}");
     let field = |w: &Harness<'static, Window>| w.get_by_role(egui::accesskit::Role::MultilineTextInput).rect().left();
     let before = field(&w);
+    w.get_by_label("Project settings").click();
+    w.run_steps(12);
+    assert!(w.state().page.is_some());
     w.get_by_label("Collapse").click();
     w.run_steps(12);
+    assert!(w.state().page.is_none(), "the settings close with it");
     assert!(w.query_by_label("New chat").is_none() && field(&w) < before);
     let r = w.get_by_label("Show the side panel").rect();
     assert!(r.width() < 30.0 && r.height() > 600.0, "{r}");
@@ -1435,6 +1439,33 @@ fn the_side_panel_collapses_to_a_high_button() {
     w.get_by_label("Show the side panel").click();
     w.run_steps(12);
     assert!(w.query_by_label("New chat").is_some() && (field(&w) - before).abs() < 1.0, "as wide as before");
+}
+
+#[test]
+fn the_modes_are_under_the_buttons() {
+    use crate::autorun::Mode;
+    let (dir, [one]) = folders(["one"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let start = Start { store: store.clone(), ..no_claude() };
+    let mut w = windows(start, Restart::Nothing, Kept::default(), Some(one.clone()));
+    w.run_steps(12);
+    let send = w.get_by_label("Send").rect();
+    let radio = |w: &Harness<'static, Window>, name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
+    let (off, run) = (radio(&w, "Off"), radio(&w, "Auto-Compact-AutoRun"));
+    assert!((0.0..8.0).contains(&(off.top() - send.bottom())), "close under it: {send} {off}");
+    assert!(run.right() <= send.right() + 1.0 && run.left() > off.right(), "{send} {run}");
+    w.get_by_role_and_label(egui::Role::RadioButton, "Auto-Compact-AutoRun").click();
+    w.run_steps(3);
+    w.get_by_role_and_label(egui::Role::CheckBox, "Get it done").click();
+    w.run_steps(3);
+    let kept = store.project(&one);
+    assert_eq!((kept.auto, kept.agents), (Some(Mode::Run), Some(true)));
+    assert!(w.state().chat.auto.mode == Mode::Run && w.state().chat.auto.agents, "at once");
+    w.get_by_role_and_label(egui::Role::RadioButton, Mode::default().name()).click();
+    w.run_steps(3);
+    w.get_by_role_and_label(egui::Role::CheckBox, "Get it done").click();
+    w.run_steps(3);
+    assert_eq!(store.project(&one), Choices::default(), "the default of the app is no choice");
 }
 
 #[test]
@@ -3123,9 +3154,7 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
         (a.mode, a.limit(), a.agents)
     };
     assert_eq!(now(&w), (Mode::Compact, 300_000, false), "the app's defaults");
-    for gone in ["Auto mode", "Get it done", "Context limit"] {
-        assert!(w.query_by_label(gone).is_none(), "{gone} is not at the message field");
-    }
+    assert!(w.query_by_label("Context limit").is_none(), "only in the settings");
     w.get_by_label("Project settings").click();
     w.run_steps(12);
     for (name, preset, choice) in [
@@ -3136,7 +3165,8 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
         w.get_by_role_and_label(egui::accesskit::Role::ComboBox, name).click();
         w.run_steps(12);
         w.get_by_label(preset);
-        w.get_by_label(choice).click();
+        // Under the message field there is one of the same name; the list is on top.
+        w.get_all_by_label(choice).last().unwrap().click();
         w.run_steps(12);
     }
     let mine = Choices { auto: Some(Mode::Run), agents: Some(true), ..limit(150_000) };
@@ -3201,11 +3231,24 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
             let (add, send) = (w.get_by_label("Add file").rect(), w.get_by_label("Send").rect());
             assert!(send.max.x <= width && context.max.y <= height && mode.max.y <= height, "cut off at {width}");
             assert!([context, mode].iter().all(|r| !r.intersects(add) && !r.intersects(send)), "covered at {width}");
+            let shown = w.query_by_role_and_label(egui::Role::CheckBox, "Get it done").map(|n| n.rect());
+            assert_eq!(shown.is_some(), height > 420.0, "the options, at {width} x {height}");
+            if let Some(done) = shown {
+                let radio = |name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
+                let options = [radio("Off"), radio("Auto-Restart"), radio("Auto-Compact-AutoRun"), done];
+                assert!(
+                    options.iter().all(|r| r.max.x <= width && r.max.y <= height),
+                    "{options:?} cut off at {width}"
+                );
+                let others = [context, mode, add, send].map(|r| r.shrink(1.0));
+                let free = |r: &egui::Rect| others.iter().all(|o| !o.intersects(r.shrink(1.0)));
+                assert!(options.iter().all(free), "{options:?} cover something at {width}");
+            }
             if width > 1100.0 || width > 900.0 && !commands {
                 assert!(context.max.x < add.min.x && context.min.y > height - 200.0, "beside the field at {width}");
                 let pace = w.get_by_label("Pace: –").rect();
                 assert!(pace.max.y < add.min.y && (mode.center().y - add.center().y).abs() < 4.0, "in line at {width}");
-                assert!(add.max.y > height - 20.0, "no empty space below at {width}");
+                assert!(shown.unwrap().max.y > height - 20.0, "no empty space below at {width}");
                 let (first, last) = (w.get_by_label("Terminal").rect(), w.get_by_label("J.A.R.V.I.S").rect());
                 let near = |a: f32, b: f32| (a - b).abs() < 1.0;
                 assert!(near(context.min.y - first.min.y, last.max.y - pace.max.y), "as high as the card at {width}");
@@ -3213,6 +3256,27 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
             }
             let buttons = ["Terminal", "Changes", "Commands", "J.A.R.V.I.S"].map(|n| w.get_by_label(n).rect().size());
             assert!(buttons.iter().all(|s| (*s - buttons[0]).length() < 1.0), "of one size: {buttons:?}");
+        }
+    }
+}
+
+#[test]
+fn nothing_is_covered_in_the_look_of_a_terminal() {
+    let mut w = window(Start { look: crate::theme::Look::Terminal, ..no_claude() });
+    w.state_mut().chat.auto.tokens = Some(126_000);
+    w.state_mut().chat.mode = Some("auto".into());
+    for (width, height) in [(640.0, 430.0), (960.0, 480.0), (1083.0, 553.0), (1900.0, 800.0)] {
+        for narrow in [false, true] {
+            w.state_mut().pane.narrow = narrow;
+            w.set_size(egui::vec2(width, height));
+            w.run_steps(12);
+            let mode = w.get_by_label_contains("auto mode on").rect();
+            let context = w.get_by_label_contains("Context ").rect();
+            let radio = |name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
+            let done = w.get_by_role_and_label(egui::Role::CheckBox, "Get it done").rect();
+            let right = [w.get_by_label("Send").rect(), radio("Off"), radio("Auto-Restart"), radio("Auto-Run"), done];
+            assert!(right.iter().chain([&mode]).all(|r| r.max.x <= width && r.max.y <= height), "cut off at {width}");
+            assert!(right.iter().all(|r| !r.intersects(mode) && !r.intersects(context)), "covered at {width} {narrow}");
         }
     }
 }
@@ -4707,6 +4771,7 @@ fn servers_are_turned_off_for_all_projects_or_for_one() {
     let store = Store(Some(dir.path().join("kept")));
     let defaults = Choices { servers: [("elsewhere".into(), false)].into(), ..Choices::default() };
     let mut w = window(Start { cwd: one.clone(), store: store.clone(), defaults, ..no_claude() });
+    w.set_size(egui::vec2(1200.0, 900.0)); // room for all rows
     w.run_steps(12);
     w.state_mut().toggle_page();
     wait(&mut w, |a| a.page.as_ref().unwrap().known.is_some());

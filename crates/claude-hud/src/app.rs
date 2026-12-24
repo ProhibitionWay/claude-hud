@@ -40,6 +40,22 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+/// A window lower than this shows no options under the message field.
+const LOW: f32 = 420.0;
+/// Height of a row of the options under the message field.
+const OPTION: f32 = 18.0;
+const HELPERS: &str = "Get it done";
+
+/// How wide the options under the message field are: three modes, then two and the box for helpers.
+fn by_itself_columns(ui: &Ui) -> [f32; 2] {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let wide = |text: &str| ui.painter().layout_no_wrap(text.into(), font.clone(), theme::text()).size().x;
+    let more = ui.spacing().icon_width + ui.spacing().icon_spacing + 2.0;
+    let names = autorun::Mode::ALL.map(|m| wide(m.name()));
+    let most = |all: &[f32]| all.iter().copied().fold(0.0, f32::max) + more;
+    [most(&names[..3]) + 14.0, most(&[names[3], names[4], wide(HELPERS)])]
+}
+
 const MODE_AND_MODEL: &str =
     "The model, and what Claude may do without asking. Shift+Tab in the message field changes it here";
 
@@ -338,6 +354,8 @@ pub struct App {
     terminal_open: bool,
     /// Jarvis is on. The window tells it and looks after drawing whether it was changed: each has its own choice.
     pub jarvis_on: bool,
+    /// Upper edge of the buttons under the message field.
+    buttons_at: f32,
     /// The side panel is only a narrow button. As with Jarvis, each window has its own choice.
     pub narrow: bool,
     draft_options: options::Draft,
@@ -503,6 +521,7 @@ impl App {
             terminal: None,
             terminal_open: false,
             jarvis_on: false,
+            buttons_at: 0.0,
             narrow: false,
             first: None,
             draft_options: options::Draft::default(),
@@ -2613,9 +2632,14 @@ impl App {
                 }
             });
         });
-        let r = ui.put(collapse, egui::Button::new("Collapse").truncate());
+        let r = ui.put(collapse, egui::Button::new("◀ Collapse").truncate());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Collapse"));
         if r.on_hover_text("Makes this panel a narrow button at the edge").clicked() {
             self.narrow = true;
+            // Its button goes away with the panel.
+            if self.page.is_some() {
+                self.toggle_page();
+            }
         }
         if terminal {
             self.toggle_terminal();
@@ -2689,11 +2713,15 @@ impl App {
 
     /// As in a terminal: the bars under the message field, and the buttons at their right.
     fn below_plain(&mut self, ui: &mut Ui, rows: &[gauges::Row]) {
-        const BUTTONS: f32 = 290.0;
         self.bottom(ui, 0.0);
-        let row = ui.min_rect().bottom() - 4.0 - ui.spacing().interact_size.y;
         let left = ui.max_rect().left() + plain::indent(ui);
-        let size = egui::vec2((ui.max_rect().right() - BUTTONS - left).max(120.0), ui.max_rect().bottom() - row);
+        let buttons = self.by_itself_size(ui).x + 16.0;
+        let (mut row, mut width) = (self.buttons_at, ui.max_rect().right() - buttons - left);
+        if width < 300.0 {
+            // No room beside them: below.
+            (row, width) = (ui.min_rect().bottom() + 2.0, ui.max_rect().right() - left);
+        }
+        let size = egui::vec2(width, (ui.max_rect().bottom() - row).max(0.0));
         let place = egui::Rect::from_min_size(egui::pos2(left, row), size);
         ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -2701,6 +2729,63 @@ impl App {
             self.state_plain(ui);
         });
         ui.add_space(4.0);
+    }
+
+    /// The widths of the two columns of `by_itself` together, and the height of its three rows.
+    fn by_itself_size(&self, ui: &Ui) -> egui::Vec2 {
+        let [a, b] = by_itself_columns(ui);
+        egui::vec2(a + b, 3.0 * OPTION)
+    }
+
+    /// Close under the buttons: how Claude works by itself in this project. The same choices as in its settings.
+    fn by_itself(&mut self, ui: &mut Ui) {
+        // In a very low window the conversation needs the place. They are also in the project settings.
+        if ui.ctx().content_rect().height() < LOW {
+            return;
+        }
+        let size = self.by_itself_size(ui);
+        ui.add_space(-ui.spacing().item_spacing.y + 2.0);
+        let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), size.y), egui::Sense::hover());
+        let left = (row.right() - size.x).max(row.left());
+        let [first, _] = by_itself_columns(ui);
+        let place = |n: usize| {
+            let at = egui::vec2(if n < 3 { 0.0 } else { first }, (n % 3) as f32 * OPTION);
+            let end = if n < 3 { left + first } else { row.right() };
+            let min = egui::pos2(left, row.top()) + at;
+            egui::Rect::from_min_max(min, egui::pos2(end.max(min.x), min.y + OPTION))
+        };
+        let (now, app) = (self.wants(), &self.start.defaults);
+        let (was, helpers) = (now.auto.unwrap_or_default(), now.agents.unwrap_or_default());
+        let (mut mode, mut agents) = (was, helpers);
+        let mut cell = |n: usize, add: &mut dyn FnMut(&mut Ui)| {
+            let layout = Layout::left_to_right(Align::Center);
+            let mut ui =
+                ui.new_child(egui::UiBuilder::new().id_salt(("by itself", n)).max_rect(place(n)).layout(layout));
+            ui.spacing_mut().interact_size.y = OPTION;
+            ui.spacing_mut().button_padding.y = 0.0;
+            add(&mut ui);
+        };
+        for (n, one) in autorun::Mode::ALL.into_iter().enumerate() {
+            let name = RichText::new(one.name()).small();
+            cell(n, &mut |ui| drop(ui.radio_value(&mut mode, one, name.clone()).on_hover_text(one.about())));
+        }
+        let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
+        let name = RichText::new(HELPERS).small();
+        cell(5, &mut |ui| drop(ui.checkbox(&mut agents, name.clone()).on_hover_text(about)));
+        if (mode, agents) == (was, helpers) {
+            return;
+        }
+        // What the app has as its default is no choice of the project.
+        let (auto, many) = (app.auto.unwrap_or_default(), app.agents.unwrap_or_default());
+        let mut mine = self.mine.clone();
+        if mode != was {
+            mine.auto = Some(mode).filter(|m| *m != auto);
+        }
+        if agents != helpers {
+            mine.agents = Some(agents).filter(|a| *a != many);
+        }
+        self.choose(mine);
+        self.want_focus = true;
     }
 
     fn state_plain(&self, ui: &mut Ui) {
@@ -3093,6 +3178,7 @@ impl App {
             self.voice.iter().for_each(Voice::stop);
             self.want_focus = true;
         }
+        self.buttons_at = ui.cursor().top();
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 send |= ui.button(RichText::new("Send").color(theme::accent())).clicked();
@@ -3146,6 +3232,7 @@ impl App {
                 }
             });
         });
+        self.by_itself(ui);
         if send && self.voice.take().is_some() {
             // The last words go along, as far as they were understood.
             let guess = std::mem::take(&mut self.guess);

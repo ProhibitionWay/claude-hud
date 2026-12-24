@@ -1,7 +1,7 @@
 //! The look "Claude terminal": the conversation, the message field and the bars drawn as Claude Code does it in a terminal.
 
 use crate::{
-    chat::{Detail, Item, Shell, Tool, images, summary},
+    chat::{Detail, Item, Shell, Tool, images},
     gauges::Row,
     theme,
     view::{self, Cache},
@@ -14,8 +14,6 @@ use std::time::Duration;
 
 /// Free space above each entry; with that between two widgets nearly an empty line.
 pub const LINE: f32 = 9.0;
-/// Lines of a result that are shown before it is opened.
-const FEW: usize = 3;
 
 fn body(ui: &Ui) -> FontId {
     TextStyle::Body.resolve(ui.style())
@@ -91,10 +89,7 @@ pub fn span(time: Duration) -> String {
 /// One item, or quiet steps as one line that opens.
 pub fn unit(ui: &mut Ui, cache: &mut Cache, items: &[Item], detail: Detail) {
     let tools: Vec<&Tool> = items.iter().filter_map(|i| if let Item::Tool(t) = i { Some(t) } else { None }).collect();
-    let quiet = |t: &Tool| {
-        t.result.as_ref().is_some_and(|r| !r.is_error) && !view::is_edit(&t.input) && !t.input["content"].is_string()
-    };
-    if tools.is_empty() || detail == Detail::Everything || tools.len() == 1 && !quiet(tools[0]) {
+    if tools.len() < 2 || detail == Detail::Everything {
         for i in items.iter().filter(|i| detail != Detail::Normal || !matches!(i, Item::Thinking(_))) {
             item(ui, cache, i, detail);
         }
@@ -146,47 +141,34 @@ pub fn reply(ui: &mut Ui, cache: &mut Cache, text: &str) {
     beside(ui, "●", theme::strong(), |ui| view::markdown(ui, &mut cache.md, text));
 }
 
-/// The first lines, and how many more there are.
-fn few(text: &str) -> String {
-    let lines: Vec<&str> = text.trim_end().lines().collect();
-    let mut shown = lines.iter().take(FEW).map(|l| l.chars().take(300).collect()).collect::<Vec<String>>();
-    if lines.len() > FEW {
-        shown.push(format!("… +{} lines", lines.len() - FEW));
-    }
-    shown.join("\n")
-}
-
 fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
     let color = match &t.result {
         None => theme::dim(),
         Some(r) if r.is_error => theme::bad(),
         Some(_) => theme::good(),
     };
-    let text = |key: &str| t.input[key].as_str();
-    let title = match text("description").filter(|_| text("command").is_some()) {
-        Some(about) => about.to_owned(),
-        None => format!("{}({})", t.name, summary(&t.input)),
+    let title = match view::title(t) {
+        (name, about) if about.is_empty() || view::says(t) => {
+            if about.is_empty() {
+                name
+            } else {
+                about
+            }
+        }
+        (name, about) => format!("{name}({about})"),
     };
     beside(ui, "●", color, |ui| {
         let open = opens(ui, ui.scope_id().with((&t.id, all)), all || view::is_edit(&t.input), &title, theme::strong());
         beside(ui, "└", theme::dim(), |ui| {
             if open {
                 ui.push_id("input", |ui| view::input(ui, &t.name, &t.input));
-            } else if let Some(command) = text("command") {
-                ui.label(RichText::new(few(&format!("$ {command}"))).color(theme::dim()));
+                view::inner(ui, t);
+                view::result(ui, t);
+            } else {
+                view::gist(ui, t);
             }
-            for line in &t.inner {
-                ui.label(RichText::new(line).color(theme::dim()));
-            }
+            view::sent(ui, cache, t);
             let Some(r) = &t.result else { return };
-            if !r.text.is_empty() && (r.is_error || !view::is_edit(&t.input)) {
-                if open {
-                    view::output(ui, &r.text, r.is_error);
-                } else {
-                    let color = if r.is_error { theme::bad() } else { theme::dim() };
-                    ui.label(RichText::new(few(&r.text)).color(color));
-                }
-            }
             cache.pictures(ui, images(&r.content));
         });
     });
@@ -231,13 +213,16 @@ pub fn status(ui: &mut Ui, doing: &str, time: Duration) {
 
 pub fn worked(ui: &mut Ui, time: Duration) {
     ui.add_space(LINE);
-    beside(ui, "✻", theme::dim(), |ui| {
-        ui.label(RichText::new(format!("Worked for {}", span(time))).color(theme::dim()));
-    });
+    let text = RichText::new(format!("Worked for {}", span(time))).color(theme::dim());
+    if theme::terminal() {
+        beside(ui, "✻", theme::dim(), |ui| ui.label(text));
+    } else {
+        ui.label(text.small());
+    }
 }
 
-/// A line over the whole width, above and below the message field.
-pub fn rule(ui: &mut Ui, name: Option<&str>) {
+/// A line over the whole width, above and below the message field. Returns where it begins.
+pub fn rule(ui: &mut Ui, name: Option<&str>) -> f32 {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 12.0), Sense::hover());
     let (paint, line) = (ui.painter(), Stroke::new(1.0, theme::rule()));
     let mut end = rect.right();
@@ -250,12 +235,13 @@ pub fn rule(ui: &mut Ui, name: Option<&str>) {
         end = left;
     }
     paint.hline(rect.left()..=end, rect.center().y, line);
+    rect.center().y - 0.5 * line.width
 }
 
 /// `[####----------------]`
-pub fn bar(share: f64) -> String {
-    let full = (share.clamp(0.0, 1.0) * 20.0).round() as usize;
-    format!("[{}{}]", "#".repeat(full), "-".repeat(20 - full))
+pub fn bar(share: f64, cells: usize) -> String {
+    let full = (share.clamp(0.0, 1.0) * cells as f64).round() as usize;
+    format!("[{}{}]", "#".repeat(full), "-".repeat(cells - full))
 }
 
 /// The colour of what a bar tells.
@@ -272,23 +258,27 @@ pub fn hue(row: &Row) -> Color32 {
     }
 }
 
-/// The bars as lines of text.
+/// The bars as lines of text. All that they tell is there: with little room it is said shorter, then the bars get shorter.
 pub fn gauges(ui: &mut Ui, rows: &[Row]) {
     let wide = ui.available_width();
-    for (i, row) in rows.iter().enumerate() {
-        let pace = row.even.is_some();
+    let line = |row: &Row, cells: usize, tight: bool| {
         let color = hue(row);
-        let name = row.name.split(' ').next_back().unwrap_or_default();
-        let mut text = format!("{name:<8}");
-        if !pace {
-            text += &format!("{} ", bar(row.used));
+        let mut start = format!("{:<8}", row.name.split(' ').next_back().unwrap_or_default());
+        if row.even.is_none() {
+            start += &format!("{} ", bar(row.used, cells));
         }
         let mut job = LayoutJob::default();
-        for (n, (part, _)) in row.texts.iter().enumerate() {
+        for (n, (part, _)) in row.said(tight).iter().enumerate() {
             let (part, color) =
-                if n == 0 { (format!("{text}{part}"), color) } else { (format!("  {part}"), theme::dim()) };
+                if n == 0 { (format!("{start}{part}"), color) } else { (format!("  {part}"), theme::dim()) };
             job.append(&part, 0.0, egui::TextFormat::simple(body(ui), color));
         }
+        job
+    };
+    let fits = |job: LayoutJob| ui.fonts_mut(|f| f.layout_job(job)).size().x <= wide;
+    let cells = [20, 15, 10].into_iter().find(|c| rows.iter().all(|r| fits(line(r, *c, true)))).unwrap_or(10);
+    let jobs: Vec<LayoutJob> = rows.iter().map(|r| line(r, cells, !fits(line(r, cells, false)))).collect();
+    for (i, (mut job, row)) in jobs.into_iter().zip(rows).enumerate() {
         job.wrap = egui::text::TextWrapping::truncate_at_width(wide);
         let r = ui.push_id(("gauge", i), |ui| ui.add(Label::new(job).selectable(false).sense(Sense::hover()))).inner;
         r.on_hover_text(&row.about);
@@ -328,10 +318,10 @@ mod tests {
         assert_eq!(told(&["Bash"]), "Ran 1 shell command");
         assert_eq!(told(&["Bash", "Read", "PowerShell", "Read"]), "Ran 2 shell commands, read 2 files");
         assert_eq!(told(&["Skill", "Grep"]), "Used Skill, searched for 1 pattern");
-        assert_eq!(bar(0.93), "[###################-]");
-        assert_eq!(bar(0.17), "[###-----------------]");
-        assert_eq!((bar(-1.0).len(), bar(2.0).len()), (22, 22));
+        assert_eq!(bar(0.93, 20), "[###################-]");
+        assert_eq!(bar(0.17, 20), "[###-----------------]");
+        assert_eq!((bar(-1.0, 20).len(), bar(2.0, 20).len()), (22, 22));
         assert_eq!(span(Duration::from_secs(829)), "13m 49s");
-        assert_eq!(few("a\nb\nc\nd\ne"), "a\nb\nc\n… +2 lines");
+        assert_eq!(view::few("a\nb\nc\nd\ne"), "a\nb\nc\n… +2 lines");
     }
 }

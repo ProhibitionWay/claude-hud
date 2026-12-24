@@ -1,7 +1,7 @@
 //! Draws one part of a conversation.
 
 use crate::{
-    chat::{Detail, Item, Shell, Tool, images, summary},
+    chat::{self, Detail, Item, Shell, Tool, images, summary},
     rules,
     table::{self, Part},
     theme,
@@ -11,9 +11,14 @@ use eframe::egui::{self, Color32, Frame, Label, RichText, ScrollArea, Stroke, Te
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 const MAX_SHOWN: usize = 20_000;
+/// Lines of a command or a result that are shown before it is opened.
+const FEW: usize = 3;
 
 /// What drawing a conversation keeps from frame to frame. Goes with the conversation.
 #[derive(Default)]
@@ -21,6 +26,8 @@ pub struct Cache {
     pub md: CommonMarkCache,
     /// By where the data stands in memory: it does not move while the conversation has it. `None`: not a picture we can read.
     pictures: HashMap<(usize, usize), Option<egui::TextureHandle>>,
+    /// Those of files that Claude has sent.
+    files: HashMap<PathBuf, Option<egui::TextureHandle>>,
     /// The frame in which the last one was made.
     made: u64,
     /// The picture that was clicked, over the whole window.
@@ -56,14 +63,43 @@ impl Cache {
                 }
                 match &self.pictures[&key] {
                     Some(p) => {
-                        let small = egui::Image::new(p).max_size(SMALL).corner_radius(4).alt_text("Picture");
-                        let r = ui.add(small.sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::ZoomIn);
-                        if r.on_hover_text("Click to see it large").clicked() {
-                            self.large = texture(ui.ctx(), data, WHOLE);
-                            ui.ctx().request_repaint();
+                        if small(ui, p) {
+                            self.enlarge(ui.ctx(), data);
                         }
                     }
                     None => drop(ui.label(RichText::new("A picture that can't be shown").small().color(theme::dim()))),
+                }
+            }
+        });
+    }
+
+    /// The files that Claude has sent: pictures as such, others by name.
+    fn files(&mut self, ui: &mut Ui, all: &[PathBuf]) {
+        ui.horizontal_wrapped(|ui| {
+            for path in all {
+                if !claude_media::is_picture(path) {
+                    file(ui, path);
+                    continue;
+                }
+                if !self.files.contains_key(path) {
+                    let frame = ui.ctx().cumulative_frame_nr();
+                    if self.made == frame {
+                        ui.spinner();
+                        ui.ctx().request_repaint();
+                        continue;
+                    }
+                    self.made = frame;
+                    let made = claude_media::preview_file(path, SHARP).ok().map(|p| load(ui.ctx(), p));
+                    self.files.insert(path.clone(), made);
+                }
+                match &self.files[path] {
+                    Some(p) => {
+                        if small(ui, p) {
+                            self.large = claude_media::preview_file(path, WHOLE).ok().map(|p| load(ui.ctx(), p));
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                    None => file(ui, path),
                 }
             }
         });
@@ -108,9 +144,32 @@ impl Cache {
 
 /// `None`: not a picture we can read.
 fn texture(ctx: &egui::Context, data: &str, longest: u32) -> Option<egui::TextureHandle> {
-    let (size, rgba) = claude_media::preview(data, longest).ok()?;
+    Some(load(ctx, claude_media::preview(data, longest).ok()?))
+}
+
+fn load(ctx: &egui::Context, (size, rgba): ([usize; 2], Vec<u8>)) -> egui::TextureHandle {
     let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
-    Some(ctx.load_texture("picture", image, egui::TextureOptions::LINEAR))
+    ctx.load_texture("picture", image, egui::TextureOptions::LINEAR)
+}
+
+/// A picture in the chat. Returns whether it was clicked.
+fn small(ui: &mut Ui, p: &egui::TextureHandle) -> bool {
+    let small = egui::Image::new(p).max_size(SMALL).corner_radius(4).alt_text("Picture");
+    let r = ui.add(small.sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::ZoomIn);
+    r.on_hover_text("Click to see it large").clicked()
+}
+
+/// A file by its name; a click shows it in its folder.
+fn file(ui: &mut Ui, path: &Path) {
+    let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+    let there = path.is_file();
+    let r = ui.add_enabled(there, egui::Button::new(name));
+    let r = r.on_disabled_hover_text(format!("{}\nIt is no longer there", path.display()));
+    if r.on_hover_text(format!("{}\nClick to see it in its folder", path.display())).clicked() {
+        use std::os::windows::process::CommandExt;
+        let arg = format!("/select,\"{}\"", path.display());
+        let _ = std::process::Command::new("explorer.exe").raw_arg(arg).spawn();
+    }
 }
 
 pub fn card(line: Color32) -> Frame {
@@ -295,29 +354,103 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
         let font = egui::TextStyle::Body.resolve(ui.style());
         let mut add = |text: String, color| title.append(&text, 0.0, egui::TextFormat::simple(font.clone(), color));
         add(format!("{mark} "), color);
-        add(format!("{}  ", t.name), theme::accent());
-        add(summary(&t.input), theme::dim());
-        egui::CollapsingHeader::new(one_line(ui, title))
+        let (name, about) = self::title(t);
+        add(format!("{name}  "), theme::accent());
+        add(about, theme::dim());
+        let steps = egui::CollapsingHeader::new(one_line(ui, title))
             .id_salt((&t.id, all))
             .default_open(all || is_edit(&t.input))
             .show(ui, |ui| {
                 // Its boxes and those of the result need different ids, else they scroll together.
                 ui.push_id("input", |ui| input(ui, &t.name, &t.input));
-                for line in &t.inner {
-                    ui.label(RichText::new(format!("› {line}")).small().color(theme::dim()));
-                }
-                if let Some(r) = &t.result
-                    && !r.text.is_empty()
-                    && (r.is_error || !is_edit(&t.input))
-                {
+                inner(ui, t);
+                if t.result.is_some() {
                     ui.separator();
-                    output(ui, &r.text, r.is_error);
                 }
+                result(ui, t);
             });
+        if steps.body_returned.is_none() {
+            gist(ui, t);
+        }
+        sent(ui, cache, t);
         if let Some(r) = &t.result {
             cache.pictures(ui, images(&r.content));
         }
     });
+}
+
+/// Whether Claude has said in words what its command does.
+pub fn says(t: &Tool) -> bool {
+    t.input["command"].is_string() && t.input["description"].is_string()
+}
+
+/// The name of a tool and what it does, for its title. The looks draw what is below here too, so they tell the same.
+pub fn title(t: &Tool) -> (String, String) {
+    let files = t.input["files"].as_array().filter(|_| !chat::sent(t).is_empty());
+    let about = match (files, t.input["description"].as_str().filter(|_| says(t))) {
+        (Some(files), _) => format!("{} file{}", files.len(), if files.len() == 1 { "" } else { "s" }),
+        (None, Some(about)) => about.to_owned(),
+        (None, None) => summary(&t.input),
+    };
+    (t.name.clone(), about)
+}
+
+/// The first lines, and how many more there are.
+pub fn few(text: &str) -> String {
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    let mut shown = lines.iter().take(FEW).map(|l| l.chars().take(300).collect()).collect::<Vec<String>>();
+    if lines.len() > FEW {
+        shown.push(format!("… +{} lines", lines.len() - FEW));
+    }
+    shown.join("\n")
+}
+
+fn quiet(text: String, color: Color32) -> RichText {
+    let text = RichText::new(text).color(color);
+    if theme::terminal() { text } else { text.monospace() }
+}
+
+/// What a tool did, before it is opened: the start of its command and of its result.
+pub fn gist(ui: &mut Ui, t: &Tool) {
+    if let Some(command) = t.input["command"].as_str() {
+        ui.label(quiet(few(&format!("$ {command}")), theme::dim()));
+    }
+    inner(ui, t);
+    if let Some(r) = told(t) {
+        ui.label(quiet(few(&r.text), if r.is_error { theme::bad() } else { theme::dim() }));
+    }
+}
+
+/// The steps of an agent.
+pub fn inner(ui: &mut Ui, t: &Tool) {
+    for line in &t.inner {
+        ui.label(quiet(line.clone(), theme::dim()));
+    }
+}
+
+/// All of the result.
+pub fn result(ui: &mut Ui, t: &Tool) {
+    if let Some(r) = told(t) {
+        output(ui, &r.text, r.is_error);
+    }
+}
+
+/// The result, if it says more than what is there already.
+fn told(t: &Tool) -> Option<&claude_link::ToolResult> {
+    let known = is_edit(&t.input) || !chat::sent(t).is_empty();
+    t.result.as_ref().filter(|r| !r.text.is_empty() && (r.is_error || !known))
+}
+
+/// The files that Claude has sent, with what it says about them.
+pub fn sent(ui: &mut Ui, cache: &mut Cache, t: &Tool) {
+    let files = chat::sent(t);
+    if files.is_empty() {
+        return;
+    }
+    if let Some(about) = t.input["caption"].as_str() {
+        ui.label(about);
+    }
+    cache.files(ui, &files);
 }
 
 pub fn is_edit(input: &Value) -> bool {

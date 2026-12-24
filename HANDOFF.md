@@ -3,7 +3,7 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.42.0 (text: `select.rs`); admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. What is not native works in the `claude` tab: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.43.0 (text: `select.rs`); admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 **The owner works on this app inside this app** (since 2026-12-23): the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1` does it, `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).
@@ -25,8 +25,7 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - `alone.rs`, `claude-link/src/keeper.rs`, `link.rs`, `pipe.rs`, `console.rs`, `tray.rs`: the keeper (`--keep`) outlives the app: `docs/KEEPER.md`.
 - `chat.rs` events to items (no drawing), `Chat::waiting`: sent but not read yet (`App::waiting` draws, `take_back`), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
 - `theme.rs` the looks (`Look`, `Palette`; colours are functions, `wear` switches); `plain.rs` draws "Claude terminal"; `App::narrow`: side panel collapsed.
-- `overview.rs` the list of all conversations (Ctrl+Shift+O), `find.rs` + `history::search` the search (Ctrl+F), `watch.rs` output of background
-  work, `away.rs` "While you were away" (after 10 minutes without mouse or key in the project).
+- `overview.rs`, `find.rs` (search), `watch.rs`, `away.rs`.
 - `options.rs`, `jarvis.rs`: archive, "Map lines, v0.30.0".
 - Smaller files: `docs/archive/2026-12-23.md`, "Smaller files".
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
@@ -42,12 +41,11 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - Picture of the window, always hidden:
   `pwsh -File tools/hidden.ps1 '"<folder>" --model haiku --say "..." --shot "out.png"'` (quits by itself);
   `--page` opens the project settings, `--settings` those of the app; `--demo` shows all of Jarvis; `--terminal "command"` opens the terminal section and runs it; `--file F` puts a file in the message; `--say /diff` shows the changes.
-
 - Closing the real app (keeper, setting, icon): `pwsh -File tools/close.ps1`; its own `--home`, so the owner's chats are safe.
 
 ## Not checked
 - The "Admin" switch with a real yes to Windows: `docs/KEEPER.md`, "Real check".
-- Voice with real speech (tests never open the owner's microphone): Windows' "Online speech recognition" was still off on 2026-12-23.
+- Voice with real speech: Windows' "Online speech recognition" was still off on 2026-12-23.
 - More by hand: the archive, "Handoff, v0.34.0" and "Not checked, v0.21.0"; end of `docs/KEEPER.md`.
 
 ## Known gaps

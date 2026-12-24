@@ -1325,10 +1325,9 @@ impl Window {
             _ if p.blank() => NEW_TAB.into(),
             _ => name.clone(),
         };
-        // A tab with a name of the owner's says that, and shows these rights by its colour.
-        let marked = |both: (&Project, &String)| {
-            if both.0.admin && both.0.called().is_none() { format!("Admin: {}", full(both)) } else { full(both) }
-        };
+        // Also before a name of the owner's: these rights must be seen, whatever colour the tab has now.
+        let marked =
+            |both: (&Project, &String)| if both.0.admin { format!("Admin: {}", full(both)) } else { full(both) };
         self.pane.open.iter().zip(&plain).map(marked).collect()
     }
 

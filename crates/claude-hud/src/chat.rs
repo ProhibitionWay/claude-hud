@@ -447,7 +447,7 @@ impl Chat {
         let quiet = |i: &Item| match i {
             Item::Thinking(_) => detail == Detail::Normal,
             Item::Tool(t) => {
-                let shows = ["Write", "ExitPlanMode", "AskUserQuestion"].contains(&t.name.as_str());
+                let shows = ["Write", "ExitPlanMode", "AskUserQuestion", SEND].contains(&t.name.as_str());
                 t.result.as_ref().is_some_and(|r| !r.is_error) && !shows && !t.input["new_string"].is_string()
             }
             _ => false,
@@ -749,6 +749,21 @@ pub fn images(content: &Value) -> impl Iterator<Item = &str> {
 fn between<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
     let rest = text.split_once(&format!("<{tag}>"))?.1;
     Some(rest.split_once(&format!("</{tag}>"))?.0)
+}
+
+/// The tool with which Claude puts files in front of the owner.
+const SEND: &str = "SendUserFile";
+
+/// The files that Claude has sent with this call.
+pub fn sent(t: &Tool) -> Vec<std::path::PathBuf> {
+    let Some(r) = t.result.as_ref().filter(|r| t.name == SEND && !r.is_error) else { return Vec::new() };
+    // Its answer has the whole path of each.
+    let told: Vec<std::path::PathBuf> =
+        r.text.lines().filter_map(|l| Some(l.split_once(" → file_uuid")?.0.trim().into())).collect();
+    if !told.is_empty() {
+        return told;
+    }
+    t.input["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(Into::into)).collect()
 }
 
 /// The one input value that tells what a tool call does. Unknown tools show their first text value.

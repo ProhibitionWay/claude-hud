@@ -329,8 +329,12 @@ pub struct App {
     closing: Vec<JoinHandle<()>>,
     pub chat: Chat,
     foot: Foot,
-    /// How much higher the message field is because what it says while empty needs more lines.
-    hint_more: f32,
+    /// Where the line above the message field is, in the look of the terminal.
+    rule_at: Option<f32>,
+    /// The line above the lower part of the side panel, and the one beside it above the message field.
+    pub lines: (f32, f32),
+    /// In the other look: how much room what waits and the pictures take above that line.
+    raised: f32,
     /// Claude's answer to `initialize`: commands, models, ...
     info: Value,
     modes: Vec<String>,
@@ -552,7 +556,9 @@ impl App {
             closing: Vec::new(),
             chat: Chat::default(),
             foot: Foot::default(),
-            hint_more: 0.0,
+            rule_at: None,
+            lines: (0.0, 0.0),
+            raised: 0.0,
             info: Value::Null,
             modes: Vec::new(),
             mine: start.store.project(&start.cwd),
@@ -2712,7 +2718,7 @@ impl App {
         let tools = Panel::bottom("tools").resizable(false).frame(egui::Frame::NONE).exact_size(height - edge);
         // In a low window the conversations need the place.
         let room = ui.available_height() - height > jarvis::HEIGHT + 165.0;
-        tools.show(ui, |ui| self.tools(ui, room));
+        self.lines.0 = tools.show(ui, |ui| self.tools(ui, room)).response.rect.min.y;
         self.jarvis_shown = self.jarvis_on && room;
         self.jarvis_at = None;
         if self.jarvis_shown {
@@ -2986,6 +2992,7 @@ impl App {
                 self.shorten(ui, place.left(), place.top() + 7.0);
                 self.state(ui);
                 self.bottom(ui, 0.0);
+                self.raised = 0.0; // the bars are above the field, and the line above them
             });
             return None;
         }
@@ -3116,10 +3123,7 @@ impl App {
     fn state_plain(&self, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let mut parts: Vec<(String, egui::Color32)> = self.chat.mode.iter().map(|m| plain::mode(m)).collect();
-            let shells = self.chat.tasks.iter().filter(|t| !t.kind.contains("agent")).count();
-            if shells > 0 {
-                parts.push((format!("{shells} shell{}", if shells == 1 { "" } else { "s" }), theme::ansi(14)));
-            }
+            parts.extend(self.shells_told().map(|t| (t, theme::ansi(14))));
             if self.chat.busy {
                 parts.push(("esc to interrupt".into(), theme::dim()));
             }
@@ -3135,6 +3139,12 @@ impl App {
             ui.add(egui::Label::new(job).truncate()).on_hover_text(MODE_AND_MODEL);
             self.remote(ui);
         });
+    }
+
+    /// Commands that run in the background.
+    fn shells_told(&self) -> Option<String> {
+        let shells = self.chat.tasks.iter().filter(|t| !t.kind.contains("agent")).count();
+        (shells > 0).then(|| format!("{shells} shell{}", if shells == 1 { "" } else { "s" }))
     }
 
     /// Only to read: the settings are on their own page.
@@ -3163,7 +3173,8 @@ impl App {
     fn model_and_mode(&self, ui: &mut Ui) {
         let model = self.chat.model.as_deref().map(|m| m.trim_start_matches("claude-").to_owned());
         let mode = self.chat.mode.as_ref().map(|m| format!("permissions: {m}"));
-        let text = [model, mode].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
+        let stop = self.chat.busy.then(|| "esc to interrupt".to_owned());
+        let text = [model, mode, self.shells_told(), stop].into_iter().flatten().collect::<Vec<_>>().join("  ·  ");
         let r = ui.add(egui::Label::new(RichText::new(text).small().color(theme::dim())).truncate());
         r.on_hover_text(MODE_AND_MODEL);
     }
@@ -3226,7 +3237,7 @@ impl App {
     fn passing(&mut self, ui: &mut Ui) {
         self.time();
         // Jarvis says it already.
-        let status = self.chat.busy && (!self.jarvis_shown || theme::terminal());
+        let status = self.chat.busy && !self.jarvis_shown;
         let quiet = self.chat.asks.is_empty() && self.rewind.is_none() && self.chat.tasks.is_empty();
         let quiet = quiet && self.chat.auto.saved().is_empty() && self.away.is_none();
         if quiet && !status && self.shell.is_none() && !self.input.starts_with('!') {
@@ -3375,6 +3386,7 @@ impl App {
 
     /// `tall`: the least height of the message field. Gives its place.
     fn bottom(&mut self, ui: &mut Ui, tall: f32) -> egui::Rect {
+        let start = ui.cursor().top();
         ui.add_space(4.0);
         self.take_given(ui);
         self.take_given_back(ui.ctx());
@@ -3501,8 +3513,9 @@ impl App {
         self.attached(ui);
         let look = theme::terminal();
         let rows = self.input.lines().count().clamp(if look { 1 } else { 2 }, 10);
+        let suggested = suggestion.is_some();
         let hint = match suggestion {
-            Some(s) => format!("{s}   (Tab)"),
+            Some(s) => s,
             None if !self.chat.waiting.is_empty() && self.chat.asks.is_empty() => {
                 "Enter sends the waiting message now, Up edits it".into()
             }
@@ -3512,10 +3525,18 @@ impl App {
                     .into()
             }
         };
-        if look {
-            plain::rule(ui, Some(&self.name()));
+        self.raised = 0.0;
+        if !look && ui.cursor().top() > start + 1.0 {
+            ui.add_space(6.0);
+            self.raised = ui.cursor().top() - start;
         }
+        self.rule_at = look.then(|| plain::rule(ui, Some(&self.name())));
         let before = plain::indent(ui);
+        // The field keeps its height whatever stands in it before one types: the lines beside it would move.
+        let wide = ui.available_width() - if look { 1.5 * before } else { 2.0 * ui.spacing().button_padding.x } - 2.0;
+        let whole = hint;
+        let hint = shortened(ui, &whole, if suggested { "   (Tab)" } else { "" }, wide, rows);
+        let more = suggested && !hint.starts_with(&whole);
         let first = hint.chars().next();
         let mut edit = egui::TextEdit::multiline(&mut self.input)
             .id(field)
@@ -3534,12 +3555,9 @@ impl App {
             ScrollArea::vertical().id_salt("input").max_height(220.0).show(ui, |ui| view::typing(ui, edit, first));
         // A long text is cut off by the area, and the area knows its size only before it shrinks.
         let shown = area.inner.rect.intersect(area.inner_rect);
-        let line = ui.text_style_height(&egui::TextStyle::Body);
-        // The field with only the lines it always has, and its margin.
-        let lines = rows as f32 * line + if look { 0.0 } else { 8.0 };
-        let height = area.inner.rect.height().min(area.inner_rect.height());
-        let more = height - tall.max(lines).max(ui.spacing().interact_size.y);
-        self.hint_more = if self.input.is_empty() && more > 1.0 { more } else { 0.0 };
+        if more && self.input.is_empty() {
+            area.inner.clone().on_hover_text(whole);
+        }
         if look {
             let font = egui::TextStyle::Body.resolve(ui.style());
             ui.painter().text(shown.min, egui::Align2::LEFT_TOP, "❯", font, theme::text());
@@ -3809,11 +3827,11 @@ impl App {
                 ui.add_space(plain::LINE);
                 ui.push_id("live", |ui| plain::reply(ui, &mut self.cache, &self.chat.live_text));
             }
-            if let Some((_, time)) = self.worked.filter(|w| w.0 == self.generation && !self.chat.busy) {
-                plain::worked(ui, time);
-            }
         } else if !self.chat.live_text.is_empty() {
             ui.push_id("live", |ui| view::markdown(ui, &mut self.cache.md, &self.chat.live_text));
+        }
+        if let Some((_, time)) = self.worked.filter(|w| w.0 == self.generation && !self.chat.busy) {
+            plain::worked(ui, time);
         }
         self.select.unit(ui, select::LIVE, start, top);
         let all = &self.chat.items;
@@ -3860,7 +3878,7 @@ impl App {
     fn status(&mut self, ui: &mut Ui) {
         if theme::terminal() {
             let time = self.busy_since.map_or(Duration::ZERO, |t| t.elapsed());
-            return plain::status(ui, self.chat.mood().name(), time);
+            return plain::status(ui, &self.chat.doing(), time);
         }
         let s = self.busy_since.map_or(0, |t| t.elapsed().as_secs());
         ui.horizontal(|ui| {
@@ -3997,7 +4015,7 @@ impl App {
             // Both before the message field, where Escape stops Claude.
             self.watch(ui);
             self.search_bar(ui);
-            let shown = Panel::bottom("bottom").show_separator_line(!theme::terminal()).show(ui, |ui| self.below(ui));
+            let shown = Panel::bottom("bottom").show_separator_line(false).show(ui, |ui| self.below(ui));
             let area = shown.response.rect;
             let (top, bottom) = shown.inner.map_or((Foot::default().top, Foot::default().bottom), |card| {
                 (area.max.y - card.min.y, area.max.y - card.max.y)
@@ -4007,8 +4025,15 @@ impl App {
             let pictures = !self.pictures.is_empty() || self.loading > 0;
             let empty = self.input.is_empty() && self.voice_problem.is_none();
             let plain = empty && !pictures && self.chat.waiting.is_empty();
-            // So does a long hint: another one stands there while Claude works, and Jarvis must not move with it.
-            let height = if plain { area.height() - self.hint_more } else { self.foot.height - self.foot.top + top };
+            // The line of the side panel goes on in the one above the field, whichever look draws that.
+            let start = self.rule_at.unwrap_or(area.min.y + self.raised);
+            if self.rule_at.is_none() {
+                let line = ui.visuals().widgets.noninteractive.bg_stroke;
+                // As egui draws that of the side panel.
+                ui.painter().hline(area.x_range(), start + 0.5 * line.width, line);
+            }
+            self.lines.1 = start;
+            let height = if plain { area.max.y - start } else { self.foot.height - self.foot.top + top };
             let foot = Foot { height, top, bottom };
             // Less than a point is only rounding.
             let same = !plain && (top - self.foot.top).abs() < 1.0;
@@ -4024,6 +4049,28 @@ impl App {
             });
         }
     }
+}
+
+/// The hint of the message field in so many lines, with `end` behind it.
+fn shortened(ui: &Ui, hint: &str, end: &str, wide: f32, lines: usize) -> String {
+    const LONG: &str = "Message Claude. Enter sends, Shift+Enter makes a new line";
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let fits = |text: &str| {
+        let text = ui.painter().layout(text.to_owned(), font.clone(), egui::Color32::WHITE, wide.max(20.0));
+        text.rows.len() <= lines
+    };
+    let whole = format!("{hint}{end}");
+    if fits(&whole) {
+        return whole;
+    }
+    let short = "Message Claude. Shift+Enter new line, / commands, @ files, ! command";
+    if hint.starts_with(LONG) && fits(short) {
+        return short.to_owned();
+    }
+    let ends: Vec<usize> = hint.char_indices().map(|c| c.0).collect();
+    let cut = |n: usize| format!("{}…{end}", hint[..ends[n]].trim_end());
+    let most = ends.partition_point(|at| fits(&format!("{}…{end}", hint[..*at].trim_end())));
+    cut(most.saturating_sub(1).min(ends.len() - 1))
 }
 
 /// The name of a folder, for the screen.

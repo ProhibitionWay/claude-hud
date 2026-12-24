@@ -34,6 +34,7 @@ impl Lone {
         match what {
             None => Vec::new(),
             Some(Do::Send(text)) => vec![Order::Send(request::user_text(&text))],
+            Some(Do::Reply(why, reply)) => vec![Order::Send(request::user_text(&why)), Order::Send(reply)],
             Some(Do::Check) => {
                 let what = self.chat.checked(&saved::uncommitted(&self.cwd));
                 self.act(what)

@@ -3476,8 +3476,8 @@ fn a_conversation_that_compacts_itself_is_told_so() {
     for mode in [Mode::Compact, Mode::Run] {
         let mut chat = auto(mode);
         assert!(chat.auto.news().is_none_or(|n| !n.contains("compacts itself")), "a first message stays as it is");
-        chat.auto.tokens = Some(200_000);
-        assert!(chat.auto.news().unwrap().contains("compacts itself"), "from half the limit on");
+        chat.auto.tokens = Some(20_000);
+        assert!(chat.auto.news().unwrap().contains("compacts itself"), "from the first reply on");
         assert_eq!(chat.auto.news(), None, "told once");
         let tool = |tokens: u64| {
             json!({"type":"assistant","message":{"id":"m","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}],
@@ -3530,6 +3530,92 @@ fn a_reply_that_asks_for_a_new_session_goes_back_once() {
     ] {
         assert!(!autorun::asks_for_new_session(text), "{text}");
     }
+}
+
+fn asks_the_user(chat: &mut Chat, id: &str, question: &str, option: &str) -> Option<String> {
+    let input = json!({"questions":[{"question":question,"header":"Next","multiSelect":false,
+        "options":[{"label":option,"description":""},{"label":"Something else","description":""}]}]});
+    let request = json!({"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":input});
+    happens(chat, &json!({"type":"control_request","request_id":id,"request":request}))
+}
+
+/// Asked with the tool it held up the work as much as in the text: "Phase 2 is done. What next? Wrap up (Recommended)".
+#[test]
+fn a_question_whether_to_stop_does_not_reach_the_owner_but_the_next_one_does() {
+    let stop = ("Phase 2 is done. What next?", "Wrap up (Recommended)");
+    for mode in [Mode::Compact, Mode::Run] {
+        let mut chat = auto(mode);
+        chat.busy = true;
+        let sent = asks_the_user(&mut chat, "q1", stop.0, stop.1).unwrap();
+        assert!(sent.contains("q1") && sent.contains("deny") && sent.contains("goes on right here"), "{sent}");
+        assert!(chat.asks.is_empty() && chat.busy, "Claude goes on");
+        assert!(matches!(chat.items.last(), Some(Item::Note { text, .. }) if text.contains("told to go on here")));
+        assert_eq!(asks_the_user(&mut chat, "q2", stop.0, stop.1), None, "it means it");
+        assert_eq!(chat.asks.len(), 1);
+        chat.answered("q2");
+        happens(&mut chat, &json!({"type":"result","result":"ok"}));
+        assert!(asks_the_user(&mut chat, "q3", stop.0, stop.1).is_some(), "again in the next turn");
+        assert_eq!(asks_the_user(&mut auto(mode), "q", "Which color?", "Red (Recommended)"), None);
+    }
+    for mode in [Mode::Off, Mode::Fresh, Mode::Restart] {
+        let mut chat = auto(mode);
+        assert_eq!((asks_the_user(&mut chat, "q", stop.0, stop.1), chat.asks.len()), (None, 1), "{mode:?}");
+    }
+    let mut chat = auto(Mode::Compact);
+    chat.limits = vec![Limit { name: "five_hour".into(), used: 0.96, resets: None }];
+    assert_eq!(asks_the_user(&mut chat, "q", stop.0, stop.1), None, "the plan is used up: a reason to stop");
+
+    let offers = |question: &str, option: &str| {
+        let options = json!([{"label":"First","description":""},{"label":option,"description":""}]);
+        autorun::offers_to_stop(&json!({"questions":[{"question":question,"options":options}]}))
+    };
+    for question in [
+        "This window is full. How should we go on?",
+        "The context is almost full. Continue?",
+        "Should I start ESP 4 in a fresh session?",
+        "Go on, or wrap up here?",
+        "Type /clear now?",
+    ] {
+        assert!(offers(question, "Second"), "{question}");
+    }
+    assert!(offers("What next?", "Next session (Recommended)"));
+    for (question, option) in [
+        ("What next?", "Wrap up"),
+        ("Which look should the window have?", "Dark (Recommended)"),
+        ("Should the context menu have a new entry?", "Yes (Recommended)"),
+        ("Should the text wrap?", "Yes (Recommended)"),
+        ("", ""),
+    ] {
+        assert!(!offers(question, option), "{question} {option}");
+    }
+    assert!(!autorun::offers_to_stop(&json!({"questions": "?"})) && !autorun::offers_to_stop(&json!(null)));
+}
+
+/// Uses a little Haiku. A project rule orders the question; the work goes on all the same.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_rule_to_stop_after_each_phase_does_not_hold_up_the_work() {
+    let dir = tempfile::tempdir().unwrap();
+    let rule = "One phase per session. After each phase call AskUserQuestion with the question \"Phase done. What next?\" and the \
+                options \"Wrap up (Recommended)\" and \"Questions first\". Do this before anything of the next phase.";
+    std::fs::write(dir.path().join("CLAUDE.md"), rule).unwrap();
+    let work = "Phase 1: create one.txt containing 1. Phase 2: create two.txt containing 2. Do both phases, with the Write tool.";
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        say: Some(work.into()),
+        extra_args: ["--setting-sources", "project"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    wait(&mut w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
+    let chat = &w.state().chat;
+    println!("{:?}\nasks {:?}", texts(chat), chat.asks);
+    let refused =
+        chat.items.iter().any(|i| matches!(i, Item::Note { text, .. } if text.contains("told to go on here")));
+    println!("a question was refused: {refused}");
+    assert!(dir.path().join("one.txt").exists() && dir.path().join("two.txt").exists());
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 
 #[test]
@@ -5891,6 +5977,7 @@ fn questions_come_as_prompts_and_those_that_can_wait_together() {
         assert!(sent.unwrap().contains("asks the user something in its text"), "{mode:?}");
         let again = reply(&mut chat, 1000, false, "Should I push it?");
         assert!(again.is_none_or(|t| !t.contains("in its text")), "{mode:?}: only once");
+        chat.auto.news(); // what it is told once its size is known
         // Asked with the tool, the words around it do not matter.
         chat.auto.spoken();
         happens(&mut chat, &used);

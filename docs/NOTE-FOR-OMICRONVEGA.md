@@ -20,6 +20,7 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.39.1: a tab shows a green `>_` as soon as Claude is done while a command still runs (your user's branch `fix/done-with-a-command`).
 - v0.39.0: **the auto modes and "Get it done" at the message field** (your user's branch `feature/modes-at-the-field`). ProhibitionWay likes it as it is.
   Changed on top: a project's settings page no longer has these two rows; their defaults stay in the settings of the app.
 - v0.38.0: with Jarvis on, the ring of the start is sucked down into his place (`intro.rs`, `land`; picture: `--landing 0.6`).

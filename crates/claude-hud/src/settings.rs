@@ -295,6 +295,23 @@ pub struct Skill {
     pub on: bool,
 }
 
+/// The one skill that costs more when Claude does not see it: then its whole text stands in the tool `Workflow`, about 6,500
+/// tokens in every conversation in place of 84 (measured with Claude 2.1.358). Not if that tool is denied.
+const COSTS_MORE_OFF: &str = "workflow-authoring";
+
+/// The skills in one line: only what Claude sees costs something.
+fn summary(skills: &[Skill], on: impl Fn(&Skill) -> bool) -> String {
+    let on: Vec<&Skill> = skills.iter().filter(|s| on(s)).collect();
+    let costs: Vec<u64> = on.iter().filter_map(|s| s.tokens).collect();
+    let mut text = format!("Claude sees {} ({} tokens)", costs.len(), costs.iter().sum::<u64>());
+    for (n, what) in [(on.len() - costs.len(), "only when you type it"), (skills.len() - on.len(), "off")] {
+        if n > 0 {
+            text += &format!("  ·  {n} {what}");
+        }
+    }
+    text
+}
+
 /// What can be chosen in a folder.
 #[derive(Debug, Clone, Default)]
 pub struct Known {
@@ -478,7 +495,11 @@ pub fn answer(text: &str, skills: &[Skill]) -> BTreeMap<String, Advice> {
         let name = v["name"].as_str()?.trim_start_matches('/');
         skills.iter().any(|s| s.name == name).then_some(())?;
         let why = v["why"].as_str().unwrap_or_default().chars().take(120).collect();
-        Some((name.to_owned(), Advice { keep: v["keep"].as_bool()?, why }))
+        let keep = v["keep"].as_bool()?;
+        if name == COSTS_MORE_OFF && !keep {
+            return Some((name.to_owned(), Advice { keep: true, why: "costs more tokens when it is off".into() }));
+        }
+        Some((name.to_owned(), Advice { keep, why }))
     };
     all.iter().filter_map(one).collect()
 }
@@ -700,8 +721,7 @@ fn skills(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<
         Some(Ok(known)) => known,
     };
     let all = defaults.map_or_else(|| choices.clone(), |d| choices.over(d));
-    let on = known.skills.iter().filter(|s| all.on(s)).count();
-    let title = format!("{title}  ·  {on} of {} on", known.skills.len());
+    let title = format!("{title}  ·  {}", summary(&known.skills, |s| all.on(s)));
     section(ui, "skills", title, None, |ui| skill_list(ui, page, choices, defaults)).flatten()
 }
 
@@ -719,10 +739,17 @@ fn skill_list(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Opt
         }
     };
 
-    let on: Vec<&Skill> = known.skills.iter().filter(|s| has(choices, s)).collect();
-    let tokens: u64 = on.iter().filter_map(|s| s.tokens).sum();
-    let text = format!("The list of those that are on takes about {tokens} tokens of each conversation.");
+    let text =
+        "What Claude sees, it can use by itself, and that costs tokens in each conversation. The others cost nothing.";
     ui.label(RichText::new(text).color(theme::dim()));
+    let denied = |r: &Rules| r.of(rules::Kind::Deny).iter().any(|r| r == "Workflow");
+    let ours = defaults.is_some_and(|d| denied(&d.rules)) || denied(&choices.rules);
+    let unseen = |s: &&Skill| s.name == COSTS_MORE_OFF && !(has(choices, s) && s.tokens.is_some());
+    if !ours && !known.rules.iter().any(|r| denied(&r.1)) && known.skills.iter().any(|s| unseen(&s)) {
+        let text = "\"workflow-authoring\" costs more when Claude does not see it, about 6,500 tokens: turn it on, or deny the \
+                    tool Workflow.";
+        ui.label(RichText::new(text).color(theme::warn()));
+    }
     ui.horizontal(|ui| {
         if defaults.is_some() {
             let about = "A small Claude (Haiku) looks at the file names, CLAUDE.md and README.md of this project. \

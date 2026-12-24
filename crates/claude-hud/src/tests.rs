@@ -3041,6 +3041,43 @@ fn advice_is_read_only_for_skills_that_exist() {
     assert!(advice["run"].keep && settings::answer("] no [", &skills).is_empty());
 }
 
+/// Off it costs far more than on, so nobody is led there without being told.
+#[test]
+fn the_skill_that_costs_more_when_it_is_off_is_told_and_never_advised_against() {
+    let name = "workflow-authoring";
+    let skills = vec![skill(name, true), skill("loop", true)];
+    let text = r#"[{"name":"workflow-authoring","keep":false,"why":"no"},{"name":"loop","keep":false,"why":"no"}]"#;
+    let advice = settings::answer(text, &skills);
+    assert!(advice[name].keep && !advice["loop"].keep);
+
+    let (dir, [one]) = folders(["one"]);
+    let mut w = window(Start { cwd: one, store: Store(Some(dir.path().join("kept"))), ..no_claude() });
+    w.set_size(egui::vec2(1200.0, 1000.0));
+    w.run_steps(3);
+    w.get_by_label("Project settings").click();
+    w.run_steps(12);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while w.state().page.as_ref().unwrap().known.is_none() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+        w.step();
+    }
+    let see = |w: &mut Harness<'static, Window>, skills: &[Skill], deny: &str| {
+        let rules = vec![("your Claude settings".into(), Rules::read(&json!({"deny": [deny]})))];
+        w.state_mut().page.as_mut().unwrap().known = Some(Ok(Known { skills: skills.to_vec(), rules, ..known() }));
+        w.run_steps(12);
+        w.query_all_by_label_contains("costs more when Claude does not see it").count()
+    };
+    see(&mut w, &skills, "Read");
+    w.get_by_label_contains("SKILLS  ·  ").click();
+    w.run_steps(12);
+    assert_eq!(see(&mut w, &skills, "Read"), 0, "it is on");
+    let typed = [Skill { tokens: None, ..skill(name, true) }];
+    assert_eq!(see(&mut w, &typed, "Read"), 1, "on, but Claude does not see it");
+    let off = [Skill { on: false, ..skill(name, true) }];
+    assert_eq!((see(&mut w, &off, "Read"), see(&mut w, &off, "Workflow")), (1, 0), "not if the tool is denied");
+}
+
 #[test]
 fn project_settings_are_on_their_own_page_and_change_only_that_project() {
     let (dir, [one, two]) = folders(["one", "two"]);
@@ -3070,7 +3107,7 @@ fn project_settings_are_on_their_own_page_and_change_only_that_project() {
     w.get_by_label("SMALL").click();
     w.run_steps(12);
     assert!(w.query_by_label("loop").is_none(), "the long list is folded up");
-    w.get_by_label("SKILLS  ·  3 of 4 on").click();
+    w.get_by_label("SKILLS  ·  Claude sees 3 (300 tokens)  ·  1 off").click();
     w.run_steps(12);
     w.get_by_label("loop").scroll_to_me();
     w.run_steps(12);

@@ -28,7 +28,7 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - `theme.rs` the looks (`Look`, `Palette`; colours are functions, `wear` switches); `plain.rs` draws "Claude terminal"; `App::narrow`: side panel collapsed.
 - `overview.rs`, `find.rs` (search), `watch.rs`, `away.rs`.
 - `face.rs` Cyber; `options.rs`, `jarvis.rs`: archive, "Map lines, v0.30.0".
-- Smaller files: `docs/archive/2026-12-23.md`, "Smaller files".
+- The rest: `docs/archive/2026-12-23.md`.
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
   `failed.json`); `window.rs` `watch_versions`; `app.rs` `update`, `move_over`. Fake Claude for tests: `tests/fixtures/fake_claude.rs`.
 - `crates/claude-media`: `look.rs` small image from a picture or video, `video.rs` frames, `server.rs` MCP, `code/` the `code` tool,

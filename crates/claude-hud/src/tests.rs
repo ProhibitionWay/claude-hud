@@ -5540,3 +5540,71 @@ fn measure_drawing_a_long_conversation() {
     drag(&mut w, egui::pos2(700.0, 200.0), egui::pos2(900.0, 500.0));
     time(&mut w, "scrolling with a selection");
 }
+
+#[test]
+fn the_overview_shows_all_conversations_and_leads_there() {
+    let (_dir, [one, two, three]) = folders(["one", "two", "three"]);
+    let make = move |cc: &mut eframe::CreationContext<'_>| {
+        Window::new(&cc.egui_ctx, no_claude(), Restart::Nothing, Kept::default(), vec![one, two, three])
+    };
+    let mut w = Harness::builder().with_size([1200.0, 800.0]).build_eframe(make);
+    w.run_steps(12);
+    let keys: Vec<u64> = w.state().pane.open.iter().map(|p| p.key).collect();
+    let said = |text: &str| Item::User { text: text.into(), pictures: Vec::new(), uuid: None };
+    // The first works, with a second conversation beside it that asks; the second is quiet with a question for later.
+    let ask = json!({"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion",
+        "input":{"questions":[{"question":"Red or blue?","options":[]}]}}});
+    let mut asks = Chat { items: vec![said("Paint it")], ..Chat::default() };
+    asks.apply(Event::parse(&ask.to_string()));
+    w.state_mut().go(keys[0]);
+    w.state_mut().chat = Chat { items: vec![said("Build it")], busy: true, ..Chat::default() };
+    w.state_mut().parked.push(crate::parked::Parked { generation: 900, chat: asks, ..Default::default() });
+    w.state_mut().go(keys[1]);
+    w.state_mut().chat = Chat { items: vec![said("Read it")], ..Chat::default() };
+    let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"ASK LATER: Wide or narrow?"}]}});
+    w.state_mut().chat.apply(Event::parse(&later.to_string()));
+    w.state_mut().news = false;
+    w.state_mut().go(keys[2]);
+    w.state_mut().chat = Chat::default();
+    let rows: Vec<String> =
+        w.state().rows().iter().map(|r| format!("{} {} | {}", r.project, r.title, r.what)).collect();
+    assert_eq!(rows.len(), 3, "an empty conversation is none: {rows:?}");
+    assert_eq!(rows[0], "one Paint it | Red or blue?");
+    assert!(rows[1].starts_with("one Build it | "), "{rows:?}");
+    assert_eq!(rows[2], "two Read it | Nothing is going on  ·  1 question for later");
+
+    w.get_by_label("Overview").click();
+    w.run_steps(4);
+    w.get_by_role_and_label(egui::Role::Button, "one: Paint it").click();
+    w.run_steps(4);
+    assert!(!w.state().pane.overview && on_screen(&w).ends_with("one"));
+    assert_eq!(w.state().chat.title(), "Paint it");
+
+    // In another window too.
+    w.state_mut().detach(keys[1], None);
+    w.run_steps(4);
+    w.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::O);
+    w.run_steps(4);
+    assert!(w.state().pane.overview && w.state().rows().len() == 2);
+    let other = w.state().rows()[1].clone();
+    w.state_mut().go_to(other.tab, other.generation);
+    let sent = &w.state().others[0];
+    assert!(sent.apps().next().unwrap().chat.title() == "Read it");
+}
+
+#[test]
+fn saved_questions_are_counted_and_asked_at_a_click() {
+    let (_dir, mut w) = talk(&["Ready."], crate::theme::Look::Terminal);
+    assert!(w.query_by_label("Ask me now").is_none());
+    for q in ["Wide or narrow?", "Which port?"] {
+        let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":format!("ASK LATER: {q}")}]}});
+        w.state_mut().chat.apply(Event::parse(&later.to_string()));
+    }
+    w.run_steps(12);
+    w.get_by_label("2 questions for later");
+    w.get_by_label("Ask me now");
+    let text = w.state_mut().chat.auto.ask_now().unwrap();
+    assert!(text.ends_with("- Wide or narrow?\n- Which port?"), "{text}");
+    w.run_steps(12);
+    assert!(w.query_by_label("Ask me now").is_none());
+}

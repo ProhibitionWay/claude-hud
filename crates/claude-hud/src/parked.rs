@@ -2,7 +2,7 @@
 
 use crate::{
     autorun::Moment,
-    chat::{Chat, Do, Item},
+    chat::{Chat, Do},
     theme,
 };
 use claude_link::{Event, Session};
@@ -68,14 +68,6 @@ impl Parked {
         self.chat.session_id.as_deref() == Some(id)
     }
 
-    fn title(&self) -> String {
-        let said = self.chat.items.iter().find_map(|i| match i {
-            Item::User { text, .. } => text.lines().next().filter(|t| !t.is_empty()),
-            _ => None,
-        });
-        said.unwrap_or("Conversation").chars().take(80).collect()
-    }
-
     fn state(&self) -> (&'static str, Color32) {
         match &self.chat {
             c if c.ended => ("ended", theme::bad()),
@@ -101,7 +93,7 @@ pub fn list(ui: &mut Ui, parked: &[Parked]) -> Option<Click> {
     }
     ui.label(RichText::new("AT WORK").small().color(theme::accent()));
     for (i, p) in parked.iter().enumerate() {
-        let title = p.title();
+        let title = p.chat.title();
         let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
         ui.push_id(("parked", p.generation), |ui| {
             ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {

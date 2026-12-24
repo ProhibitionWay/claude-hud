@@ -16,6 +16,7 @@ mod intro;
 mod jarvis;
 mod notify;
 mod options;
+mod overview;
 mod parked;
 mod plain;
 mod rewind;

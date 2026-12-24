@@ -476,6 +476,20 @@ impl Auto {
         }
     }
 
+    /// The questions that wait.
+    pub fn saved(&self) -> &[String] {
+        &self.later
+    }
+
+    /// What has Claude ask them now, all together.
+    pub fn ask_now(&mut self) -> Option<String> {
+        if self.later.is_empty() {
+            return None;
+        }
+        let list: Vec<String> = self.later.drain(..).map(|q| format!("- {q}")).collect();
+        Some(format!("{TAG} {ASK_NOW}\n{}", list.join("\n")))
+    }
+
     /// Keeps the questions that can wait.
     fn collect(&mut self, text: &str) {
         if self.mode == Mode::Off {
@@ -689,9 +703,11 @@ impl Auto {
             }
             // While it works alone the owner may be away, and a question would hold all of it up.
             let time = !self.mode.runs() || !self.told_run || stops || self.present;
-            if time && self.wrapping.is_none() && !self.later.is_empty() {
-                let list: Vec<String> = self.later.drain(..).map(|q| format!("- {q}")).collect();
-                return say(&format!("{ASK_NOW}\n{}", list.join("\n")));
+            if time
+                && self.wrapping.is_none()
+                && let Some(text) = self.ask_now()
+            {
+                return Some(Step::Say(text));
             }
         }
         if self.mode.restarts() {

@@ -11,6 +11,7 @@ use crate::{
     jarvis::{self, Mood},
     notify::Notify,
     options,
+    overview::Row,
     parked::{self, Base, Parked},
     plain,
     rewind::{self, Choice, Files, Rewind},
@@ -893,6 +894,33 @@ impl App {
             () if self.news => Sign::Done,
             () if self.command_runs() => Sign::Shell,
             () => Sign::Quiet,
+        }
+    }
+
+    /// The conversations of this project that are open, for the list of all tabs.
+    pub fn overview(&self) -> Vec<Row> {
+        let saved = |c: &Chat| self.sessions.iter().find(|s| Some(&s.id) == c.session_id.as_ref());
+        let row =
+            |generation, chat: &Chat, done| Row::of(generation, chat, saved(chat).map(|s| s.title.as_str()), done);
+        let mut rows = Vec::new();
+        if matches!(self.tab, Tab::Open(_)) {
+            let mut here = row(self.generation, &self.chat, self.news);
+            here.what = "In the terminal".into();
+            if self.tab_busy {
+                here.sign = Sign::Working;
+            }
+            rows.push(here);
+        } else if !self.chat.items.is_empty() || self.chat.busy {
+            rows.push(row(self.generation, &self.chat, self.news));
+        }
+        rows.extend(self.parked.iter().map(|p| row(p.generation, &p.chat, true)));
+        rows
+    }
+
+    /// Shows this conversation, if it is still here.
+    pub fn bring(&mut self, generation: u64) {
+        if let Some(i) = self.parked.iter().position(|p| p.generation == generation) {
+            self.unpark(i);
         }
     }
 
@@ -3014,6 +3042,7 @@ impl App {
         // Jarvis says it already.
         let status = self.chat.busy && (!self.jarvis_shown || theme::terminal());
         let quiet = self.chat.asks.is_empty() && self.rewind.is_none() && self.chat.tasks.is_empty();
+        let quiet = quiet && self.chat.auto.saved().is_empty();
         if quiet && !status && self.shell.is_none() && !self.input.starts_with('!') {
             return;
         }
@@ -3047,9 +3076,35 @@ impl App {
             self.session.as_ref().map(|s| s.stop_task(&id));
             self.chat.tasks.iter_mut().filter(|t| t.id == id).for_each(|t| t.stopping = true);
         }
+        self.saved_questions(ui);
         self.shell_status(ui);
         if status {
             self.status(ui);
+        }
+    }
+
+    /// What Claude wants to ask when there is time.
+    fn saved_questions(&mut self, ui: &mut Ui) {
+        let saved = self.chat.auto.saved();
+        if saved.is_empty() {
+            return;
+        }
+        let text =
+            if saved.len() == 1 { "1 question for later" } else { &format!("{} questions for later", saved.len()) };
+        let all = saved.iter().map(|q| format!("- {q}")).collect::<Vec<_>>().join("\n");
+        let now = ui.horizontal(|ui| {
+            ui.label(RichText::new(text).color(theme::dim())).on_hover_text(&all);
+            let ready =
+                self.session.is_some() && !self.chat.ended && self.chat.asks.is_empty() && self.switching.is_none();
+            let r = ui.add_enabled(ready, egui::Button::new(RichText::new("Ask me now").color(theme::accent())));
+            r.on_hover_text(format!("Claude asks them together:\n{all}")).clicked()
+        });
+        if now.inner
+            && let Some(text) = self.chat.auto.ask_now()
+        {
+            self.act(self.generation, Do::Send(text));
+            self.chat.busy = true;
+            self.to_end = true;
         }
     }
 

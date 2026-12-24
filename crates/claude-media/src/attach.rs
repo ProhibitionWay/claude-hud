@@ -33,8 +33,17 @@ pub fn attach_pixels(width: u32, height: u32, rgba: Vec<u8>) -> Result<Attachmen
 /// A picture as it stands in a conversation, no larger than `side`: width, height, RGBA.
 pub fn preview(base64: &str, side: u32) -> Result<([usize; 2], Vec<u8>), String> {
     let bytes = BASE64_STANDARD.decode(base64).map_err(|e| e.to_string())?;
-    let small = shrink(image::load_from_memory(&bytes).map_err(|e| e.to_string())?, side).into_rgba8();
-    Ok(([small.width() as usize, small.height() as usize], small.into_raw()))
+    Ok(raw(image::load_from_memory(&bytes).map_err(|e| e.to_string())?, side))
+}
+
+/// As [`preview`], of a file.
+pub fn preview_file(path: &std::path::Path, side: u32) -> Result<([usize; 2], Vec<u8>), String> {
+    Ok(raw(crate::picture(path)?, side))
+}
+
+fn raw(image: DynamicImage, side: u32) -> ([usize; 2], Vec<u8>) {
+    let small = shrink(image, side).into_rgba8();
+    ([small.width() as usize, small.height() as usize], small.into_raw())
 }
 
 fn attach(image: DynamicImage) -> Result<Attachment, String> {

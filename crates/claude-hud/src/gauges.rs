@@ -20,10 +20,21 @@ pub struct Row {
     pub color: Color32,
     /// The first counts most: the others are left out if there is no room.
     pub texts: Vec<(String, Color32)>,
+    /// The same in fewer words, where there is little room.
+    tight: Vec<String>,
     /// The first text and the time that is left, for all in one line.
     pub short: String,
     pub left: Option<String>,
     pub about: String,
+}
+
+impl Row {
+    pub fn said(&self, tight: bool) -> Vec<(String, Color32)> {
+        if !tight || self.tight.len() != self.texts.len() {
+            return self.texts.clone();
+        }
+        self.tight.iter().cloned().zip(self.texts.iter().map(|t| t.1)).collect()
+    }
 }
 
 /// Quiet as long as nothing is near its limit.
@@ -53,6 +64,7 @@ fn unknown(name: String) -> Row {
         even: None,
         color: theme::fill(),
         texts,
+        tight: Vec::new(),
         short: "–".into(),
         left: None,
         about: "Claude tells it with its first answer".into(),
@@ -74,7 +86,17 @@ pub fn rows(tokens: Option<u64>, limit: u64, share: Option<f64>, limits: &[Limit
         about += &format!("\n{p:.0}% of what the model can hold");
     }
     let texts = vec![text];
-    let mut rows = vec![Row { name: "Context".into(), used, even: None, color, texts, short, left: None, about }];
+    let mut rows = vec![Row {
+        name: "Context".into(),
+        used,
+        even: None,
+        color,
+        texts,
+        tight: Vec::new(),
+        short,
+        left: None,
+        about,
+    }];
 
     let limit = |name: &str| limits.iter().find(|l| l.name == name);
     let known = ["five_hour", "seven_day"];
@@ -88,14 +110,16 @@ pub fn rows(tokens: Option<u64>, limit: u64, share: Option<f64>, limits: &[Limit
         let used = l.used_at(now);
         let (color, text) = colors(used);
         let mut texts = vec![(format!("{:.0}% used", used * 100.0), text)];
+        let mut tight = vec![texts[0].0.clone()];
         let mut about = "Your plan's limit".to_owned();
         let left = l.resets.and_then(|r| r.checked_sub(now)).filter(|s| *s > 0).map(span);
         if let Some(left) = &left {
             texts.push((format!("resets in {left}"), theme::dim()));
+            tight.push(format!("{left} left"));
             about += &format!(". It starts again in {left}");
         }
         let short = format!("{:.0}%", used * 100.0);
-        rows.push(Row { name, used, even: None, color, texts, short, left, about });
+        rows.push(Row { name, used, even: None, color, texts, tight, short, left, about });
     }
     rows.insert(3, limit(known[1]).and_then(|w| pace(w, now)).unwrap_or_else(|| unknown("Pace".into())));
     rows
@@ -123,9 +147,15 @@ fn pace(week: &Limit, now: u64) -> Option<Row> {
         week.used * 100.0,
         gone * 100.0
     );
+    let tight = match points {
+        3.. => format!("{points} pts over"),
+        -2.. => text.clone(),
+        _ => format!("{} pts under", -points),
+    };
+    let tight = vec![tight, format!("{left} left")];
     let texts = vec![(text, color), (format!("{left} left"), theme::dim())];
     // The time is that of the week, which stands beside it.
-    Some(Row { name: "Pace".into(), used: week.used, even: Some(gone), color, texts, short, left: None, about })
+    Some(Row { name: "Pace".into(), used: week.used, even: Some(gone), color, texts, tight, short, left: None, about })
 }
 
 /// All of them in one line, without bars. What is left until a reset gives way first if there is no room.
@@ -180,7 +210,15 @@ pub fn show(ui: &mut Ui, rows: &[Row]) {
     let line = Stroke::new(1.0, theme::line());
     paint.rect(card, CornerRadius::same(3), theme::deep(), line, StrokeKind::Inside);
     let font = TextStyle::Body.resolve(ui.style());
-    let bar = if card.width() < 400.0 { 90.0 } else { 140.0 };
+    // All that they tell is there: with little room it is said shorter, then the bars get shorter.
+    let most = if card.width() < 400.0 { 90.0 } else { 140.0 };
+    let wide = |row: &Row, tight: bool| {
+        let one = |t: &(String, Color32)| paint.layout_no_wrap(t.0.clone(), font.clone(), t.1).size().x;
+        row.said(tight).iter().map(one).sum::<f32>() + 10.0 * (row.texts.len() - 1) as f32
+    };
+    let room = card.width() - 72.0 - 12.0 - 8.0;
+    let fits = |bar: f32| rows.iter().all(|r| bar + wide(r, true) <= room);
+    let bar = [most, 90.0, 64.0, 48.0].into_iter().find(|b| fits(*b)).unwrap_or(48.0);
     for (i, row) in rows.iter().enumerate() {
         let y = card.min.y + PAD + ROW * (i as f32 + 0.5);
         let write = |x: f32, room: f32, text: &str, color| {
@@ -198,8 +236,8 @@ pub fn show(ui: &mut Ui, rows: &[Row]) {
         let track = Rect::from_min_size(pos2(start + 62.0, y - 4.0), vec2(bar, 8.0));
         draw(&paint, track, row);
         let mut x = track.max.x + 12.0;
-        for (text, color) in &row.texts {
-            let Some(end) = write(x, card.max.x - 8.0, text, *color) else { break };
+        for (text, color) in row.said(bar + wide(row, false) > room) {
+            let Some(end) = write(x, card.max.x - 8.0, &text, color) else { break };
             x = end + 10.0;
         }
         let area = Rect::from_center_size(pos2(card.center().x, y), vec2(card.width(), ROW));

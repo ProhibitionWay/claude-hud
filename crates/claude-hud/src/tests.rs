@@ -6076,9 +6076,12 @@ fn jarvis_never_moves_with_long_or_short_bars_in_both_looks() {
                     let button = w.get_by_role_and_label(egui::Role::Button, "Terminal").rect().top();
                     let clear = now.is_some_and(|r| r.bottom() <= button + 0.5);
                     // Less than a point is rounding.
-                    if now.is_none_or(|r| (r.min - rest.min).length() > 1.0) || !clear {
+                    // The line above the message field goes on in the side panel, unless what is written needs more lines.
+                    let (panel, line) = w.state().lines;
+                    let level = w.state().input.lines().count() > 1 || (panel - line).abs() < 0.6;
+                    if !level || now.is_none_or(|r| (r.min - rest.min).length() > 1.0) || !clear {
                         wrong.push(format!(
-                            "{look:?} short {short} {size:?} x{scale}, {what}: {rest:?} -> {now:?}, button {button}"
+                            "{look:?} short {short} {size:?} x{scale}, {what}: {rest:?} -> {now:?}, button {button}, lines {panel} {line}"
                         ));
                     }
                 };
@@ -6213,4 +6216,101 @@ fn pictures_claude_took_are_small_in_the_chat_without_opening_anything() {
         w.run_steps(12);
         assert!(w.query_by_label("Large picture").is_none(), "{look:?}");
     }
+}
+
+/// Whatever one look tells, the other tells too, and with Jarvis on only he says what Claude does.
+#[test]
+fn both_looks_tell_the_same() {
+    use crate::theme::Look;
+    let dir = tempfile::tempdir().unwrap();
+    let picture = dir.path().join("picture.png");
+    crate::app::save_png(&picture, &egui::ColorImage::filled([40, 30], egui::Color32::RED)).unwrap();
+    let use_of = |id: &str, name: &str, input: serde_json::Value| json!({"type":"assistant","message":{"id":id,"content":[{"type":"tool_use","id":id,"name":name,"input":input}]}});
+    let gives = |id: &str, text: &str, bad: bool| json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":id,"content":text,"is_error":bad}]}});
+    let sent = format!(
+        "2 files delivered to user.\n  {} → file_uuid: 1\n  C:\\gone\\list.txt → file_uuid: 2",
+        picture.display()
+    );
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let limit =
+        |name: &str, used: f64, left: u64| crate::chat::Limit { name: name.into(), used, resets: Some(now + left) };
+    for (size, scale) in [((1094.86, 1155.43), 1.75), ((1200.0, 800.0), 1.75), ((1900.0, 1000.0), 1.0)] {
+        for jarvis in [true, false] {
+            let mut told = Vec::new();
+            for look in [Look::Jarvis, Look::Terminal] {
+                let (_dir, [one]) = folders(["one"]);
+                let mut w =
+                    windows(Start { jarvis, look, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one));
+                w.set_pixels_per_point(scale);
+                w.run_steps(2);
+                w.set_size(size.into());
+                w.run_steps(12);
+                w.state_mut().chat = Chat::default();
+                for v in [
+                    use_of("a", "Bash", json!({"command":"cargo build\nsecond line","description":"Build it all"})),
+                    gives("a", "first out\nb\nc\nd\ne", false),
+                    json!({"type":"assistant","message":{"id":"t","content":[{"type":"text","text":"Between."}]}}),
+                    use_of("b", "Bash", json!({"command":"false"})),
+                    gives("b", "It went wrong here", true),
+                    use_of("s", "SendUserFile", json!({"files":["picture.png","list.txt"],"caption":"Look at this."})),
+                    gives("s", &sent, false),
+                    use_of("r", "Read", json!({"file_path":"C:\\some\\notes.md"})),
+                    gives("r", "What the file says", false),
+                ] {
+                    w.state_mut().event(Event::parse(&v.to_string()));
+                }
+                let shell = json!({"type":"system","subtype":"background_tasks_changed",
+                    "tasks":[{"task_id":"b","task_type":"local_bash","description":"serve"}]});
+                w.state_mut().event(Event::parse(&shell.to_string()));
+                w.state_mut().chat.limits = vec![limit("five_hour", 0.5, 6000), limit("seven_day", 0.92, 345_000)];
+                w.state_mut().chat.mode = Some("auto".into());
+                w.state_mut().chat.model = Some("claude-haiku-5-5".into());
+                w.state_mut().chat.busy = false;
+                let generation = w.state().generation();
+                w.state_mut().worked = Some((generation, Duration::from_secs(233)));
+                w.run_steps(16);
+                let has = |w: &Harness<'static, Window>, text: &str| w.query_all_by_label_contains(text).count();
+                let mut seen = Vec::new();
+                for text in [
+                    "Build it all",
+                    "$ cargo build",
+                    "first out",
+                    "+2 lines",
+                    "It went wrong here",
+                    "Look at this.",
+                    "list.txt",
+                    "notes.md",
+                    "What the file says",
+                    "Worked for 3m 53s",
+                    "1 shell",
+                    "haiku-5-5",
+                    "serve",
+                ] {
+                    assert!(has(&w, text) > 0, "{look:?} {size:?} jarvis {jarvis}: {text}");
+                    seen.push(has(&w, text));
+                }
+                let picture = w.get_by_label("Picture").rect();
+                assert!(picture.width() >= 30.0, "{look:?}: {picture:?}");
+                w.get_by_label("Picture").click();
+                w.run_steps(3);
+                w.get_by_label("Close the picture").click();
+                w.run_steps(3);
+                // Claude works: he says it, or the line above the message field, never both.
+                w.state_mut().event(Event::parse(&use_of("c", "Bash", json!({"command":"sleep 9"})).to_string()));
+                w.state_mut().chat.busy = true;
+                w.run_steps(12);
+                assert_eq!(w.state().jarvis_at.is_some(), jarvis);
+                assert!(has(&w, "esc to interrupt") > 0, "{look:?}");
+                let says = |n: &egui_kittest::Node<'_>| {
+                    let node = egui_kittest::kittest::NodeT::accesskit_node(n);
+                    node.label().or_else(|| node.value()).is_some_and(|l| l.starts_with("Bash  sleep 9"))
+                };
+                let line = w.query_all_by_label_contains("Bash  sleep 9").filter(says).count();
+                assert_eq!(line > 0, !jarvis, "{look:?} {size:?} jarvis {jarvis}: {line} lines say what Claude does");
+                told.push(seen);
+            }
+            assert_eq!(told[0], told[1], "{size:?} jarvis {jarvis}");
+        }
+    }
+    crate::theme::apply(&egui::Context::default(), Default::default());
 }

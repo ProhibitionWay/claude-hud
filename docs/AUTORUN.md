@@ -50,7 +50,7 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 - The same offer as a question (OmicronVega69420, 2026-12-23: it stops ProhibitionWay's work too): "Phase 2 is done. What next? Wrap up
   (Recommended)". In the two modes that compact the app answers the first one of a turn itself (`offers_to_stop`, `NO_STOP`,
   `Step::Refuse`) and leaves a note in the chat; asked again it reaches the owner, so no real question is lost. Not with the plan used up
-  (95%). In the question only the sentences with a question mark count, without quotes and no descriptions of options (after v0.48.0: 10 of the 11 closed of the owner's 241 were about the work). Project rules such as "one task per session, suggest `/clear`" cause it: `COMPACTS` names them.
+  (95%). In the question only the sentences with a question mark count, without quotes and no descriptions of options (v0.48.1: 10 of the 11 closed of the owner's 241 were about the work). Project rules such as "one task per session, suggest `/clear`" cause it: `COMPACTS` names them.
   English only; in other languages just the told rule helps. The answer to the question only says that it was closed (`CLOSED`); why comes
   as a message with it: Claude took no orders from the result of a tool (Haiku, 2 of 8 runs still stopped; as a message 0 of 12).
 

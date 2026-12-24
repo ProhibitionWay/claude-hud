@@ -20,6 +20,7 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.48.0: your user's commit `407a15d` (no more questions about a wrap-up), and the tool `code` for Claude in Unreal projects: C++ by name instead of grep and Read (`crates/claude-media/src/code/`). Folders without a `.uproject` don't get it. On a busy PC the terminal tests time out: `cargo test -- --test-threads=4`.
 - v0.47.0: your user's branch `omicronvega` up to `8d5a1b1`: Enter and the arrow down in questions, the skills line, `release.rs`.
 - v0.46.1: after a restart behind other windows no window had the keyboard focus, and Windows made its error sound for each key: `place::hold_keys`, called in `Window::logic`.
 - v0.46.0: a third look, "Night City" (`Look::Night`, `theme::night()`), with the layout of JARVIS and the figure Cyber (`face.rs`) in the place of Jarvis. Its cut corners: `theme::Corners` cuts every box with the rounding `ROUND`. What is chosen is light there with dark letters, so text with its own color on a chosen button needs `theme::chosen()`. Whatever you add must be right in all three: tests go through `Look::ALL`. Also: the large picture has its final size at once (`Large::sizes`), else a click on an arrow could close it.

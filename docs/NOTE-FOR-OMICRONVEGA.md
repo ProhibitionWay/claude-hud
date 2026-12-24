@@ -20,6 +20,10 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.41.0: the usage bars can be one line (your user's branch `feature/short-meters`), as it was, nothing changed.
+- v0.40.0: selecting text in the conversation as in a browser, and the block cursor (your user's branches `feature/chat-selection` and
+  `feature/block-cursor`). Fixed on top, please keep: a cut or copy in the message field no longer puts the selected conversation on the
+  clipboard (`Select::end`; test `cutting_in_the_message_field_takes_its_text_not_the_selected_conversation`).
 - v0.39.1: a tab shows a green `>_` as soon as Claude is done while a command still runs (your user's branch `fix/done-with-a-command`).
 - v0.39.0: **the auto modes and "Get it done" at the message field** (your user's branch `feature/modes-at-the-field`). ProhibitionWay likes it as it is.
   Changed on top: a project's settings page no longer has these two rows; their defaults stay in the settings of the app.

@@ -10,7 +10,7 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 
 ## Next steps
 0. Less red (owner, 2026-12-24): a failed step is amber, a refused one grey (`chat::outcome`, `view::went`): built, in no release yet. Still to do:
-   the rule against false alarms in `~/.claude/CLAUDE.md` "Short output" and our copy in `CLAUDE.md`; note for OmicronVega; ask about the release.
+   the rule against false alarms in `~/.claude/CLAUDE.md` "Short output" and our copy in `CLAUDE.md`; note for OmicronVega; then release v0.48.2 and put it into the owner's app (yes given 2026-12-24): `tools/release.ps1`, then `tools/update.ps1 -Exe ~/Downloads/claude-hud.exe -From target/publish/release/claude-hud.exe`. No build beside the tests.
 1. **What the owner saw** while using the app comes first; the rest of the phone test is under "Not checked".
 2. "Gaps found" in `docs/PARITY.md`, if the owner names one. Nothing is to be moved around (owner).
 

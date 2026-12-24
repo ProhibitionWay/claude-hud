@@ -50,40 +50,89 @@ const HELPERS: &str = "Get it done";
 /// What the bars need beside the buttons in the look of a terminal.
 const BARS: f32 = 440.0;
 
-/// Between two groups of buttons.
-fn apart(ui: &mut Ui) {
-    ui.label(RichText::new("|").color(theme::dim()));
+/// Height of all buttons under the message field.
+const TALL: f32 = 24.0;
+
+/// How the buttons under the message field are drawn: all of one height, each as wide as its text.
+struct Buttons {
+    font: egui::FontId,
+    /// Left and right of the text.
+    pad: f32,
+    gap: f32,
+    /// The modes and "Get it done", from the left.
+    options: Vec<f32>,
+    /// The place of "Stop" or "Continue", which stays free without them, then the microphone, "Add file" and "Send".
+    actions: Vec<f32>,
 }
 
-fn apart_width(ui: &Ui) -> f32 {
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    ui.painter().layout_no_wrap("|".into(), font, theme::dim()).size().x + ui.spacing().item_spacing.x
-}
-
-/// How wide the options beside the message field's buttons are: the modes, then the one for helpers.
-fn option_widths(ui: &Ui) -> Vec<f32> {
-    let font = egui::TextStyle::Small.resolve(ui.style());
-    let wide = |text: &str| ui.painter().layout_no_wrap(text.into(), font.clone(), theme::text()).size().x;
-    let space = ui.spacing();
-    let modes = autorun::Mode::ALL.iter().map(|m| wide(m.name()) + 2.0 * space.button_padding.x);
-    modes
-        .chain([wide(HELPERS) + 2.0 * space.button_padding.x + apart_width(ui)])
-        .map(|w| w + space.item_spacing.x)
-        .collect()
-}
-
-/// Which of them stand together in a row of this width.
-fn option_rows(widths: &[f32], room: f32) -> Vec<std::ops::Range<usize>> {
-    let (mut rows, mut from, mut used) = (Vec::new(), 0, 0.0);
-    for (n, w) in widths.iter().enumerate() {
-        if n > from && used + w > room {
-            rows.push(from..n);
-            (from, used) = (n, 0.0);
-        }
-        used += w;
+impl Buttons {
+    fn new(ui: &Ui, scale: f32, pad: f32, gap: f32) -> Buttons {
+        let mut font = egui::TextStyle::Small.resolve(ui.style());
+        font.size *= scale;
+        let mut new = Buttons { font, pad, gap, options: Vec::new(), actions: Vec::new() };
+        let modes = autorun::Mode::ALL.iter().map(|m| m.name());
+        new.options = modes.chain([HELPERS]).map(|t| new.wide(ui, t)).collect();
+        let stop = new.wide(ui, "Stop").max(new.wide(ui, "Continue"));
+        new.actions = [stop].into_iter().chain(["🎤", "Add file", "Send"].map(|t| new.wide(ui, t))).collect();
+        new
     }
-    rows.push(from..widths.len());
-    rows
+
+    /// All in one line of this width: closer together if they have to be.
+    fn line(ui: &Ui, room: f32) -> Option<Buttons> {
+        let tries = [
+            (1.0, 9.0, 8.0),
+            (1.0, 7.0, 6.0),
+            (1.0, 6.0, 5.0),
+            (1.0, 5.0, 4.0),
+            (1.0, 4.0, 4.0),
+            (0.95, 4.0, 3.0),
+            (0.9, 3.0, 3.0),
+        ];
+        tries.into_iter().map(|(scale, pad, gap)| Buttons::new(ui, scale, pad, gap)).find(|b| b.width() <= room)
+    }
+
+    fn wide(&self, ui: &Ui, text: &str) -> f32 {
+        let text = ui.painter().layout_no_wrap(text.into(), self.font.clone(), theme::text());
+        (text.size().x + 2.0 * self.pad).ceil()
+    }
+
+    fn width(&self) -> f32 {
+        let all = self.options.iter().chain(&self.actions);
+        all.map(|w| w + self.gap).sum::<f32>()
+    }
+
+    /// The places of the options from here to the right, in a new line where this width ends.
+    fn places(&self, from: egui::Pos2, room: f32) -> Vec<egui::Rect> {
+        let mut at = from;
+        let place = |w: &f32| {
+            if at.x > from.x && at.x + w > from.x + room {
+                at = egui::pos2(from.x, at.y + TALL + 4.0);
+            }
+            let place = egui::Rect::from_min_size(at, egui::vec2(*w, TALL));
+            at.x += w + self.gap;
+            place
+        };
+        self.options.iter().map(place).collect()
+    }
+
+    fn show(
+        &self,
+        ui: &mut Ui,
+        place: egui::Rect,
+        text: &str,
+        color: Option<egui::Color32>,
+        on: bool,
+    ) -> egui::Response {
+        // By name: "Stop" comes and goes. And without taking space of its own.
+        let mut own = ui.new_child(egui::UiBuilder::new().id_salt(("button", text)).max_rect(place));
+        own.spacing_mut().button_padding = egui::vec2(self.pad, 0.0);
+        own.spacing_mut().interact_size.y = TALL;
+        let mut text = RichText::new(text).font(self.font.clone());
+        if let Some(color) = color {
+            text = text.color(color);
+        }
+        own.put(place, egui::Button::new(text).selected(on).wrap_mode(egui::TextWrapMode::Extend))
+    }
 }
 
 const MODE_AND_MODEL: &str =
@@ -416,7 +465,7 @@ pub struct App {
     buttons_at: f32,
     /// The owner is asked whether to switch "Get it done" on.
     sure: bool,
-    /// Left edge of these and the options with them.
+    /// Left edge of these.
     buttons_left: f32,
     /// The side panel is only a narrow button. As with Jarvis, each window has its own choice.
     pub narrow: bool,
@@ -2991,21 +3040,26 @@ impl App {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
                 self.shorten(ui, place.left(), place.top() + 7.0);
                 self.state(ui);
-                self.bottom(ui, 0.0);
+                self.bottom(ui, 0.0, all.min.x);
                 self.raised = 0.0; // the bars are above the field, and the line above them
             });
             return None;
         }
         // The card and the field are of one height, and so are the lines below them.
         let tall = gauges::height(&rows);
-        let shown = ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| self.bottom(ui, tall)).inner;
+        let shown =
+            ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| self.bottom(ui, tall, all.min.x)).inner;
         let width = field.min.x - all.min.x - GAP;
         let corner = egui::pos2(field.min.x - GAP - width, shown.max.y - tall);
         let place = egui::Rect::from_min_size(corner, egui::vec2(width, tall));
         ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
         self.shorten(ui, place.left(), place.top() + 7.0);
-        let line = egui::vec2(width, ui.spacing().interact_size.y);
-        let below = egui::Rect::from_min_size(place.left_bottom() + egui::vec2(0.0, ui.spacing().item_spacing.y), line);
+        // Beside the buttons, or below if they need the whole line.
+        let below = if self.buttons_left > all.min.x {
+            egui::Rect::from_min_size(egui::pos2(all.min.x, self.buttons_at), egui::vec2(width, TALL))
+        } else {
+            egui::Rect::from_min_size(egui::pos2(all.min.x, ui.min_rect().bottom()), egui::vec2(all.width(), 18.0))
+        };
         let line = egui::UiBuilder::new().max_rect(below).layout(Layout::left_to_right(Align::Center));
         ui.scope_builder(line, |ui| self.state(ui));
         Some(place)
@@ -3031,7 +3085,7 @@ impl App {
 
     /// As in a terminal: the bars under the message field, and the buttons at their right. Also for the one line.
     fn below_plain(&mut self, ui: &mut Ui, rows: &[gauges::Row]) {
-        self.bottom(ui, 0.0);
+        self.bottom(ui, 0.0, ui.max_rect().left());
         let left = ui.max_rect().left() + plain::indent(ui);
         let (mut row, mut width) = (self.buttons_at, self.buttons_left - 16.0 - left);
         if width < 300.0 {
@@ -3053,30 +3107,25 @@ impl App {
         ui.add_space(4.0);
     }
 
-    /// How Claude works by itself in this project: some of the modes and "Get it done", from the right. Only
-    /// their defaults are in the settings.
-    fn by_itself(&mut self, ui: &mut Ui, some: std::ops::Range<usize>) {
+    /// How Claude works by itself in this project: the modes and "Get it done". Only their defaults are in the settings.
+    fn by_itself(&mut self, ui: &mut Ui, look: &Buttons, places: &[egui::Rect]) {
         let now = self.wants();
         let (was, helpers) = (now.auto.unwrap_or_default(), now.agents.unwrap_or_default());
         let (mut mode, mut agents) = (was, helpers);
-        let start = some.start;
-        for n in some.rev() {
+        for (n, place) in places.iter().enumerate() {
             let Some(one) = autorun::Mode::ALL.get(n).copied() else {
                 let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
-                let r = ui.add(egui::Button::new(RichText::new(HELPERS).small()).selected(helpers));
+                let r = look.show(ui, *place, HELPERS, None, helpers);
                 r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, helpers, HELPERS));
                 if r.on_hover_text(about).clicked() {
                     // Off at once; on only after a question.
                     agents = false;
                     self.sure = !helpers;
                 }
-                if n > start {
-                    apart(ui);
-                }
                 continue;
             };
             let on = one == was;
-            let r = ui.add(egui::Button::new(RichText::new(one.name()).small()).selected(on));
+            let r = look.show(ui, *place, one.name(), None, on);
             r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, one.name()));
             if r.on_hover_text(one.about()).clicked() {
                 mode = one;
@@ -3091,6 +3140,91 @@ impl App {
         if agents != helpers {
             self.use_helpers(agents);
         }
+    }
+
+    /// The buttons under the message field, in one line if there is any way: right under the field, or from `from`,
+    /// under what is left of the field too. `true`: send.
+    fn buttons(&mut self, ui: &mut Ui, from: f32) -> bool {
+        let (top, right) = (ui.cursor().top(), ui.max_rect().right());
+        let keep = if theme::terminal() || self.short { BARS } else { 0.0 };
+        let roomy = Buttons::new(ui, 1.0, 9.0, 8.0);
+        let beside = roomy.width() <= ui.available_width() - keep;
+        let line = if beside { Some(roomy) } else { Buttons::line(ui, right - from) };
+        let one = line.is_some();
+        let look = line.unwrap_or_else(|| Buttons::new(ui, 1.0, 6.0, 5.0));
+        let left = if beside { right - look.width() + look.gap } else { from };
+        self.buttons_at = top;
+        self.buttons_left = if beside { left } else { from };
+
+        let mut end = right;
+        let mut places = look.actions.iter().rev().map(|w| {
+            let place = egui::Rect::from_min_max(egui::pos2(end - w, top), egui::pos2(end, top + TALL));
+            end -= w + look.gap;
+            place
+        });
+        let mut next = || places.next().unwrap_or(egui::Rect::NOTHING);
+        let (at_send, at_add, at_speak, at_stop) = (next(), next(), next(), next());
+
+        let send = look.show(ui, at_send, "Send", Some(theme::accent()), false).clicked();
+        let about = "Send a picture along or mention a file. You can also drop it here, or paste a picture";
+        if look.show(ui, at_add, "Add file", None, false).on_hover_text(about).clicked() {
+            let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), self.start.cwd.clone());
+            thread::spawn(move || {
+                if let Some(files) = rfd::FileDialog::new().set_directory(from).pick_files() {
+                    let _ = tx.send(Msg::Add(files));
+                    ctx.request_repaint();
+                }
+            });
+        }
+        let (name, about, color) = match self.voice {
+            Some(_) => ("Stop listening", "Stop listening (Esc)", theme::bad()),
+            None => {
+                let about = "Speak your message. Windows writes it down with Microsoft's speech service";
+                ("Speak", about, theme::dim())
+            }
+        };
+        let r = look.show(ui, at_speak, "🎤", Some(color), false);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        if r.on_hover_text(about).clicked() {
+            match &self.voice {
+                Some(v) => v.stop(),
+                None => self.listen(),
+            }
+        }
+        // The place is kept free without them, so that nothing jumps when Claude starts.
+        let own = |ui: &Ui, text| at_stop.with_min_x(at_stop.right() - look.wide(ui, text));
+        if self.chat.auto.stands()
+            && !self.chat.busy
+            && let Some(s) = &self.session
+            && look
+                .show(ui, own(ui, "Continue"), "Continue", Some(theme::accent()), false)
+                .on_hover_text("Auto-Run stands still here. This lets it go on with the next step")
+                .clicked()
+        {
+            s.say(&self.chat.auto.go_on());
+            self.chat.busy = true;
+            self.to_end = true;
+        }
+        if self.chat.busy {
+            let about = if self.chat.waiting.is_empty() { "Esc" } else { "Esc. Claude then reads what waits" };
+            let r = look.show(ui, own(ui, "Stop"), "Stop", Some(theme::bad()), false).on_hover_text(about);
+            if r.clicked() || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.session.as_ref().map(Session::interrupt);
+                self.want_focus = true;
+            }
+        }
+        let mut bottom = top + TALL;
+        // In a very low window the conversation needs the place of more lines.
+        if one || ui.ctx().content_rect().height() >= LOW {
+            let first = egui::pos2(left, if one { top } else { bottom + 4.0 });
+            let places = look.places(first, if one { f32::INFINITY } else { right - from });
+            self.by_itself(ui, &look, &places);
+            bottom = places.last().map_or(bottom, |p| p.bottom());
+        }
+        let all = egui::Rect::from_min_max(egui::pos2(left.min(from), top), egui::pos2(right, bottom));
+        ui.expand_to_include_rect(all);
+        ui.advance_cursor_after_rect(all);
+        send
     }
 
     fn use_helpers(&mut self, on: bool) {
@@ -3121,6 +3255,9 @@ impl App {
     }
 
     fn state_plain(&self, ui: &mut Ui) {
+        if self.voice.is_some() {
+            return self.hears(ui);
+        }
         ui.horizontal(|ui| {
             let mut parts: Vec<(String, egui::Color32)> = self.chat.mode.iter().map(|m| plain::mode(m)).collect();
             parts.extend(self.shells_told().map(|t| (t, theme::ansi(14))));
@@ -3147,8 +3284,17 @@ impl App {
         (shells > 0).then(|| format!("{shells} shell{}", if shells == 1 { "" } else { "s" }))
     }
 
+    /// What was understood so far, in place of the state.
+    fn hears(&self, ui: &mut Ui) {
+        let text = if self.guess.is_empty() { "Listening…" } else { &self.guess };
+        ui.add(egui::Label::new(RichText::new(text).color(theme::dim())).truncate());
+    }
+
     /// Only to read: the settings are on their own page.
     fn state(&self, ui: &mut Ui) {
+        if self.voice.is_some() {
+            return self.hears(ui);
+        }
         ui.horizontal(|ui| {
             self.remote(ui);
             self.model_and_mode(ui);
@@ -3384,8 +3530,9 @@ impl App {
         self.input = start + last + after;
     }
 
-    /// `tall`: the least height of the message field. Gives its place.
-    fn bottom(&mut self, ui: &mut Ui, tall: f32) -> egui::Rect {
+    /// `tall`: the least height of the message field; `from`: where the line of the buttons may start. Gives the
+    /// place of the field.
+    fn bottom(&mut self, ui: &mut Ui, tall: f32, from: f32) -> egui::Rect {
         let start = ui.cursor().top();
         ui.add_space(4.0);
         self.take_given(ui);
@@ -3586,87 +3733,7 @@ impl App {
             self.voice.iter().for_each(Voice::stop);
             self.want_focus = true;
         }
-        self.buttons_at = ui.cursor().top();
-        let widths = option_widths(ui);
-        let keep = if theme::terminal() || self.short { BARS } else { 0.0 };
-        let (mut beside, mut left) = (false, ui.max_rect().right());
-        ui.horizontal(|ui| {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                send |= ui.button(RichText::new("Send").color(theme::accent())).clicked();
-                let about = "Send a picture along or mention a file. You can also drop it here, or paste a picture";
-                if ui.button("Add file").on_hover_text(about).clicked() {
-                    let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), self.start.cwd.clone());
-                    thread::spawn(move || {
-                        if let Some(files) = rfd::FileDialog::new().set_directory(from).pick_files() {
-                            let _ = tx.send(Msg::Add(files));
-                            ctx.request_repaint();
-                        }
-                    });
-                }
-                let (about, color) = match self.voice {
-                    Some(_) => ("Stop listening (Esc)", theme::bad()),
-                    None => {
-                        ("Speak your message. Windows writes it down with Microsoft's speech service", theme::dim())
-                    }
-                };
-                let r = ui.button(RichText::new("🎤").color(color));
-                let name = if self.voice.is_some() { "Stop listening" } else { "Speak" };
-                r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
-                if r.on_hover_text(about).clicked() {
-                    match &self.voice {
-                        Some(v) => v.stop(),
-                        None => self.listen(),
-                    }
-                }
-                // Room is also left for "Stop", so that nothing jumps when Claude starts.
-                beside = widths.iter().sum::<f32>() + apart_width(ui) + 80.0 + keep <= ui.available_width();
-                if beside {
-                    apart(ui);
-                    self.by_itself(ui, 0..widths.len());
-                }
-                if self.chat.auto.stands()
-                    && !self.chat.busy
-                    && let Some(s) = &self.session
-                    && ui
-                        .button(RichText::new("Continue").color(theme::accent()))
-                        .on_hover_text("Auto-Run stands still here. This lets it go on with the next step")
-                        .clicked()
-                {
-                    s.say(&self.chat.auto.go_on());
-                    self.chat.busy = true;
-                    self.to_end = true;
-                }
-                if self.chat.busy {
-                    let about = if self.chat.waiting.is_empty() { "Esc" } else { "Esc. Claude then reads what waits" };
-                    let stop = ui.button(RichText::new("Stop").color(theme::bad())).on_hover_text(about).clicked();
-                    if stop || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-                        self.session.as_ref().map(Session::interrupt);
-                        self.want_focus = true;
-                    }
-                }
-                left = ui.min_rect().left();
-                if self.voice.is_some() {
-                    let text = if self.guess.is_empty() { "Listening…" } else { &self.guess };
-                    ui.add(egui::Label::new(RichText::new(text).color(theme::dim())).truncate());
-                }
-            });
-        });
-        let low = ui.ctx().content_rect().height() < LOW;
-        // In a very low window the conversation needs the place.
-        if !beside && !low {
-            let room = (ui.available_width() - keep).max(200.0);
-            ui.spacing_mut().interact_size.y = 20.0;
-            ui.spacing_mut().item_spacing.y = 3.0;
-            for some in option_rows(&widths, room) {
-                ui.horizontal(|ui| {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        self.by_itself(ui, some);
-                        left = left.min(ui.min_rect().left());
-                    });
-                });
-            }
-        }
-        self.buttons_left = left;
+        send |= self.buttons(ui, from);
         if send && self.voice.take().is_some() {
             // The last words go along, as far as they were understood.
             let guess = std::mem::take(&mut self.guess);

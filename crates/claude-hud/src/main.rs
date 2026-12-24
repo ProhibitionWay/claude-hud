@@ -33,6 +33,7 @@ mod terminal;
 mod tests;
 mod theme;
 mod view;
+mod watch;
 mod window;
 
 use app::Start;

@@ -23,6 +23,7 @@ use crate::{
     shell,
     terminal::Terminal,
     theme, view,
+    watch::{self, Watch},
 };
 use claude_link::{
     Event, Host, Kept, KeptConsole, Options, Session, State, Updater, dotted, is_remote, parse_version, request,
@@ -406,6 +407,8 @@ pub struct App {
     draft_options: options::Draft,
     /// To be opened as a project, by the window.
     pub wants_folder: Option<PathBuf>,
+    /// The work in the background that is looked at, and in which conversation.
+    pub watch: Option<(u64, Watch)>,
     /// The search, while it is open.
     pub find: Option<Find>,
     /// A conversation from the search that is to be shown, wherever it is.
@@ -584,6 +587,7 @@ impl App {
             first: None,
             draft_options: options::Draft::default(),
             wants_folder: None,
+            watch: None,
             find: None,
             wants_hit: None,
             wants_rights: false,
@@ -3140,15 +3144,39 @@ impl App {
         {
             self.choose_rewind(choice);
         }
-        if let Some(id) = rewind::tasks(ui, &self.chat.tasks) {
-            self.session.as_ref().map(|s| s.stop_task(&id));
-            self.chat.tasks.iter_mut().filter(|t| t.id == id).for_each(|t| t.stopping = true);
+        match rewind::tasks(ui, &self.chat.tasks) {
+            Some(rewind::Click::Stop(id)) => self.stop_task(&id),
+            Some(rewind::Click::Show(id)) => {
+                self.watch = self.chat.tasks.iter().find(|t| t.id == id).map(|t| (self.generation, Watch::new(t)));
+            }
+            None => {}
         }
         self.saved_questions(ui);
         self.shell_status(ui);
         if status {
             self.status(ui);
         }
+    }
+
+    fn stop_task(&mut self, id: &str) {
+        self.session.as_ref().map(|s| s.stop_task(id));
+        self.chat.tasks.iter_mut().filter(|t| t.id == id).for_each(|t| t.stopping = true);
+    }
+
+    /// What a command or an agent in the background does, on top of the conversation.
+    fn watch(&mut self, ui: &mut Ui) {
+        let Some((_, mut watch)) = self.watch.take().filter(|w| w.0 == self.generation) else { return };
+        watch.read(&self.start.cwd, self.chat.session_id.as_deref());
+        let task = self.chat.tasks.iter().find(|t| t.id == watch.id);
+        match watch.show(ui, task.is_some(), task.is_some_and(|t| t.stopping)) {
+            Some(watch::Click::Close) => {
+                self.want_focus = true;
+                return;
+            }
+            Some(watch::Click::Stop) => self.stop_task(&watch.id),
+            None => {}
+        }
+        self.watch = Some((self.generation, watch));
     }
 
     /// What Claude wants to ask when there is time.
@@ -3827,6 +3855,8 @@ impl App {
         // Before the message field, which would take Escape to stop Claude.
         self.terminal(ui);
         if !self.tab(ui) {
+            // Both before the message field, where Escape stops Claude.
+            self.watch(ui);
             self.search_bar(ui);
             let shown = Panel::bottom("bottom").show_separator_line(!theme::terminal()).show(ui, |ui| self.below(ui));
             let area = shown.response.rect;

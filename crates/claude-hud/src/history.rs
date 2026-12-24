@@ -35,6 +35,13 @@ pub fn file_of(cwd: &Path, id: &str) -> Option<PathBuf> {
     file.is_file().then_some(file)
 }
 
+/// Where Claude saves the steps of a helper agent, as long as it did.
+pub fn steps_of(cwd: &Path, id: &str, agent: &str) -> Option<PathBuf> {
+    let session = claude_dir()?.join("projects").join(folder_name(cwd)).join(id);
+    let file = session.join("subagents").join(format!("agent-{agent}.jsonl"));
+    file.is_file().then_some(file)
+}
+
 /// The session a running Claude has open now, and what it does: `busy`, `idle`, or `shell` if only a command still runs.
 pub fn running(pid: u32) -> Option<(String, String)> {
     let file = claude_dir()?.join("sessions").join(format!("{pid}.json"));

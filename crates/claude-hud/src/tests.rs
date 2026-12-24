@@ -5733,3 +5733,78 @@ fn how_long_a_real_search_takes() {
         println!("{text}: {count:?} chats, first after {:?}, all after {:?}", first.lock().unwrap(), start.elapsed());
     }
 }
+
+#[test]
+fn work_in_the_background_can_be_looked_at() {
+    use crate::watch;
+    assert_eq!(watch::plain("\u{1b}[32mok\u{1b}[0m\r\n10%\r50%\r100%\n\u{1b}]0;title\u{7}end\n"), "ok\n100%\nend");
+    let step = |block: serde_json::Value| {
+        json!({"type":"assistant","isSidechain":true,"message":{"content":[block]}}).to_string()
+    };
+    let all = [
+        step(json!({"type":"text","text":"I look first. "})),
+        step(json!({"type":"tool_use","name":"Grep","input":{"pattern":"cave"}})),
+        json!({"type":"user","message":{"content":[{"type":"tool_result","content":"much"}]}}).to_string(),
+        "half a li".into(),
+    ];
+    assert_eq!(watch::steps(&all.join("\n")), "I look first.\n> Grep  cave");
+
+    let (_dir, mut w) = talk(&["Started."], crate::theme::Look::Jarvis);
+    let session = format!("test-{}", std::process::id());
+    let folder = std::env::temp_dir().join("claude").join("claude-hud-test").join(&session);
+    std::fs::create_dir_all(folder.join("tasks")).unwrap();
+    let file = folder.join("tasks").join("b1.output");
+    std::fs::write(&file, "step one\n").unwrap();
+    let tasks = |all: serde_json::Value| {
+        Event::parse(&json!({"type":"system","subtype":"background_tasks_changed","tasks":all}).to_string())
+    };
+    w.state_mut().chat.session_id = Some(session);
+    w.state_mut().chat.apply(tasks(json!([{"task_id":"b1","task_type":"local_bash","description":"the build"}])));
+    w.run_steps(12);
+    w.get_by_label("the build").click();
+    w.run_steps(4);
+    w.get_by_label("step one");
+    std::fs::write(&file, "step one\nstep two\n").unwrap();
+    std::thread::sleep(Duration::from_millis(550));
+    w.run_steps(4);
+    w.get_by_label("step one\nstep two");
+    w.state_mut().chat.apply(tasks(json!([])));
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::thread::sleep(Duration::from_millis(550));
+    w.run_steps(4);
+    w.get_by_label("Ended");
+    w.get_by_label("step one\nstep two");
+    w.state_mut().chat.busy = true;
+    w.key_press(egui::Key::Escape);
+    w.run_steps(4);
+    assert!(w.state().watch.is_none() && w.query_by_label("Ended").is_none());
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_work_in_the_background_is_seen() {
+    let look = |say: &str, tools: &str, wanted: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut start = haiku_start(dir.path(), tools);
+        start.say = Some(say.into());
+        start.extra_args.extend(["--allowedTools".to_owned(), "Bash".into(), "PowerShell".into(), "Agent".into()]);
+        let mut w = window(start);
+        wait(&mut w, |a| !a.chat.tasks.is_empty());
+        w.run_steps(12);
+        let about = w.state().chat.tasks[0].about.clone();
+        println!("{:?}", w.state().chat.tasks);
+        w.get_by_role_and_label(egui::Role::Button, &about).click();
+        w.run_steps(3);
+        wait(&mut w, |a| a.watch.as_ref().is_some_and(|w| w.1.text.contains(wanted)));
+        println!("{}", w.state().watch.as_ref().unwrap().1.text);
+        w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+    };
+    std::thread::scope(|s| {
+        let command = "Run the command `echo hello-there; sleep 25` with run_in_background true. Then reply started.";
+        s.spawn(|| look(command, "Bash,PowerShell", "hello-there"));
+        let agent = "Start one agent with the Agent tool, run_in_background true, with this prompt: \
+            Run the Bash command `echo hello-agent; sleep 20`, then reply done. Then reply started.";
+        s.spawn(|| look(agent, "Bash,Agent", "hello-agent"));
+    });
+}

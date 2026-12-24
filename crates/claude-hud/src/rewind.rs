@@ -120,7 +120,13 @@ pub fn panel(ui: &mut Ui, r: &Rewind, tasks: usize) -> Option<Choice> {
 }
 
 /// Work in the background, one row each. Gives the id of the one to stop.
-pub fn tasks(ui: &mut Ui, tasks: &[Task]) -> Option<String> {
+/// What was clicked in the list of what runs in the background, with the id of the task.
+pub enum Click {
+    Stop(String),
+    Show(String),
+}
+
+pub fn tasks(ui: &mut Ui, tasks: &[Task]) -> Option<Click> {
     let mut stop = None;
     if tasks.is_empty() {
         return stop;
@@ -135,13 +141,16 @@ pub fn tasks(ui: &mut Ui, tasks: &[Task]) -> Option<String> {
                     let r = ui.add_enabled(!t.stopping, egui::Button::new("Stop").small()).on_hover_text(&t.kind);
                     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !t.stopping, &name));
                     if r.clicked() {
-                        stop = Some(t.id.clone());
+                        stop = Some(Click::Stop(t.id.clone()));
                     }
                     if let Some(start) = t.started {
                         let s = now.saturating_sub(start) / 1000;
                         ui.label(RichText::new(format!("{}:{:02}", s / 60, s % 60)).monospace().color(theme::dim()));
                     }
-                    ui.add(egui::Label::new(&t.about).truncate()).on_hover_text(&t.about);
+                    let r = ui.add(egui::Button::new(&t.about).frame(false).truncate());
+                    if r.on_hover_text(format!("{}\nClick to see what it does", t.about)).clicked() {
+                        stop = Some(Click::Show(t.id.clone()));
+                    }
                 });
             }
         });

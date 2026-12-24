@@ -9,9 +9,9 @@ without breaking.
 keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1` does it, `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).
 
 ## Next steps
-0. Owner's yes: once both keepers are v0.49.0 (PC restart), back up `~/.claude/settings.json`, take out the hooks of design-check, cause-check, mistake-rules. Library Tycoon: `checks.docs` still set?
-1. **What the owner saw** while using the app comes first; the rest of the phone test is under "Not checked".
-2. "Gaps found" in `docs/PARITY.md`, if the owner names one. Nothing is to be moved around (owner).
+0. Owner's yes: once both keepers are v0.49.0 (PC restart), back up `~/.claude/settings.json`, take out the hooks of design-check, cause-check, mistake-rules. Is `checks.docs` of Library Tycoon still set?
+1. **What the owner saw** while using the app comes first.
+2. "Gaps found" in `docs/PARITY.md`, if the owner names one. Move nothing around (owner).
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of
@@ -46,7 +46,7 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - Closing the real app (keeper, setting, icon): `pwsh -File tools/close.ps1`; own `--home`.
 
 ## Not checked
-- `code` in real Unreal sessions: compare usage.
+- `code` in real use: compare usage.
 - The "Admin" switch with a real yes to Windows: `docs/KEEPER.md`, "Real check".
 - Voice with real speech: Windows' "Online speech recognition" was still off on 2026-12-23.
 - More: archive, "Handoff, v0.34.0", "Not checked, v0.21.0"; `docs/KEEPER.md`.

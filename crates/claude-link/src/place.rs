@@ -8,6 +8,7 @@ use windows_sys::Win32::{
         Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint},
     },
     System::Threading::GetCurrentThreadId,
+    UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetFocus},
     UI::WindowsAndMessaging::{
         EnumThreadWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongW, GetWindowRect,
         GetWindowTextW, IsIconic, IsZoomed, LWA_ALPHA, SW_SHOWMINNOACTIVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
@@ -138,6 +139,26 @@ pub fn behind(window: Handle) {
     }
 }
 
+/// Gives the keyboard to the window the owner works in if Windows gave it to none, as after a start behind other windows.
+/// Keys arrive all the same then, but as if Alt was held, and Windows makes its error sound for each. Never takes the
+/// focus from another program. Only from the thread of the window. Returns whether it was needed.
+pub fn hold_keys(window: Handle) -> bool {
+    let hwnd = window as HWND;
+    // SAFETY: only asks and tells.
+    unsafe { GetForegroundWindow() == hwnd && take_keys(hwnd) }
+}
+
+/// SAFETY: as all that only asks Windows and tells it; a window that is gone gives an error.
+unsafe fn take_keys(hwnd: HWND) -> bool {
+    unsafe {
+        let needed = GetActiveWindow() == hwnd && GetFocus().is_null() && IsIconic(hwnd) == 0;
+        if needed {
+            SetFocus(hwnd);
+        }
+        needed
+    }
+}
+
 /// Down to the taskbar without giving the focus to anything.
 pub fn put_down(window: Handle) {
     // SAFETY: only changes a window of ours.
@@ -147,6 +168,42 @@ pub fn put_down(window: Handle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// On a desktop of its own, so that it takes no focus from the owner.
+    #[test]
+    fn the_window_in_use_gets_the_keyboard_if_nothing_has_it() {
+        use windows_sys::{
+            Win32::{
+                System::StationsAndDesktops::{CloseDesktop, CreateDesktopW, SetThreadDesktop},
+                UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE},
+            },
+            w,
+        };
+        let all = std::thread::spawn(|| {
+            let name: Vec<u16> = format!("claude-hud-keys-{}\0", std::process::id()).encode_utf16().collect();
+            use std::ptr::null;
+            // SAFETY: windows and a desktop of this thread, which are closed again.
+            unsafe {
+                let desktop = CreateDesktopW(name.as_ptr(), null(), null(), 0, 0x1000_0000, null());
+                assert!(!desktop.is_null() && SetThreadDesktop(desktop) != 0);
+                let make = || {
+                    let (style, none) = (WS_OVERLAPPEDWINDOW | WS_VISIBLE, std::ptr::null_mut());
+                    CreateWindowExW(0, w!("STATIC"), w!("keys"), style, 0, 0, 200, 200, none, none, none, null())
+                };
+                let (other, window) = (make(), make());
+                SetFocus(window);
+                assert!(GetFocus() == window && !take_keys(window), "it has it already");
+                SetFocus(std::ptr::null_mut());
+                assert!(GetActiveWindow() == window && GetFocus().is_null(), "in use, and without the keyboard");
+                assert!(!take_keys(other) && GetFocus().is_null(), "not for one that is not in use");
+                assert!(take_keys(window) && GetFocus() == window);
+                DestroyWindow(window);
+                DestroyWindow(other);
+                CloseDesktop(desktop);
+            }
+        });
+        all.join().unwrap();
+    }
 
     #[test]
     fn a_quarter_stays_on_its_screen() {

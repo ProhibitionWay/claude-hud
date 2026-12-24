@@ -2200,6 +2200,11 @@ impl eframe::App for Window {
         if self.pane.handle.is_none() && self.others.is_empty() {
             self.pane.handle = place::titled(TITLE);
         }
+        for pane in std::iter::once(&self.pane).chain(&self.others) {
+            if let Some(window) = pane.handle {
+                place::hold_keys(window);
+            }
+        }
         self.receive();
         self.wake();
         self.set_title();

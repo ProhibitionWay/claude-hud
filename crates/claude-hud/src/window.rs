@@ -7,6 +7,7 @@ use crate::{
     history::{self, Hit},
     intro,
     overview::{self, Row},
+    release::{self, News, Release},
     servers::{Ask, Server},
     settings::{self, Choices, Known, Page},
     theme, view,
@@ -66,6 +67,8 @@ enum Msg {
     Show(Option<PathBuf>),
     /// Another exe of the app is where ours was started from.
     Newer,
+    /// The newest version of the app that is released.
+    Released(Option<Release>),
     /// What came of the question for admin rights, for the tab with this key.
     Raised(u64, Result<(), String>),
 }
@@ -373,6 +376,10 @@ pub struct Window {
     frames_until_shot: u32,
     /// A new version of the app is ready to go over into.
     pub newer: bool,
+    /// Newer versions of its source.
+    pub releases: News,
+    /// The window had the focus in the last frame.
+    focused: bool,
     /// The app closes for it, with the choice of the owner about Claude at the end of the app.
     renewing: Option<bool>,
     /// The last sign of the owner here.
@@ -429,6 +436,8 @@ impl Window {
             not_kept: None,
             frames_until_shot: 60,
             newer: false,
+            releases: News::new(&base),
+            focused: false,
             renewing: None,
             touched: Instant::now(),
             admin_here: None,
@@ -545,6 +554,36 @@ impl Window {
             let _ = tx.send(Msg::Newer);
             ctx.request_repaint();
         });
+    }
+
+    /// Asks whether a newer version of the app is released. Without a timer: when the app opens, when its window is chosen
+    /// again, and when another project is.
+    fn ask_news(&mut self) {
+        let Some(source) = self.releases.due() else { return };
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let _ = tx.send(Msg::Released(release::latest(&source)));
+            ctx.request_repaint();
+        });
+    }
+
+    /// Only tells it. To bring it in is work for Claude, when the owner wants it.
+    fn tell_news(&mut self, ui: &mut Ui) {
+        let Some(new) = self.releases.shown().cloned() else { return };
+        let version = format!("v{}", claude_link::dotted(new.version));
+        let r = ui.menu_button(RichText::new(format!("{version} is out")).color(theme::good()), |ui| {
+            if let Some(page) = &new.page
+                && ui.button("What is new (GitHub)").clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(page));
+            }
+            if ui.button("Hide until the next one").clicked() {
+                self.releases.hidden = Some(new.version);
+            }
+        });
+        let about =
+            "A newer Claude HUD is released. Nothing changes by itself: tell Claude \"get latest\" when you want it";
+        r.response.on_hover_text(about);
     }
 
     /// Why the app can't go over into the new version now.
@@ -823,6 +862,7 @@ impl Window {
             self.pane.before = self.pane.active;
             self.find_projects();
         }
+        self.ask_news();
         self.pane.active = Some(key);
         self.pane.pick = 0;
         self.pane.want_focus = true;
@@ -1253,6 +1293,8 @@ impl Window {
                 }),
                 Msg::Show(folder) => self.come_forward(folder),
                 Msg::Newer => self.newer = true,
+                // Without a network what was known stays.
+                Msg::Released(now) => self.releases.latest = now.or(self.releases.latest.take()),
                 Msg::Raised(key, told) => {
                     let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
                     if let Some(p) = panes.flat_map(|p| &mut p.open).find(|p| p.key == key) {
@@ -1416,6 +1458,7 @@ impl Window {
                     if r.on_hover_text(about).clicked() {
                         self.pane.overview = !self.pane.overview;
                     }
+                    self.tell_news(ui);
                     if self.newer {
                         let why = self.in_the_way();
                         let about = "A new version of Claude HUD is ready. The app closes and opens again; Claude goes on meanwhile";
@@ -2220,6 +2263,11 @@ impl eframe::App for Window {
         if ctx.input(|i| !i.events.is_empty()) {
             self.touched = Instant::now();
         }
+        let focused = ctx.input(|i| i.focused);
+        if focused && !std::mem::replace(&mut self.focused, focused) {
+            self.ask_news();
+        }
+        self.focused = focused;
         self.renew_by_itself();
         self.keep_out_of_the_way();
         self.leave();
@@ -2270,6 +2318,7 @@ impl eframe::App for Window {
         storage.set_string("keep_running", (!self.renewing.unwrap_or(self.shared.stop_on_close)).to_string());
         storage.set_string("suggestions", (!self.shared.no_suggestions).to_string());
         storage.set_string("renew", self.base.renew.to_string());
+        storage.set_string("hidden_release", self.releases.written());
         let drafts = if self.renewing.is_some() { self.drafts() } else { Vec::new() };
         let drafts: Vec<Value> = drafts.iter().map(|d| json!([d.0.to_string_lossy(), d.1])).collect();
         storage.set_string("drafts", Value::from(drafts).to_string());

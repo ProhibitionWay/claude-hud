@@ -5157,6 +5157,28 @@ fn a_newer_claude_waits_until_a_conversation_at_work_is_back() {
     keeper.join().unwrap();
 }
 
+#[test]
+fn a_released_version_is_told_and_can_be_hidden() {
+    let mut w = window(no_claude());
+    w.run_steps(6);
+    assert!(w.query_by_label_contains("is out").is_none());
+    let page = Some("https://github.com/a/b".to_owned());
+    w.state_mut().releases.latest = Some(crate::release::Release { version: [99, 1, 0], page });
+    w.run_steps(6);
+    w.get_by_label("v99.1.0 is out").click();
+    w.run_steps(6);
+    w.get_by_label("What is new (GitHub)");
+    w.get_by_label("Hide until the next one").click();
+    w.run_steps(6);
+    assert!(w.query_by_label("v99.1.0 is out").is_none());
+    let mut kept = Saved::default();
+    eframe::App::save(w.state_mut(), &mut kept);
+    assert_eq!(kept.0["hidden_release"], "99.1.0", "also after the next start");
+    w.state_mut().releases.latest = Some(crate::release::Release { version: [99, 1, 1], page: None });
+    w.run_steps(6);
+    w.get_by_label("v99.1.1 is out");
+}
+
 #[derive(Default)]
 struct Saved(std::collections::HashMap<String, String>);
 

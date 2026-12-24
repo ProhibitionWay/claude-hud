@@ -299,6 +299,10 @@ pub struct Start {
     pub own: Option<PathBuf>,
     /// The app goes over into a new version by itself.
     pub renew: bool,
+    /// Where the source is that our exe was built from; there `release.rs` asks for newer versions.
+    pub source: Option<PathBuf>,
+    /// The owner does not want to hear of this version of the app any more.
+    pub hidden_release: String,
     /// It has just done so: all is as it was before.
     pub again: Option<Again>,
     /// Where the window says at its end that a new one follows, and with what.

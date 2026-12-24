@@ -5343,6 +5343,50 @@ fn a_released_version_is_told_and_can_be_hidden() {
     w.get_by_label("v99.1.1 is out");
 }
 
+/// Nobody touches the window: a release and commits are found by the timer all the same, each with one sign.
+#[test]
+fn news_of_the_app_comes_by_itself_with_a_sign() {
+    use egui::{UserAttentionType::Informational, ViewportCommand, ViewportId};
+    let dir = tempfile::tempdir().unwrap();
+    let theirs = dir.path().join("theirs");
+    std::fs::create_dir(&theirs).unwrap();
+    let git = |folder: &std::path::Path, args: &[&str]| {
+        let mut c = std::process::Command::new("git");
+        c.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(folder);
+        assert!(c.output().unwrap().status.success(), "{args:?}");
+    };
+    git(&theirs, &["init", "-b", "main"]);
+    git(&theirs, &["commit", "--allow-empty", "-m", "x"]);
+    git(dir.path(), &["clone", "theirs", "ours"]);
+
+    let mut w = window(Start { source: Some(dir.path().join("ours")), ..no_claude() });
+    w.input_mut().viewports.get_mut(&ViewportId::ROOT).unwrap().focused = Some(false);
+    w.run_steps(6);
+    w.state().watch_news(Duration::from_millis(200));
+    let signs = |w: &mut Harness<'static, Window>, until: Option<&str>| {
+        let end = Instant::now() + Duration::from_secs(if until.is_some() { 20 } else { 2 });
+        let mut signs = 0;
+        while until.is_none_or(|l| w.query_by_label(l).is_none()) {
+            if Instant::now() > end {
+                assert!(until.is_none(), "{until:?} never came");
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            w.step();
+            let commands = &w.output().viewport_output[&ViewportId::ROOT].commands;
+            signs += usize::from(commands.contains(&ViewportCommand::RequestUserAttention(Informational)));
+        }
+        signs
+    };
+    assert_eq!(signs(&mut w, None), 0, "nothing new");
+    git(&theirs, &["commit", "--allow-empty", "-m", "y"]);
+    assert_eq!(signs(&mut w, Some("New commits on GitHub")), 1);
+    assert_eq!(signs(&mut w, None), 0, "one sign is enough");
+    git(&theirs, &["tag", "v99.1.0"]);
+    assert_eq!(signs(&mut w, Some("v99.1.0 is out")), 1);
+    assert!(w.query_by_label("New commits on GitHub").is_none(), "they are in the release");
+}
+
 #[derive(Default)]
 struct Saved(std::collections::HashMap<String, String>);
 

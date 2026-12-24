@@ -301,6 +301,8 @@ pub struct Start {
     pub source: Option<PathBuf>,
     /// The owner does not want to hear of this version of the app any more.
     pub hidden_release: String,
+    /// The last commit on GitHub that the owner does not want to hear of.
+    pub hidden_work: String,
     /// It has just done so: all is as it was before.
     pub again: Option<Again>,
     /// Where the window says at its end that a new one follows, and with what.

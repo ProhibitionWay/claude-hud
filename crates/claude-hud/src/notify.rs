@@ -63,7 +63,7 @@ impl Notify {
         ui.label("When this window is not in use, give a sign if Claude");
         ui.checkbox(&mut self.asks, "asks something");
         ui.checkbox(&mut self.done, "is done and nothing goes on by itself");
-        ui.label("The sign");
+        ui.label("The sign").on_hover_text("Also when a newer Claude HUD is on GitHub: the app looks every 3 hours");
         ui.checkbox(&mut self.flash, "Flash in the taskbar");
         ui.checkbox(&mut self.sound, "Sound");
     }

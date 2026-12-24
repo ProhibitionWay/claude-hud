@@ -1405,14 +1405,6 @@ impl Window {
                     if ui.button("Keys").on_hover_text("Keyboard shortcuts (Ctrl+/)").clicked() {
                         self.pane.keys = !self.pane.keys;
                     }
-                    let open = self.app().is_some_and(|a| a.find.is_some());
-                    let search = ui.add_enabled(self.app().is_some(), egui::Button::new("Search").selected(open));
-                    let about = "In this chat, in the project or in all projects (Ctrl+F)";
-                    if search.on_hover_text(about).clicked()
-                        && let Some(app) = self.app_mut()
-                    {
-                        if open { app.find = None } else { app.search() }
-                    }
                     let rows = self.rows();
                     let asks = rows.iter().filter(|r| r.sign == Sign::Asks).count();
                     let text = if asks > 0 { format!("Overview ({asks})") } else { "Overview".into() };

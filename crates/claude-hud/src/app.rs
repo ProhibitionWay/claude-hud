@@ -369,7 +369,6 @@ pub struct App {
     pub guess: String,
     pub voice_problem: Option<Problem>,
     command_search: String,
-    session_search: String,
     /// Something happened that is worth a sign.
     alert: bool,
     busy_since: Option<Instant>,
@@ -572,7 +571,6 @@ impl App {
             guess: String::new(),
             voice_problem: None,
             command_search: String::new(),
-            session_search: String::new(),
             alert: false,
             busy_since: None,
             worked: None,
@@ -2722,16 +2720,15 @@ impl App {
             }
             None => {}
         }
-        if self.sessions.len() > 8 {
-            let field = egui::TextEdit::singleline(&mut self.session_search).hint_text("Search conversations");
-            ui.add(field.desired_width(f32::INFINITY));
-        } else {
-            self.session_search.clear();
+        let open = self.find.is_some();
+        let search = egui::Button::new("Search Conversations").selected(open);
+        let search = ui.add_sized([ui.available_width(), 28.0], search);
+        if search.on_hover_text("In this chat, in the project or in all projects (Ctrl+F)").clicked() {
+            if open { self.find = None } else { self.search() }
         }
-        let wanted = self.session_search.trim().to_lowercase();
         let mut open = None;
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for s in self.sessions.iter().filter(|s| s.title.to_lowercase().contains(&wanted)) {
+            for s in &self.sessions {
                 if self.parked.iter().any(|p| p.is(&s.id)) {
                     continue; // it is above, at work
                 }

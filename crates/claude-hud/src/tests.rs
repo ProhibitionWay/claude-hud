@@ -5696,8 +5696,15 @@ fn the_search_goes_through_the_conversation() {
 #[test]
 fn what_the_search_finds_is_listed_the_newest_first() {
     let (_dir, mut w) = talk(&["Hello."], crate::theme::Look::Terminal);
-    w.get_by_label("Search").click();
-    w.run_steps(4);
+    // The button is in the side panel, and a second click closes the search.
+    assert!(w.query_by_label("Search").is_none());
+    let button = w.get_by_label("Search Conversations").rect();
+    assert!(button.right() < w.state().shown_at.left(), "{button:?}");
+    for open in [true, false, true] {
+        w.get_by_label("Search Conversations").click();
+        w.run_steps(4);
+        assert_eq!(w.state().find.is_some(), open);
+    }
     w.get_by_label("All projects").click();
     w.run_steps(4);
     let hit = |n: u64| history::Hit {

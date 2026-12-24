@@ -2361,7 +2361,7 @@ fn a_tab_gets_another_name() {
     w.run_steps(12);
     assert_eq!(w.state().name(), "Main game", "what the phone is told");
     let key = w.state().pane.open[w.state().active().unwrap()].key;
-    // Admin rights stay in sight, and are no part of the name that is changed.
+    // Admin rights stay in sight, and are no part of the name. The title of the project can stand before it, also on the phone.
     let at = w.state().active().unwrap();
     w.state_mut().pane.open[at].admin = true;
     w.run_steps(3);
@@ -2370,8 +2370,21 @@ fn a_tab_gets_another_name() {
     w.get_by_label("Rename…").click();
     w.run_steps(3);
     assert_eq!(w.state().pane.renaming.as_ref().unwrap().name, "Main game");
+    w.get_by_label("Include the project title").click();
+    w.run_steps(3);
+    w.get_by_label("The tab says: one: Main game");
+    w.get_by_label("Save").click();
+    w.run_steps(12);
+    w.get_by_role_and_label(egui::Role::Button, "Admin: one: Main game").click_secondary();
+    assert_eq!(w.state().name(), "one: Main game");
+    let kept = store.project(&one);
+    assert!(kept.titled && kept.name.as_deref() == Some("Main game"), "{kept:?}");
+    w.run_steps(12);
+    w.get_by_label("Rename…").click();
+    w.run_steps(3);
+    assert_eq!(w.state().pane.renaming.as_ref().unwrap().name, "Main game", "without the title");
     w.state_mut().pane.renaming = None;
-    w.state_mut().call(key, "one");
+    w.state_mut().call(key, "one", true);
     w.run_steps(3);
     w.get_by_role_and_label(egui::Role::Button, "Admin: one");
     w.state_mut().pane.open[at].admin = false;
@@ -3429,9 +3442,30 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     w.state_mut().open_folder(two);
     w.run_steps(12);
     assert_eq!(now(&w), (Mode::Off, 200_000, true), "the other project has its own");
+    // Tall enough for all of the settings.
+    w.set_size(egui::vec2(1200.0, 1600.0));
+    w.run_steps(3);
     w.get_by_label("Settings").click();
     w.run_steps(12);
     assert!(list(&w, "Auto mode") && list(&w, "Get it done"), "the defaults for all projects stay in the settings");
+    let agents = || store.defaults().unwrap_or_default().agents;
+    for way in ["cancel", "escape", "yes"] {
+        w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Get it done").click();
+        w.run_steps(12);
+        w.get_all_by_label("On").last().unwrap().click();
+        w.run_steps(12);
+        assert_eq!(agents(), None, "{way}: not before the answer");
+        w.get_by_label("Are you sure?");
+        match way {
+            "cancel" => w.get_by_label("Cancel").click(),
+            "escape" => w.key_press(egui::Key::Escape),
+            _ => w.get_by_label("Yes, turn it on").click(),
+        }
+        w.run_steps(12);
+        assert!(w.query_by_label("Are you sure?").is_none(), "{way}: the question is gone");
+        assert!(list(&w, "Get it done"), "{way}: the settings stay open");
+        assert_eq!(agents(), (way == "yes").then_some(true), "{way}");
+    }
 }
 
 #[test]
@@ -4031,6 +4065,28 @@ fn windows_gives_a_terminal_really_admin_rights() {
     // Asked only once: each question counts as somebody who needs it.
     std::thread::sleep(Duration::from_secs(15));
     assert!(!admin.runs(), "it ends once it holds nothing");
+}
+
+#[test]
+fn a_keeper_from_before_the_questions_does_not_lose_them() {
+    use crate::autorun::Auto;
+    let mut known = auto(Mode::Run).auto.written();
+    known["told_ask"] = json!(true);
+    known["later"] = json!(["Which port?"]);
+    let whole = Auto::read(&known);
+    let mut about = json!({"auto": whole.written(), "questions": whole.beside()});
+    // What a newer keeper says goes first.
+    about["auto"]["later"] = json!([]);
+    assert_eq!(Auto::back(&about).written(), about["auto"]);
+    // An older one writes only what it knows.
+    let old = about["auto"].as_object_mut().unwrap();
+    old.remove("later");
+    old.remove("told_ask");
+    assert_eq!(Auto::back(&about).written(), known);
+    // A fresh conversation was not told the rule. The questions still wait.
+    about["took_over"] = json!(true);
+    let back = Auto::back(&about).written();
+    assert!(back["told_ask"] == false && back["later"] == known["later"], "{back}");
 }
 
 #[test]
@@ -5491,6 +5547,206 @@ fn measure_drawing_a_long_conversation() {
     time(&mut w, "scrolling with a selection");
 }
 
+#[test]
+fn the_overview_shows_all_conversations_and_leads_there() {
+    let (_dir, [one, two, three]) = folders(["one", "two", "three"]);
+    let make = move |cc: &mut eframe::CreationContext<'_>| {
+        Window::new(&cc.egui_ctx, no_claude(), Restart::Nothing, Kept::default(), vec![one, two, three])
+    };
+    let mut w = Harness::builder().with_size([1200.0, 800.0]).build_eframe(make);
+    w.run_steps(12);
+    let keys: Vec<u64> = w.state().pane.open.iter().map(|p| p.key).collect();
+    let said = |text: &str| Item::User { text: text.into(), pictures: Vec::new(), uuid: None };
+    // The first works, with a second conversation beside it that asks; the second is quiet with a question for later.
+    let ask = json!({"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion",
+        "input":{"questions":[{"question":"Red or blue?","options":[]}]}}});
+    let mut asks = Chat { items: vec![said("Paint it")], ..Chat::default() };
+    asks.apply(Event::parse(&ask.to_string()));
+    w.state_mut().go(keys[0]);
+    w.state_mut().chat = Chat { items: vec![said("Build it")], busy: true, ..Chat::default() };
+    w.state_mut().parked.push(crate::parked::Parked { generation: 900, chat: asks, ..Default::default() });
+    w.state_mut().go(keys[1]);
+    w.state_mut().chat = Chat { items: vec![said("Read it")], ..Chat::default() };
+    let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"ASK LATER: Wide or narrow?"}]}});
+    w.state_mut().chat.apply(Event::parse(&later.to_string()));
+    w.state_mut().news = false;
+    w.state_mut().go(keys[2]);
+    w.state_mut().chat = Chat::default();
+    let rows: Vec<String> =
+        w.state().rows().iter().map(|r| format!("{} {} | {}", r.project, r.title, r.what)).collect();
+    assert_eq!(rows.len(), 3, "an empty conversation is none: {rows:?}");
+    assert_eq!(rows[0], "one Paint it | Red or blue?");
+    assert!(rows[1].starts_with("one Build it | "), "{rows:?}");
+    assert_eq!(rows[2], "two Read it | Nothing is going on  ·  1 question for later");
+
+    w.get_by_label("Overview").click();
+    w.run_steps(4);
+    w.get_by_role_and_label(egui::Role::Button, "one: Paint it").click();
+    w.run_steps(4);
+    assert!(!w.state().pane.overview && on_screen(&w).ends_with("one"));
+    assert_eq!(w.state().chat.title(), "Paint it");
+
+    // In another window too.
+    w.state_mut().detach(keys[1], None);
+    w.run_steps(4);
+    w.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::O);
+    w.run_steps(4);
+    assert!(w.state().pane.overview && w.state().rows().len() == 2);
+    let other = w.state().rows()[1].clone();
+    w.state_mut().go_to(other.tab, other.generation);
+    let sent = &w.state().others[0];
+    assert!(sent.apps().next().unwrap().chat.title() == "Read it");
+}
+
+#[test]
+fn saved_questions_are_counted_and_asked_at_a_click() {
+    let (_dir, mut w) = talk(&["Ready."], crate::theme::Look::Terminal);
+    assert!(w.query_by_label("Ask me now").is_none());
+    for q in ["Wide or narrow?", "Which port?"] {
+        let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":format!("ASK LATER: {q}")}]}});
+        w.state_mut().chat.apply(Event::parse(&later.to_string()));
+    }
+    w.run_steps(12);
+    w.get_by_label("2 questions for later");
+    w.get_by_label("Ask me now");
+    let text = w.state_mut().chat.auto.ask_now().unwrap();
+    assert!(text.ends_with("- Wide or narrow?\n- Which port?"), "{text}");
+    w.run_steps(12);
+    assert!(w.query_by_label("Ask me now").is_none());
+}
+
+#[test]
+fn a_saved_conversation_is_searched_for_what_was_said() {
+    let dir = tempfile::tempdir().unwrap();
+    let (cwd, file) = (dir.path().join("one"), dir.path().join("abc.jsonl"));
+    std::fs::create_dir(&cwd).unwrap();
+    let line = |v: serde_json::Value| v.to_string() + "\n";
+    let said = |kind: &str, text: &str| {
+        line(json!({"type":kind,"cwd":cwd,"uuid":"u","message":{"role":kind,"content":[{"type":"text","text":text}]}}))
+    };
+    let mut all = said("user", "Dig a TUNNEL out of the base");
+    all += &said("assistant", "The path \"C:\\rock\\cave\" is wide.\nTwo tunnels, one Über-tunnel.");
+    all += &line(
+        json!({"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"helper word"}]}}),
+    );
+    all += &line(json!({"type":"user","message":{"content":[{"type":"tool_result","content":"output word"}]}}));
+    all += &line(json!({"type":"user","isMeta":true,"message":{"content":"meta word"}}));
+    std::fs::write(&file, all).unwrap();
+    let (now, go) = (std::time::SystemTime::now(), std::sync::atomic::AtomicBool::new(false));
+    let look = |text: &str, project: Option<&Path>| history::search(&file, now, text, project, &go);
+    let hit = look("tunnel", None).unwrap();
+    assert_eq!((hit.id.as_str(), hit.count, hit.cwd.as_path()), ("abc", 2, cwd.as_path()));
+    assert_eq!(hit.title, "Dig a TUNNEL out of the base");
+    assert_eq!((hit.hit.as_str(), hit.after.as_str()), ("tunnel", "."), "the last place");
+    assert!(hit.before.starts_with('…') && hit.before.ends_with("one Über-"), "{}", hit.before);
+    assert_eq!(look("über-TUNNEL", Some(&cwd)).unwrap().hit, "Über-tunnel");
+    assert_eq!(look(r#""c:\rock\cave" is"#, None).unwrap().count, 1, "what JSON writes in another way");
+    assert_eq!(look("wide.\nTwo", None).unwrap().hit, "wide. Two");
+    for not in ["helper word", "output word", "meta word", "isSidechain", "tunnel vision"] {
+        assert_eq!(look(not, None), None, "{not}");
+    }
+    go.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(look("tunnel", None), None, "stopped");
+}
+
+#[test]
+fn the_search_goes_through_the_conversation() {
+    let mut all: Vec<String> = (0..120).map(|n| format!("Answer {n} says something.")).collect();
+    all[3] += " A Badger lives here, one badger.";
+    all[70] += " **badger** again";
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    for look in [crate::theme::Look::Jarvis, crate::theme::Look::Terminal] {
+        let (_dir, mut w) = talk(&all, look);
+        w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::F);
+        w.run_steps(4);
+        w.event(egui::Event::Text("BADGER".into()));
+        w.run_steps(4);
+        let count = |w: &Harness<'static, Window>| w.state().find.as_ref().unwrap().count();
+        let seen = |w: &Harness<'static, Window>, label: &str| {
+            let area = w.state().shown_at;
+            w.query_by_label_contains(label).is_some_and(|n| area.contains(n.rect().center()))
+        };
+        assert_eq!(count(&w), (2, 3), "{look:?}: the newest first");
+        w.get_by_label("3 of 3");
+        assert!(
+            seen(&w, "Answer 70 "),
+            "{look:?}: {:?} {:?}",
+            w.state().shown_at,
+            w.query_by_label_contains("Answer 70 ").map(|n| n.rect())
+        );
+        w.key_press(egui::Key::Enter);
+        w.run_steps(4);
+        assert!(count(&w) == (1, 3) && seen(&w, "Answer 3 "), "{look:?}");
+        w.get_by_label("Later").click();
+        w.run_steps(4);
+        assert!(count(&w) == (2, 3) && seen(&w, "Answer 70 "), "{look:?}");
+        // New text neither moves it nor changes the place.
+        w.state_mut().chat.items.push(Item::Text("One more badger.".into()));
+        w.run_steps(4);
+        assert!(count(&w) == (2, 4) && seen(&w, "Answer 70 "), "{look:?}");
+        // Escape closes the search and does not stop Claude.
+        w.state_mut().chat.busy = true;
+        w.run_steps(2);
+        w.key_press(egui::Key::Escape);
+        w.run_steps(4);
+        assert!(w.state().find.is_none() && w.state().chat.busy && w.state().input.is_empty(), "{look:?}");
+    }
+}
+
+#[test]
+fn what_the_search_finds_is_listed_the_newest_first() {
+    let (_dir, mut w) = talk(&["Hello."], crate::theme::Look::Terminal);
+    // The button is in the side panel, and a second click closes the search.
+    assert!(w.query_by_label("Search").is_none());
+    let button = w.get_by_label("Search Conversations").rect();
+    assert!(button.right() < w.state().shown_at.left(), "{button:?}");
+    for open in [true, false, true] {
+        w.get_by_label("Search Conversations").click();
+        w.run_steps(4);
+        assert_eq!(w.state().find.is_some(), open);
+    }
+    w.get_by_label("All projects").click();
+    w.run_steps(4);
+    let hit = |n: u64| history::Hit {
+        cwd: PathBuf::from(format!("C:/code/p{n}")),
+        id: format!("id{n}"),
+        file: PathBuf::new(),
+        title: format!("Chat {n}"),
+        changed: std::time::UNIX_EPOCH + Duration::from_secs(n),
+        count: n as usize,
+        before: "…a ".into(),
+        hit: "cave".into(),
+        after: " here".into(),
+    };
+    let find = w.state_mut().find.as_mut().unwrap();
+    let (old, stop) = find.start();
+    let (id, _) = find.start();
+    assert!(stop.load(std::sync::atomic::Ordering::Relaxed), "the one before ends");
+    for (id, n) in [(id, 2), (old, 9), (id, 3), (id, 1)] {
+        find.take(id, Some(hit(n)));
+    }
+    find.take(id, None);
+    let titles: Vec<&str> = find.found().iter().map(|h| h.title.as_str()).collect();
+    assert!(titles == ["Chat 3", "Chat 2", "Chat 1"] && find.is_done(), "{titles:?}");
+    w.run_steps(1);
+    w.get_by_label("p3: Chat 3");
+}
+
+/// Reads the owner's own conversations and prints only numbers: `cargo test real_search -- --ignored --nocapture`.
+#[test]
+#[ignore = "reads the owner's files"]
+fn how_long_a_real_search_takes() {
+    for text in ["the", "server", "zzqqxx"] {
+        let (start, count) = (Instant::now(), std::sync::atomic::AtomicUsize::new(0));
+        let first = std::sync::Mutex::new(None);
+        crate::find::look(text, None, &std::sync::atomic::AtomicBool::new(false), |_| {
+            first.lock().unwrap().get_or_insert_with(|| start.elapsed());
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
+        println!("{text}: {count:?} chats, first after {:?}, all after {:?}", first.lock().unwrap(), start.elapsed());
+    }
+}
+
 /// How far this is above the lower edge of the conversation. Less than nothing: something covers it.
 fn room_below(w: &Harness<'static, Window>, last: &str) -> f32 {
     let end = w.query_by_label(last).map(|n| n.rect().bottom());
@@ -5524,6 +5780,8 @@ fn sending_goes_to_the_end_and_what_claude_does_never_covers_it() {
         w.run_steps(5);
         assert!(w.query_by_label("Latest").is_none(), "{look:?}: at the end");
 
+        // Its end takes a line away again, at any time.
+        wait(&mut w, |a| shell(a).is_some_and(|s| s.output.is_some()));
         // What Claude does appears, and the answer grows. No picture shows the end covered.
         w.state_mut().chat.said("My question.", Vec::new(), None);
         w.run_steps(12);
@@ -5541,6 +5799,214 @@ fn sending_goes_to_the_end_and_what_claude_does_never_covers_it() {
         w.run_steps(12);
         assert!(room_below(&w, "Whole answer.") >= 7.5, "{look:?}");
     }
+}
+
+#[test]
+fn work_in_the_background_can_be_looked_at() {
+    use crate::watch;
+    assert_eq!(watch::plain("\u{1b}[32mok\u{1b}[0m\r\n10%\r50%\r100%\n\u{1b}]0;title\u{7}end\n"), "ok\n100%\nend");
+    let step = |block: serde_json::Value| {
+        json!({"type":"assistant","isSidechain":true,"message":{"content":[block]}}).to_string()
+    };
+    let all = [
+        step(json!({"type":"text","text":"I look first. "})),
+        step(json!({"type":"tool_use","name":"Grep","input":{"pattern":"cave"}})),
+        json!({"type":"user","message":{"content":[{"type":"tool_result","content":"much"}]}}).to_string(),
+        "half a li".into(),
+    ];
+    assert_eq!(watch::steps(&all.join("\n")), "I look first.\n> Grep  cave");
+
+    let (_dir, mut w) = talk(&["Started."], crate::theme::Look::Jarvis);
+    let session = format!("test-{}", std::process::id());
+    let folder = std::env::temp_dir().join("claude").join("claude-hud-test").join(&session);
+    std::fs::create_dir_all(folder.join("tasks")).unwrap();
+    let file = folder.join("tasks").join("b1.output");
+    std::fs::write(&file, "step one\n").unwrap();
+    let tasks = |all: serde_json::Value| {
+        Event::parse(&json!({"type":"system","subtype":"background_tasks_changed","tasks":all}).to_string())
+    };
+    w.state_mut().chat.session_id = Some(session);
+    w.state_mut().chat.apply(tasks(json!([{"task_id":"b1","task_type":"local_bash","description":"the build"}])));
+    w.run_steps(12);
+    w.get_by_label("the build").click();
+    w.run_steps(4);
+    w.get_by_label("step one");
+    std::fs::write(&file, "step one\nstep two\n").unwrap();
+    std::thread::sleep(Duration::from_millis(550));
+    w.run_steps(4);
+    w.get_by_label("step one\nstep two");
+    w.state_mut().chat.apply(tasks(json!([])));
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::thread::sleep(Duration::from_millis(550));
+    w.run_steps(4);
+    w.get_by_label("Ended");
+    w.get_by_label("step one\nstep two");
+    w.state_mut().chat.busy = true;
+    w.key_press(egui::Key::Escape);
+    w.run_steps(4);
+    assert!(w.state().watch.is_none() && w.query_by_label("Ended").is_none());
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_work_in_the_background_is_seen() {
+    let look = |say: &str, tools: &str, wanted: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut start = haiku_start(dir.path(), tools);
+        start.say = Some(say.into());
+        start.extra_args.extend(["--allowedTools".to_owned(), "Bash".into(), "PowerShell".into(), "Agent".into()]);
+        let mut w = window(start);
+        wait(&mut w, |a| !a.chat.tasks.is_empty());
+        w.run_steps(12);
+        let about = w.state().chat.tasks[0].about.clone();
+        println!("{:?}", w.state().chat.tasks);
+        w.get_by_role_and_label(egui::Role::Button, &about).click();
+        w.run_steps(3);
+        wait(&mut w, |a| a.watch.as_ref().is_some_and(|w| w.1.text.contains(wanted)));
+        println!("{}", w.state().watch.as_ref().unwrap().1.text);
+        w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+    };
+    std::thread::scope(|s| {
+        let command = "Run the command `echo hello-there; sleep 25` with run_in_background true. Then reply started.";
+        s.spawn(|| look(command, "Bash,PowerShell", "hello-there"));
+        let agent = "Start one agent with the Agent tool, run_in_background true, with this prompt: \
+            Run the Bash command `echo hello-agent; sleep 20`, then reply done. Then reply started.";
+        s.spawn(|| look(agent, "Bash,Agent", "hello-agent"));
+    });
+}
+
+#[test]
+fn who_comes_back_is_told_what_happened() {
+    use crate::away::{Seen, commit};
+    for (command, message) in [
+        ("cd x && git commit -qam \"Fix the door\n\nLong\" && git push", Some("Fix the door")),
+        ("git commit -m \"$(cat <<'EOF'\nFrom a document\n\nMore\nEOF\n)\"", Some("From a document")),
+        ("git commit -m @'\nFrom PowerShell\n'@", Some("From PowerShell")),
+        ("hg commit -m 'One line'", Some("One line")),
+        ("hg commit -l file", Some("")),
+        ("git log", None),
+    ] {
+        assert_eq!(commit(command).as_deref(), message, "{command}");
+    }
+
+    let (_dir, mut w) = talk(&["Before."], crate::theme::Look::Terminal);
+    w.event(egui::Event::PointerMoved(egui::pos2(600.0, 300.0)));
+    w.run_steps(2);
+    let use_tool = |w: &mut Harness<'static, Window>, name: &str, input: serde_json::Value, bad: bool| {
+        let n = w.state().chat.items.len().to_string();
+        let block = json!({"type":"tool_use","id":n,"name":name,"input":input});
+        let result = json!({"type":"tool_result","tool_use_id":n,"is_error":bad,"content":"x"});
+        let chat = &mut w.state_mut().chat;
+        chat.apply(Event::parse(&json!({"type":"assistant","message":{"id":n,"content":[block]}}).to_string()));
+        chat.apply(Event::parse(&json!({"type":"user","message":{"content":[result]}}).to_string()));
+    };
+    use_tool(&mut w, "Edit", json!({"file_path":"a.rs"}), false);
+    use_tool(&mut w, "Edit", json!({"file_path":"a.rs"}), false);
+    use_tool(&mut w, "Bash", json!({"command":"cargo test"}), true);
+    use_tool(&mut w, "Bash", json!({"command":"git commit -m \"Fix the door\""}), false);
+    w.state_mut().chat.items.push(Item::Text("**The door opens.** More.\nASK LATER: Red?".into()));
+    let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"ASK LATER: Red?\nAll done."}]}});
+    w.state_mut().chat.apply(Event::parse(&later.to_string()));
+    let move_mouse = |w: &mut Harness<'static, Window>, x: f32| {
+        w.event(egui::Event::PointerMoved(egui::pos2(x, 300.0)));
+        w.run_steps(12);
+    };
+    let away = |w: &mut Harness<'static, Window>, minutes: u64| {
+        let old = w.state_mut().seen.as_mut().unwrap();
+        old.at = old.at.checked_sub(Duration::from_secs(60 * minutes - 30)).unwrap();
+    };
+    away(&mut w, 125);
+    w.run_steps(12);
+    assert!(w.state().away.is_none(), "nobody is here yet");
+    move_mouse(&mut w, 610.0);
+    w.get_by_label("While you were away");
+    let lines: Vec<String> =
+        w.state().away.as_ref().unwrap().iter().map(|l| format!("{}: {}", l.about, l.text)).collect();
+    let wanted = [
+        "Away: 2 h 5 min",
+        "Done: 4 steps, 1 file changed, 1 commit",
+        "Commits: Fix the door",
+        "Failed: 1 step failed on the way",
+        "Open: 1 question for later",
+        "Last: All done.",
+    ];
+    assert_eq!(lines, wanted);
+    move_mouse(&mut w, 620.0);
+    w.get_by_label("OK").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("While you were away").is_none());
+
+    // Nothing new, or only for a moment.
+    away(&mut w, 60);
+    move_mouse(&mut w, 630.0);
+    assert!(w.state().away.is_none());
+    for _ in 0..3 {
+        use_tool(&mut w, "Read", json!({"file_path":"a.rs"}), false);
+    }
+    away(&mut w, 5);
+    move_mouse(&mut w, 640.0);
+    assert!(w.state().away.is_none());
+    let old = Seen::now(0, &w.state().chat);
+    assert!(old.since(0, &w.state().chat).is_none());
+}
+
+fn hit_in(cwd: &Path, id: &str, file: PathBuf) -> history::Hit {
+    let changed = std::time::SystemTime::now();
+    let (cwd, id, none) = (cwd.to_owned(), id.to_owned(), String::new);
+    history::Hit { cwd, id, file, title: none(), changed, count: 1, before: none(), hit: none(), after: none() }
+}
+
+#[test]
+fn a_hit_in_another_project_opens_there_at_its_place() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let file = dir.path().join("old.jsonl");
+    let said = |n: usize| {
+        json!({"type":"assistant","uuid":format!("u{n}"),"message":{"id":format!("m{n}"),"content":[{"type":"text","text":
+        if n == 5 { "The badger is here.".into() } else { format!("Line {n}.") }}]}}).to_string()
+    };
+    let first = json!({"type":"user","uuid":"u","message":{"role":"user","content":"hello"}}).to_string();
+    let all: Vec<String> = std::iter::once(first).chain((0..90).map(said)).collect();
+    std::fs::write(&file, all.join("\n")).unwrap();
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one.clone()));
+    w.state_mut().open_folder(two.clone());
+    w.run_steps(12);
+    w.state_mut().open_folder(one);
+    w.run_steps(12);
+    w.state_mut().open_hit(hit_in(&two, "old", file), "badger".into());
+    wait(&mut w, |a| a.chat.items.len() > 80);
+    w.run_steps(12);
+    assert_eq!((open(&w), on_screen(&w)), (vec!["one".into(), "two".into()], two.as_path()));
+    assert_eq!(w.state().find.as_ref().unwrap().count(), (0, 1));
+    let place = w.get_by_label("The badger is here.").rect();
+    assert!(w.state().shown_at.contains(place.center()), "{place}");
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_hit_opens_a_project_that_is_closed() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let start = haiku_start(one.path(), "Read");
+    let cwd = start.cwd.clone();
+    let mut w = window(Start { say: Some("Reply with only the word badgerling.".into()), ..start });
+    wait(&mut w, |a| !a.chat.busy);
+    let id = w.state().chat.session_id.clone().unwrap();
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+    drop(w);
+    let hits = std::sync::Mutex::new(Vec::new());
+    crate::find::look("BADGERLING", Some(&cwd), &Default::default(), |h| hits.lock().unwrap().push(h));
+    let hit = hits.into_inner().unwrap().pop().expect("found");
+    assert!(hit.id == id && hit.count == 2, "{hit:?}");
+
+    let mut w = window(haiku_start(two.path(), "Read"));
+    w.run_steps(12);
+    w.state_mut().open_hit(hit, "badgerling".into());
+    wait(&mut w, |a| a.chat.items.len() > 1 && a.session.is_some());
+    w.run_steps(12);
+    assert_eq!(on_screen(&w), cwd);
+    assert_eq!(w.state().chat.session_id.as_ref(), Some(&id));
+    assert_eq!(w.state().find.as_ref().unwrap().count(), (1, 2));
 }
 
 #[test]
@@ -5635,6 +6101,15 @@ fn jarvis_never_moves_with_long_or_short_bars_in_both_looks() {
                     check(&mut w, &format!("{count} waiting, {text:?} written, busy {busy}"));
                 }
                 w.state_mut().chat = Chat { items: items(40), ..Chat::default() };
+                w.state_mut().input.clear();
+                let line = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"ASK LATER: Red or blue?"}]}});
+                w.state_mut().event(Event::parse(&line.to_string()));
+                check(&mut w, "a question for later");
+                w.get_by_label("Ask me now");
+                w.state_mut().search();
+                check(&mut w, "the search is open");
+                w.state_mut().find = None;
+                w.state_mut().chat = Chat { items: items(40), ..Chat::default() };
                 w.state_mut().input = "Hello".into();
                 w.run_steps(3);
                 w.get_by_label("Send").click();
@@ -5650,4 +6125,92 @@ fn jarvis_never_moves_with_long_or_short_bars_in_both_looks() {
     }
     crate::theme::apply(&egui::Context::default(), Default::default());
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+#[test]
+fn a_hit_is_shown_whenever_the_conversation_is_ready() {
+    let mut all: Vec<String> = (0..90).map(|n| format!("Line {n}.")).collect();
+    all[5] = "The badger is here.".into();
+    let mut lost = Vec::new();
+    for frames in 0..12 {
+        for note_later in [0, 1, 2] {
+            let (_dir, [one]) = folders(["one"]);
+            let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
+            w.run_steps(12);
+            w.state_mut().new_chat();
+            w.state_mut().find.get_or_insert_default().go_in("badger".into());
+            w.run_steps(frames);
+            w.state_mut().chat.items = all.iter().map(|t| Item::Text(t.clone())).collect();
+            w.run_steps(note_later);
+            w.state_mut().chat.note("Claude did not start", true);
+            w.run_steps(12);
+            let area = w.state().shown_at;
+            if w.query_by_label("The badger is here.").is_none_or(|n| !area.contains(n.rect().center())) {
+                lost.push((frames, note_later));
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+/// Runs the real PowerShell.
+#[test]
+fn a_terminal_that_windows_refuses_for_a_moment_is_tried_again() {
+    let refused = || std::io::Error::from_raw_os_error(1920);
+    // As the keeper passes it on.
+    assert!(crate::shell::passes(&std::io::Error::other(refused().to_string())));
+    assert!(!crate::shell::passes(&std::io::Error::from_raw_os_error(2)));
+    let (_dir, mut w) = talk(&["Hello."], crate::theme::Look::Jarvis);
+    w.get_by_label("Terminal").click();
+    w.run_steps(3);
+    wait(&mut w, |a| a.terminal.is_some());
+    // As if the first try had failed.
+    w.state_mut().terminal = None;
+    w.state_mut().shell_made(Err(refused()));
+    w.run_steps(1);
+    assert!(w.state().terminal.is_none() && w.state().chat.items.len() == 1, "no word about it");
+    wait(&mut w, |a| a.terminal.is_some());
+    // It never works: then it says so.
+    w.state_mut().terminal = None;
+    for _ in 0..=crate::shell::TRIES {
+        w.state_mut().shell_made(Err(refused()));
+    }
+    let last = w.state().chat.items.last();
+    assert!(matches!(last, Some(Item::Note { text, error: true }) if text.contains("1920")));
+}
+
+#[test]
+fn pictures_claude_took_are_small_in_the_chat_without_opening_anything() {
+    use crate::theme::Look;
+    for look in [Look::Jarvis, Look::Terminal] {
+        let (_dir, mut w) = talk(&["Look."], look);
+        paste(&mut w, egui::Color32::BLUE);
+        wait(&mut w, |a| a.pictures.len() == 1);
+        let data = w.state().pictures[0].data.clone();
+        w.state_mut().pictures.clear();
+        let shot = |w: &mut Harness<'static, Window>, n: usize| {
+            let image = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}});
+            let call = json!([{"type":"tool_use","id":format!("t{n}"),"name":"Shot","input":{}}]);
+            let result = json!([{"type":"tool_result","tool_use_id":format!("t{n}"),"content":[image]}]);
+            w.state_mut().event(Event::parse(&saved(&format!("a{n}"), None, "assistant", call)));
+            w.state_mut().event(Event::parse(&saved(&format!("r{n}"), None, "user", result)));
+            w.run_steps(12);
+        };
+        // One step alone, then several folded into one line.
+        for n in 1..4 {
+            shot(&mut w, n);
+            let all: Vec<egui::Rect> = w.query_all_by_label("Picture").map(|p| p.rect()).collect();
+            assert_eq!(all.len(), n, "{look:?}");
+            assert!(
+                all.iter().all(|r| r.width() <= 180.5 && r.height() <= 96.5 && r.height() > 5.0),
+                "{look:?}: {all:?}"
+            );
+        }
+        w.get_all_by_label("Picture").last().unwrap().click();
+        w.run_steps(12);
+        w.get_by_label("Large picture");
+        w.get_by_label("Close the picture").click();
+        w.run_steps(12);
+        assert!(w.query_by_label("Large picture").is_none(), "{look:?}");
+    }
 }

@@ -3,14 +3,17 @@
 use crate::{
     attach::{self, Pick, Picture},
     autorun::{self, Auto, Moment},
+    away::{self, Seen},
     changes::{self, Click},
     chat::{Chat, Detail, Do, Item, Shell, Waiting},
     commands::{self, Action},
+    find::{self, Find, Scope},
     gauges,
-    history::{self, Saved},
+    history::{self, Hit, Saved},
     jarvis::{self, Mood},
     notify::Notify,
     options,
+    overview::Row,
     parked::{self, Base, Parked},
     plain,
     rewind::{self, Choice, Files, Rewind},
@@ -21,6 +24,7 @@ use crate::{
     shell,
     terminal::Terminal,
     theme, view,
+    watch::{self, Watch},
 };
 use claude_link::{
     Event, Host, Kept, KeptConsole, Options, Session, State, Updater, dotted, is_remote, parse_version, request,
@@ -95,6 +99,8 @@ enum Msg {
     /// The same for one that only waits in the list.
     Waits(u64, String, std::io::Result<Box<Chat>>),
     Sessions(PathBuf, Vec<Saved>),
+    /// A saved conversation with what was searched for; `None`: all were looked through.
+    Found(u64, Option<Hit>),
     Modes(Vec<String>),
     /// Files of this folder, for `@`.
     Files(PathBuf, Vec<String>),
@@ -363,7 +369,6 @@ pub struct App {
     pub guess: String,
     pub voice_problem: Option<Problem>,
     command_search: String,
-    session_search: String,
     /// Something happened that is worth a sign.
     alert: bool,
     busy_since: Option<Instant>,
@@ -389,6 +394,9 @@ pub struct App {
     pub terminal: Option<Terminal>,
     /// Hidden, the shell goes on.
     terminal_open: bool,
+    /// When a terminal that did not start is tried again, and how often it was.
+    terminal_again: Option<Instant>,
+    terminal_tries: u8,
     /// Jarvis is on. The window tells it and looks after drawing whether it was changed: each has its own choice.
     pub jarvis_on: bool,
     /// Upper edge of the buttons under the message field.
@@ -404,6 +412,15 @@ pub struct App {
     draft_options: options::Draft,
     /// To be opened as a project, by the window.
     pub wants_folder: Option<PathBuf>,
+    /// The last sign of the owner in this project, and what they are told when they are back.
+    pub seen: Option<Seen>,
+    pub away: Option<Vec<away::Line>>,
+    /// The work in the background that is looked at, and in which conversation.
+    pub watch: Option<(u64, Watch)>,
+    /// The search, while it is open.
+    pub find: Option<Find>,
+    /// A conversation from the search that is to be shown, wherever it is.
+    pub wants_hit: Option<Hit>,
     /// The switch for admin rights was clicked. The window does it, as all of this starts again.
     pub wants_rights: bool,
     /// He is on screen: a low window has no room for him.
@@ -465,7 +482,7 @@ fn before(cwd: &std::path::Path, about: &Value) -> Chat {
 pub fn caught_up(chat: &mut Chat, busy: bool, base: &Base) {
     chat.busy = busy;
     let (tokens, window) = (chat.auto.tokens, chat.auto.window);
-    chat.auto = Auto::read(&base.told["auto"]);
+    chat.auto = Auto::back(&base.told);
     chat.auto.tokens = tokens.or(chat.auto.tokens);
     chat.auto.window = window.or(chat.auto.window);
 }
@@ -554,7 +571,6 @@ impl App {
             guess: String::new(),
             voice_problem: None,
             command_search: String::new(),
-            session_search: String::new(),
             alert: false,
             busy_since: None,
             worked: None,
@@ -570,6 +586,8 @@ impl App {
             sessions: Vec::new(),
             terminal: None,
             terminal_open: false,
+            terminal_again: None,
+            terminal_tries: 0,
             jarvis_on: false,
             buttons_at: 0.0,
             sure: false,
@@ -579,6 +597,11 @@ impl App {
             first: None,
             draft_options: options::Draft::default(),
             wants_folder: None,
+            seen: None,
+            away: None,
+            watch: None,
+            find: None,
+            wants_hit: None,
             wants_rights: false,
             jarvis_shown: false,
             jarvis_at: None,
@@ -899,6 +922,33 @@ impl App {
         }
     }
 
+    /// The conversations of this project that are open, for the list of all tabs.
+    pub fn overview(&self) -> Vec<Row> {
+        let saved = |c: &Chat| self.sessions.iter().find(|s| Some(&s.id) == c.session_id.as_ref());
+        let row =
+            |generation, chat: &Chat, done| Row::of(generation, chat, saved(chat).map(|s| s.title.as_str()), done);
+        let mut rows = Vec::new();
+        if matches!(self.tab, Tab::Open(_)) {
+            let mut here = row(self.generation, &self.chat, self.news);
+            here.what = "In the terminal".into();
+            if self.tab_busy {
+                here.sign = Sign::Working;
+            }
+            rows.push(here);
+        } else if !self.chat.items.is_empty() || self.chat.busy {
+            rows.push(row(self.generation, &self.chat, self.news));
+        }
+        rows.extend(self.parked.iter().map(|p| row(p.generation, &p.chat, true)));
+        rows
+    }
+
+    /// Shows this conversation, if it is still here.
+    pub fn bring(&mut self, generation: u64) {
+        if let Some(i) = self.parked.iter().position(|p| p.generation == generation) {
+            self.unpark(i);
+        }
+    }
+
     /// Something still runs in the background, whatever else the sign tells.
     pub fn command_runs(&self) -> bool {
         let mut all = std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat));
@@ -1015,17 +1065,53 @@ impl App {
             return;
         }
         if self.terminal.is_none() {
-            match Terminal::shell(&self.ctx, self.start.host.as_ref(), &self.start.cwd) {
-                Ok(t) => self.terminal = Some(t),
-                Err(e) => {
-                    self.terminal_open = false;
-                    self.chat.note(format!("The terminal did not start: {e}"), true);
-                }
-            }
+            self.terminal_tries = 0;
+            self.start_shell();
+        } else {
+            self.focus_terminal();
         }
+    }
+
+    fn focus_terminal(&mut self) {
         if let Some(t) = &mut self.terminal {
             t.focus();
             self.want_focus = false;
+        }
+    }
+
+    fn start_shell(&mut self) {
+        let made = Terminal::shell(&self.ctx, self.start.host.as_ref(), &self.start.cwd);
+        self.shell_made(made);
+    }
+
+    /// One that Windows refused only for the moment is tried again without a word.
+    pub fn shell_made(&mut self, made: std::io::Result<Terminal>) {
+        self.terminal_again = None;
+        match made {
+            Ok(t) => {
+                self.terminal = Some(t);
+                self.focus_terminal();
+            }
+            Err(e) if shell::passes(&e) && self.terminal_tries < shell::TRIES => {
+                self.terminal_tries += 1;
+                self.terminal_again = Some(Instant::now() + shell::AGAIN);
+                self.ctx.request_repaint_after(shell::AGAIN);
+            }
+            Err(e) => {
+                self.terminal_open = false;
+                self.chat.note(format!("The terminal did not start: {e}"), true);
+            }
+        }
+    }
+
+    fn shell_again(&mut self) {
+        let Some(at) = self.terminal_again else { return };
+        if !self.terminal_open || self.terminal.is_some() {
+            self.terminal_again = None; // closed in the meantime
+        } else if Instant::now() >= at {
+            self.start_shell();
+        } else {
+            self.ctx.request_repaint_after(at - Instant::now());
         }
     }
 
@@ -1060,6 +1146,60 @@ impl App {
     fn list_sessions(&self) {
         let cwd = self.start.cwd.clone();
         self.background(move || Msg::Sessions(cwd.clone(), history::sessions(&cwd)));
+    }
+
+    /// Opens the search above the conversation, or goes back to its field.
+    pub fn search(&mut self) {
+        self.find.get_or_insert_default().open();
+    }
+
+    /// The row of the search, if it is open.
+    fn search_bar(&mut self, ui: &mut Ui) {
+        let Some(find) = &mut self.find else { return };
+        find.read(&self.chat.items, self.generation);
+        match Panel::top("search").resizable(false).show(ui, |ui| find.bar(ui)).inner {
+            Some(find::Do::Close) => {
+                self.find = None;
+                self.want_focus = true;
+            }
+            Some(find::Do::Look) => {
+                let (id, stop) = find.start();
+                let (text, tx, ctx) = (find.text.trim().to_owned(), self.tx.clone(), self.ctx.clone());
+                let project = (find.scope == Scope::Project).then(|| self.start.cwd.clone());
+                thread::spawn(move || {
+                    let tell = |hit| {
+                        let _ = tx.send(Msg::Found(id, hit));
+                        ctx.request_repaint();
+                    };
+                    find::look(&text, project.as_deref(), &stop, |hit| tell(Some(hit)));
+                    tell(None);
+                });
+            }
+            None => {}
+        }
+    }
+
+    /// The conversations that were found, in the place of the one on screen.
+    fn show_found(&mut self, ui: &mut Ui) -> bool {
+        let Some(find) = self.find.as_ref().filter(|f| f.scope != Scope::Chat) else { return false };
+        if let Some(hit) = view::column(ui, |ui| find.list(ui)) {
+            self.wants_hit = Some(hit);
+        }
+        true
+    }
+
+    /// Whether this conversation is open here: on screen or in the background.
+    pub fn has(&self, id: &str) -> bool {
+        self.chat.session_id.as_deref() == Some(id) || self.parked.iter().any(|p| p.is(id))
+    }
+
+    /// Shows a conversation from the search, at the place that has the text. `comes`: it is being opened already.
+    pub fn show_hit(&mut self, hit: Hit, text: String, comes: bool) {
+        (self.page, self.changes) = (None, None);
+        if !(comes && !self.coming_back) && self.chat.session_id.as_deref() != Some(&hit.id) {
+            self.resume(hit.id, hit.file);
+        }
+        self.find.get_or_insert_default().go_in(text);
     }
 
     /// Shows or hides the changes in the project.
@@ -1589,7 +1729,7 @@ impl App {
         let parked = parked.map(|p| (&p.session, &p.chat, &mut p.base, false));
         for (session, chat, base, shown) in here.into_iter().chain(parked) {
             let Some(s) = session else { continue };
-            let now = json!({"auto": chat.auto.written(), "shown": shown, "id": base.id, "bytes": base.bytes,
+            let now = json!({"auto": chat.auto.written(), "questions": chat.auto.beside(), "shown": shown, "id": base.id, "bytes": base.bytes,
                 "resume_at": base.resume_at, "ends": ends, "waiting": chat.waiting_written()});
             if base.told != now {
                 s.about(&now);
@@ -1729,6 +1869,11 @@ impl App {
                     }
                 }
                 Msg::Worktree(Ok(folder)) => self.wants_folder = Some(folder),
+                Msg::Found(id, hit) => {
+                    if let Some(find) = &mut self.find {
+                        find.take(id, hit);
+                    }
+                }
                 Msg::Worktree(Err(e)) => self.chat.note(format!("There is no new worktree: {e}"), true),
                 Msg::Claude(g, event) if g == self.generation => self.event(*event),
                 Msg::Claude(g, event) if self.parked.iter().any(|p| p.generation == g) => {
@@ -1969,7 +2114,7 @@ impl App {
 
     /// What the tab and the phone call it.
     pub fn name(&self) -> String {
-        self.mine.name.clone().unwrap_or_else(|| name_of(&self.start.cwd))
+        settings::full_name(self.mine.name.as_deref(), self.mine.titled, name_of(&self.start.cwd))
     }
 
     /// New settings for this project. They count at once, also in conversations that are open.
@@ -2020,7 +2165,7 @@ impl App {
             }
         }
         // Claude also keeps it as the title of the conversation, so those behind it keep their own.
-        if now.name != was.name
+        if (&now.name, now.titled) != (&was.name, was.titled)
             && now.remote == was.remote
             && now.remote.unwrap_or(self.start.remote)
             && let Some(s) = &self.session
@@ -2144,8 +2289,13 @@ impl App {
             ui.label(RichText::new("PROJECT SETTINGS").color(theme::accent()));
             close |= ui.button("Back to chat").on_hover_text("Ctrl+,").clicked();
             // Rules are typed by hand and may protect something: they go one by one.
-            let plain =
-                Choices { rules: mine.rules.clone(), admin: mine.admin, name: mine.name.clone(), ..Choices::default() };
+            let plain = Choices {
+                rules: mine.rules.clone(),
+                admin: mine.admin,
+                name: mine.name.clone(),
+                titled: mine.titled,
+                ..Choices::default()
+            };
             let button = ui.add_enabled(mine != plain, egui::Button::new("Use the app's defaults"));
             if button.on_hover_text("The permission rules of this project stay").clicked() {
                 mine = plain;
@@ -2282,6 +2432,7 @@ impl App {
             return;
         }
         self.to_end = true;
+        self.away = None;
         let waits = self.chat.busy && !self.chat.ended && self.session.is_some() && self.switching.is_none();
         if self.switching.is_none() && (self.chat.ended || self.session.is_none()) {
             // Claude has ended: go on in a new process.
@@ -2497,7 +2648,11 @@ impl App {
         let mut remove = None;
         ui.horizontal_wrapped(|ui| {
             for (i, p) in self.pictures.iter().enumerate() {
-                ui.add(egui::Image::new(&p.preview).max_height(44.0)).on_hover_text(&p.about);
+                let small = egui::Image::new(&p.preview).max_height(44.0).sense(egui::Sense::click());
+                let r = ui.add(small).on_hover_cursor(egui::CursorIcon::ZoomIn);
+                if r.on_hover_text(format!("{}\nClick to see it large", p.about)).clicked() {
+                    self.cache.enlarge(ui.ctx(), &p.data);
+                }
                 let x = ui.small_button("✖").on_hover_text("Leave this picture out");
                 x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove {}", p.name)));
                 if x.clicked() {
@@ -2565,16 +2720,15 @@ impl App {
             }
             None => {}
         }
-        if self.sessions.len() > 8 {
-            let field = egui::TextEdit::singleline(&mut self.session_search).hint_text("Search conversations");
-            ui.add(field.desired_width(f32::INFINITY));
-        } else {
-            self.session_search.clear();
+        let open = self.find.is_some();
+        let search = egui::Button::new("Search Conversations").selected(open);
+        let search = ui.add_sized([ui.available_width(), 28.0], search);
+        if search.on_hover_text("In this chat, in the project or in all projects (Ctrl+F)").clicked() {
+            if open { self.find = None } else { self.search() }
         }
-        let wanted = self.session_search.trim().to_lowercase();
         let mut open = None;
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for s in self.sessions.iter().filter(|s| s.title.to_lowercase().contains(&wanted)) {
+            for s in &self.sessions {
                 if self.parked.iter().any(|p| p.is(&s.id)) {
                     continue; // it is above, at work
                 }
@@ -2882,16 +3036,8 @@ impl App {
         let mut yes = false;
         let window = egui::Window::new("Are you sure?").collapsible(false).resizable(false);
         window.anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
-            ui.set_max_width(420.0);
-            ui.label(RichText::new("\"Get it done\" can use a massive amount of tokens.").color(theme::warn()));
-            ui.label(
-                "Claude then starts as many helper agents as the work allows, each with its own context. \
-                 Your 5-hour and weekly limits can run out much sooner. It stays on in this project until you switch it off.",
-            );
-            ui.horizontal(|ui| {
-                yes = ui.button(RichText::new("Yes, turn it on").color(theme::warn())).clicked();
-                no |= ui.button("Cancel").clicked();
-            });
+            let answer = settings::sure(ui, "It stays on in this project until you switch it off.");
+            (yes, no) = (answer.0, no | answer.1);
         });
         if yes {
             self.use_helpers(true);
@@ -3017,6 +3163,7 @@ impl App {
         // Jarvis says it already.
         let status = self.chat.busy && (!self.jarvis_shown || theme::terminal());
         let quiet = self.chat.asks.is_empty() && self.rewind.is_none() && self.chat.tasks.is_empty();
+        let quiet = quiet && self.chat.auto.saved().is_empty() && self.away.is_none();
         if quiet && !status && self.shell.is_none() && !self.input.starts_with('!') {
             return;
         }
@@ -3026,6 +3173,10 @@ impl App {
 
     fn passing_lines(&mut self, ui: &mut Ui, status: bool) {
         ui.add_space(4.0);
+        if self.away.as_ref().is_some_and(|lines| away::show(ui, lines)) {
+            self.away = None;
+            self.want_focus = true;
+        }
         if let Some(ask) = self.chat.asks.first() {
             let id = ask.request_id.clone();
             if let Some(reply) = view::ask(ui, &mut self.cache.md, ask, &mut self.draft) {
@@ -3046,13 +3197,63 @@ impl App {
         {
             self.choose_rewind(choice);
         }
-        if let Some(id) = rewind::tasks(ui, &self.chat.tasks) {
-            self.session.as_ref().map(|s| s.stop_task(&id));
-            self.chat.tasks.iter_mut().filter(|t| t.id == id).for_each(|t| t.stopping = true);
+        match rewind::tasks(ui, &self.chat.tasks) {
+            Some(rewind::Click::Stop(id)) => self.stop_task(&id),
+            Some(rewind::Click::Show(id)) => {
+                self.watch = self.chat.tasks.iter().find(|t| t.id == id).map(|t| (self.generation, Watch::new(t)));
+            }
+            None => {}
         }
+        self.saved_questions(ui);
         self.shell_status(ui);
         if status {
             self.status(ui);
+        }
+    }
+
+    fn stop_task(&mut self, id: &str) {
+        self.session.as_ref().map(|s| s.stop_task(id));
+        self.chat.tasks.iter_mut().filter(|t| t.id == id).for_each(|t| t.stopping = true);
+    }
+
+    /// What a command or an agent in the background does, on top of the conversation.
+    fn watch(&mut self, ui: &mut Ui) {
+        let Some((_, mut watch)) = self.watch.take().filter(|w| w.0 == self.generation) else { return };
+        watch.read(&self.start.cwd, self.chat.session_id.as_deref());
+        let task = self.chat.tasks.iter().find(|t| t.id == watch.id);
+        match watch.show(ui, task.is_some(), task.is_some_and(|t| t.stopping)) {
+            Some(watch::Click::Close) => {
+                self.want_focus = true;
+                return;
+            }
+            Some(watch::Click::Stop) => self.stop_task(&watch.id),
+            None => {}
+        }
+        self.watch = Some((self.generation, watch));
+    }
+
+    /// What Claude wants to ask when there is time.
+    fn saved_questions(&mut self, ui: &mut Ui) {
+        let saved = self.chat.auto.saved();
+        if saved.is_empty() {
+            return;
+        }
+        let text =
+            if saved.len() == 1 { "1 question for later" } else { &format!("{} questions for later", saved.len()) };
+        let all = saved.iter().map(|q| format!("- {q}")).collect::<Vec<_>>().join("\n");
+        let now = ui.horizontal(|ui| {
+            ui.label(RichText::new(text).color(theme::dim())).on_hover_text(&all);
+            let ready =
+                self.session.is_some() && !self.chat.ended && self.chat.asks.is_empty() && self.switching.is_none();
+            let r = ui.add_enabled(ready, egui::Button::new(RichText::new("Ask me now").color(theme::accent())));
+            r.on_hover_text(format!("Claude asks them together:\n{all}")).clicked()
+        });
+        if now.inner
+            && let Some(text) = self.chat.auto.ask_now()
+        {
+            self.act(self.generation, Do::Send(text));
+            self.chat.busy = true;
+            self.to_end = true;
         }
     }
 
@@ -3461,12 +3662,24 @@ impl App {
             self.heights.clear();
         }
         self.select.begin(ui, self.generation);
+        let first = select::next(ui);
+        let here = self.find.as_ref().filter(|f| f.scope == Scope::Chat);
+        let (current, wanted) = (here.and_then(Find::current), here.map(|f| f.text.trim().to_owned()));
+        let jump = self.find.as_mut().and_then(Find::take_jump);
         let mut back = None;
         for unit in units {
             let top = ui.cursor().top();
+            let go = |ui: &Ui, high: f32| {
+                if let Some((_, part)) = jump.filter(|j| unit.contains(&j.0)) {
+                    let place = egui::pos2(ui.cursor().left(), top + high * part);
+                    let none = egui::style::ScrollAnimation::none();
+                    ui.scroll_to_rect_animation(egui::Rect::from_pos(place), Some(Align::Center), none);
+                }
+            };
             if let Some(h) = self.heights.get(&unit.start)
                 && !ui.clip_rect().y_range().intersects(egui::Rangef::new(top, top + h))
             {
+                go(ui, *h);
                 ui.allocate_space(egui::vec2(width, *h));
                 continue;
             }
@@ -3478,8 +3691,13 @@ impl App {
             view::unit(&mut own, &mut self.cache, items, self.start.detail);
             self.select.unit(ui, unit.start, start, room.min);
             let size = egui::vec2(width, own.min_rect().height());
+            go(ui, size.y);
             let rect = ui.allocate_space(size).1;
             self.heights.insert(unit.start, size.y);
+            if current.is_some_and(|c| unit.contains(&c.0)) {
+                let x = rect.left() - view::MARGIN / 2.0;
+                ui.painter().vline(x, rect.y_range(), egui::Stroke::new(2.0, theme::warn()));
+            }
             // In the free margin, so it covers no text. It stays while the mouse is on its way there.
             let row = egui::Rect::from_min_max(rect.min, rect.max + egui::vec2(view::MARGIN, 0.0));
             if let [Item::Text(text)] = &self.chat.items[unit.clone()]
@@ -3511,6 +3729,9 @@ impl App {
         }
         if let Some(index) = back {
             self.ask_rewind(index);
+        }
+        if let Some(wanted) = wanted {
+            select::mark(ui, first, &wanted);
         }
         let (start, top) = (select::next(ui), ui.cursor().min);
         if !self.chat.live_thinking.is_empty() && self.start.detail != Detail::Normal {
@@ -3603,6 +3824,9 @@ impl App {
             let detail = Some(self.start.detail.next());
             self.choose(Choices { detail, ..self.mine.clone() });
         }
+        if key(ctrl, Key::F) {
+            self.search();
+        }
         if key(ctrl, Key::L) {
             self.want_focus = true;
         }
@@ -3661,6 +3885,7 @@ impl App {
     /// Runs also while the project or the window is not on screen.
     pub fn logic(&mut self, ctx: &egui::Context, window: egui::ViewportId) {
         self.receive();
+        self.shell_again();
         self.time();
         self.move_over();
         self.look_at_tab();
@@ -3671,7 +3896,21 @@ impl App {
         }
     }
 
+    /// Any move of the mouse or key here is a sign of the owner. The first one after a long time brings the news.
+    fn look_for_owner(&mut self, ui: &Ui) {
+        let sign = |e: &egui::Event| {
+            matches!(e, egui::Event::PointerMoved(_) | egui::Event::Key { .. } | egui::Event::Text(_))
+        };
+        if self.seen.is_some() && !ui.input(|i| i.events.iter().any(sign)) || self.coming_back {
+            return;
+        }
+        let news = self.seen.as_ref().and_then(|s| s.since(self.generation, &self.chat));
+        self.away = news.or(self.away.take());
+        self.seen = Some(Seen::now(self.generation, &self.chat));
+    }
+
     pub fn ui(&mut self, ui: &mut Ui) {
+        self.look_for_owner(ui);
         self.cache.show_large(ui);
         if self.narrow {
             let side = Panel::left("narrow side").resizable(false).frame(egui::Frame::NONE.inner_margin(3));
@@ -3690,6 +3929,9 @@ impl App {
         // Before the message field, which would take Escape to stop Claude.
         self.terminal(ui);
         if !self.tab(ui) {
+            // Both before the message field, where Escape stops Claude.
+            self.watch(ui);
+            self.search_bar(ui);
             let shown = Panel::bottom("bottom").show_separator_line(!theme::terminal()).show(ui, |ui| self.below(ui));
             let area = shown.response.rect;
             let (top, bottom) = shown.inner.map_or((Foot::default().top, Foot::default().bottom), |card| {
@@ -3711,7 +3953,7 @@ impl App {
             }
             self.passing(ui);
             egui::CentralPanel::default().show(ui, |ui| {
-                if !self.show_changes(ui) && !self.show_page(ui) {
+                if !self.show_found(ui) && !self.show_changes(ui) && !self.show_page(ui) {
                     self.conversation(ui);
                 }
             });
@@ -3743,7 +3985,7 @@ fn short_ago(t: std::time::SystemTime) -> String {
     ago(t).replace("just now", "now").replace(" days ago", "d").replace(" min ago", "m").replace(" h ago", "h")
 }
 
-fn ago(t: std::time::SystemTime) -> String {
+pub fn ago(t: std::time::SystemTime) -> String {
     let s = t.elapsed().unwrap_or_default().as_secs();
     match s {
         0..60 => "just now".into(),

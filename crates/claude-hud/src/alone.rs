@@ -24,7 +24,7 @@ pub fn decide(left: &Left) -> Box<dyn Alone> {
     let mut chat = Chat::default();
     chat.read_waiting(&left.about["waiting"]);
     left.lines.iter().for_each(|l| chat.apply(Event::parse(l)));
-    chat.auto = Auto::read(&left.about["auto"]);
+    chat.auto = Auto::back(left.about);
     chat.busy = left.busy;
     Box::new(Lone { chat, cwd: left.options.cwd.clone(), about: left.about.clone() })
 }

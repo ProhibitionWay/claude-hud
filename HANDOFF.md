@@ -25,6 +25,7 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - `alone.rs`, `claude-link/src/keeper.rs`, `link.rs`, `pipe.rs`, `console.rs`, `tray.rs`: the keeper (`--keep`) outlives the app: `docs/KEEPER.md`.
 - `chat.rs` events to items (no drawing), `Chat::waiting`: sent but not read yet (`App::waiting` draws, `take_back`), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
 - `theme.rs` the looks (`Look`, `Palette`; colours are functions, `wear` switches); `plain.rs` draws "Claude terminal"; `App::narrow`: side panel collapsed.
+- `overview.rs` all conversations, `find.rs` the search, `watch.rs` background work, `away.rs`.
 - `options.rs`, `jarvis.rs`: archive, "Map lines, v0.30.0".
 - Smaller files: `docs/archive/2026-12-23.md`, "Smaller files".
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
@@ -40,7 +41,6 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - Picture of the window, always hidden:
   `pwsh -File tools/hidden.ps1 '"<folder>" --model haiku --say "..." --shot "out.png"'` (quits by itself);
   `--page` opens the project settings, `--settings` those of the app; `--demo` shows all of Jarvis; `--terminal "command"` opens the terminal section and runs it; `--file F` puts a file in the message; `--say /diff` shows the changes.
-
 - Closing the real app (keeper, setting, icon): `pwsh -File tools/close.ps1`; its own `--home`, so the owner's chats are safe.
 
 ## Not checked

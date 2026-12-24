@@ -4,7 +4,9 @@
 use crate::{
     app::{App, Shared, Sign, Start, name_of, save_png},
     attach::Picture,
-    history, intro,
+    history::{self, Hit},
+    intro,
+    overview::{self, Row},
     servers::{Ask, Server},
     settings::{self, Choices, Known, Page},
     theme, view,
@@ -145,6 +147,9 @@ pub struct Creating {
 pub struct Renaming {
     key: u64,
     pub name: String,
+    /// The name of the folder.
+    folder: String,
+    titled: bool,
     asked: bool,
 }
 
@@ -186,6 +191,7 @@ pub struct Project {
     draft: Option<(String, Vec<Picture>)>,
     /// What the owner calls it, while its app does not run.
     called: Option<String>,
+    titled: bool,
 }
 
 impl Project {
@@ -199,7 +205,12 @@ impl Project {
     }
 
     fn name(&self) -> String {
-        self.called().cloned().unwrap_or_else(|| name_of(&self.cwd))
+        settings::full_name(self.called().map(String::as_str), self.titled(), name_of(&self.cwd))
+    }
+
+    /// The name of its folder stands before the one the owner gave it.
+    fn titled(&self) -> bool {
+        self.app.as_ref().map_or(self.titled, |a| a.mine.titled)
     }
 }
 
@@ -225,6 +236,8 @@ pub struct Pane {
     /// The tab on screen has to be in sight.
     reveal: bool,
     keys: bool,
+    /// The list of all conversations is open.
+    pub overview: bool,
     pub settings: bool,
     /// Jarvis is on in this window.
     pub jarvis: bool,
@@ -261,6 +274,7 @@ impl Pane {
             want_focus: true,
             reveal: false,
             keys: false,
+            overview: false,
             settings: false,
             jarvis: false,
             narrow: false,
@@ -623,9 +637,12 @@ impl Window {
     }
 
     /// The projects that run, in all windows.
+    fn panes_mut(&mut self) -> impl Iterator<Item = &mut Pane> {
+        std::iter::once(&mut self.pane).chain(&mut self.others)
+    }
+
     fn apps_mut(&mut self) -> impl Iterator<Item = &mut App> {
-        let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
-        panes.flat_map(|p| &mut p.open).filter_map(|p| p.app.as_mut())
+        self.panes_mut().flat_map(|p| &mut p.open).filter_map(|p| p.app.as_mut())
     }
 
     /// Shows the folder if it is open in another window.
@@ -667,7 +684,7 @@ impl Window {
         let consoles = std::mem::take(&mut self.consoles).into_iter();
         let (consoles, others) = consoles.partition(|k| k.admin == admin && same(&k.cwd, &cwd));
         self.consoles = others;
-        let called = self.base.store.project(&cwd).name;
+        let Choices { name: called, titled, .. } = self.base.store.project(&cwd);
         self.pane.open.push(Project {
             key: self.last_key,
             cwd,
@@ -683,6 +700,7 @@ impl Window {
             raise: None,
             draft: None,
             called,
+            titled,
         });
         self.last_key
     }
@@ -722,7 +740,8 @@ impl Window {
             (None, Some(at)) => {
                 self.pane.open[at].cwd.clone_from(&cwd);
                 self.pane.open[at].admin = self.wants_admin(&cwd);
-                self.pane.open[at].called = self.base.store.project(&cwd).name;
+                let Choices { name, titled, .. } = self.base.store.project(&cwd);
+                (self.pane.open[at].called, self.pane.open[at].titled) = (name, titled);
                 self.pane.open[at].key
             }
             (None, None) => self.add(cwd.clone(), None),
@@ -1182,6 +1201,10 @@ impl Window {
                 out.state.cursor.set_char_range(Some(all));
                 out.state.store(ui.ctx(), r.id);
             }
+            ui.checkbox(&mut new.titled, "Include the project title");
+            let name = Some(new.name.trim()).filter(|n| !n.is_empty() && *n != new.folder);
+            let all = settings::full_name(name, new.titled, new.folder.clone());
+            ui.label(RichText::new(format!("The tab says: {all}")).small().color(theme::dim()));
             let about = "Also on your phone, if Remote Control is on. Empty: the name of the folder";
             ui.label(RichText::new(about).small().color(theme::dim()));
             ui.horizontal(|ui| {
@@ -1192,23 +1215,26 @@ impl Window {
         if !save && !cancel {
             return;
         }
-        let Some(Renaming { key, name, .. }) = self.pane.renaming.take() else { return };
+        let Some(Renaming { key, name, titled, .. }) = self.pane.renaming.take() else { return };
         if save {
-            self.call(key, &name);
+            self.call(key, &name, titled);
         }
         self.focus();
     }
 
     /// Gives a project another name. An empty one or that of its folder is none.
-    pub fn call(&mut self, key: u64, name: &str) {
+    /// `titled`: the name of the folder stands before it.
+    pub fn call(&mut self, key: u64, name: &str, titled: bool) {
         let Some(at) = self.at(key) else { return };
         let p = &mut self.pane.open[at];
         let name = Some(name.trim().to_owned()).filter(|n| !n.is_empty() && *n != name_of(&p.cwd));
+        let titled = titled && name.is_some();
         p.called.clone_from(&name);
+        p.titled = titled;
         if let Some(app) = &mut p.app {
-            return app.choose(Choices { name, ..app.mine.clone() });
+            return app.choose(Choices { name, titled, ..app.mine.clone() });
         }
-        let choices = Choices { name, ..self.base.store.project(&p.cwd) };
+        let choices = Choices { name, titled, ..self.base.store.project(&p.cwd) };
         if let Err(e) = self.base.store.keep_project(&p.cwd, &choices) {
             self.not_kept = Some(e.to_string());
         }
@@ -1324,7 +1350,11 @@ impl Window {
             self.pane.keys = !self.pane.keys;
             self.focus();
         }
-        if self.pane.settings && key(Modifiers::NONE, Key::Escape) {
+        if key(both, Key::O) || self.pane.overview && key(Modifiers::NONE, Key::Escape) {
+            self.pane.overview = !self.pane.overview;
+            self.focus();
+        }
+        if self.pane.settings && !self.page.sure && key(Modifiers::NONE, Key::Escape) {
             self.pane.settings = false;
             self.focus();
         }
@@ -1373,6 +1403,17 @@ impl Window {
                     }
                     if ui.button("Keys").on_hover_text("Keyboard shortcuts (Ctrl+/)").clicked() {
                         self.pane.keys = !self.pane.keys;
+                    }
+                    let rows = self.rows();
+                    let asks = rows.iter().filter(|r| r.sign == Sign::Asks).count();
+                    let text = if asks > 0 { format!("Overview ({asks})") } else { "Overview".into() };
+                    let text = RichText::new(text);
+                    let text = if asks > 0 { text.color(theme::warn()) } else { text };
+                    let r = ui.button(text);
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Overview"));
+                    let about = "All conversations of all tabs, those that need you first (Ctrl+Shift+O)";
+                    if r.on_hover_text(about).clicked() {
+                        self.pane.overview = !self.pane.overview;
                     }
                     if self.newer {
                         let why = self.in_the_way();
@@ -1444,7 +1485,9 @@ impl Window {
                     if count > 1.0 || !windows.is_empty() || !p.blank() {
                         r.context_menu(|ui| {
                             if !p.blank() && ui.button("Rename…").clicked() {
-                                rename = Some(Renaming { key: p.key, name: p.name(), asked: false });
+                                let folder = name_of(&p.cwd);
+                                let name = p.called().unwrap_or(&folder).clone();
+                                rename = Some(Renaming { key: p.key, name, folder, titled: p.titled(), asked: false });
                             }
                             if count > 1.0 && ui.button("Move to a new window").clicked() {
                                 to_window = Some((p.key, None));
@@ -1873,6 +1916,76 @@ impl Window {
         }
     }
 
+    /// The conversations of all tabs in all windows, the most urgent first.
+    pub fn rows(&self) -> Vec<Row> {
+        let of = |p: &Project| {
+            let (tab, project) = (p.key, p.name());
+            let rows = p.app.iter().flat_map(App::overview).collect::<Vec<_>>();
+            rows.into_iter().map(move |r| Row { tab, project: project.clone(), ..r })
+        };
+        let mut rows: Vec<Row> = self.panes().flat_map(|p| &p.open).flat_map(of).collect();
+        overview::sort(&mut rows);
+        rows
+    }
+
+    fn overview(&mut self, ui: &mut Ui) {
+        if !self.pane.overview {
+            return;
+        }
+        let rows = self.rows();
+        let window = egui::Window::new("Overview").open(&mut self.pane.overview).collapsible(false).resizable(false);
+        let window = window.anchor(Align2::RIGHT_TOP, vec2(-8.0, STRIP + 6.0));
+        let click = window.show(ui.ctx(), |ui| overview::list(ui, &rows)).and_then(|r| r.inner.flatten());
+        if let Some(row) = click.map(|i| &rows[i]) {
+            self.pane.overview = false;
+            self.go_to(row.tab, row.generation);
+        }
+    }
+
+    /// Shows a conversation that the search found, at the place that has the text.
+    pub fn open_hit(&mut self, hit: Hit, text: String) {
+        let here = self.panes().flat_map(|p| &p.open).find(|p| p.app.as_ref().is_some_and(|a| a.has(&hit.id)));
+        let here = here.map(|p| (p.key, p.cwd.clone()));
+        // Two at once would mix up the file.
+        if here.is_none() && history::is_open(&hit.id) {
+            if let Some(app) = self.app_mut() {
+                app.find.get_or_insert_default().refuse(&hit.id);
+            }
+            return;
+        }
+        // Its own folder may be written in another way, and belongs to the tab then.
+        let cwd = here.map_or_else(|| hit.cwd.clone(), |h| h.1);
+        let known = self.panes().find_map(|p| p.with(&cwd));
+        if known.is_none() {
+            // It starts with this conversation, not with a new one.
+            let key = self.add(cwd.clone(), Some(hit.id.clone()));
+            self.go(key);
+        }
+        self.open_by_hand(cwd.clone());
+        let app = self.panes_mut().flat_map(|p| &mut p.open).find(|p| same(&p.cwd, &cwd)).and_then(|p| p.app.as_mut());
+        if let Some(app) = app {
+            app.show_hit(hit, text, known.is_none());
+        }
+    }
+
+    /// Shows a conversation, in whatever window its tab is.
+    pub fn go_to(&mut self, tab: u64, generation: u64) {
+        let act = |w: &mut Window| {
+            w.go(tab);
+            if let Some(app) = w.app_mut() {
+                app.bring(generation);
+            }
+        };
+        if self.at(tab).is_some() {
+            return act(self);
+        }
+        let Some(i) = self.others.iter().position(|p| p.at(tab).is_some()) else { return };
+        self.within(i, act);
+        let id = self.others[i].id;
+        self.ctx.send_viewport_cmd_to(id, ViewportCommand::Minimized(false));
+        self.ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
+    }
+
     fn key_list(&mut self, ui: &mut Ui) {
         const KEYS: &[(&str, &str)] = &[
             ("Enter", "Send"),
@@ -1891,8 +2004,10 @@ impl Window {
             ("Drag a tab out", "Its own window. Drop it on the tabs of another to put it there"),
             ("Ctrl+Tab", "Next project, with Shift the one before"),
             ("Ctrl+1 to 8 / 9", "This project / the last one"),
+            ("Ctrl+Shift+O", "All conversations of all tabs"),
             ("Ctrl+N", "New chat"),
             ("Alt+Up / Down", "The conversation above or below"),
+            ("Ctrl+F", "Search in this chat, the project or all projects"),
             ("Ctrl+O", "More or less detail"),
             ("Ctrl+D", "Changes in the project"),
             ("Ctrl+,", "Settings of the project"),
@@ -1963,6 +2078,7 @@ impl Window {
         self.shortcuts(ui);
         self.strip(ui);
         self.key_list(ui);
+        self.overview(ui);
         self.settings(ui);
         self.ask_to_close(ui);
         self.ask_to_leave(ui);
@@ -1981,6 +2097,7 @@ impl Window {
             let short = app.short;
             let (jarvis, narrow, folder) = (app.jarvis_on, app.narrow, app.wants_folder.take());
             let rights = std::mem::take(&mut app.wants_rights);
+            let hit = app.wants_hit.take().zip(app.find.as_ref().map(|f| f.text.trim().to_owned()));
             self.pane.jarvis = jarvis;
             self.pane.narrow = narrow;
             self.pane.short = short;
@@ -1990,6 +2107,9 @@ impl Window {
             }
             if let Some(folder) = folder {
                 self.open_by_hand(folder);
+            }
+            if let Some((hit, text)) = hit {
+                self.open_hit(hit, text);
             }
         } else if self.pane.shown().is_some_and(|p| p.raise.is_some()) {
             egui::CentralPanel::default().show(ui, |ui| view::centred(ui, |ui| self.without_rights(ui)));
@@ -2202,7 +2322,7 @@ fn ghost(ui: &mut Ui, name: &str, width: f32) {
 }
 
 /// The picture at the left of a tab. Each state has a shape of its own, not only a colour.
-fn draw_sign(ui: &Ui, at: Pos2, sign: Sign, color: egui::Color32) {
+pub fn draw_sign(ui: &Ui, at: Pos2, sign: Sign, color: egui::Color32) {
     let (paint, time) = (ui.painter(), ui.input(|i| i.time));
     match sign {
         Sign::Working => {

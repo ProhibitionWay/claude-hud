@@ -402,6 +402,26 @@ impl Auto {
         }
     }
 
+    /// What a keeper from before the questions drops from [`Auto::written`]. It hands back untouched what stands beside.
+    pub fn beside(&self) -> Value {
+        json!({"told_ask": self.told_ask, "later": self.later})
+    }
+
+    /// As [`Auto::read`], from all that the keeper hands back.
+    pub fn back(about: &Value) -> Auto {
+        let mut auto = about["auto"].clone();
+        if let (Some(auto), Some(beside)) = (auto.as_object_mut(), about["questions"].as_object()) {
+            // Such a keeper does not say that Claude forgot the rule.
+            let forgot = about["took_over"] == true || auto.get("fresh") == Some(&Value::Bool(true));
+            for (key, value) in beside {
+                if !(forgot && key == "told_ask") {
+                    auto.entry(key.clone()).or_insert_with(|| value.clone());
+                }
+            }
+        }
+        Auto::read(&auto)
+    }
+
     pub fn limit(&self) -> u64 {
         self.window.map_or(self.wanted, |w| self.wanted.min(w / 10 * 8))
     }
@@ -474,6 +494,20 @@ impl Auto {
             }
             _ => {}
         }
+    }
+
+    /// The questions that wait.
+    pub fn saved(&self) -> &[String] {
+        &self.later
+    }
+
+    /// What has Claude ask them now, all together.
+    pub fn ask_now(&mut self) -> Option<String> {
+        if self.later.is_empty() {
+            return None;
+        }
+        let list: Vec<String> = self.later.drain(..).map(|q| format!("- {q}")).collect();
+        Some(format!("{TAG} {ASK_NOW}\n{}", list.join("\n")))
     }
 
     /// Keeps the questions that can wait.
@@ -689,9 +723,11 @@ impl Auto {
             }
             // While it works alone the owner may be away, and a question would hold all of it up.
             let time = !self.mode.runs() || !self.told_run || stops || self.present;
-            if time && self.wrapping.is_none() && !self.later.is_empty() {
-                let list: Vec<String> = self.later.drain(..).map(|q| format!("- {q}")).collect();
-                return say(&format!("{ASK_NOW}\n{}", list.join("\n")));
+            if time
+                && self.wrapping.is_none()
+                && let Some(text) = self.ask_now()
+            {
+                return Some(Step::Say(text));
             }
         }
         if self.mode.restarts() {

@@ -35,18 +35,36 @@ pub fn powershell() -> PathBuf {
     pwsh.unwrap_or_else(|| "powershell.exe".into())
 }
 
+/// So often a shell that Windows does not start is tried again, and after this time.
+pub const TRIES: u8 = 10;
+pub const AGAIN: Duration = Duration::from_millis(300);
+
+/// Windows now and then refuses to start the PowerShell of the Store for a moment: "The file cannot be accessed by the
+/// system" (1920). From the keeper only the text of the error comes.
+pub fn passes(e: &std::io::Error) -> bool {
+    e.raw_os_error() == Some(1920) || e.to_string().contains("(os error 1920)")
+}
+
 /// Runs it to its end, or until `stop` is set: then everything it started ends too.
 pub fn run(command: &str, cwd: &Path, stop: &AtomicBool) -> Output {
     let script = format!("[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n{command}");
-    let child = Command::new(powershell())
+    let mut shell = Command::new(powershell());
+    shell
         .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &script])
         .current_dir(cwd)
         .env("NO_COLOR", "1")
         .creation_flags(CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
+        .stderr(Stdio::piped());
+    let mut child = shell.spawn();
+    for _ in 0..TRIES {
+        if !child.as_ref().is_err_and(passes) || stop.load(Ordering::Relaxed) {
+            break;
+        }
+        std::thread::sleep(AGAIN);
+        child = shell.spawn();
+    }
     let mut child = match child {
         Ok(child) => child,
         Err(e) => return Output { err: format!("PowerShell did not start: {e}"), failed: true, ..Output::default() },

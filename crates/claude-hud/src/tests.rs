@@ -1164,7 +1164,8 @@ fn a_command_is_stopped_with_all_it_started() {
     w.run_steps(2);
     let t = Instant::now();
     wait(&mut w, |a| shell(a).unwrap().output.is_some());
-    assert!(t.elapsed() < Duration::from_secs(5));
+    // By itself it takes a minute; a busy computer needs a few seconds to stop it.
+    assert!(t.elapsed() < Duration::from_secs(20));
     assert!(shell(w.state()).unwrap().output.as_ref().unwrap().err.contains("Stopped by the user"));
     drop(w);
     // Windows refuses this while a program still has the folder as its own.
@@ -1847,6 +1848,8 @@ fn clawd_walks_in_jumps_into_its_place_and_hunts_the_mouse() {
         assert!(clawds(&w).len() <= 1, "never two of it");
         seen.extend(clawds(&w));
     }
+    // On a busy computer the last picture may still be one of the way there.
+    w.run_steps(2);
     let place = w.state().app().unwrap().jarvis_at.expect("it has room");
     let home = clawds(&w)[0];
     assert!(place.contains_rect(home), "{home:?} in {place:?}");
@@ -3038,6 +3041,43 @@ fn advice_is_read_only_for_skills_that_exist() {
     assert!(advice["run"].keep && settings::answer("] no [", &skills).is_empty());
 }
 
+/// Off it costs far more than on, so nobody is led there without being told.
+#[test]
+fn the_skill_that_costs_more_when_it_is_off_is_told_and_never_advised_against() {
+    let name = "workflow-authoring";
+    let skills = vec![skill(name, true), skill("loop", true)];
+    let text = r#"[{"name":"workflow-authoring","keep":false,"why":"no"},{"name":"loop","keep":false,"why":"no"}]"#;
+    let advice = settings::answer(text, &skills);
+    assert!(advice[name].keep && !advice["loop"].keep);
+
+    let (dir, [one]) = folders(["one"]);
+    let mut w = window(Start { cwd: one, store: Store(Some(dir.path().join("kept"))), ..no_claude() });
+    w.set_size(egui::vec2(1200.0, 1000.0));
+    w.run_steps(3);
+    w.get_by_label("Project settings").click();
+    w.run_steps(12);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while w.state().page.as_ref().unwrap().known.is_none() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+        w.step();
+    }
+    let see = |w: &mut Harness<'static, Window>, skills: &[Skill], deny: &str| {
+        let rules = vec![("your Claude settings".into(), Rules::read(&json!({"deny": [deny]})))];
+        w.state_mut().page.as_mut().unwrap().known = Some(Ok(Known { skills: skills.to_vec(), rules, ..known() }));
+        w.run_steps(12);
+        w.query_all_by_label_contains("costs more when Claude does not see it").count()
+    };
+    see(&mut w, &skills, "Read");
+    w.get_by_label_contains("SKILLS  ·  ").click();
+    w.run_steps(12);
+    assert_eq!(see(&mut w, &skills, "Read"), 0, "it is on");
+    let typed = [Skill { tokens: None, ..skill(name, true) }];
+    assert_eq!(see(&mut w, &typed, "Read"), 1, "on, but Claude does not see it");
+    let off = [Skill { on: false, ..skill(name, true) }];
+    assert_eq!((see(&mut w, &off, "Read"), see(&mut w, &off, "Workflow")), (1, 0), "not if the tool is denied");
+}
+
 #[test]
 fn project_settings_are_on_their_own_page_and_change_only_that_project() {
     let (dir, [one, two]) = folders(["one", "two"]);
@@ -3067,7 +3107,7 @@ fn project_settings_are_on_their_own_page_and_change_only_that_project() {
     w.get_by_label("SMALL").click();
     w.run_steps(12);
     assert!(w.query_by_label("loop").is_none(), "the long list is folded up");
-    w.get_by_label("SKILLS  ·  3 of 4 on").click();
+    w.get_by_label("SKILLS  ·  Claude sees 3 (300 tokens)  ·  1 off").click();
     w.run_steps(12);
     w.get_by_label("loop").scroll_to_me();
     w.run_steps(12);
@@ -5247,6 +5287,28 @@ fn a_newer_claude_waits_until_a_conversation_at_work_is_back() {
     keeper.join().unwrap();
 }
 
+#[test]
+fn a_released_version_is_told_and_can_be_hidden() {
+    let mut w = window(no_claude());
+    w.run_steps(6);
+    assert!(w.query_by_label_contains("is out").is_none());
+    let page = Some("https://github.com/a/b".to_owned());
+    w.state_mut().releases.latest = Some(crate::release::Release { version: [99, 1, 0], page });
+    w.run_steps(6);
+    w.get_by_label("v99.1.0 is out").click();
+    w.run_steps(6);
+    w.get_by_label("What is new (GitHub)");
+    w.get_by_label("Hide until the next one").click();
+    w.run_steps(6);
+    assert!(w.query_by_label("v99.1.0 is out").is_none());
+    let mut kept = Saved::default();
+    eframe::App::save(w.state_mut(), &mut kept);
+    assert_eq!(kept.0["hidden_release"], "99.1.0", "also after the next start");
+    w.state_mut().releases.latest = Some(crate::release::Release { version: [99, 1, 1], page: None });
+    w.run_steps(6);
+    w.get_by_label("v99.1.1 is out");
+}
+
 #[derive(Default)]
 struct Saved(std::collections::HashMap<String, String>);
 
@@ -6566,6 +6628,88 @@ fn going_to_the_end_comes_to_rest() {
             assert!(why.is_empty(), "still drawn twice at {width} x {height} x {scale}: {why:?}");
         }
     }
+}
+
+/// In the text field of a question Enter sends, and the arrow down goes to the button; both to the next open question first.
+#[test]
+fn the_arrow_down_and_enter_in_the_text_of_a_question() {
+    use crate::theme::Look;
+    use egui::{Key, Role};
+    let options = json!([{"label":"One","description":"first"},{"label":"Two","description":"second"}]);
+    let question = |text: &str| json!({"question":text,"header":"Pick","multiSelect":false,"options":options});
+    let schema = json!({"type":"object","required":["town"],"properties":{"town":{"type":"string","title":"Town"}}});
+    let form = json!({"subtype":"elicitation","mcp_server_name":"asker","message":"Where to?","mode":"form",
+        "requested_schema":schema});
+    let tool = |name: &str, input: serde_json::Value| json!({"subtype":"can_use_tool","tool_name":name,"input":input});
+    // The request, the button, and whether it is ready without any text.
+    let cases = [
+        (tool("AskUserQuestion", json!({"questions":[question("Which?")]})), "Answer", 1, false),
+        (tool("AskUserQuestion", json!({"questions":[question("Which?"), question("And then?")]})), "Answer", 2, false),
+        (tool("Bash", json!({"command":"cargo build"})), "Deny", 1, true),
+        (tool("ExitPlanMode", json!({"plan":"Step one"})), "Keep planning", 1, true),
+        (form, "Answer", 1, false),
+    ];
+    for (look, key) in Look::ALL.into_iter().flat_map(|(l, ..)| [(l, Key::ArrowDown), (l, Key::Enter)]) {
+        for (n, (request, button, texts, ready)) in cases.iter().enumerate() {
+            let what = format!("{look:?}, {key:?}, case {n}");
+            let dir = tempfile::tempdir().unwrap();
+            let mut w = window(Start { look, cwd: dir.path().into(), ..no_claude() });
+            w.set_size(egui::vec2(1200.0, 1000.0));
+            w.run_steps(3);
+            let line = json!({"type":"control_request","request_id":"a","request":request});
+            w.state_mut().event(Event::parse(&line.to_string()));
+            w.run_steps(12);
+            let sends = |w: &Harness<'static, Window>| w.get_by_role_and_label(Role::Button, button).is_focused();
+            // Those of the question are above the message field.
+            let field = |w: &Harness<'static, Window>, n: usize| {
+                let mut all: Vec<_> =
+                    w.query_all_by_role(Role::TextInput).map(|f| (f.rect().top(), f.is_focused())).collect();
+                all.sort_by(|a, b| a.0.total_cmp(&b.0));
+                all[n].1
+            };
+            let mut all: Vec<_> = w.query_all_by_role(Role::TextInput).collect();
+            all.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+            all[0].focus();
+            drop(all);
+            w.run_steps(3);
+            assert!(field(&w, 0), "{what}");
+            if !ready || key == Key::Enter {
+                w.key_press(key);
+                w.run_steps(3);
+                assert!(!sends(&w) && w.state().chat.asks.len() == 1, "{what}: nothing to send yet");
+                if *texts == 2 {
+                    assert!(field(&w, 1), "{what}: to the other open one");
+                    w.event(egui::Event::Text("second".into()));
+                    w.run_steps(3);
+                    w.key_press(key);
+                    w.run_steps(3);
+                }
+                assert!(field(&w, 0), "{what}: back to the one that is open");
+            }
+            w.event(egui::Event::Text("first".into()));
+            w.run_steps(3);
+            assert_eq!(w.state().chat.asks.len(), 1, "{what}");
+            w.key_press(key);
+            w.run_steps(12);
+            if key == Key::Enter {
+                assert!(w.state().chat.asks.is_empty(), "{what}: sent from the text");
+                continue;
+            }
+            assert!(sends(&w), "{what}: the button is chosen and stays so");
+            // Its text is above it, or beside it with a permission.
+            w.key_press(if *ready { Key::ArrowRight } else { Key::ArrowUp });
+            w.run_steps(3);
+            assert!(!sends(&w) && field(&w, texts - 1), "{what}: back to the text");
+            w.key_press(Key::ArrowDown);
+            w.run_steps(3);
+            assert!(sends(&w), "{what}: and down again");
+            assert_eq!(w.state().chat.asks.len(), 1, "{what}: not sent by the arrows");
+            w.key_press(Key::Enter);
+            w.run_steps(12);
+            assert!(w.state().chat.asks.is_empty(), "{what}: Enter sends");
+        }
+    }
+    crate::theme::apply(&egui::Context::default(), Default::default());
 }
 
 /// Whatever is above or in the message field, his orb stays on the same spot, and clear of the buttons and the list.

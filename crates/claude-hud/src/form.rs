@@ -1,6 +1,6 @@
 //! Questions of an MCP server (elicitation): a form it describes with a small JSON schema, or a page to open in the browser.
 
-use crate::theme;
+use crate::{theme, view};
 use claude_link::{Ask, request};
 use eframe::egui::{self, RichText, ScrollArea, TextEdit, Ui};
 use serde_json::{Map, Value, json};
@@ -129,7 +129,9 @@ impl Field {
         }
     }
 
-    fn show(&mut self, ui: &mut Ui) {
+    /// Whether the arrow down, and whether Enter was pressed in its text field.
+    fn show(&mut self, ui: &mut Ui) -> (bool, bool) {
+        let mut keys = (false, false);
         let title = if self.needed { self.title.clone() } else { format!("{} (optional)", self.title) };
         if self.kind == Kind::Yes {
             ui.checkbox(&mut self.yes, &self.title);
@@ -156,9 +158,15 @@ impl Field {
             _ => {
                 let r = ui.add(TextEdit::singleline(&mut self.text).desired_width(360.0));
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &title));
+                keys = (view::down(ui, &r), view::enter(ui, &r));
+                if keys.1 {
+                    // If something is still missing, one goes on writing here.
+                    r.request_focus();
+                }
             }
         }
         ui.add_space(6.0);
+        keys
     }
 }
 
@@ -184,16 +192,23 @@ pub fn show(ui: &mut Ui, ask: &Ask, form: &mut Option<Vec<Field>>) -> Option<Val
     }
     let fields = form.get_or_insert_with(|| fields(asked));
     let room = (ui.ctx().content_rect().height() * 0.4).max(120.0);
+    let (mut down, mut enter) = (false, false);
     ScrollArea::vertical().id_salt("form").max_height(room).show(ui, |ui| {
         for (i, f) in fields.iter_mut().enumerate() {
-            ui.push_id(i, |ui| f.show(ui));
+            let keys = ui.push_id(i, |ui| f.show(ui)).inner;
+            down |= keys.0;
+            enter |= keys.1;
         }
     });
     let ready = answers(fields);
     let mut reply = None;
     ui.horizontal_wrapped(|ui| {
         let send = egui::Button::new(RichText::new("Answer").color(theme::good()));
-        if ui.add_enabled(ready.is_ok(), send).on_hover_text(format!("Goes to the MCP server {server}")).clicked() {
+        let send = ui.add_enabled(ready.is_ok(), send).on_hover_text(format!("Goes to the MCP server {server}"));
+        if down && ready.is_ok() {
+            send.request_focus();
+        }
+        if send.clicked() || enter {
             reply = ready.as_ref().ok().map(|a| request::elicited(ask, "accept", Some(a)));
         }
         reply = reply.take().or_else(|| decline(ui, ask));

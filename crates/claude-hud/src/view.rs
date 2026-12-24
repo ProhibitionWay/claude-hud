@@ -760,6 +760,16 @@ pub struct Draft {
     pub form: Option<Vec<crate::form::Field>>,
 }
 
+/// The arrow down was pressed in this text field of a question: on to the button that sends it, which Enter then presses.
+pub fn down(ui: &Ui, field: &egui::Response) -> bool {
+    field.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))
+}
+
+/// Enter was pressed in this text field of a question: that sends it, as its button does.
+pub fn enter(ui: &Ui, field: &egui::Response) -> bool {
+    field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
 /// Draws a waiting ask. Gives the reply once the user has decided.
 pub fn ask(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draft) -> Option<Value> {
     if draft.request_id != ask.request_id {
@@ -817,14 +827,24 @@ fn permission(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draf
                 reply = Some(request::allow(ask, std::slice::from_ref(s)));
             }
         }
-        if no
-            | ui.button(RichText::new(if plan.is_some() { "Keep planning" } else { "Deny" }).color(theme::bad()))
-                .clicked()
-        {
+        let deny = ui.button(RichText::new(if plan.is_some() { "Keep planning" } else { "Deny" }).color(theme::bad()));
+        if no | deny.clicked() {
             let reason = draft.reason.trim();
             reply = Some(request::deny(ask, if reason.is_empty() { "The user said no." } else { reason }));
         }
-        ui.add(TextEdit::singleline(&mut draft.reason).hint_text("Reason or what to do instead").desired_width(280.0));
+        let field = TextEdit::singleline(&mut draft.reason).hint_text("Reason or what to do instead");
+        let field = ui.add(field.desired_width(280.0));
+        if down(ui, &field) {
+            // What is written there goes with a no.
+            deny.request_focus();
+        }
+        if enter(ui, &field) {
+            // Nothing written is no answer yet.
+            match draft.reason.trim() {
+                "" => field.request_focus(),
+                reason => reply = Some(request::deny(ask, reason)),
+            }
+        }
         ui.label(RichText::new("Alt+Y yes, Alt+N no").small().color(theme::dim()));
     });
     reply
@@ -861,6 +881,8 @@ fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft) -> O
     draft.picks.resize(questions.len(), Vec::new());
     draft.other.resize(questions.len(), String::new());
     let mut answers = Vec::new();
+    // The questions that are still open, by their text field, and the one in which the arrow down or Enter was pressed.
+    let (mut open, mut from, mut entered) = (Vec::new(), None, false);
     let room = (ui.ctx().content_rect().height() * 0.5).max(120.0);
     ScrollArea::vertical().id_salt("questions").max_height(room).show(ui, |ui| {
         for (i, q) in questions.iter().enumerate() {
@@ -895,15 +917,30 @@ fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft) -> O
             }
             let chosen = options.iter().zip(picks.iter()).filter(|p| *p.1).filter_map(|(o, _)| o["label"].as_str());
             let all: Vec<&str> = chosen.chain(Some(other.trim()).filter(|t| !t.is_empty())).collect();
-            if !all.is_empty() {
+            if all.is_empty() {
+                open.push((i, typed.id));
+            } else {
                 answers.push((text.to_owned(), all.join(", ")));
+            }
+            let enter = enter(ui, &typed);
+            if down(ui, &typed) || enter {
+                from = Some(i);
+                entered = enter;
             }
         }
     });
     let mut reply = None;
     ui.horizontal(|ui| {
         let ready = answers.len() == questions.len();
-        if ui.add_enabled(ready, egui::Button::new("Answer")).clicked() {
+        let send = ui.add_enabled(ready, egui::Button::new("Answer"));
+        if let Some(from) = from {
+            // To the next one that is open, or the first; with none left it can be sent.
+            match open.iter().find(|o| o.0 > from).or(open.first()) {
+                Some((_, field)) => ui.memory_mut(|m| m.request_focus(*field)),
+                None => send.request_focus(),
+            }
+        }
+        if send.clicked() || (entered && ready) {
             reply = Some(request::answer_questions(ask, &answers));
         }
         if ui.button("Skip").clicked() {

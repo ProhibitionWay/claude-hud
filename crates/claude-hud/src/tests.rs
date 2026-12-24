@@ -5135,3 +5135,130 @@ fn the_cursor_is_a_block_that_is_always_there() {
         assert_eq!(blocks(&w), [(back[0].0, false)], "{look:?}");
     }
 }
+
+const LIST: &str = "First **bold** end.\n\nSecond one.\n\n- alpha\n- beta `code` more\n    - deeper\n\n1. one\n2. two\n\n\
+```\nlet a = 1;\nlet b = 2;\n```\n\n| A | B |\n|---|---|\n| c1 | c2 |\n\nLast line.";
+
+/// The conversation with these answers, in a window of its own.
+fn talk(answers: &[&str], look: crate::theme::Look) -> (tempfile::TempDir, Harness<'static, Window>) {
+    let (dir, [one]) = folders(["one"]);
+    let start = Start { look, ..no_claude() };
+    let make = move |cc: &mut eframe::CreationContext<'_>| {
+        Window::new(&cc.egui_ctx, start, Restart::Nothing, Kept::default(), vec![one])
+    };
+    // Fast enough for two clicks in a row.
+    let mut w = Harness::builder().with_size([1200.0, 800.0]).with_step_dt(0.05).build_eframe(make);
+    w.run_steps(12);
+    w.state_mut().chat = Chat::default();
+    w.state_mut().chat.items = answers.iter().map(|a| Item::Text((*a).to_owned())).collect();
+    w.run_steps(12);
+    (dir, w)
+}
+
+fn drag(w: &mut Harness<'static, Window>, from: egui::Pos2, to: egui::Pos2) {
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    w.event(egui::Event::PointerMoved(from));
+    w.run_steps(2);
+    w.event(press(from, true));
+    w.run_steps(2);
+    w.event(egui::Event::PointerMoved(from.lerp(to, 0.5)));
+    w.run_steps(2);
+    w.event(egui::Event::PointerMoved(to));
+    w.run_steps(2);
+    w.event(press(to, false));
+    w.run_steps(2);
+}
+
+fn copied(w: &mut Harness<'static, Window>) -> Option<String> {
+    w.event(egui::Event::Copy);
+    w.step();
+    let all = &w.output().platform_output.commands;
+    all.iter().find_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None })
+}
+
+#[test]
+fn a_drag_beside_the_text_copies_points_numbers_code_and_tables() {
+    for look in [crate::theme::Look::Jarvis, crate::theme::Look::Terminal] {
+        let (_dir, mut w) = talk(&[LIST], look);
+        let (first, last) = (w.get_by_label("First ").rect(), w.get_by_label("Last line.").rect());
+        // From the free margin left of it to far right of the last line.
+        drag(&mut w, first.left_top() + egui::vec2(-12.0, 3.0), last.right_center() + egui::vec2(200.0, 0.0));
+        let text = copied(&mut w).unwrap();
+        assert!(text.contains("more\n    • deeper"), "{look:?}: {text}");
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let wanted = ["First bold end.", "Second one.", "• alpha", "• beta code more", "• deeper", "1. one", "2. two"];
+        assert_eq!(lines[..7], wanted, "{look:?}");
+        assert_eq!(lines[7..], ["let a = 1;", "let b = 2;", "A\tB", "c1\tc2", "Last line."], "{look:?}");
+
+        // Backwards, from right of a short line to left of the one above.
+        let (alpha, beta) = (w.get_by_label("alpha").rect(), w.get_by_label("beta ").rect());
+        drag(&mut w, beta.center() + egui::vec2(500.0, 0.0), alpha.left_center() - egui::vec2(60.0, 0.0));
+        assert_eq!(copied(&mut w).unwrap(), "• alpha\n• beta code more", "{look:?}");
+
+        // A click alone selects nothing, and a drag that begins in the code goes on outside it.
+        drag(&mut w, alpha.center(), alpha.center());
+        assert_eq!(copied(&mut w), None, "{look:?}");
+        let mut fields = w.get_all_by_role(egui::Role::MultilineTextInput);
+        let code = fields.find(|f| f.value().is_some_and(|v| v.starts_with("let a"))).unwrap().rect();
+        drop(fields);
+        drag(&mut w, code.left_top() + egui::vec2(5.0, 8.0), last.right_center() + egui::vec2(50.0, 0.0));
+        let text = copied(&mut w).unwrap();
+        assert!(text.starts_with("let a = 1;\nlet b = 2;") && text.ends_with("Last line."), "{look:?}: {text}");
+    }
+}
+
+#[test]
+fn a_selection_goes_on_while_the_conversation_scrolls() {
+    let all: Vec<String> = (0..120).map(|n| format!("Answer {n} says something.")).collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    let (_dir, mut w) = talk(&all, crate::theme::Look::Jarvis);
+    let last = w.get_by_label("Answer 119 says something.").rect();
+    let from = last.right_center() + egui::vec2(100.0, 0.0);
+    // Held above the upper edge until the first is there.
+    w.event(egui::Event::PointerMoved(from));
+    w.run_steps(2);
+    let button = |pos, pressed| {
+        let button = egui::PointerButton::Primary;
+        egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE }
+    };
+    w.event(button(from, true));
+    w.run_steps(2);
+    let up = egui::pos2(last.left() - 5.0, 1.0);
+    w.event(egui::Event::PointerMoved(up));
+    for _ in 0..2000 {
+        w.step();
+        if w.query_by_label("Answer 0 says something.").is_some() {
+            break;
+        }
+    }
+    w.run_steps(30);
+    w.event(button(up, false));
+    w.run_steps(3);
+    assert_eq!(copied(&mut w).unwrap(), all.join("\n\n"));
+}
+
+#[test]
+fn two_clicks_take_the_word_and_three_the_paragraph() {
+    let (_dir, mut w) = talk(&["Some **bold** words here.\n\nAnother."], crate::theme::Look::Jarvis);
+    let word = w.get_by_label("bold").rect().center();
+    let mut click = |times: usize| {
+        for _ in 0..times {
+            for pressed in [true, false] {
+                let button = egui::PointerButton::Primary;
+                w.event(egui::Event::PointerMoved(word));
+                w.event(egui::Event::PointerButton { pos: word, button, pressed, modifiers: egui::Modifiers::NONE });
+                w.step();
+            }
+        }
+        let text = copied(&mut w);
+        w.run_steps(60);
+        text
+    };
+    assert_eq!(click(2).unwrap(), "bold");
+    assert_eq!(click(3).unwrap(), "Some bold words here.");
+}

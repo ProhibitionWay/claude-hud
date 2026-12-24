@@ -1939,6 +1939,77 @@ fn pictures_are_drawn_in_the_chat_and_come_back() {
     }
 }
 
+#[test]
+fn the_arrow_keys_go_through_the_pictures_of_a_message() {
+    use crate::theme::Look;
+    let dir = tempfile::tempdir().unwrap();
+    // Each of another shape, so that one sees which it is. Larger than the small ones in the chat.
+    let sizes = [(400, 100), (400, 200), (400, 400), (100, 400), (200, 400)];
+    let mut names = Vec::new();
+    for (n, (width, height)) in sizes.into_iter().enumerate() {
+        let path = dir.path().join(format!("{n}.png"));
+        crate::app::save_png(&path, &egui::ColorImage::filled([width, height], egui::Color32::RED)).unwrap();
+        names.push(path);
+    }
+    // One that is no picture, and one that is gone.
+    std::fs::write(dir.path().join("list.txt"), "a").unwrap();
+    names.insert(1, dir.path().join("list.txt"));
+    names.insert(3, dir.path().join("gone.png"));
+    for look in [Look::Jarvis, Look::Terminal] {
+        let mut w = window(Start { look, ..no_claude() });
+        w.set_size(egui::vec2(1200.0, 900.0));
+        w.state_mut().chat = Chat::default();
+        let call = json!([{"type":"tool_use","id":"s","name":"SendUserFile","input":{"files":names}}]);
+        w.state_mut().event(Event::parse(&saved("a", None, "assistant", call)));
+        let sent: Vec<String> = names.iter().map(|p| format!("  {} → file_uuid: x", p.display())).collect();
+        let result = json!([{"type":"tool_result","tool_use_id":"s","content":sent.join("\n")}]);
+        w.state_mut().event(Event::parse(&saved("r", None, "user", result)));
+        w.state_mut().input = "a message".into();
+        w.run_steps(20);
+        assert_eq!(w.query_all_by_label("Picture").count(), 5, "{look:?}");
+        // Until the whole one is there the small one stands in, in the same shape.
+        let shows = |w: &mut Harness<'static, Window>, n: usize| {
+            w.run_steps(3);
+            w.get_by_label(&format!("{} of 5", n + 1));
+            let size = w.get_by_label("Large picture").rect().size();
+            let (width, height) = sizes[n];
+            let shape = width as f32 / height as f32;
+            assert!((size.x / size.y / shape - 1.0).abs() < 0.03, "{look:?} {n}: {size:?}");
+        };
+        w.get_all_by_label("Picture").nth(1).unwrap().click();
+        shows(&mut w, 1);
+        for (key, n) in [
+            (egui::Key::ArrowRight, 2),
+            (egui::Key::ArrowRight, 3),
+            (egui::Key::ArrowRight, 4),
+            (egui::Key::ArrowRight, 4),
+            (egui::Key::ArrowLeft, 3),
+            (egui::Key::ArrowLeft, 2),
+            (egui::Key::ArrowLeft, 1),
+            (egui::Key::ArrowLeft, 0),
+            (egui::Key::ArrowLeft, 0),
+        ] {
+            w.key_press(key);
+            shows(&mut w, n);
+        }
+        // Held.
+        for _ in 0..12 {
+            let (key, modifiers) = (egui::Key::ArrowRight, egui::Modifiers::NONE);
+            w.event(egui::Event::Key { key, physical_key: None, pressed: true, repeat: true, modifiers });
+        }
+        shows(&mut w, 4);
+        w.get_by_label("The picture before").click();
+        shows(&mut w, 3);
+        w.get_by_label("The next picture").click();
+        shows(&mut w, 4);
+        w.key_press(egui::Key::Escape);
+        w.run_steps(12);
+        assert!(w.query_by_label("Large picture").is_none());
+        assert_eq!(w.state().input, "a message", "the keys did nothing else");
+    }
+    crate::theme::apply(&egui::Context::default(), Default::default());
+}
+
 /// Uses a little Haiku and Sonnet.
 #[test]
 #[ignore = "runs the real Claude"]

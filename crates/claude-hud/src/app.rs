@@ -2774,7 +2774,8 @@ impl App {
                 let small = egui::Image::new(&p.preview).max_height(44.0).sense(egui::Sense::click());
                 let r = ui.add(small).on_hover_cursor(egui::CursorIcon::ZoomIn);
                 if r.on_hover_text(format!("{}\nClick to see it large", p.about)).clicked() {
-                    self.cache.enlarge(ui.ctx(), &p.data);
+                    let all = self.pictures.iter().map(|p| (view::Source::Data(p.data.clone()), None));
+                    self.cache.enlarge(ui.ctx(), all.collect(), i);
                 }
                 let x = ui.small_button("✖").on_hover_text("Leave this picture out");
                 x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Remove {}", p.name)));

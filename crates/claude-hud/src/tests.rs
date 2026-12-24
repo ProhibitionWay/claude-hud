@@ -5399,3 +5399,163 @@ fn measure_drawing_a_long_conversation() {
     drag(&mut w, egui::pos2(700.0, 200.0), egui::pos2(900.0, 500.0));
     time(&mut w, "scrolling with a selection");
 }
+
+/// How far this is above the lower edge of the conversation. Less than nothing: something covers it.
+fn room_below(w: &Harness<'static, Window>, last: &str) -> f32 {
+    let end = w.query_by_label(last).map(|n| n.rect().bottom());
+    end.map_or(f32::NEG_INFINITY, |end| w.state().shown_at.bottom() - end)
+}
+
+#[test]
+fn sending_goes_to_the_end_and_what_claude_does_never_covers_it() {
+    let all: Vec<String> = (0..120).map(|n| format!("Answer {n} says something.")).collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    for look in [crate::theme::Look::Jarvis, crate::theme::Look::Terminal] {
+        let (_dir, mut w) = talk(&all, look);
+        assert!(room_below(&w, all[119]) >= 8.0, "{look:?}");
+        w.event(egui::Event::PointerMoved(egui::pos2(700.0, 200.0)));
+        w.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 900.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        });
+        w.run_steps(20);
+        assert!(w.query_by_label("Latest").is_some(), "{look:?}: scrolled up");
+        // Text that comes in leaves alone who reads further up.
+        w.state_mut().chat.live_text = "Not for now.".into();
+        w.run_steps(5);
+        assert!(w.query_by_label("Latest").is_some(), "{look:?}: still up");
+        w.state_mut().chat.live_text.clear();
+
+        w.state_mut().say("!exit".into());
+        w.run_steps(5);
+        assert!(w.query_by_label("Latest").is_none(), "{look:?}: at the end");
+
+        // What Claude does appears, and the answer grows. No picture shows the end covered.
+        w.state_mut().chat.said("My question.", Vec::new(), None);
+        w.run_steps(12);
+        let mut text = String::new();
+        for n in 0..10 {
+            text += &format!("Part {n}.\n\n");
+            w.state_mut().chat.live_text = text.clone();
+            w.step();
+            let room = room_below(&w, &format!("Part {n}."));
+            assert!(room >= 7.5, "{look:?}: {room} below part {n}");
+        }
+        w.state_mut().chat.live_text.clear();
+        w.state_mut().chat.items.push(Item::Text("Whole answer.".into()));
+        w.state_mut().chat.busy = false;
+        w.run_steps(12);
+        assert!(room_below(&w, "Whole answer.") >= 7.5, "{look:?}");
+    }
+}
+
+#[test]
+fn going_to_the_end_comes_to_rest() {
+    let all: Vec<String> = (0..60).map(|n| format!("Answer {n} says something.")).collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    // Odd sizes and scales, where the end is not on a whole pixel.
+    for (width, height, scale) in
+        [(1200.0, 800.0, 1.0), (1083.3, 553.7, 1.75), (1094.86, 1155.43, 1.75), (977.1, 701.9, 1.25)]
+    {
+        let (_dir, mut w) = talk(&all, crate::theme::Look::Jarvis);
+        w.set_size(egui::vec2(width, height));
+        w.set_pixels_per_point(scale);
+        w.run_steps(12);
+        w.state_mut().write("Hello");
+        w.run_steps(3);
+        w.get_by_label("Send").click();
+        w.run_steps(20);
+        for _ in 0..20 {
+            w.step();
+            let why = &w.output().platform_output.request_discard_reasons;
+            assert!(why.is_empty(), "still drawn twice at {width} x {height} x {scale}: {why:?}");
+        }
+    }
+}
+
+/// Whatever is above or in the message field, his orb stays on the same spot, and clear of the buttons and the list.
+#[test]
+fn jarvis_never_moves_with_long_or_short_bars_in_both_looks() {
+    use crate::theme::Look;
+    let ask = |tool: &str, input: serde_json::Value| {
+        json!({"type":"control_request","request_id":"a","request":{"subtype":"can_use_tool","tool_name":tool,"input":input}})
+            .to_string()
+    };
+    let options = json!([{"label":"One","description":"first"},{"label":"Two","description":"second"}]);
+    let question =
+        json!({"questions":[{"question":"Which one?","header":"Pick","multiSelect":false,"options":options}]});
+    let asks = [
+        ask("Bash", json!({"command":"cargo build"})),
+        ask("AskUserQuestion", question),
+        ask("ExitPlanMode", json!({"plan": "Step\n".repeat(30)})),
+    ];
+    let mut wrong = Vec::new();
+    for look in [Look::Jarvis, Look::Terminal] {
+        for short in [false, true] {
+            for (size, scale) in [
+                ((1900.0, 1000.0), 1.0),
+                ((2194.0, 1155.0), 1.75),
+                ((1094.86, 1155.43), 1.75),
+                ((1200.0, 800.0), 1.75),
+                ((1280.0, 760.0), 1.25),
+            ] {
+                let (_dir, [one]) = folders(["one"]);
+                let start = Start { jarvis: true, look, short, ..no_claude() };
+                let mut w = windows(start, Restart::Nothing, Kept::default(), Some(one));
+                w.set_pixels_per_point(scale);
+                w.run_steps(2);
+                w.set_size(size.into());
+                w.run_steps(12);
+                let items = |n: usize| (0..n).map(|n| Item::Text(format!("Answer {n}."))).collect::<Vec<_>>();
+                w.state_mut().chat = Chat::default();
+                w.run_steps(12);
+                let rest = w.state().jarvis_at.expect("he has room");
+                let mut check = |w: &mut Harness<'static, Window>, what: &str| {
+                    w.run_steps(12);
+                    let now = w.state().jarvis_at;
+                    let button = w.get_by_role_and_label(egui::Role::Button, "Terminal").rect().top();
+                    let clear = now.is_some_and(|r| r.bottom() <= button + 0.5);
+                    if now.is_none_or(|r| (r.min - rest.min).length() > 0.1) || !clear {
+                        wrong.push(format!(
+                            "{look:?} short {short} {size:?} x{scale}, {what}: {rest:?} -> {now:?}, button {button}"
+                        ));
+                    }
+                };
+                check(&mut w, "at rest");
+                for a in &asks {
+                    w.state_mut().chat = Chat { busy: true, items: items(40), ..Chat::default() };
+                    w.state_mut().event(Event::parse(a));
+                    check(&mut w, "a question");
+                }
+                for (text, count, busy) in [
+                    ("", 1, true),
+                    ("", 5, true),
+                    ("a\nb\nc\nd\ne\nf\ng\nh", 0, false),
+                    ("more", 3, true),
+                    ("", 0, true),
+                ] {
+                    let waiting = (0..count).map(|i| waits(&i.to_string(), "later")).collect();
+                    w.state_mut().chat = Chat { waiting, busy, items: items(40), ..Chat::default() };
+                    w.state_mut().input = text.into();
+                    check(&mut w, &format!("{count} waiting, {text:?} written, busy {busy}"));
+                }
+                w.state_mut().chat = Chat { items: items(40), ..Chat::default() };
+                w.state_mut().input = "Hello".into();
+                w.run_steps(3);
+                w.get_by_label("Send").click();
+                check(&mut w, "just sent");
+                for words in [3, 60, 200] {
+                    let suggestion = Some("word ".repeat(words));
+                    w.state_mut().chat = Chat { suggestion, items: items(40), ..Chat::default() };
+                    w.state_mut().input.clear();
+                    check(&mut w, &format!("a suggestion of {words} words"));
+                }
+            }
+        }
+    }
+    crate::theme::apply(&egui::Context::default(), Default::default());
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}

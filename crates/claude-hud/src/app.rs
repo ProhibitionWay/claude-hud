@@ -317,6 +317,8 @@ pub struct App {
     closing: Vec<JoinHandle<()>>,
     pub chat: Chat,
     foot: Foot,
+    /// How much higher the message field is because what it says while empty needs more lines.
+    hint_more: f32,
     /// Claude's answer to `initialize`: commands, models, ...
     info: Value,
     modes: Vec<String>,
@@ -371,6 +373,8 @@ pub struct App {
     recalled: usize,
     /// The next frame shows the end of the conversation.
     to_end: bool,
+    /// Where the conversation is on the screen.
+    pub shown_at: egui::Rect,
     draft: view::Draft,
     cache: view::Cache,
     /// Height of each unit as in `drawn`, by its first item, so what is out of sight needs no drawing.
@@ -521,6 +525,7 @@ impl App {
             closing: Vec::new(),
             chat: Chat::default(),
             foot: Foot::default(),
+            hint_more: 0.0,
             info: Value::Null,
             modes: Vec::new(),
             mine: start.store.project(&start.cwd),
@@ -555,6 +560,7 @@ impl App {
             worked: None,
             recalled: 0,
             to_end: false,
+            shown_at: egui::Rect::NOTHING,
             draft: view::Draft::default(),
             cache: view::Cache::default(),
             heights: HashMap::new(),
@@ -2273,6 +2279,7 @@ impl App {
             self.open_tab(Some(text));
             return;
         }
+        self.to_end = true;
         let waits = self.chat.busy && !self.chat.ended && self.session.is_some() && self.switching.is_none();
         if self.switching.is_none() && (self.chat.ended || self.session.is_none()) {
             // Claude has ended: go on in a new process.
@@ -2329,6 +2336,7 @@ impl App {
             self.input = format!("!{command}");
             return;
         }
+        self.to_end = true;
         self.shells += 1;
         let (id, stop) = (self.shells, Arc::new(AtomicBool::new(false)));
         self.shell = Some((id, stop.clone()));
@@ -3258,6 +3266,11 @@ impl App {
             ScrollArea::vertical().id_salt("input").max_height(220.0).show(ui, |ui| view::typing(ui, edit, first));
         // A long text is cut off by the area, and the area knows its size only before it shrinks.
         let shown = area.inner.rect.intersect(area.inner_rect);
+        let line = ui.text_style_height(&egui::TextStyle::Body);
+        // The field with only the lines it always has, and its margin.
+        let lines = rows as f32 * line + if look { 0.0 } else { 8.0 };
+        let more = area.inner.rect.height() - tall.max(lines).max(ui.spacing().interact_size.y);
+        self.hint_more = if self.input.is_empty() && more > 1.0 { more } else { 0.0 };
         if look {
             let font = egui::TextStyle::Body.resolve(ui.style());
             ui.painter().text(shown.min, egui::Align2::LEFT_TOP, "❯", font, theme::text());
@@ -3334,6 +3347,7 @@ impl App {
                 {
                     s.say(&self.chat.auto.go_on());
                     self.chat.busy = true;
+                    self.to_end = true;
                 }
                 if self.chat.busy {
                     let about = if self.chat.waiting.is_empty() { "Esc" } else { "Esc. Claude then reads what waits" };
@@ -3380,7 +3394,6 @@ impl App {
             let text = self.input.trim().to_owned();
             if !text.is_empty() || !self.pictures.is_empty() {
                 self.input.clear();
-                self.to_end = true;
                 let pictures = std::mem::take(&mut self.pictures);
                 self.tell(text, pictures);
             } else if !self.chat.waiting.is_empty()
@@ -3402,12 +3415,29 @@ impl App {
         }
         let units = self.chat.units(self.start.detail);
         let area = ScrollArea::vertical().id_salt((self.key, self.generation)).auto_shrink(false).stick_to_bottom(true);
+        let to_end = std::mem::take(&mut self.to_end);
         let shown = area.show(ui, |ui| {
+            let top = ui.min_rect().top();
             view::column(ui, |ui| self.items(ui, &units));
-            if std::mem::take(&mut self.to_end) {
-                ui.scroll_to_cursor_animation(Some(Align::BOTTOM), egui::style::ScrollAnimation::none());
+            // The last line keeps its distance from what Claude does.
+            ui.add_space(8.0);
+            if to_end {
+                // Past the end, so that it stops exactly there: only then does it stay there.
+                let past = egui::Rect::from_pos(ui.cursor().min + egui::vec2(0.0, 100.0));
+                ui.scroll_to_rect_animation(past, Some(Align::BOTTOM), egui::style::ScrollAnimation::none());
             }
+            top
         });
+        // New text moves the end only after it is drawn: what Claude does would cover it until the next picture.
+        let (drawn, now) = (shown.inner_rect.top() - shown.inner, shown.state.clamped_offset().y);
+        let end = shown.content_size.y - shown.inner_rect.height();
+        // The end moves on while it goes there, as what Claude does takes its place.
+        self.to_end |= to_end && now < end;
+        if self.to_end || now - drawn > 0.5 && now > end - 1.0 {
+            ui.ctx().request_discard("the conversation has grown");
+            ui.ctx().request_repaint();
+        }
+        self.shown_at = shown.inner_rect;
         let below = shown.content_size.y - shown.state.clamped_offset().y - shown.inner_rect.height();
         if below > 60.0 {
             let place = shown.inner_rect.center_bottom() - egui::vec2(0.0, 22.0);
@@ -3665,8 +3695,10 @@ impl App {
             // A longer message, its pictures and what waits above the field take their place from the conversation only.
             // That of the side panel stays.
             let pictures = !self.pictures.is_empty() || self.loading > 0;
-            let plain = self.input.is_empty() && !pictures && self.chat.waiting.is_empty();
-            let height = if plain { area.height() } else { self.foot.height - self.foot.top + top };
+            let empty = self.input.is_empty() && self.voice_problem.is_none();
+            let plain = empty && !pictures && self.chat.waiting.is_empty();
+            // So does a long hint: another one stands there while Claude works, and Jarvis must not move with it.
+            let height = if plain { area.height() - self.hint_more } else { self.foot.height - self.foot.top + top };
             let foot = Foot { height, top, bottom };
             // Less than a point is only rounding.
             let same = !plain && (top - self.foot.top).abs() < 1.0;

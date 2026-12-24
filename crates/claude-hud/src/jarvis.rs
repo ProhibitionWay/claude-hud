@@ -330,9 +330,15 @@ pub fn show(ui: &mut Ui, mood: Mood, more: &str, light: f32) -> egui::Rect {
     let all = ui.available_rect_before_wrap();
     ui.expand_to_include_rect(all);
     let place = egui::pos2(all.left(), all.center().y - picture.size().y / 2.0);
-    let beside = place.x + picture.size().x + 12.0;
     let orb = egui::Rect::from_min_size(place, picture.size());
     ui.painter().galley(place, picture, theme::accent());
+    words(ui, mood, more, light, orb, all);
+    orb
+}
+
+/// The state and `more`, beside the picture `orb`.
+pub fn words(ui: &mut Ui, mood: Mood, more: &str, light: f32, orb: egui::Rect, all: egui::Rect) {
+    let beside = orb.right() + 12.0;
     let text = egui::Rect::from_min_max(egui::pos2(beside, all.center().y - 26.0), all.max);
     ui.scope_builder(egui::UiBuilder::new().max_rect(text), |ui| {
         ui.multiply_opacity(light);
@@ -348,5 +354,4 @@ pub fn show(ui: &mut Ui, mood: Mood, more: &str, light: f32) -> egui::Rect {
             ui.add(egui::Label::new(RichText::new(more).small().color(theme::dim())).truncate()).on_hover_text(more);
         }
     });
-    orb
 }

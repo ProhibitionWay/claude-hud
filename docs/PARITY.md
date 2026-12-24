@@ -44,7 +44,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Remote Control | Native | T L | on for every conversation at work, also without the window; a setting per project and for all. Writing from a real phone: by hand, open |
 | Teleport, desktop, mobile | Tab | - | |
 | Login, logout, plan | Tab | - | the app never touches the login |
-| Themes | Native | T | "Theme" in Settings: JARVIS or "Claude terminal"; those of Claude itself only in the tab |
+| Themes | Native | T | "Theme" in Settings: JARVIS or "Claude terminal" (with Clawd in place of the ring and of Jarvis: `clawd.rs`; the snow of Anthropic, while they have it on: `season.rs`); those of Claude itself only in the tab |
 | Status line, vim keys, own key bindings | Tab | - | our own keys instead |
 | Start options (`--add-dir`, `--chrome`, `--fallback-model`, `--agent`, others typed) | Native | T L | "Start options" in the command panel, per project; `claude-hud ... -- <options>` for all |
 | `--worktree` | Native | T | in the same place; made once and opened as a project tab. Removing one: `git worktree remove` |

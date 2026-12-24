@@ -6,6 +6,7 @@ use crate::{
     away::{self, Seen},
     changes::{self, Click},
     chat::{Chat, Detail, Do, Item, Shell, Waiting},
+    clawd,
     commands::{self, Action},
     find::{self, Find, Scope},
     gauges,
@@ -2863,12 +2864,13 @@ impl App {
 
     /// What Claude does right now, as a picture.
     fn jarvis(&mut self, ui: &mut Ui) {
+        let show = if theme::terminal() { clawd::show } else { jarvis::show };
         if self.start.demo {
             let since = self.demo_since.get_or_insert_with(Instant::now).elapsed();
             if let Some((mood, n)) = jarvis::demo(since) {
                 ui.ctx().request_repaint_after(Duration::from_millis(60));
                 let more = format!("Demo {n} of {}", Mood::ALL.len());
-                self.jarvis_at = Some(jarvis::show(ui, mood, &more, self.jarvis_light));
+                self.jarvis_at = Some(show(ui, mood, &more, self.jarvis_light));
                 return;
             }
             self.start.demo = false;
@@ -2887,7 +2889,7 @@ impl App {
             (_, Some(since), _) => clock(since.elapsed().as_secs()),
             _ => String::new(),
         };
-        self.jarvis_at = Some(jarvis::show(ui, mood, &more, self.jarvis_light));
+        self.jarvis_at = Some(show(ui, mood, &more, self.jarvis_light));
     }
 
     /// Below the conversations: what else can be on screen.
@@ -2923,7 +2925,7 @@ impl App {
                     self.start.commands = !self.start.commands;
                 }
                 let about =
-                    if room { "Shows what Claude does, in this window" } else { "This window is too low for him" };
+                    if room { "Shows what Claude does, in this window" } else { "This window is too low for it" };
                 if switch(ui, room, self.jarvis_on, theme::jarvis(), about) {
                     self.jarvis_on = !self.jarvis_on;
                 }

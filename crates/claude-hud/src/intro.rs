@@ -1,7 +1,7 @@
 //! The start: a ring of characters powers up. Short, any key or click ends it, and it can be switched off.
-//! With Jarvis in the side panel the ring then goes down into his place (`land`).
+//! With Jarvis in the side panel the ring then goes down into his place (`land`). In "Claude terminal" it is Clawd: `clawd.rs`.
 
-use crate::theme;
+use crate::{clawd, theme};
 use eframe::egui::{self, Color32, FontId, Galley, Pos2, Rect, TextFormat, Ui, text::LayoutJob};
 use std::{
     collections::HashMap,
@@ -109,6 +109,9 @@ pub fn show(ui: &mut Ui, since: Instant, stays: bool) -> bool {
         return false;
     }
     egui::CentralPanel::default().show(ui, |ui| {
+        if theme::terminal() {
+            return clawd::start(ui, t, stays);
+        }
         let fade = ((1.0 - t) / 0.12).min(1.0);
         let (place, picture) = picture(ui, ui.max_rect(), t, if stays { 1.0 } else { fade }, fade);
         ui.painter().galley(place, picture, theme::accent());
@@ -149,10 +152,13 @@ pub fn land(ui: &Ui, t: f32, place: Option<Rect>) {
     let ctx = ui.ctx();
     let all = ctx.content_rect();
     let frame = egui::Frame::central_panel(ui.style());
-    let (corner, ring) = picture(ui, all - frame.total_margin(), 1.0, 1.0, 0.0);
     let paint = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("landing")));
     // The main screen comes up behind it.
     paint.rect_filled(all, 0.0, frame.fill.gamma_multiply(1.0 - (t / 0.4).min(1.0)));
+    if theme::terminal() {
+        return clawd::land(ui, &paint, all - frame.total_margin(), t, place);
+    }
+    let (corner, ring) = picture(ui, all - frame.total_margin(), 1.0, 1.0, 0.0);
     let big = ring.rows.first().and_then(|r| r.glyphs.first()).map_or(8.0, |g| g.font_height);
     let size = ring.job.sections[0].format.font_id.size;
     // The middle of each character, and whether it is part of the eye.

@@ -1656,6 +1656,78 @@ fn the_ring_of_the_start_lands_in_the_place_of_jarvis() {
     assert_eq!(w.state().input, "h");
 }
 
+/// Around what is drawn of Clawd: blocks in the colour of its body, and as big.
+fn clawds(w: &Harness<'static, Window>) -> Vec<egui::Rect> {
+    let body = |s: &egui::epaint::ClippedShape| match &s.shape {
+        egui::Shape::Rect(r) if r.fill == crate::theme::accent() => Some(r.rect),
+        _ => None,
+    };
+    let shape = |r: &egui::Rect| (1.1..2.6).contains(&(r.width() / r.height())) && r.width() > 45.0;
+    w.output().shapes.iter().filter_map(body).filter(shape).collect()
+}
+
+#[test]
+fn clawd_walks_in_jumps_into_its_place_and_hunts_the_mouse() {
+    let look = crate::theme::Look::Terminal;
+    let mut w = window(Start { intro: true, jarvis: true, look, ..no_claude() });
+    let (mut seen, end) = (Vec::new(), Instant::now() + Duration::from_secs(20));
+    while w.query_by_label("New chat").is_none() {
+        assert!(Instant::now() < end, "the start does not end");
+        w.step();
+        seen.extend(clawds(&w));
+    }
+    assert!(seen.is_sorted_by(|a, b| a.center().x >= b.center().x - 0.6), "from the right, never back: {seen:?}");
+    let middle = w.output().shapes.len();
+    assert!(middle > 0 && (seen.last().unwrap().center().x - 600.0).abs() < 30.0, "it stops in the middle");
+    // Without a Claude it would sleep.
+    w.state_mut().app_mut().unwrap().chat = Chat::default();
+    let until = Instant::now() + intro::LANDING + Duration::from_millis(300);
+    while Instant::now() < until {
+        w.step();
+        assert!(clawds(&w).len() <= 1, "never two of it");
+        seen.extend(clawds(&w));
+    }
+    let place = w.state().app().unwrap().jarvis_at.expect("it has room");
+    let home = clawds(&w)[0];
+    assert!(place.contains_rect(home), "{home:?} in {place:?}");
+    let sizes: Vec<f32> = seen.iter().map(|r| r.width()).collect();
+    assert!(sizes[0] > 2.0 * home.width() && *sizes.last().unwrap() == home.width());
+
+    // The mouse comes near: it leaves its place, which itself stays where it is.
+    w.hover_at(home.center() + egui::vec2(50.0, 5.0));
+    let (mut far, until) = (0.0_f32, Instant::now() + Duration::from_millis(1500));
+    while Instant::now() < until {
+        w.step();
+        far = far.max(clawds(&w).first().map_or(0.0, |r| r.center().distance(home.center())));
+        assert_eq!(w.state().app().unwrap().jarvis_at, Some(place));
+    }
+    assert!(far > 10.0, "it went only {far}");
+    w.hover_at(egui::pos2(900.0, 300.0));
+    let end = Instant::now() + Duration::from_secs(10);
+    while clawds(&w).first().is_none_or(|r| r.center().distance(home.center()) > 1.0) {
+        assert!(Instant::now() < end, "it does not go home");
+        w.step();
+    }
+}
+
+/// Fails when Anthropic draws its mascot in another way: then `clawd.rs` has to follow. Needs no usage and no account.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_clawd_is_still_the_one_of_claude() {
+    let (home, dir) = (tempfile::tempdir().unwrap(), project());
+    let folder = dir.path().to_string_lossy().replace('\\', "/");
+    let known = json!({"hasCompletedOnboarding": true, "theme": "dark", "projects": {folder: {"hasTrustDialogAccepted": true}}});
+    std::fs::write(home.path().join(".claude.json"), known.to_string()).unwrap();
+    let env = [("CLAUDE_CONFIG_DIR", home.path().to_str().unwrap())];
+    let exe = claude_link::newest().expect("Claude is installed").exe;
+    let t = crate::terminal::Terminal::start(&egui::Context::default(), None, &exe, &[], dir.path(), &env).unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    while !crate::clawd::DRAWN.iter().all(|line| t.text().contains(line.trim())) {
+        assert!(Instant::now() < end, "it looks different now:\n{}", t.text());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 #[test]
 fn the_start_powers_up_and_the_first_letter_is_kept() {
     let lit = |t| intro::frame(t).iter().flatten().filter(|c| c.1 != intro::Light::Off).count();

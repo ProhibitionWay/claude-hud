@@ -821,9 +821,15 @@ impl App {
             () if all().any(|c| c.auto.waits().is_some()) => Sign::Limit,
             // First: with a server or a watcher running, the owner would never see that Claude is done.
             () if self.news => Sign::Done,
-            () if all().any(|c| !c.tasks.is_empty()) || self.shell.is_some() || self.tab_shell && in_tab => Sign::Shell,
+            () if self.command_runs() => Sign::Shell,
             () => Sign::Quiet,
         }
+    }
+
+    /// Something still runs in the background, whatever else the sign tells.
+    pub fn command_runs(&self) -> bool {
+        let mut all = std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat));
+        all.any(|c| !c.tasks.is_empty()) || self.shell.is_some() || self.tab_shell && matches!(self.tab, Tab::Open(_))
     }
 
     /// What going over into a new version of the app would lose now.

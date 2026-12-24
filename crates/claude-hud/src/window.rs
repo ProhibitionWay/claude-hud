@@ -2209,6 +2209,26 @@ fn draw_sign(ui: &Ui, at: Pos2, sign: Sign, color: egui::Color32) {
     }
 }
 
+/// The picture on a tab, its colour, and what it says in words.
+pub fn shown(p: &Project) -> (Sign, egui::Color32, &'static str) {
+    let sign = Window::sign(p);
+    let (color, state) = match sign {
+        Sign::Asks => (theme::warn(), "Asks you"),
+        Sign::Working => (theme::accent(), "Working"),
+        // Green until the owner has seen it. That a command still runs must not wait for their click.
+        Sign::Done if p.app.as_ref().is_some_and(App::command_runs) => {
+            return (Sign::Shell, theme::good(), "Done, but a command still runs");
+        }
+        Sign::Shell => (theme::accent(), "Done, but a command still runs"),
+        Sign::Limit => (theme::warn(), "Goes on once the usage limit has reset"),
+        Sign::Done => (theme::good(), "Done"),
+        Sign::Quiet if p.blank() => (theme::dim(), "No project yet"),
+        Sign::Quiet if p.raise.is_some() => (theme::admin(), "Admin, not open"),
+        Sign::Quiet => (theme::dim(), if p.app.is_some() { "Open" } else { "Starts when you open it" }),
+    };
+    (sign, color, state)
+}
+
 /// One tab. Returns also whether its cross was clicked.
 fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Response, bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, TAB.y), Sense::hover());
@@ -2231,17 +2251,7 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
     if on && !theme::terminal() {
         paint.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(2.0, theme::accent()));
     }
-    let sign = Window::sign(p);
-    let (color, state) = match sign {
-        Sign::Asks => (theme::warn(), "Asks you"),
-        Sign::Working => (theme::accent(), "Working"),
-        Sign::Shell => (theme::accent(), "Done, but a command still runs"),
-        Sign::Limit => (theme::warn(), "Goes on once the usage limit has reset"),
-        Sign::Done => (theme::good(), "Done"),
-        Sign::Quiet if p.blank() => (theme::dim(), "No project yet"),
-        Sign::Quiet if p.raise.is_some() => (theme::admin(), "Admin, not open"),
-        Sign::Quiet => (theme::dim(), if p.app.is_some() { "Open" } else { "Starts when you open it" }),
-    };
+    let (sign, color, state) = shown(p);
     let dot = rect.left_center() + vec2(13.0, 0.0);
     draw_sign(ui, dot, sign, color);
     let text = RichText::new(name).color(match sign {

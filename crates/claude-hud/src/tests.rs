@@ -2015,6 +2015,33 @@ fn a_tab_tells_a_command_that_still_runs_from_an_agent() {
 }
 
 #[test]
+fn a_tab_behind_tells_at_once_that_claude_is_done_and_a_command_still_runs() {
+    use crate::{theme, window::shown};
+    let (_dir, [one, two]) = folders(["one", "two"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
+    w.run_steps(12);
+    w.state_mut().chat = Chat::default();
+    w.state_mut().chat.busy = true;
+    w.state_mut().open_folder(two);
+    let tell = |w: &mut Harness<'static, Window>, line: &str| {
+        w.state_mut().pane.open[0].app.as_mut().unwrap().event(Event::parse(line));
+        w.run_steps(3);
+        let (sign, color, _) = shown(&w.state().pane.open[0]);
+        (sign, color)
+    };
+    let tasks = |all: &str| format!(r#"{{"type":"system","subtype":"background_tasks_changed","tasks":[{all}]}}"#);
+    let bash = r#"{"task_id":"1","task_type":"local_bash"}"#;
+    assert_eq!(tell(&mut w, &tasks(bash)), (Sign::Working, theme::accent()));
+    assert_eq!(tell(&mut w, r#"{"type":"result"}"#), (Sign::Shell, theme::good()), "without a click");
+    assert_eq!(tell(&mut w, &tasks("")), (Sign::Done, theme::good()));
+    tell(&mut w, &tasks(bash));
+    w.get_by_label("one").click();
+    w.run_steps(12);
+    let (sign, color, _) = shown(&w.state().pane.open[0]);
+    assert_eq!((sign, color), (Sign::Shell, theme::accent()), "seen");
+}
+
+#[test]
 fn the_look_changes_at_once_and_stays() {
     use crate::theme::{self, Look};
     let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), None);

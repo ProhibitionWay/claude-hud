@@ -3584,10 +3584,23 @@ fn a_question_whether_to_stop_does_not_reach_the_owner_but_the_next_one_does() {
         ("Which look should the window have?", "Dark (Recommended)"),
         ("Should the context menu have a new entry?", "Yes (Recommended)"),
         ("Should the text wrap?", "Yes (Recommended)"),
+        // Only said, not asked: these were closed, and the owner did not see them.
+        ("A new session there just used the tool. Should I add the hook?", "Wait and see (Recommended)"),
+        (
+            "The words \"new session\" were in it. Should \"wrap up\" count only when it is asked?",
+            "Fix it (Recommended)",
+        ),
+        ("The kit has its own \u{201c}wrap up\u{201d}. Which one?", "The kit's (Recommended)"),
+        ("The boost is off now (new window). What should the next worker do?", "Test (Recommended)"),
         ("", ""),
     ] {
         assert!(!offers(question, option), "{question} {option}");
     }
+    let small =
+        json!([{"label":"Remove it (Recommended)","description":"No rule names /clear or a new session any more"}]);
+    assert!(!autorun::offers_to_stop(
+        &json!({"questions":[{"question":"Should I remove those lines?","options":small}]})
+    ));
     assert!(!autorun::offers_to_stop(&json!({"questions": "?"})) && !autorun::offers_to_stop(&json!(null)));
 }
 

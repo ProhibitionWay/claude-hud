@@ -858,10 +858,14 @@ pub fn asks_for_new_session(text: &str) -> bool {
 }
 
 /// "Phase 2 is done. What next? Wrap up (Recommended)": one of the questions, or the option it recommends, is about stopping or
-/// another session. Of 1,150 real questions 84 are found; the few that are about something else get through when asked again.
+/// another session. In the text of a question only what it asks counts: "A new session there used the tool. Add the hook?" is about
+/// the hook. The small text of an option does not count. Of 241 real questions of the owner 11 were closed before, 10 of them
+/// about the work; now it is the one that is about stopping.
 pub fn offers_to_stop(input: &Value) -> bool {
-    let stops = |text: &str| {
+    // `all`: what is said beside the question counts too.
+    let stops = |text: &str, all: bool| {
         let text = text.to_lowercase();
+        let asked = if all { text.clone() } else { asked_in(&text) };
         let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
         let talk = |w: &str| ["session", "window", "chat", "conversation"].contains(&w);
         let pair = |w: &[&str]| {
@@ -873,16 +877,27 @@ pub fn offers_to_stop(input: &Value) -> bool {
             let ends = |w: &&str| ["full", "limit", "filling", "left", "almost", "nearly"].contains(w);
             *w == "context" && near(6).iter().any(ends) || talk(w) && near(3).contains(&"full")
         };
-        text.contains("/clear") || words.windows(2).any(pair) || words.iter().enumerate().any(full)
+        let asked_words: Vec<&str> = asked.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        // "This window is full. How should we go on?": the reason stands before the question.
+        asked.contains("/clear") || asked_words.windows(2).any(pair) || words.iter().enumerate().any(full)
     };
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     input["questions"].as_array().into_iter().flatten().any(|q| {
         let options = q["options"].as_array().map(Vec::as_slice).unwrap_or_default();
         let advised = |o: &&Value| text(&o["label"]).to_lowercase().contains("(recommended)");
         let first = options.iter().find(advised).or(options.first());
-        stops(&text(&q["question"]))
-            || first.is_some_and(|o| stops(&text(&o["label"])) || stops(&text(&o["description"])))
+        stops(&text(&q["question"]), false) || first.is_some_and(|o| stops(&text(&o["label"]), true))
     })
+}
+
+/// The sentences that end with a question mark, without what they quote.
+fn asked_in(text: &str) -> String {
+    let straight = text.replace(['\u{201c}', '\u{201d}'], "\"");
+    // With an odd number of quotes the last one closes nothing.
+    let parts: Vec<&str> = straight.split('"').collect();
+    let quoted = |n: usize| n % 2 == 1 && n + 1 < parts.len();
+    let plain: Vec<&str> = parts.iter().enumerate().map(|(n, p)| if quoted(n) { " " } else { *p }).collect();
+    plain.concat().split_inclusive(['.', '!', '?', '\n']).filter(|s| s.ends_with('?')).collect()
 }
 
 /// The end of the reply, or a point of a list in it, is a question. Code and what waits for later do not count.

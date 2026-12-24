@@ -1481,21 +1481,31 @@ fn the_modes_are_left_of_the_microphone() {
     w.run_steps(12);
     let radio = |w: &Harness<'static, Window>, name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
     let all = ["Off", "Auto-Run", "Auto-Restart", "Auto-Compact-Restart", "Auto-Compact-AutoRun"].map(|n| radio(&w, n));
-    let done = w.get_by_role_and_label(egui::Role::CheckBox, "Get it done").rect();
+    let done = w.get_by_role_and_label(egui::Role::Button, "Get it done").rect();
     let speak = w.get_by_label("Speak").rect();
     assert!(all.windows(2).all(|r| r[0].right() < r[1].left()) && all[4].right() < done.left(), "{all:?} {done}");
     assert!(all.iter().all(|r| (r.center().y - speak.center().y).abs() < 1.0), "on one line: {all:?} {speak}");
-    assert!((15.0..40.0).contains(&(speak.left() - done.right())), "a space between: {done} {speak}");
+    let mut lines: Vec<f32> = w.get_all_by_label("|").map(|n| n.rect().center().x).collect();
+    lines.sort_by(f32::total_cmp);
+    assert_eq!(lines.len(), 2, "between the three groups");
+    assert!((all[4].right()..done.left()).contains(&lines[0]) && (done.right()..speak.left()).contains(&lines[1]));
     w.get_by_role_and_label(egui::Role::RadioButton, "Auto-Compact-AutoRun").click();
     w.run_steps(3);
-    w.get_by_role_and_label(egui::Role::CheckBox, "Get it done").click();
-    w.run_steps(3);
+    for answer in ["Cancel", "Yes, turn it on"] {
+        w.get_by_role_and_label(egui::Role::Button, "Get it done").click();
+        w.run_steps(12);
+        assert_eq!(store.project(&one).agents, None, "not before the answer");
+        w.get_by_label(answer).click();
+        w.run_steps(12);
+        assert!(w.query_by_label(answer).is_none(), "the question is gone");
+        assert_eq!(store.project(&one).agents.is_some(), answer != "Cancel");
+    }
     let kept = store.project(&one);
     assert_eq!((kept.auto, kept.agents), (Some(Mode::Run), Some(true)));
     assert!(w.state().chat.auto.mode == Mode::Run && w.state().chat.auto.agents, "at once");
     w.get_by_role_and_label(egui::Role::RadioButton, Mode::default().name()).click();
     w.run_steps(3);
-    w.get_by_role_and_label(egui::Role::CheckBox, "Get it done").click();
+    w.get_by_role_and_label(egui::Role::Button, "Get it done").click();
     w.run_steps(3);
     assert_eq!(store.project(&one), Choices::default(), "the default of the app is no choice");
 }
@@ -3317,7 +3327,7 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
             let (add, send) = (w.get_by_label("Add file").rect(), w.get_by_label("Send").rect());
             assert!(send.max.x <= width && context.max.y <= height && mode.max.y <= height, "cut off at {width}");
             assert!([context, mode].iter().all(|r| !r.intersects(add) && !r.intersects(send)), "covered at {width}");
-            let shown = w.query_by_role_and_label(egui::Role::CheckBox, "Get it done").map(|n| n.rect());
+            let shown = w.query_by_role_and_label(egui::Role::Button, "Get it done").map(|n| n.rect());
             assert!(shown.is_some() || height < 420.0, "the options, at {width} x {height}");
             if let Some(done) = shown {
                 let radio = |name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
@@ -3359,7 +3369,7 @@ fn nothing_is_covered_in_the_look_of_a_terminal() {
             let mode = w.get_by_label_contains("auto mode on").rect();
             let context = w.get_by_label_contains("Context ").rect();
             let radio = |name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
-            let done = w.get_by_role_and_label(egui::Role::CheckBox, "Get it done").rect();
+            let done = w.get_by_role_and_label(egui::Role::Button, "Get it done").rect();
             let modes = crate::autorun::Mode::ALL.map(|m| radio(m.name()));
             let right: Vec<_> = modes.into_iter().chain([w.get_by_label("Send").rect(), done]).collect();
             assert!(right.iter().chain([&mode]).all(|r| r.max.x <= width && r.max.y <= height), "cut off at {width}");

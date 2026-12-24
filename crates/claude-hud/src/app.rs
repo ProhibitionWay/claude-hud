@@ -129,6 +129,8 @@ pub struct Start {
     /// The animation at the start.
     pub intro: bool,
     pub skip_intro: bool,
+    /// For pictures: the ring of the start stands still on its way into the place of Jarvis, 0 to 1.
+    pub landing: Option<f32>,
     pub notify: Notify,
     /// What counts now, from the project's settings.
     pub detail: Detail,
@@ -348,6 +350,10 @@ pub struct App {
     pub wants_rights: bool,
     /// He is on screen: a low window has no room for him.
     jarvis_shown: bool,
+    /// Where his orb was drawn, if it was.
+    pub jarvis_at: Option<egui::Rect>,
+    /// How bright he is. The window tells it: less than 1 only while the ring of the start lands in his place.
+    pub jarvis_light: f32,
     demo_since: Option<Instant>,
     pub tab: Tab,
     tab_checked: Option<Instant>,
@@ -510,6 +516,8 @@ impl App {
             wants_folder: None,
             wants_rights: false,
             jarvis_shown: false,
+            jarvis_at: None,
+            jarvis_light: 1.0,
             demo_since: None,
             tab: Tab::Closed,
             tab_checked: None,
@@ -2434,6 +2442,7 @@ impl App {
     fn expand(&mut self, ui: &mut Ui) {
         // Jarvis is not there to say what Claude does.
         self.jarvis_shown = false;
+        self.jarvis_at = None;
         ui.spacing_mut().button_padding.x = 0.0;
         let r = ui.add_sized(ui.available_size(), egui::Button::new(RichText::new("▶").color(theme::accent())));
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Show the side panel"));
@@ -2451,6 +2460,7 @@ impl App {
         let room = ui.available_height() - height > jarvis::HEIGHT + 165.0;
         tools.show(ui, |ui| self.tools(ui, room));
         self.jarvis_shown = self.jarvis_on && room;
+        self.jarvis_at = None;
         if self.jarvis_shown {
             let jarvis = Panel::bottom("jarvis").resizable(false).frame(egui::Frame::NONE);
             jarvis.exact_size(jarvis::HEIGHT).show(ui, |ui| self.jarvis(ui));
@@ -2558,7 +2568,9 @@ impl App {
             let since = self.demo_since.get_or_insert_with(Instant::now).elapsed();
             if let Some((mood, n)) = jarvis::demo(since) {
                 ui.ctx().request_repaint_after(Duration::from_millis(60));
-                return jarvis::show(ui, mood, &format!("Demo {n} of {}", Mood::ALL.len()));
+                let more = format!("Demo {n} of {}", Mood::ALL.len());
+                self.jarvis_at = Some(jarvis::show(ui, mood, &more, self.jarvis_light));
+                return;
             }
             self.start.demo = false;
         }
@@ -2576,7 +2588,7 @@ impl App {
             (_, Some(since), _) => clock(since.elapsed().as_secs()),
             _ => String::new(),
         };
-        jarvis::show(ui, mood, &more);
+        self.jarvis_at = Some(jarvis::show(ui, mood, &more, self.jarvis_light));
     }
 
     /// Below the conversations: what else can be on screen.

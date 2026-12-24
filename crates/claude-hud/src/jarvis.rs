@@ -293,8 +293,9 @@ pub fn pause(mood: Mood, t: f32) -> Option<Duration> {
     Some(Duration::from_secs_f32(seconds.max(0.01)))
 }
 
-/// The orb, and beside it the state and `more`: how long already, or what about.
-pub fn show(ui: &mut Ui, mood: Mood, more: &str) {
+/// The orb, and beside it the state and `more`: how long already, or what about. `light`: how bright, 0 to 1.
+/// Gives the place of the orb.
+pub fn show(ui: &mut Ui, mood: Mood, more: &str, light: f32) -> egui::Rect {
     // `t` starts again after some hours, before its steps get coarse.
     let t = ui.input(|i| i.time % 7200.0) as f32;
     // At rest behind other windows it need not move at all.
@@ -318,7 +319,8 @@ pub fn show(ui: &mut Ui, mood: Mood, more: &str) {
         }
         let row: Vec<_> = row.iter().enumerate().map(|(x, c)| (c.0, step(c.1), eye(mood, t, x, n))).collect();
         for run in row.chunk_by(|a, b| (a.1, a.2) == (b.1, b.2)) {
-            let color = if run[0].2 { theme::eye() } else { mood.color() }.gamma_multiply(f32::from(run[0].1) / 10.0);
+            let color =
+                if run[0].2 { theme::eye() } else { mood.color() }.gamma_multiply(f32::from(run[0].1) / 10.0 * light);
             let format = TextFormat::simple(font.clone(), color);
             let format = TextFormat { line_height: Some(line), extra_letter_spacing: line / 2.0 - wide, ..format };
             job.append(&run.iter().map(|c| c.0).collect::<String>(), 0.0, format);
@@ -329,9 +331,11 @@ pub fn show(ui: &mut Ui, mood: Mood, more: &str) {
     ui.expand_to_include_rect(all);
     let place = egui::pos2(all.left(), all.center().y - picture.size().y / 2.0);
     let beside = place.x + picture.size().x + 12.0;
+    let orb = egui::Rect::from_min_size(place, picture.size());
     ui.painter().galley(place, picture, theme::accent());
     let text = egui::Rect::from_min_max(egui::pos2(beside, all.center().y - 26.0), all.max);
     ui.scope_builder(egui::UiBuilder::new().max_rect(text), |ui| {
+        ui.multiply_opacity(light);
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.set_max_width((all.right() - beside).max(20.0));
         // Smaller where the longest word has no room: it would break inside.
@@ -344,4 +348,5 @@ pub fn show(ui: &mut Ui, mood: Mood, more: &str) {
             ui.add(egui::Label::new(RichText::new(more).small().color(theme::dim())).truncate()).on_hover_text(more);
         }
     });
+    orb
 }

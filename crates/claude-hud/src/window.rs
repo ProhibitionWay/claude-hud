@@ -2367,9 +2367,9 @@ pub fn shown(p: &Project) -> (Sign, egui::Color32, &'static str) {
     let (color, state) = match sign {
         Sign::Asks => (theme::warn(), "Asks you"),
         Sign::Working => (theme::accent(), "Working"),
-        // Green until the owner has seen it. That a command still runs must not wait for their click.
+        // One look, seen or not. That a command still runs must not wait for the owner's click.
         Sign::Done if p.app.as_ref().is_some_and(App::command_runs) => {
-            return (Sign::Shell, theme::good(), "Done, but a command still runs");
+            return (Sign::Shell, theme::accent(), "Done, but a command still runs");
         }
         Sign::Shell => (theme::accent(), "Done, but a command still runs"),
         Sign::Limit => (theme::warn(), "Goes on once the usage limit has reset"),

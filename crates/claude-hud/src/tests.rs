@@ -2203,13 +2203,13 @@ fn a_tab_behind_tells_at_once_that_claude_is_done_and_a_command_still_runs() {
     let tasks = |all: &str| format!(r#"{{"type":"system","subtype":"background_tasks_changed","tasks":[{all}]}}"#);
     let bash = r#"{"task_id":"1","task_type":"local_bash"}"#;
     assert_eq!(tell(&mut w, &tasks(bash)), (Sign::Working, theme::accent()));
-    assert_eq!(tell(&mut w, r#"{"type":"result"}"#), (Sign::Shell, theme::good()), "without a click");
+    assert_eq!(tell(&mut w, r#"{"type":"result"}"#), (Sign::Shell, theme::accent()), "without a click");
     assert_eq!(tell(&mut w, &tasks("")), (Sign::Done, theme::good()));
     tell(&mut w, &tasks(bash));
     w.get_by_label("one").click();
     w.run_steps(12);
     let (sign, color, _) = shown(&w.state().pane.open[0]);
-    assert_eq!((sign, color), (Sign::Shell, theme::accent()), "seen");
+    assert_eq!((sign, color), (Sign::Shell, theme::accent()), "the same once seen");
 }
 
 #[test]

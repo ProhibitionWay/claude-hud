@@ -20,8 +20,8 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
-- v0.43.3: your user's fix `da1110f` alone (a restart with a newer Claude ended conversations at work). Clawd (`d4064f7`) is not in yet,
-  ProhibitionWay looks at it first.
+- v0.44.0: your user's branch `omicronvega` up to `da1110f`: Clawd in the terminal look, with the snow of Anthropic (ProhibitionWay wants it).
+- v0.43.3: your user's fix `da1110f` alone (a restart with a newer Claude ended conversations at work).
 - v0.43.2: the buttons under the message field are one line of one height (`Buttons` in `app.rs`; `option_rows` and `by_itself` with a range are
   gone), and they and those of the side panel have the same height and place in both looks. Please keep: test
   `the_buttons_are_as_high_and_in_the_same_place_in_both_looks`.

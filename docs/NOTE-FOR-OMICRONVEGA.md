@@ -20,6 +20,9 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.43.2: the buttons under the message field are one line of one height (`Buttons` in `app.rs`; `option_rows` and `by_itself` with a range are
+  gone), and they and those of the side panel have the same height and place in both looks. Please keep: test
+  `the_buttons_are_as_high_and_in_the_same_place_in_both_looks`.
 - v0.43.1: the list of chats is hidden until "Chat list" shows it (your user's `5369fef`), as it was.
 - v0.43.0: your user's branch `omicronvega` up to `501d46a` (search, overview, "While you were away", background work, small pictures).
   Changed on top, please keep:

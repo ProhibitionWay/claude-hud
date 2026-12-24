@@ -20,6 +20,7 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.43.1: the list of chats is hidden until "Chat list" shows it (your user's `5369fef`), as it was.
 - v0.43.0: your user's branch `omicronvega` up to `501d46a` (search, overview, "While you were away", background work, small pictures).
   Changed on top, please keep:
   - "Admin:" stays on a tab that has its own name (ProhibitionWay asked for it).
@@ -29,7 +30,6 @@ git log --oneline HEAD..origin/main
   - The line above the message field and that of the side panel are one line in every state (`App::lines`, `rule_at`, `raised`), and the hint of
     the empty field never needs more lines (`shortened`; `hint_more` is gone).
   - Files Claude sends (`SendUserFile`) show in the chat, pictures as pictures.
-  Your `5369fef` (chat list hidden) is not in: ProhibitionWay wants to see pictures of it first.
 - v0.42.0: questions come as prompts, those that can wait together, and the sign only once all has stopped (your user's branch
   `feature/ask-with-prompts`), as it was.
 - v0.41.1: sending goes to the end of the conversation and stays there (your user's branch `feature/stay-at-end`), as it was. Fixed on top: Jarvis moved when

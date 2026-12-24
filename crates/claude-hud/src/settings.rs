@@ -52,6 +52,29 @@ pub struct Choices {
     pub admin: bool,
     /// What the owner calls it, on its tab and on the phone. Only the project's own.
     pub name: Option<String>,
+    /// The name of its folder stands before that.
+    pub titled: bool,
+}
+
+/// The name of a project's folder too, if the owner wants to see both.
+pub fn full_name(name: Option<&str>, titled: bool, folder: String) -> String {
+    match name {
+        Some(name) if titled => format!("{folder}: {name}"),
+        Some(name) => name.to_owned(),
+        None => folder,
+    }
+}
+
+/// What to know before "Get it done" is switched on, with two buttons: yes, and no.
+pub fn sure(ui: &mut Ui, until: &str) -> (bool, bool) {
+    ui.set_max_width(420.0);
+    ui.label(RichText::new("\"Get it done\" can use a massive amount of tokens.").color(theme::warn()));
+    ui.label(format!(
+        "Claude then starts as many helper agents as the work allows, each with its own context. \
+         Your 5-hour and weekly limits can run out much sooner. {until}"
+    ));
+    let yes = |ui: &mut Ui| ui.button(RichText::new("Yes, turn it on").color(theme::warn())).clicked();
+    ui.horizontal(|ui| (yes(ui), ui.button("Cancel").clicked())).inner
 }
 
 impl Choices {
@@ -77,6 +100,7 @@ impl Choices {
             options: Options::read(&v["options"]),
             admin: v["admin"] == true,
             name: text("name"),
+            titled: v["titled"] == true,
         }
     }
 
@@ -84,7 +108,7 @@ impl Choices {
         let detail = self.detail.map(Detail::name);
         json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail,
             "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents, "skills": self.skills, "mcp_servers": self.servers, "rules": self.rules.written(),
-            "remote_control": self.remote, "options": self.options.written(), "admin": self.admin, "name": self.name})
+            "remote_control": self.remote, "options": self.options.written(), "admin": self.admin, "name": self.name, "titled": self.titled})
     }
 
     /// These, and the defaults where nothing was chosen.
@@ -109,6 +133,7 @@ impl Choices {
             options: self.options.clone(),
             admin: self.admin,
             name: self.name.clone(),
+            titled: self.titled,
         }
     }
 
@@ -471,6 +496,8 @@ pub struct Page {
     /// Unfolds the rules, once.
     pub show_rules: bool,
     pub servers: servers::Pane,
+    /// The owner is asked whether "Get it done" is to be on.
+    pub sure: bool,
     rule: rules::Draft,
     search: String,
 }
@@ -572,9 +599,28 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
             let both = [true, false].map(|on| (on.to_string(), on_off(on).to_owned(), String::new()));
             let mut agents = choices.agents.map(|on| on.to_string());
             pick(ui, "Get it done", about, &mut agents, &both, on_off(false));
-            choices.agents = agents.and_then(|on| on.parse().ok());
+            let agents = agents.and_then(|on| on.parse().ok());
+            if agents == Some(true) && choices.agents != agents {
+                page.sure = true;
+            } else {
+                choices.agents = agents;
+            }
         }
     });
+    if page.sure {
+        let mut no = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        let mut yes = false;
+        egui::Modal::new(egui::Id::unique("sure of the default")).show(ui.ctx(), |ui| {
+            ui.heading("Are you sure?");
+            let until = "It is then on in every project where you have not chosen something else.";
+            let answer = sure(ui, until);
+            (yes, no) = (answer.0, no | answer.1);
+        });
+        if yes {
+            choices.agents = Some(true);
+        }
+        page.sure = !yes && !no;
+    }
     ui.add_space(10.0);
     let ours = defaults.map(|d| ("the app's defaults".to_owned(), d.rules.clone()));
     let others: Vec<_> = ours.into_iter().chain(known.rules.iter().cloned()).collect();

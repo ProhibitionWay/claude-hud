@@ -2116,7 +2116,7 @@ impl App {
 
     /// What the tab and the phone call it.
     pub fn name(&self) -> String {
-        self.mine.name.clone().unwrap_or_else(|| name_of(&self.start.cwd))
+        settings::full_name(self.mine.name.as_deref(), self.mine.titled, name_of(&self.start.cwd))
     }
 
     /// New settings for this project. They count at once, also in conversations that are open.
@@ -2167,7 +2167,7 @@ impl App {
             }
         }
         // Claude also keeps it as the title of the conversation, so those behind it keep their own.
-        if now.name != was.name
+        if (&now.name, now.titled) != (&was.name, was.titled)
             && now.remote == was.remote
             && now.remote.unwrap_or(self.start.remote)
             && let Some(s) = &self.session
@@ -2291,8 +2291,13 @@ impl App {
             ui.label(RichText::new("PROJECT SETTINGS").color(theme::accent()));
             close |= ui.button("Back to chat").on_hover_text("Ctrl+,").clicked();
             // Rules are typed by hand and may protect something: they go one by one.
-            let plain =
-                Choices { rules: mine.rules.clone(), admin: mine.admin, name: mine.name.clone(), ..Choices::default() };
+            let plain = Choices {
+                rules: mine.rules.clone(),
+                admin: mine.admin,
+                name: mine.name.clone(),
+                titled: mine.titled,
+                ..Choices::default()
+            };
             let button = ui.add_enabled(mine != plain, egui::Button::new("Use the app's defaults"));
             if button.on_hover_text("The permission rules of this project stay").clicked() {
                 mine = plain;
@@ -3034,16 +3039,8 @@ impl App {
         let mut yes = false;
         let window = egui::Window::new("Are you sure?").collapsible(false).resizable(false);
         window.anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
-            ui.set_max_width(420.0);
-            ui.label(RichText::new("\"Get it done\" can use a massive amount of tokens.").color(theme::warn()));
-            ui.label(
-                "Claude then starts as many helper agents as the work allows, each with its own context. \
-                 Your 5-hour and weekly limits can run out much sooner. It stays on in this project until you switch it off.",
-            );
-            ui.horizontal(|ui| {
-                yes = ui.button(RichText::new("Yes, turn it on").color(theme::warn())).clicked();
-                no |= ui.button("Cancel").clicked();
-            });
+            let answer = settings::sure(ui, "It stays on in this project until you switch it off.");
+            (yes, no) = (answer.0, no | answer.1);
         });
         if yes {
             self.use_helpers(true);

@@ -147,6 +147,9 @@ pub struct Creating {
 pub struct Renaming {
     key: u64,
     pub name: String,
+    /// The name of the folder.
+    folder: String,
+    titled: bool,
     asked: bool,
 }
 
@@ -188,6 +191,7 @@ pub struct Project {
     draft: Option<(String, Vec<Picture>)>,
     /// What the owner calls it, while its app does not run.
     called: Option<String>,
+    titled: bool,
 }
 
 impl Project {
@@ -201,7 +205,12 @@ impl Project {
     }
 
     fn name(&self) -> String {
-        self.called().cloned().unwrap_or_else(|| name_of(&self.cwd))
+        settings::full_name(self.called().map(String::as_str), self.titled(), name_of(&self.cwd))
+    }
+
+    /// The name of its folder stands before the one the owner gave it.
+    fn titled(&self) -> bool {
+        self.app.as_ref().map_or(self.titled, |a| a.mine.titled)
     }
 }
 
@@ -675,7 +684,7 @@ impl Window {
         let consoles = std::mem::take(&mut self.consoles).into_iter();
         let (consoles, others) = consoles.partition(|k| k.admin == admin && same(&k.cwd, &cwd));
         self.consoles = others;
-        let called = self.base.store.project(&cwd).name;
+        let Choices { name: called, titled, .. } = self.base.store.project(&cwd);
         self.pane.open.push(Project {
             key: self.last_key,
             cwd,
@@ -691,6 +700,7 @@ impl Window {
             raise: None,
             draft: None,
             called,
+            titled,
         });
         self.last_key
     }
@@ -730,7 +740,8 @@ impl Window {
             (None, Some(at)) => {
                 self.pane.open[at].cwd.clone_from(&cwd);
                 self.pane.open[at].admin = self.wants_admin(&cwd);
-                self.pane.open[at].called = self.base.store.project(&cwd).name;
+                let Choices { name, titled, .. } = self.base.store.project(&cwd);
+                (self.pane.open[at].called, self.pane.open[at].titled) = (name, titled);
                 self.pane.open[at].key
             }
             (None, None) => self.add(cwd.clone(), None),
@@ -1190,6 +1201,10 @@ impl Window {
                 out.state.cursor.set_char_range(Some(all));
                 out.state.store(ui.ctx(), r.id);
             }
+            ui.checkbox(&mut new.titled, "Include the project title");
+            let name = Some(new.name.trim()).filter(|n| !n.is_empty() && *n != new.folder);
+            let all = settings::full_name(name, new.titled, new.folder.clone());
+            ui.label(RichText::new(format!("The tab says: {all}")).small().color(theme::dim()));
             let about = "Also on your phone, if Remote Control is on. Empty: the name of the folder";
             ui.label(RichText::new(about).small().color(theme::dim()));
             ui.horizontal(|ui| {
@@ -1200,23 +1215,26 @@ impl Window {
         if !save && !cancel {
             return;
         }
-        let Some(Renaming { key, name, .. }) = self.pane.renaming.take() else { return };
+        let Some(Renaming { key, name, titled, .. }) = self.pane.renaming.take() else { return };
         if save {
-            self.call(key, &name);
+            self.call(key, &name, titled);
         }
         self.focus();
     }
 
     /// Gives a project another name. An empty one or that of its folder is none.
-    pub fn call(&mut self, key: u64, name: &str) {
+    /// `titled`: the name of the folder stands before it.
+    pub fn call(&mut self, key: u64, name: &str, titled: bool) {
         let Some(at) = self.at(key) else { return };
         let p = &mut self.pane.open[at];
         let name = Some(name.trim().to_owned()).filter(|n| !n.is_empty() && *n != name_of(&p.cwd));
+        let titled = titled && name.is_some();
         p.called.clone_from(&name);
+        p.titled = titled;
         if let Some(app) = &mut p.app {
-            return app.choose(Choices { name, ..app.mine.clone() });
+            return app.choose(Choices { name, titled, ..app.mine.clone() });
         }
-        let choices = Choices { name, ..self.base.store.project(&p.cwd) };
+        let choices = Choices { name, titled, ..self.base.store.project(&p.cwd) };
         if let Err(e) = self.base.store.keep_project(&p.cwd, &choices) {
             self.not_kept = Some(e.to_string());
         }
@@ -1306,9 +1324,10 @@ impl Window {
             _ if p.blank() => NEW_TAB.into(),
             _ => name.clone(),
         };
-        // Also before a name of the owner's: these rights must be seen, whatever colour the tab has now.
-        let marked =
-            |both: (&Project, &String)| if both.0.admin { format!("Admin: {}", full(both)) } else { full(both) };
+        // A tab with a name of the owner's says that, and shows these rights by its colour.
+        let marked = |both: (&Project, &String)| {
+            if both.0.admin && both.0.called().is_none() { format!("Admin: {}", full(both)) } else { full(both) }
+        };
         self.pane.open.iter().zip(&plain).map(marked).collect()
     }
 
@@ -1336,7 +1355,7 @@ impl Window {
             self.pane.overview = !self.pane.overview;
             self.focus();
         }
-        if self.pane.settings && key(Modifiers::NONE, Key::Escape) {
+        if self.pane.settings && !self.page.sure && key(Modifiers::NONE, Key::Escape) {
             self.pane.settings = false;
             self.focus();
         }
@@ -1475,7 +1494,9 @@ impl Window {
                     if count > 1.0 || !windows.is_empty() || !p.blank() {
                         r.context_menu(|ui| {
                             if !p.blank() && ui.button("Rename…").clicked() {
-                                rename = Some(Renaming { key: p.key, name: p.name(), asked: false });
+                                let folder = name_of(&p.cwd);
+                                let name = p.called().unwrap_or(&folder).clone();
+                                rename = Some(Renaming { key: p.key, name, folder, titled: p.titled(), asked: false });
                             }
                             if count > 1.0 && ui.button("Move to a new window").clicked() {
                                 to_window = Some((p.key, None));

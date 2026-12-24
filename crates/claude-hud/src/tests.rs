@@ -2361,17 +2361,30 @@ fn a_tab_gets_another_name() {
     w.run_steps(12);
     assert_eq!(w.state().name(), "Main game", "what the phone is told");
     let key = w.state().pane.open[w.state().active().unwrap()].key;
-    // Admin rights stay in sight, and are no part of the name that is changed.
+    // Admin rights are seen by the colour. The title of the project can stand before the name, also on the phone.
     let at = w.state().active().unwrap();
     w.state_mut().pane.open[at].admin = true;
     w.run_steps(3);
-    w.get_by_role_and_label(egui::Role::Button, "Admin: Main game").click_secondary();
+    w.get_by_role_and_label(egui::Role::Button, "Main game").click_secondary();
     w.run_steps(12);
     w.get_by_label("Rename…").click();
     w.run_steps(3);
     assert_eq!(w.state().pane.renaming.as_ref().unwrap().name, "Main game");
+    w.get_by_label("Include the project title").click();
+    w.run_steps(3);
+    w.get_by_label("The tab says: one: Main game");
+    w.get_by_label("Save").click();
+    w.run_steps(12);
+    w.get_by_role_and_label(egui::Role::Button, "one: Main game").click_secondary();
+    assert_eq!(w.state().name(), "one: Main game");
+    let kept = store.project(&one);
+    assert!(kept.titled && kept.name.as_deref() == Some("Main game"), "{kept:?}");
+    w.run_steps(12);
+    w.get_by_label("Rename…").click();
+    w.run_steps(3);
+    assert_eq!(w.state().pane.renaming.as_ref().unwrap().name, "Main game", "without the title");
     w.state_mut().pane.renaming = None;
-    w.state_mut().call(key, "one");
+    w.state_mut().call(key, "one", true);
     w.run_steps(3);
     w.get_by_role_and_label(egui::Role::Button, "Admin: one");
     w.state_mut().pane.open[at].admin = false;
@@ -3429,9 +3442,30 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     w.state_mut().open_folder(two);
     w.run_steps(12);
     assert_eq!(now(&w), (Mode::Off, 200_000, true), "the other project has its own");
+    // Tall enough for all of the settings.
+    w.set_size(egui::vec2(1200.0, 1600.0));
+    w.run_steps(3);
     w.get_by_label("Settings").click();
     w.run_steps(12);
     assert!(list(&w, "Auto mode") && list(&w, "Get it done"), "the defaults for all projects stay in the settings");
+    let agents = || store.defaults().unwrap_or_default().agents;
+    for way in ["cancel", "escape", "yes"] {
+        w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Get it done").click();
+        w.run_steps(12);
+        w.get_all_by_label("On").last().unwrap().click();
+        w.run_steps(12);
+        assert_eq!(agents(), None, "{way}: not before the answer");
+        w.get_by_label("Are you sure?");
+        match way {
+            "cancel" => w.get_by_label("Cancel").click(),
+            "escape" => w.key_press(egui::Key::Escape),
+            _ => w.get_by_label("Yes, turn it on").click(),
+        }
+        w.run_steps(12);
+        assert!(w.query_by_label("Are you sure?").is_none(), "{way}: the question is gone");
+        assert!(list(&w, "Get it done"), "{way}: the settings stay open");
+        assert_eq!(agents(), (way == "yes").then_some(true), "{way}");
+    }
 }
 
 #[test]

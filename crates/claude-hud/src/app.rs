@@ -323,6 +323,8 @@ pub struct App {
     closing: Vec<JoinHandle<()>>,
     pub chat: Chat,
     foot: Foot,
+    /// How much higher the message field is because what it says while empty needs more lines.
+    hint_more: f32,
     /// Claude's answer to `initialize`: commands, models, ...
     info: Value,
     modes: Vec<String>,
@@ -538,6 +540,7 @@ impl App {
             closing: Vec::new(),
             chat: Chat::default(),
             foot: Foot::default(),
+            hint_more: 0.0,
             info: Value::Null,
             modes: Vec::new(),
             mine: start.store.project(&start.cwd),
@@ -3427,6 +3430,12 @@ impl App {
             ScrollArea::vertical().id_salt("input").max_height(220.0).show(ui, |ui| view::typing(ui, edit, first));
         // A long text is cut off by the area, and the area knows its size only before it shrinks.
         let shown = area.inner.rect.intersect(area.inner_rect);
+        let line = ui.text_style_height(&egui::TextStyle::Body);
+        // The field with only the lines it always has, and its margin.
+        let lines = rows as f32 * line + if look { 0.0 } else { 8.0 };
+        let height = area.inner.rect.height().min(area.inner_rect.height());
+        let more = height - tall.max(lines).max(ui.spacing().interact_size.y);
+        self.hint_more = if self.input.is_empty() && more > 1.0 { more } else { 0.0 };
         if look {
             let font = egui::TextStyle::Body.resolve(ui.style());
             ui.painter().text(shown.min, egui::Align2::LEFT_TOP, "❯", font, theme::text());
@@ -3618,6 +3627,9 @@ impl App {
         let here = self.find.as_ref().filter(|f| f.scope == Scope::Chat);
         let (current, wanted) = (here.and_then(Find::current), here.map(|f| f.text.trim().to_owned()));
         let jump = self.find.as_mut().and_then(Find::take_jump);
+        if jump.is_some() {
+            ui.ctx().request_repaint();
+        }
         let mut back = None;
         for unit in units {
             let top = ui.cursor().top();
@@ -3891,8 +3903,10 @@ impl App {
             // A longer message, its pictures and what waits above the field take their place from the conversation only.
             // That of the side panel stays.
             let pictures = !self.pictures.is_empty() || self.loading > 0;
-            let plain = self.input.is_empty() && !pictures && self.chat.waiting.is_empty();
-            let height = if plain { area.height() } else { self.foot.height - self.foot.top + top };
+            let empty = self.input.is_empty() && self.voice_problem.is_none();
+            let plain = empty && !pictures && self.chat.waiting.is_empty();
+            // So does a long hint: another one stands there while Claude works, and Jarvis must not move with it.
+            let height = if plain { area.height() - self.hint_more } else { self.foot.height - self.foot.top + top };
             let foot = Foot { height, top, bottom };
             // Less than a point is only rounding.
             let same = !plain && (top - self.foot.top).abs() < 1.0;

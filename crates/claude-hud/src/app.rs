@@ -3269,7 +3269,8 @@ impl App {
         let line = ui.text_style_height(&egui::TextStyle::Body);
         // The field with only the lines it always has, and its margin.
         let lines = rows as f32 * line + if look { 0.0 } else { 8.0 };
-        let more = area.inner.rect.height() - tall.max(lines).max(ui.spacing().interact_size.y);
+        let height = area.inner.rect.height().min(area.inner_rect.height());
+        let more = height - tall.max(lines).max(ui.spacing().interact_size.y);
         self.hint_more = if self.input.is_empty() && more > 1.0 { more } else { 0.0 };
         if look {
             let font = egui::TextStyle::Body.resolve(ui.style());

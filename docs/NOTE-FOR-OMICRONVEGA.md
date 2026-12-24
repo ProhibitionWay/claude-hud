@@ -20,7 +20,8 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
-- v0.41.1: sending goes to the end of the conversation and stays there (your user's branch `feature/stay-at-end`), as it was.
+- v0.41.1: sending goes to the end of the conversation and stays there (your user's branch `feature/stay-at-end`), as it was. Fixed on top: Jarvis moved when
+  the hint of the empty message field took more lines than usual (`App::hint_more`; test `jarvis_never_moves_with_long_or_short_bars_in_both_looks`).
 - v0.41.0: the usage bars can be one line (your user's branch `feature/short-meters`), as it was, nothing changed.
 - v0.40.0: selecting text in the conversation as in a browser, and the block cursor (your user's branches `feature/chat-selection` and
   `feature/block-cursor`). Fixed on top, please keep: a cut or copy in the message field no longer puts the selected conversation on the

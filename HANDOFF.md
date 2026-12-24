@@ -9,7 +9,6 @@ without breaking.
 keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1` does it, `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).
 
 ## Next steps
-0. Owner's yes: once both keepers are v0.49.0 (PC restart), back up `~/.claude/settings.json`, take out the hooks of design-check, cause-check, mistake-rules. Is `checks.docs` of Library Tycoon still set?
 1. **What the owner saw** while using the app comes first.
 2. "Gaps found" in `docs/PARITY.md`, if the owner names one. Move nothing around (owner).
 

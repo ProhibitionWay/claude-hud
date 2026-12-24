@@ -5,6 +5,7 @@ mod alone;
 mod app;
 mod attach;
 mod autorun;
+mod away;
 mod changes;
 mod chat;
 mod commands;

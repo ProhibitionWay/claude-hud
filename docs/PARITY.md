@@ -60,8 +60,9 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 2. **The tab ends what runs in the background.** It closes Claude first and checks `busy` and questions, but not `chat.tasks`.
 3. **Notices are dropped.** `Chat::apply` ignores unknown `system` lines, among them `model_refusal_fallback` (another model took over).
 4. **No trust question.** With `-p` Claude skips it, and settings files with mistakes are ignored without a word (`--help`). We show neither.
-5. **Output of a background task, and an agent's own transcript:** only the name, time and Stop; agents show one line per step.
-6. **Recall (Up)** knows this conversation only; the terminal has a search through earlier prompts (Ctrl+R). No search in the conversation's text.
+5. Built 2026-12-23 (`watch.rs`): a click on background work shows its output, or the steps of the agent.
+6. **Recall (Up)** knows this conversation only; the terminal has a search through earlier prompts (Ctrl+R). Search in the text (Ctrl+F: this chat,
+   the project, all) is built (`find.rs`).
 7. **Smaller:** `/diff` per turn and for several repositories; a session of another account (`--allow-account-switch`); background sessions
    (`claude agents`, `attach`); plugins' own panes (mods).
 

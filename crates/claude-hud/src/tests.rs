@@ -5808,3 +5808,136 @@ fn live_work_in_the_background_is_seen() {
         s.spawn(|| look(agent, "Bash,Agent", "hello-agent"));
     });
 }
+
+#[test]
+fn who_comes_back_is_told_what_happened() {
+    use crate::away::{Seen, commit};
+    for (command, message) in [
+        ("cd x && git commit -qam \"Fix the door\n\nLong\" && git push", Some("Fix the door")),
+        ("git commit -m \"$(cat <<'EOF'\nFrom a document\n\nMore\nEOF\n)\"", Some("From a document")),
+        ("git commit -m @'\nFrom PowerShell\n'@", Some("From PowerShell")),
+        ("hg commit -m 'One line'", Some("One line")),
+        ("hg commit -l file", Some("")),
+        ("git log", None),
+    ] {
+        assert_eq!(commit(command).as_deref(), message, "{command}");
+    }
+
+    let (_dir, mut w) = talk(&["Before."], crate::theme::Look::Terminal);
+    w.event(egui::Event::PointerMoved(egui::pos2(600.0, 300.0)));
+    w.run_steps(2);
+    let use_tool = |w: &mut Harness<'static, Window>, name: &str, input: serde_json::Value, bad: bool| {
+        let n = w.state().chat.items.len().to_string();
+        let block = json!({"type":"tool_use","id":n,"name":name,"input":input});
+        let result = json!({"type":"tool_result","tool_use_id":n,"is_error":bad,"content":"x"});
+        let chat = &mut w.state_mut().chat;
+        chat.apply(Event::parse(&json!({"type":"assistant","message":{"id":n,"content":[block]}}).to_string()));
+        chat.apply(Event::parse(&json!({"type":"user","message":{"content":[result]}}).to_string()));
+    };
+    use_tool(&mut w, "Edit", json!({"file_path":"a.rs"}), false);
+    use_tool(&mut w, "Edit", json!({"file_path":"a.rs"}), false);
+    use_tool(&mut w, "Bash", json!({"command":"cargo test"}), true);
+    use_tool(&mut w, "Bash", json!({"command":"git commit -m \"Fix the door\""}), false);
+    w.state_mut().chat.items.push(Item::Text("**The door opens.** More.\nASK LATER: Red?".into()));
+    let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"ASK LATER: Red?\nAll done."}]}});
+    w.state_mut().chat.apply(Event::parse(&later.to_string()));
+    let move_mouse = |w: &mut Harness<'static, Window>, x: f32| {
+        w.event(egui::Event::PointerMoved(egui::pos2(x, 300.0)));
+        w.run_steps(12);
+    };
+    let away = |w: &mut Harness<'static, Window>, minutes: u64| {
+        let old = w.state_mut().seen.as_mut().unwrap();
+        old.at = old.at.checked_sub(Duration::from_secs(60 * minutes - 30)).unwrap();
+    };
+    away(&mut w, 125);
+    w.run_steps(12);
+    assert!(w.state().away.is_none(), "nobody is here yet");
+    move_mouse(&mut w, 610.0);
+    w.get_by_label("While you were away");
+    let lines: Vec<String> =
+        w.state().away.as_ref().unwrap().iter().map(|l| format!("{}: {}", l.about, l.text)).collect();
+    let wanted = [
+        "Away: 2 h 5 min",
+        "Done: 4 steps, 1 file changed, 1 commit",
+        "Commits: Fix the door",
+        "Failed: 1 step failed on the way",
+        "Open: 1 question for later",
+        "Last: All done.",
+    ];
+    assert_eq!(lines, wanted);
+    move_mouse(&mut w, 620.0);
+    w.get_by_label("OK").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("While you were away").is_none());
+
+    // Nothing new, or only for a moment.
+    away(&mut w, 60);
+    move_mouse(&mut w, 630.0);
+    assert!(w.state().away.is_none());
+    for _ in 0..3 {
+        use_tool(&mut w, "Read", json!({"file_path":"a.rs"}), false);
+    }
+    away(&mut w, 5);
+    move_mouse(&mut w, 640.0);
+    assert!(w.state().away.is_none());
+    let old = Seen::now(0, &w.state().chat);
+    assert!(old.since(0, &w.state().chat).is_none());
+}
+
+fn hit_in(cwd: &Path, id: &str, file: PathBuf) -> history::Hit {
+    let changed = std::time::SystemTime::now();
+    let (cwd, id, none) = (cwd.to_owned(), id.to_owned(), String::new);
+    history::Hit { cwd, id, file, title: none(), changed, count: 1, before: none(), hit: none(), after: none() }
+}
+
+#[test]
+fn a_hit_in_another_project_opens_there_at_its_place() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let file = dir.path().join("old.jsonl");
+    let said = |n: usize| {
+        json!({"type":"assistant","uuid":format!("u{n}"),"message":{"id":format!("m{n}"),"content":[{"type":"text","text":
+        if n == 5 { "The badger is here.".into() } else { format!("Line {n}.") }}]}}).to_string()
+    };
+    let first = json!({"type":"user","uuid":"u","message":{"role":"user","content":"hello"}}).to_string();
+    let all: Vec<String> = std::iter::once(first).chain((0..90).map(said)).collect();
+    std::fs::write(&file, all.join("\n")).unwrap();
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one.clone()));
+    w.state_mut().open_folder(two.clone());
+    w.run_steps(12);
+    w.state_mut().open_folder(one);
+    w.run_steps(12);
+    w.state_mut().open_hit(hit_in(&two, "old", file), "badger".into());
+    wait(&mut w, |a| a.chat.items.len() > 80);
+    w.run_steps(12);
+    assert_eq!((open(&w), on_screen(&w)), (vec!["one".into(), "two".into()], two.as_path()));
+    assert_eq!(w.state().find.as_ref().unwrap().count(), (0, 1));
+    let place = w.get_by_label("The badger is here.").rect();
+    assert!(w.state().shown_at.contains(place.center()), "{place}");
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_hit_opens_a_project_that_is_closed() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let start = haiku_start(one.path(), "Read");
+    let cwd = start.cwd.clone();
+    let mut w = window(Start { say: Some("Reply with only the word badgerling.".into()), ..start });
+    wait(&mut w, |a| !a.chat.busy);
+    let id = w.state().chat.session_id.clone().unwrap();
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+    drop(w);
+    let hits = std::sync::Mutex::new(Vec::new());
+    crate::find::look("BADGERLING", Some(&cwd), &Default::default(), |h| hits.lock().unwrap().push(h));
+    let hit = hits.into_inner().unwrap().pop().expect("found");
+    assert!(hit.id == id && hit.count == 2, "{hit:?}");
+
+    let mut w = window(haiku_start(two.path(), "Read"));
+    w.run_steps(12);
+    w.state_mut().open_hit(hit, "badgerling".into());
+    wait(&mut w, |a| a.chat.items.len() > 1 && a.session.is_some());
+    w.run_steps(12);
+    assert_eq!(on_screen(&w), cwd);
+    assert_eq!(w.state().chat.session_id.as_ref(), Some(&id));
+    assert_eq!(w.state().find.as_ref().unwrap().count(), (1, 2));
+}

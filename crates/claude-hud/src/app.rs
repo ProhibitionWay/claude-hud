@@ -3,6 +3,7 @@
 use crate::{
     attach::{self, Pick, Picture},
     autorun::{self, Auto, Moment},
+    away::{self, Seen},
     changes::{self, Click},
     chat::{Chat, Detail, Do, Item, Shell, Waiting},
     commands::{self, Action},
@@ -407,6 +408,9 @@ pub struct App {
     draft_options: options::Draft,
     /// To be opened as a project, by the window.
     pub wants_folder: Option<PathBuf>,
+    /// The last sign of the owner in this project, and what they are told when they are back.
+    pub seen: Option<Seen>,
+    pub away: Option<Vec<away::Line>>,
     /// The work in the background that is looked at, and in which conversation.
     pub watch: Option<(u64, Watch)>,
     /// The search, while it is open.
@@ -587,6 +591,8 @@ impl App {
             first: None,
             draft_options: options::Draft::default(),
             wants_folder: None,
+            seen: None,
+            away: None,
             watch: None,
             find: None,
             wants_hit: None,
@@ -2379,6 +2385,7 @@ impl App {
             return;
         }
         self.to_end = true;
+        self.away = None;
         let waits = self.chat.busy && !self.chat.ended && self.session.is_some() && self.switching.is_none();
         if self.switching.is_none() && (self.chat.ended || self.session.is_none()) {
             // Claude has ended: go on in a new process.
@@ -3114,7 +3121,7 @@ impl App {
         // Jarvis says it already.
         let status = self.chat.busy && (!self.jarvis_shown || theme::terminal());
         let quiet = self.chat.asks.is_empty() && self.rewind.is_none() && self.chat.tasks.is_empty();
-        let quiet = quiet && self.chat.auto.saved().is_empty();
+        let quiet = quiet && self.chat.auto.saved().is_empty() && self.away.is_none();
         if quiet && !status && self.shell.is_none() && !self.input.starts_with('!') {
             return;
         }
@@ -3124,6 +3131,10 @@ impl App {
 
     fn passing_lines(&mut self, ui: &mut Ui, status: bool) {
         ui.add_space(4.0);
+        if self.away.as_ref().is_some_and(|lines| away::show(ui, lines)) {
+            self.away = None;
+            self.want_focus = true;
+        }
         if let Some(ask) = self.chat.asks.first() {
             let id = ask.request_id.clone();
             if let Some(reply) = view::ask(ui, &mut self.cache.md, ask, &mut self.draft) {
@@ -3836,7 +3847,21 @@ impl App {
         }
     }
 
+    /// Any move of the mouse or key here is a sign of the owner. The first one after a long time brings the news.
+    fn look_for_owner(&mut self, ui: &Ui) {
+        let sign = |e: &egui::Event| {
+            matches!(e, egui::Event::PointerMoved(_) | egui::Event::Key { .. } | egui::Event::Text(_))
+        };
+        if self.seen.is_some() && !ui.input(|i| i.events.iter().any(sign)) || self.coming_back {
+            return;
+        }
+        let news = self.seen.as_ref().and_then(|s| s.since(self.generation, &self.chat));
+        self.away = news.or(self.away.take());
+        self.seen = Some(Seen::now(self.generation, &self.chat));
+    }
+
     pub fn ui(&mut self, ui: &mut Ui) {
+        self.look_for_owner(ui);
         self.cache.show_large(ui);
         if self.narrow {
             let side = Panel::left("narrow side").resizable(false).frame(egui::Frame::NONE.inner_margin(3));

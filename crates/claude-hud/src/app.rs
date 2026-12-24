@@ -2924,6 +2924,8 @@ impl App {
             (Mood::Limit, _, Some(left)) => format!("{} min left", left.as_secs().div_ceil(60)),
             (Mood::Background, ..) => format!("{} running", self.chat.tasks.len()),
             (Mood::Idle | Mood::Offline, ..) => String::new(),
+            // Of this action, not of the whole turn.
+            (_, Some(_), _) if matches!(self.tab, Tab::Closed) => clock(self.chat.action_time().as_secs()),
             (_, Some(since), _) => clock(since.elapsed().as_secs()),
             _ => String::new(),
         };
@@ -3349,6 +3351,7 @@ impl App {
 
     /// Not only while the project is on screen: a turn ends when it ends, not when the owner looks.
     fn time(&mut self) {
+        self.chat.tick();
         if let Some(time) = parked::time(self.chat.busy, &mut self.busy_since) {
             self.worked = Some((self.generation, time));
         }

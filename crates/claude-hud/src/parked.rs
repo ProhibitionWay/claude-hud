@@ -54,6 +54,7 @@ impl Parked {
         }
         let moment = Moment::of(&event);
         self.chat.apply(event);
+        self.chat.tick();
         if let Some(time) = time(self.chat.busy, &mut self.busy_since) {
             self.worked = Some(time);
         }

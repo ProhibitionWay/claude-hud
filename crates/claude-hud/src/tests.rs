@@ -1331,6 +1331,45 @@ fn every_state_of_claude_has_its_own_name() {
     assert_eq!(chat.mood(), Mood::Offline);
 }
 
+/// Jarvis names one action, so its time is that of this action and not of all before it in the turn.
+#[test]
+fn each_action_has_its_own_time() {
+    const NAP: Duration = Duration::from_millis(120);
+    let mut chat = Chat { busy: true, ..Chat::default() };
+    let tool = |id: &str| {
+        json!({"type": "assistant", "parent_tool_use_id": null, "message": {"role": "assistant", "content":
+            [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": id}}]}})
+    };
+    let result = |id: &str| {
+        json!({"type": "user", "parent_tool_use_id": null, "message": {"role": "user", "content":
+            [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]}})
+    };
+    let writes = json!({"type": "stream_event", "parent_tool_use_id": null, "event": {"type": "content_block_start",
+        "content_block": {"type": "tool_use", "name": "Bash"}}});
+    let step = |chat: &mut Chat, line: serde_json::Value| {
+        chat.apply(Event::parse(&line.to_string()));
+        chat.tick();
+        let time = chat.action_time();
+        std::thread::sleep(NAP);
+        chat.tick();
+        assert!(chat.action_time() >= time + NAP, "it runs on during one action");
+        time
+    };
+    assert!(step(&mut chat, writes) < NAP);
+    assert!(step(&mut chat, tool("a")) >= NAP, "written and run is one action");
+    assert!(step(&mut chat, result("a")) < NAP, "done");
+    let asks = json!({"type": "system", "subtype": "status", "status": "requesting"});
+    assert!(step(&mut chat, asks) < NAP, "waiting for Claude");
+    assert!(step(&mut chat, tool("b")) < NAP);
+    assert!(step(&mut chat, tool("c")) < NAP, "the next one of the same kind starts at zero");
+    assert!(step(&mut chat, result("c")) >= 2 * NAP, "b runs since before c");
+    let ask = RECORDED.lines().find(|l| matches!(Event::parse(l), Event::Ask(_))).unwrap();
+    assert!(step(&mut chat, serde_json::from_str(ask).unwrap()) < NAP);
+    chat.asks.clear();
+    chat.tick();
+    assert!(chat.action_time() < NAP, "the time of the owner's answer is not that of the tool");
+}
+
 #[test]
 fn jarvis_moves_differently_in_every_state() {
     moves_differently(jarvis::draw);

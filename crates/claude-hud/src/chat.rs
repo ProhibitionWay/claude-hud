@@ -7,7 +7,10 @@ use crate::{
 };
 use claude_link::{Ask, Block, Event, ToolResult, request};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 pub enum Item {
     User {
@@ -168,6 +171,17 @@ pub struct Chat {
     pub cost_usd: f64,
     pub limits: Vec<Limit>,
     pub auto: Auto,
+    pub clock: Clock,
+}
+
+/// Since when Claude is at what it does now: each action has its own time, not that of the whole turn.
+#[derive(Default)]
+pub struct Clock {
+    /// What it is, and the tool if it is one that runs.
+    at: Option<(Mood, Option<String>)>,
+    since: Option<Instant>,
+    /// Tools that run side by side: when each began.
+    tools: Vec<(String, Instant)>,
 }
 
 /// How a step of Claude went.
@@ -399,6 +413,40 @@ impl Chat {
             Item::Tool(t) if t.result.is_none() => Some(t),
             _ => None,
         })
+    }
+
+    /// Follows what Claude does, for `action_time`. To be called whenever that may have changed.
+    pub fn tick(&mut self) {
+        let (now, mood) = (Instant::now(), self.mood());
+        let running = self.items.iter().rev().take(20).filter_map(|i| match i {
+            Item::Tool(t) if t.result.is_none() => Some(&t.id),
+            _ => None,
+        });
+        // While the owner is asked, no tool gets on.
+        let running: Vec<String> = running.filter(|_| self.busy && mood != Mood::Asking).cloned().collect();
+        let shown = self.running_tool().filter(|t| Mood::of_tool(&t.name) == mood && running.contains(&t.id));
+        let at = Some((mood, shown.map(|t| t.id.clone())));
+        let clock = &mut self.clock;
+        clock.tools.retain(|t| running.contains(&t.0));
+        // What Claude wrote for the tool belongs to it.
+        let written = clock.since.filter(|_| clock.at == Some((mood, None)));
+        for id in running {
+            if !clock.tools.iter().any(|t| t.0 == id) {
+                let own = at.as_ref().is_some_and(|a| a.1.as_ref() == Some(&id));
+                clock.tools.push((id, written.filter(|_| own).unwrap_or(now)));
+            }
+        }
+        if clock.at != at {
+            let tool = at.as_ref().and_then(|a| a.1.as_ref());
+            let began = tool.and_then(|id| clock.tools.iter().find(|t| t.0 == *id)).map(|t| t.1);
+            clock.since = Some(began.unwrap_or(now));
+            clock.at = at;
+        }
+    }
+
+    /// How long Claude is at what it does now.
+    pub fn action_time(&self) -> Duration {
+        self.clock.since.map_or(Duration::ZERO, |t| t.elapsed())
     }
 
     /// Agents that work in the background.

@@ -1392,6 +1392,35 @@ fn the_demo_is_on_screen() {
 }
 
 #[test]
+fn jarvis_stays_in_place_in_the_look_of_the_terminal_too() {
+    let look = crate::theme::Look::Terminal;
+    for (size, scale) in [((1900.0, 1000.0), 1.0), ((1083.0, 700.0), 1.75), ((1280.0, 760.0), 1.25)] {
+        let mut w = window(Start { jarvis: true, ..no_claude() });
+        crate::theme::apply(&w.ctx.clone(), look);
+        w.set_pixels_per_point(scale);
+        w.run_steps(2);
+        w.set_size(size.into());
+        w.run_steps(12);
+        let top = |w: &Harness<'static, Window>| {
+            let edge = w.get_by_label("New chat").rect().right();
+            let all = w.get_all_by_label(Mood::Idle.name()).map(|n| n.rect());
+            all.filter(|r| r.right() < edge + 20.0).map(|r| r.top()).next().expect("Jarvis is there")
+        };
+        w.state_mut().chat = Chat::default();
+        w.run_steps(12);
+        let rest = top(&w);
+        for (text, count) in [("", 1), ("", 3), ("a\nb\nc\nd", 0), ("more", 2), ("", 0)] {
+            let waiting = (0..count).map(|i| waits(&i.to_string(), "later")).collect();
+            w.state_mut().chat = Chat { waiting, ..Chat::default() };
+            w.state_mut().input = text.into();
+            w.run_steps(12);
+            assert_eq!(top(&w), rest, "{count} waiting, {text:?} written, at {size:?} x {scale}");
+        }
+    }
+    crate::theme::apply(&egui::Context::default(), Default::default());
+}
+
+#[test]
 fn jarvis_is_switched_for_each_window() {
     let (_dir, [one, two]) = folders(["one", "two"]);
     let mut w = windows(Start { jarvis: true, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one));
@@ -2042,6 +2071,60 @@ fn the_look_changes_at_once_and_stays() {
     assert_eq!(Look::read(""), Look::Jarvis);
 }
 
+#[test]
+fn the_time_of_a_turn_ends_with_it_also_out_of_sight() {
+    let (_dir, [one, two]) = folders(["one", "two"]);
+    let look = crate::theme::Look::Terminal;
+    let mut w = windows(Start { look, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one.clone()));
+    w.run_steps(12);
+    w.state_mut().chat = Chat { busy: true, ..Chat::default() };
+    w.run_steps(3);
+    w.state_mut().open_folder(two);
+    w.run_steps(12);
+    let at = w.state().pane.open.iter().position(|p| p.cwd == one).unwrap();
+    w.state_mut().pane.open[at].app.as_mut().unwrap().event(Event::parse(r#"{"type":"result"}"#));
+    w.run_steps(3);
+    std::thread::sleep(Duration::from_millis(1500));
+    let key = w.state().pane.open[at].key;
+    w.state_mut().go(key);
+    w.run_steps(3);
+    let worked = w.state().worked.unwrap().1;
+    assert!(worked < Duration::from_millis(1400), "it does not count until the owner looks: {worked:?}");
+
+    // The same for a conversation behind another one.
+    let mut p = crate::parked::Parked {
+        chat: Chat { busy: true, ..Chat::default() },
+        busy_since: Some(Instant::now()),
+        ..Default::default()
+    };
+    p.apply(Event::parse(r#"{"type":"result"}"#));
+    assert!(p.busy_since.is_none() && p.worked.is_some());
+}
+
+#[test]
+fn another_look_measures_the_conversation_anew() {
+    use crate::theme::{self, Look};
+    let (_dir, [one]) = folders(["one"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
+    w.run_steps(12);
+    let fill = |w: &mut Harness<'static, Window>| {
+        w.state_mut().chat = Chat::default();
+        for i in 0..60 {
+            w.state_mut().chat.said(&format!("message {i}"), vec![], None);
+        }
+        w.run_steps(12);
+    };
+    fill(&mut w);
+    let ctx = w.ctx.clone();
+    theme::wear(&ctx, Look::Terminal);
+    w.run_steps(12);
+    let changed = w.state().heights.clone();
+    w.state_mut().heights.clear();
+    w.run_steps(12);
+    assert_eq!(changed, w.state().heights, "no height of the old look is left");
+    theme::wear(&ctx, Look::Jarvis);
+}
+
 /// The harness also fails on a character that no font has.
 #[test]
 fn a_conversation_is_drawn_as_in_a_terminal() {
@@ -2118,7 +2201,7 @@ fn a_tab_gets_another_name() {
     let at = w.state().active().unwrap();
     w.state_mut().pane.open[at].admin = true;
     w.run_steps(3);
-    w.get_by_role_and_label(egui::Role::Button, "Main game").click_secondary();
+    w.get_by_role_and_label(egui::Role::Button, "Admin: Main game").click_secondary();
     w.run_steps(12);
     w.get_by_label("Rename…").click();
     w.run_steps(3);

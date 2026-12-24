@@ -3,7 +3,7 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.36.1: tab signs and names, a click shows a picture large; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. What is not native works in the `claude` tab: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.37.0 (with the themes of OmicronVega); admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. What is not native works in the `claude` tab: `docs/PARITY.md`.
 
 **The owner works on this app inside this app** (since 2026-12-23): the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1` does it, `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).
@@ -24,6 +24,7 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - `autorun.rs`: `docs/AUTORUN.md` and `docs/archive/2026-12-23.md`, "Map line, autorun".
 - `alone.rs`, `claude-link/src/keeper.rs`, `link.rs`, `pipe.rs`, `console.rs`, `tray.rs`: the keeper (`--keep`) outlives the app: `docs/KEEPER.md`.
 - `chat.rs` events to items (no drawing), `Chat::waiting`: sent but not read yet (`App::waiting` draws, `take_back`), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
+- `theme.rs` the looks (`Look`, `Palette`; colours are functions, `wear` switches); `plain.rs` draws "Claude terminal"; `App::narrow`: side panel collapsed.
 - `options.rs`, `jarvis.rs`: archive, "Map lines, v0.30.0".
 - Smaller files: `docs/archive/2026-12-23.md`, "Smaller files".
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
@@ -32,8 +33,7 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
   `desk.rs` + `desk/` hidden programs (`window_open`, `_read`, `_do`, `_look`, `_close`; `--desk-helper`).
 
 ## Git
-- `backup` (local) gets every commit. `origin` is the private GitHub repo `ProhibitionWay/claude-hud`, shared with a
-  collaborator since 2026-12-23. At the start: fetch, show new commits, ask before pulling (rule in `CLAUDE.md`). Pushing: only for a release.
+- Rules in `CLAUDE.md`. News for the collaborator's Claude: `docs/NOTE-FOR-OMICRONVEGA.md`; they see it once `main` is pushed.
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.

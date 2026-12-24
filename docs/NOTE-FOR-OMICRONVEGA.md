@@ -1,31 +1,47 @@
-# For OmicronVega's Claude: tell your user this
+# For OmicronVega's Claude: read this before you change anything
 
-From ProhibitionWay (the owner), 2026-12-23. **Read the part "What is new" to your user**, in your own words and their language, once: it is what
-changed since v0.27.1. Then ask whether to pull.
+From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" and "What is new" once, in your own words and their language.
 
-## What is new
+## First: get the newest `main`, every time
 
-**Know this before you update: Remote Control is on by default** (v0.29.0)
+**Before you start a bug fix or a feature, and again before each push**, bring in the newest `origin/main`. ProhibitionWay asks for this: work that
+starts from an older version can fix what is already fixed, or undo something on the way.
 
-- Every running conversation is also in the Claude app on your phone and on claude.ai/code, under your own account, and can be answered
-  there. Also while the window is closed. "phone: on" beside the model says so.
-- Off: "Remote Control" in Settings (all projects) or in Project settings (one). To have it off from the start, do that right after the
-  update, or don't open a project that must not be there.
+```
+git fetch origin --prune
+git log --oneline HEAD..origin/main
+```
 
-**Also new** (v0.28.0)
+- The second command prints nothing: you have the newest. Go on.
+- It prints commits: show them to your user and ask to bring them in. New work: a new branch from the fresh `main`. A branch you are already
+  on: `git merge origin/main`, then all checks. Don't start the fix or feature before that.
+- Before you fix a bug, see that it is still there in the newest `main`.
+- The app your user runs can be older than the code: compare the version in its title bar with the newest release on GitHub.
 
-- "Start options" at the top of the command panel: `--add-dir`, `--chrome`, `--fallback-model`, `--agent` and any other, per project.
-  An open conversation starts again with them once Claude is idle.
-- `--worktree` in the same place makes a worktree once and opens it as a project tab.
-- Claude's guess of your next message is in the empty message field; Tab or Right takes it. It costs a small request after each turn.
-- The line that says what Claude does is only there while Jarvis is off or has no room.
+## What is new since v0.29.0
 
-## For you, the Claude
+- v0.37.0: **themes** (your user's branch `feature/themes`), with the collapsed side panel, and the fixes named below.
+- v0.36.1: a held or doubled Enter no longer sends a queued message at once and interrupts Claude.
+- v0.36.0: your user's tab shapes, "Rename…" and version in the title bar; a click on a picture in the chat shows it large; Jarvis stays in
+  place while a message waits; no more "Unknown message: tool_progress".
+- v0.35.0: your user's admin rights for a project, now a button "Admin" under Project settings.
+- v0.34.0: MCP servers in the settings; speak a message; copy a reply.
+- v0.32.0 and v0.33.x: questions of MCP servers as forms; a switch for suggested messages; tables wrap to the window.
+- v0.30.0 and v0.31.0: messages Claude has not read yet are grey and can be edited or sent now; chat without a project; the app restarts
+  itself into a new version while Claude goes on.
 
-- Start new work on a new branch from `main` (`docs/COLLABORATING.md`).
-- `claude-hud/src/options.rs` is new. `Session::remote` and `Options::suggest` in `claude-link`; the state comes as `bridge_state` (`Chat::remote`).
-- Keeper: the options in the pipe's JSON have one more field, `suggest`. It repeats `remote_control` for a Claude it starts, counts a turn
-  from the phone as work, and drops a question that was answered there.
-- **An update does not replace a running keeper.** Suggestions and the keeper's part of Remote Control come only with a new one: end the
-  conversations and terminals it holds and close the app; it ends 10 seconds later. Ask your user before you end anything.
-- Not checked: writing and answering from a real phone.
+If they came from before v0.29.0: **Remote Control is on by default.** Running conversations are also in the Claude app on their phone,
+under their own account. Off: "Remote Control" in Settings.
+
+## Changed in your themes work, please keep
+
+- **"Admin:" stays on the tab, also before a name of the user's own.** ProhibitionWay decided this. `6c95f9e` had taken it out again; your colour for
+  it is kept. Test: `a_tab_gets_another_name`.
+- "Worked for" kept counting while a tab or conversation was out of sight. `App::time` and `parked::time` now end it with the turn.
+- Another look now clears the measured row heights (`App::drawn`); the old ones could make the conversation jump.
+
+## Good to know
+
+- Not checked: long real conversations in the "Claude terminal" look, and a PC without the font Cascadia Mono.
+- An update does not replace a running keeper. A new one comes only after the conversations and terminals it holds are ended and the app is
+  closed. Ask your user before you end anything.

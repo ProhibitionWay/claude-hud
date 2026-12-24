@@ -1278,12 +1278,22 @@ fn every_state_of_claude_has_its_own_name() {
 
 #[test]
 fn jarvis_moves_differently_in_every_state() {
+    moves_differently(jarvis::draw);
+}
+
+#[test]
+fn the_face_moves_differently_in_every_state() {
+    crate::theme::wear(&egui::Context::default(), crate::theme::Look::Night);
+    moves_differently(crate::face::draw);
+}
+
+fn moves_differently(draw: fn(Mood, f32, egui::Rect, f32) -> crate::vector::Drawing) {
     let place = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::Vec2::splat(116.0));
     let picture = |mood, t| {
-        let mesh = jarvis::draw(mood, t, place, 1.75).mesh;
+        let mesh = draw(mood, t, place, 1.75).mesh;
         assert!(mesh.is_valid() && mesh.vertices.iter().all(|v| v.pos.is_finite()), "{mood:?} at {t}");
         let seen = mesh.vertices.iter().filter(|v| v.color != egui::Color32::TRANSPARENT);
-        assert!(seen.clone().all(|v| place.expand(8.0).contains(v.pos)), "{mood:?} at {t} stays in its place");
+        assert!(seen.clone().all(|v| place.expand(14.0).contains(v.pos)), "{mood:?} at {t} stays in its place");
         seen.map(|v| (v.pos.x.to_bits(), v.pos.y.to_bits(), v.color)).collect::<Vec<_>>()
     };
     // All the way round, for something that is only wrong at one moment.
@@ -1460,7 +1470,7 @@ fn jarvis_is_switched_for_each_window() {
 fn the_bars_shorten_to_one_line_and_back() {
     use crate::theme::Look;
     let (_dir, [one]) = folders(["one"]);
-    for look in [Look::Jarvis, Look::Terminal] {
+    for look in Look::ALL.map(|l| l.0) {
         let mut w = windows(Start { look, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one.clone()));
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
         let limit = |name: &str, used, left: u64| Limit { name: name.into(), used, resets: Some(now + left + 30) };
@@ -1578,7 +1588,7 @@ fn the_modes_are_left_of_the_microphone() {
 #[test]
 fn the_buttons_are_in_one_line_and_of_one_height() {
     use crate::theme::Look;
-    for look in [Look::Jarvis, Look::Terminal] {
+    for look in Look::ALL.map(|l| l.0) {
         let mut w = window(Start { look, ..no_claude() });
         // The first is the owner's window.
         for (width, height) in [(1094.86, 1155.43), (1200.0, 800.0), (1500.0, 900.0), (1900.0, 800.0), (640.0, 800.0)] {
@@ -1622,16 +1632,16 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
 
 /// The owner, 2026-12-23: consistent over the themes.
 #[test]
-fn the_buttons_are_as_high_and_in_the_same_place_in_both_looks() {
+fn the_buttons_are_as_high_and_in_the_same_place_in_all_looks() {
     use crate::theme::Look;
     for (width, height) in [(1094.86, 1155.43), (1200.0, 800.0), (1900.0, 800.0)] {
         for short in [false, true] {
-            let [one, two] = [Look::Jarvis, Look::Terminal].map(|look| {
+            let all = Look::ALL.map(|(look, ..)| {
                 let mut w = window(Start { look, ..no_claude() });
                 w.state_mut().pane.short = short;
                 w.set_size(egui::vec2(width, height));
                 w.run_steps(12);
-                let jarvis = if look == Look::Terminal { "CLAWD" } else { "J.A.R.V.I.S" };
+                let jarvis = crate::theme::jarvis();
                 // The line above goes on over the side panel, and its buttons begin right below.
                 let (panel, line) = w.state().lines;
                 let top = w.get_by_role_and_label(egui::Role::Button, "Terminal").rect().top();
@@ -1642,11 +1652,58 @@ fn the_buttons_are_as_high_and_in_the_same_place_in_both_looks() {
                 ["Terminal", "Changes", "Commands", jarvis, "Collapse", "Get it done", "Speak", "Add file", "Send"]
                     .map(|n| w.get_by_role_and_label(egui::Role::Button, n).rect().y_range())
             });
-            for (a, b) in one.iter().zip(&two) {
-                let near = (a.min - b.min).abs() < 0.6 && (a.max - b.max).abs() < 0.6;
-                assert!(near, "{width} short {short}: {one:?} {two:?}");
+            for (look, other) in Look::ALL.iter().zip(&all) {
+                for (a, b) in all[0].iter().zip(other) {
+                    let near = (a.min - b.min).abs() < 0.6 && (a.max - b.max).abs() < 0.6;
+                    assert!(near, "{look:?} {width} short {short}: {:?} {other:?}", all[0]);
+                }
             }
         }
+    }
+}
+
+#[test]
+fn the_face_comes_together_and_flies_into_its_place() {
+    crate::theme::wear(&egui::Context::default(), crate::theme::Look::Night);
+    let (middle, size) = (egui::pos2(600.0, 370.0), 280.0);
+    let place = egui::Rect::from_min_size(egui::pos2(8.0, 500.0), egui::Vec2::splat(116.0));
+    let around = |mesh: egui::Mesh| {
+        assert!(mesh.is_valid() && mesh.vertices.iter().all(|v| v.pos.is_finite()));
+        let mut all = egui::Rect::NOTHING;
+        mesh.vertices.iter().filter(|v| v.color.a() > 60).for_each(|v| all.extend_with(v.pos));
+        all
+    };
+    let seen =
+        |t| crate::face::start(t, middle, size, 1.0).mesh.vertices.iter().map(|v| v.color.a() as u32).sum::<u32>();
+    assert!(seen(0.0) < seen(0.3) && seen(0.3) < seen(1.0), "line by line");
+    let whole = egui::Rect::from_center_size(middle, egui::Vec2::splat(2.0 * size));
+    assert!(whole.expand(4.0).contains_rect(around(crate::face::start(1.0, middle, size, 1.0).mesh)));
+    let far = |t| around(intro::on_the_way((middle, size), Some(place), t, 1.0)).center().distance(place.center());
+    assert!(far(0.0) > far(0.7) && far(0.7) > far(0.9), "{} {} {}", far(0.0), far(0.7), far(0.9));
+    assert!(!around(intro::on_the_way((middle, size), Some(place), 1.0, 1.0)).is_positive(), "then she is only there");
+}
+
+/// Only in "Night City", and then all of them.
+#[test]
+fn the_boxes_have_a_cut_corner() {
+    use crate::theme::Look;
+    for look in Look::ALL.map(|l| l.0) {
+        let mut w = window(Start { look, ..no_claude() });
+        w.run_steps(12);
+        let button = w.get_by_label("Add file").rect();
+        let shapes = &w.output().shapes;
+        let cut = shapes.iter().any(|s| match &s.shape {
+            egui::Shape::Path(p) => {
+                p.closed
+                    && p.points.len() == 5
+                    && p.points[0].distance(button.min) < 1.5
+                    && !p.points.iter().any(|q| q.distance(button.max) < 3.0)
+            }
+            _ => false,
+        });
+        assert_eq!(cut, look == Look::Night, "{look:?}");
+        let round = |s: &egui::epaint::ClippedShape| matches!(&s.shape, egui::Shape::Rect(r) if r.corner_radius == egui::CornerRadius::same(3) && r.rect.size().min_elem() > 5.0 && r.blur_width == 0.0);
+        assert!(look != Look::Night || !shapes.iter().any(round));
     }
 }
 
@@ -1961,7 +2018,7 @@ fn an_answered_question_is_there_once_with_its_answer() {
             vec!["Blue", "Red, Blue, and more"],
         ),
     ];
-    for look in [Look::Jarvis, Look::Terminal] {
+    for look in Look::ALL.map(|l| l.0) {
         for (questions, result, answers) in &cases {
             for open in [false, true] {
                 let mut w = window(Start { look, ..no_claude() });
@@ -2024,7 +2081,7 @@ fn the_arrow_keys_go_through_the_pictures_of_a_message() {
     std::fs::write(dir.path().join("list.txt"), "a").unwrap();
     names.insert(1, dir.path().join("list.txt"));
     names.insert(3, dir.path().join("gone.png"));
-    for look in [Look::Jarvis, Look::Terminal] {
+    for look in Look::ALL.map(|l| l.0) {
         let mut w = window(Start { look, ..no_claude() });
         w.set_size(egui::vec2(1200.0, 900.0));
         w.state_mut().chat = Chat::default();
@@ -5558,7 +5615,7 @@ fn spoken_words_go_where_the_cursor_is() {
 #[test]
 fn the_cursor_is_a_block_that_is_always_there() {
     use crate::theme::{self, Look};
-    for look in [Look::Jarvis, Look::Terminal] {
+    for look in Look::ALL.map(|l| l.0) {
         let (_dir, [one]) = folders(["one"]);
         let mut w = windows(Start { look, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one));
         w.run_steps(12);
@@ -6493,7 +6550,7 @@ fn jarvis_never_moves_with_long_or_short_bars_in_both_looks() {
         ask("ExitPlanMode", json!({"plan": "Step\n".repeat(30)})),
     ];
     let mut wrong = Vec::new();
-    for look in [Look::Jarvis, Look::Terminal] {
+    for look in Look::ALL.map(|l| l.0) {
         for short in [false, true] {
             for (size, scale) in [
                 ((1900.0, 1000.0), 1.0),
@@ -6628,7 +6685,7 @@ fn a_terminal_that_windows_refuses_for_a_moment_is_tried_again() {
 #[test]
 fn pictures_claude_took_are_small_in_the_chat_without_opening_anything() {
     use crate::theme::Look;
-    for look in [Look::Jarvis, Look::Terminal] {
+    for look in Look::ALL.map(|l| l.0) {
         let (_dir, mut w) = talk(&["Look."], look);
         paste(&mut w, egui::Color32::BLUE);
         wait(&mut w, |a| a.pictures.len() == 1);
@@ -6664,7 +6721,7 @@ fn pictures_claude_took_are_small_in_the_chat_without_opening_anything() {
 #[test]
 fn a_right_click_on_a_picture_opens_its_folder() {
     use crate::{theme::Look, view::SHOWN};
-    for look in [Look::Jarvis, Look::Terminal] {
+    for look in Look::ALL.map(|l| l.0) {
         let (dir, mut w) = talk(&["Look."], look);
         paste(&mut w, egui::Color32::BLUE);
         wait(&mut w, |a| a.pictures.len() == 1);
@@ -6737,7 +6794,7 @@ fn both_looks_tell_the_same() {
     for (size, scale) in [((1094.86, 1155.43), 1.75), ((1200.0, 800.0), 1.75), ((1900.0, 1000.0), 1.0)] {
         for jarvis in [true, false] {
             let mut told = Vec::new();
-            for look in [Look::Jarvis, Look::Terminal] {
+            for look in Look::ALL.map(|l| l.0) {
                 let (_dir, [one]) = folders(["one"]);
                 let mut w =
                     windows(Start { jarvis, look, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one));

@@ -10,6 +10,7 @@ mod changes;
 mod chat;
 mod clawd;
 mod commands;
+mod face;
 mod find;
 mod form;
 mod gauges;

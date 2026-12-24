@@ -1612,7 +1612,7 @@ fn the_buttons_are_as_high_and_in_the_same_place_in_both_looks() {
                 w.state_mut().pane.short = short;
                 w.set_size(egui::vec2(width, height));
                 w.run_steps(12);
-                let jarvis = if look == Look::Terminal { "JARVIS" } else { "J.A.R.V.I.S" };
+                let jarvis = if look == Look::Terminal { "CLAWD" } else { "J.A.R.V.I.S" };
                 ["Terminal", "Changes", "Commands", jarvis, "Collapse", "Get it done", "Speak", "Add file", "Send"]
                     .map(|n| w.get_by_role_and_label(egui::Role::Button, n).rect().y_range())
             });

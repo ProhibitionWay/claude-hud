@@ -21,6 +21,7 @@ mod plain;
 mod rewind;
 mod rules;
 mod saved;
+mod select;
 mod servers;
 mod settings;
 mod shell;

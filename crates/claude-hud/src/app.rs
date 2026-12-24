@@ -15,7 +15,7 @@ use crate::{
     plain,
     rewind::{self, Choice, Files, Rewind},
     rules::{Kind, Rules},
-    saved,
+    saved, select,
     servers::{self, Ask, Server},
     settings::{self, Advice, Choices, Known, MODE, Page, Skill, Store},
     shell,
@@ -333,6 +333,8 @@ pub struct App {
     pub heights: HashMap<usize, f32>,
     /// The width, and whether it is the look of the terminal.
     drawn: (f32, bool),
+    /// The text the owner has selected in the conversation.
+    pub select: select::Select,
     /// The reply that was copied just now, by its first item.
     copied: Option<(usize, Instant)>,
     sessions: Vec<Saved>,
@@ -505,6 +507,7 @@ impl App {
             cache: view::Cache::default(),
             heights: HashMap::new(),
             drawn: (0.0, false),
+            select: select::Select::default(),
             copied: None,
             sessions: Vec::new(),
             terminal: None,
@@ -3225,6 +3228,7 @@ impl App {
             self.drawn = drawn;
             self.heights.clear();
         }
+        self.select.begin(ui, self.generation);
         let mut back = None;
         for unit in units {
             let top = ui.cursor().top();
@@ -3238,7 +3242,9 @@ impl App {
             // Apart from the others: one that is too wide must not make the rest wrap outside the window.
             let room = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(width, ui.available_height()));
             let mut own = ui.new_child(egui::UiBuilder::new().id_salt(("unit", unit.start)).max_rect(room));
+            let start = select::next(ui);
             view::unit(&mut own, &mut self.cache, items, self.start.detail);
+            self.select.unit(ui, unit.start, start, room.min);
             let size = egui::vec2(width, own.min_rect().height());
             let rect = ui.allocate_space(size).1;
             self.heights.insert(unit.start, size.y);
@@ -3274,6 +3280,7 @@ impl App {
         if let Some(index) = back {
             self.ask_rewind(index);
         }
+        let (start, top) = (select::next(ui), ui.cursor().min);
         if !self.chat.live_thinking.is_empty() && self.start.detail != Detail::Normal {
             let tail: Vec<&str> = self.chat.live_thinking.lines().rev().take(4).collect();
             let tail = tail.into_iter().rev().collect::<Vec<_>>().join("\n");
@@ -3290,6 +3297,12 @@ impl App {
         } else if !self.chat.live_text.is_empty() {
             ui.push_id("live", |ui| view::markdown(ui, &mut self.cache.md, &self.chat.live_text));
         }
+        self.select.unit(ui, select::LIVE, start, top);
+        let all = &self.chat.items;
+        self.select.end(ui, |unit| match all.get(unit)? {
+            Item::Text(text) | Item::User { text, .. } => Some(text.clone()),
+            _ => None,
+        });
     }
 
     /// An empty conversation: where we are, and the ways to go on.

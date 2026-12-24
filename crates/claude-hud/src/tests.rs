@@ -1601,6 +1601,29 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
     }
 }
 
+/// The owner, 2026-12-23: consistent over the themes.
+#[test]
+fn the_buttons_are_as_high_and_in_the_same_place_in_both_looks() {
+    use crate::theme::Look;
+    for (width, height) in [(1094.86, 1155.43), (1200.0, 800.0), (1900.0, 800.0)] {
+        for short in [false, true] {
+            let [one, two] = [Look::Jarvis, Look::Terminal].map(|look| {
+                let mut w = window(Start { look, ..no_claude() });
+                w.state_mut().pane.short = short;
+                w.set_size(egui::vec2(width, height));
+                w.run_steps(12);
+                let jarvis = if look == Look::Terminal { "JARVIS" } else { "J.A.R.V.I.S" };
+                ["Terminal", "Changes", "Commands", jarvis, "Collapse", "Get it done", "Speak", "Add file", "Send"]
+                    .map(|n| w.get_by_role_and_label(egui::Role::Button, n).rect().y_range())
+            });
+            for (a, b) in one.iter().zip(&two) {
+                let near = (a.min - b.min).abs() < 0.6 && (a.max - b.max).abs() < 0.6;
+                assert!(near, "{width} short {short}: {one:?} {two:?}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_ring_of_the_start_is_round() {
     let mut w = window(Start { intro: true, ..no_claude() });
@@ -3895,7 +3918,12 @@ fn a_held_or_doubled_enter_does_not_hurry_what_it_just_queued() {
     std::thread::sleep(Duration::from_millis(700));
     enter(&mut w, true);
     wait(&mut w, |a| answers(&a.chat).len() == 6);
-    std::thread::sleep(Duration::from_millis(500)); // it reads an interrupt after that
+    // On a busy PC it reads the interrupt late.
+    let from = std::time::Instant::now();
+    while interrupts() == 0 && from.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(Duration::from_millis(500));
     assert_eq!(interrupts(), 1, "a press of its own");
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }

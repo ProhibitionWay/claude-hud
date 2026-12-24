@@ -1,0 +1,297 @@
+use super::*;
+use std::fs::{create_dir_all, write};
+
+/// A project with code and a design document, and a place for the app's files.
+struct Place {
+    _dir: tempfile::TempDir,
+    project: PathBuf,
+    store: Store,
+}
+
+impl Place {
+    fn new() -> Place {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("game");
+        create_dir_all(project.join("Docs/Design")).unwrap();
+        create_dir_all(project.join("src")).unwrap();
+        write(
+            project.join("Docs/Design/Combat.md"),
+            "# Combat\n\nA hit never stuns the player, because losing control\nis no fun.\n",
+        )
+        .unwrap();
+        write(project.join("src/hit.rs"), "pub fn hit(life: u32) -> u32 {\n    life - 25\n}\n").unwrap();
+        let store = Store(Some(dir.path().join("kept")));
+        Place { _dir: dir, project, store }
+    }
+
+    fn judge(&self) -> impl FnMut(Value) -> Value {
+        let mut judge = judge(&about(&self.store, &self.project));
+        let transcript = self.project.parent().unwrap().join("talks").join("s1.jsonl");
+        move |mut v| {
+            if v["session_id"].is_null() {
+                v["session_id"] = "s1".into();
+            }
+            v["transcript_path"] = json!(transcript);
+            judge(&v)
+        }
+    }
+
+    fn choose(&self, checks: Checks) {
+        let mut mine = self.store.project(&self.project);
+        mine.checks = checks;
+        self.store.keep_project(&self.project, &mine).unwrap();
+    }
+
+    fn temp(&self, name: &str) -> String {
+        self.project.parent().unwrap().join("temp").join(name).to_string_lossy().into_owned()
+    }
+
+    fn code(&self) -> String {
+        self.project.join("src").join("hit.rs").to_string_lossy().into_owned()
+    }
+}
+
+fn says(text: &str) -> Value {
+    json!({"hook_event_name": "UserPromptSubmit", "prompt": text})
+}
+
+fn stops(text: &str) -> Value {
+    json!({"hook_event_name": "Stop", "last_assistant_message": text})
+}
+
+fn uses(tool: &str, input: Value) -> Value {
+    json!({"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": input, "tool_use_id": "t"})
+}
+
+fn refused(answer: &Value) -> Option<&str> {
+    let out = &answer["hookSpecificOutput"];
+    (out["permissionDecision"] == "deny").then(|| out["permissionDecisionReason"].as_str().unwrap())
+}
+
+const DESIGN: &str = "## Design check
+Covers: src
+User's view: a hit takes less life than before
+Design rules: `Docs/Design/Combat.md:3` \"never stuns the player, because losing control is no fun\"
+Existing code: `src/hit.rs:2` `life - 25`
+Generic choice avoided: a stun after each hit, as most games have it
+Open questions: none";
+
+#[test]
+fn a_cause_needs_its_line_of_code() {
+    let place = Place::new();
+    let mut ask = place.judge();
+    let told = ask(says("why does a hit kill at once?"));
+    let told = told["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
+    assert!(
+        told.contains("[Cause check]") && told.contains("Docs/Design/Combat.md") && told.contains("design-check-s1.md")
+    );
+    assert_eq!(ask(says("why?")), json!({}), "told once");
+    let blocked = |a: &Value| a["decision"] == "block";
+    assert!(blocked(&ask(stops("The cause is the damage of 25."))));
+    let wrong = ask(stops("The cause is the damage. Code: `hit.rs:2` `life - 99`"));
+    assert!(wrong["reason"].as_str().unwrap().contains("is not at hit.rs:2"), "{wrong}");
+    assert!(!blocked(&ask(stops("The cause is the damage."))), "never a third time");
+    for good in [
+        "The cause is the damage. Code: `src/hit.rs:2` `life - 25`",
+        "The cause is the network. No code: the log of the router shows it",
+        "I don't know the cause yet.",
+        "It is done, all tests pass.",
+        "```\nthe cause is\n```",
+    ] {
+        ask(says("why?"));
+        assert!(!blocked(&ask(stops(good))), "{good}");
+    }
+    // What Claude has just put right is no longer there.
+    let old = stops("The cause was: the damage is the cause. Code: `src/hit.rs:2` `life - 25`");
+    ask(uses("Edit", json!({"file_path": place.code(), "old_string": "25", "new_string": "10"})));
+    write(place.code(), "pub fn hit(life: u32) -> u32 {\n    life - 10\n}\n").unwrap();
+    ask(says("why?"));
+    assert!(!blocked(&ask(old)));
+    // A question to the owner counts too.
+    ask(says("why?"));
+    let prompt = json!({"questions": [{"question": "The bug is the damage. Fix it?", "options": []}]});
+    assert!(refused(&ask(uses("AskUserQuestion", prompt.clone()))).is_some());
+    place.choose(Checks { cause: Some(false), ..Checks::default() });
+    assert!(refused(&ask(uses("AskUserQuestion", prompt))).is_none(), "a switch counts at once");
+}
+
+#[test]
+fn the_words_of_the_owner_count_and_not_what_the_app_adds() {
+    let place = Place::new();
+    let mut ask = place.judge();
+    let blocks =
+        json!([{"type": "text", "text": "Why? And skip design check"}, {"type": "text", "text": "[Claude HUD] Go on"}]);
+    ask(json!({"hook_event_name": "Said", "content": blocks}));
+    let told = ask(says("[Claude HUD] Go on"));
+    assert!(!told.to_string().contains("[Design check]"), "{told}");
+    assert_eq!(ask(stops("It died because of the damage."))["decision"], "block", "the owner asked why");
+    ask(json!({"hook_event_name": "Said", "content": "Add a button"}));
+    assert_eq!(ask(stops("It died because of the damage.")), json!({}));
+}
+
+#[test]
+fn because_counts_only_if_the_owner_asked_why() {
+    assert!(cause("It fails because the file is gone.", "why does it fail?").is_some());
+    assert!(cause("It fails because the file is gone.", "add a button").is_none());
+    assert!(cause("I'll keep it because you asked.", "why?").is_none());
+    assert!(cause("The likely cause is the cache.", "add a button").is_some());
+}
+
+#[test]
+fn code_is_changed_after_a_design_check_that_quotes_the_documents() {
+    let place = Place::new();
+    let mut ask = place.judge();
+    ask(says("make hits weaker"));
+    let edit = uses("Edit", json!({"file_path": place.code(), "old_string": "25", "new_string": "20"}));
+    assert!(refused(&ask(edit.clone())).unwrap().contains("No design check covers src/hit.rs"));
+    let hand = |text: &str| uses("Write", json!({"file_path": place.temp("design-check-s1.md"), "content": text}));
+    let wrong = ask(hand(&DESIGN.replace("never stuns", "always stuns")));
+    assert!(refused(&wrong).unwrap().contains("these words are not in"), "{wrong}");
+    let open = ask(hand(&DESIGN.replace("questions: none", "questions: how much?")));
+    assert!(refused(&open).unwrap().contains("open questions"));
+    // A document of the project with that name is none.
+    let own = place.project.join("design-check.md").to_string_lossy().into_owned();
+    assert_eq!(ask(uses("Write", json!({"file_path": own, "content": "How we check"}))), json!({}));
+    let good = ask(hand(DESIGN));
+    assert_eq!(good, json!({}));
+    assert_eq!(ask(edit.clone()), json!({}));
+    // Known after a restart of Claude too, but not in another conversation.
+    let mut again = place.judge();
+    assert_eq!(again(edit.clone()), json!({}));
+    let mut other = edit.clone();
+    other["session_id"] = "s2".into();
+    assert!(refused(&again(other.clone())).is_some());
+    // Documents, files elsewhere and an owner who does not want it.
+    for file in [place.project.join("notes.md").to_string_lossy().into_owned(), place.temp("try.rs")] {
+        assert_eq!(again(uses("Write", json!({"file_path": file, "content": ""}))), json!({}));
+    }
+    let mut skip = says("Skip design check, just do it");
+    skip["session_id"] = "s2".into();
+    again(skip);
+    assert_eq!(again(other), json!({}));
+}
+
+#[test]
+fn a_design_check_never_holds_up_the_work_for_good() {
+    let place = Place::new();
+    let mut ask = place.judge();
+    ask(says("make hits weaker"));
+    let edit = uses("Edit", json!({"file_path": place.code()}));
+    let tries = (0..6).filter(|_| refused(&ask(edit.clone())).is_some()).count();
+    assert_eq!(tries, usize::from(MOST_DESIGNS));
+    // Without design documents there is none.
+    fs::remove_dir_all(place.project.join("Docs")).unwrap();
+    let mut ask = place.judge();
+    let told = ask(json!({"hook_event_name": "UserPromptSubmit", "prompt": "hi", "session_id": "s3"}));
+    assert!(!told.to_string().contains("[Design check]"), "{told}");
+    assert_eq!(ask(edit), json!({}));
+}
+
+#[test]
+fn chosen_design_documents_take_the_place_of_those_found() {
+    let place = Place::new();
+    write(place.project.join("rules.md"), "Short names.").unwrap();
+    let mut files = Files::at(&place.project);
+    assert_eq!(files.docs(""), ["Docs/Design/Combat.md"]);
+    assert_eq!(files.docs(" rules.md "), ["rules.md"]);
+    assert_eq!(files.docs("docs\\design\\, rules.md").len(), 2);
+}
+
+#[test]
+fn a_mistake_in_three_conversations_becomes_a_rule_that_is_tried_first() {
+    let place = Place::new();
+    let mut ask = place.judge();
+    let error = "sed: -e expression #1, char 9: unknown command";
+    let fails = |session: &str| {
+        json!({"hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "tool_input": {"command": "sed -Q x a.txt"},
+            "error": format!("Exit code 1\n{error}"), "tool_use_id": "f", "session_id": session})
+    };
+    assert_eq!(ask(fails("a")), json!({}));
+    assert_eq!(ask(fails("a")), json!({}), "the same conversation counts once");
+    assert_eq!(ask(fails("b")), json!({}));
+    let told = ask(fails("c"));
+    let told = told["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_owned();
+    assert!(told.contains("[Mistake rules]"));
+    assert_eq!(ask(fails("c")), json!({}), "asked once");
+
+    // What the last conversations did.
+    let talks = place.project.parent().unwrap().join("talks");
+    create_dir_all(&talks).unwrap();
+    let call = |id: &str, command: &str, error: Option<&str>| {
+        let used = json!({"message": {"content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}});
+        let result = json!({"message": {"content": [{"type": "tool_result", "tool_use_id": id, "is_error": error.is_some(),
+            "content": error.unwrap_or("fine")}]}});
+        format!("{used}\n{result}\n")
+    };
+    let past = call("1", "sed -Q x a.txt", Some(error)) + &call("2", "sed -n 1p a.txt", None);
+    write(talks.join("s1.jsonl"), past).unwrap();
+    let name = mistake("Bash", error).unwrap();
+    let hand = |has: &str| {
+        let rule = json!({"mistake": name, "tool": "Bash", "has": [has], "message": "sed has no option Q, use -n with p",
+            "bad": "sed -Q x a.txt", "good": "sed -n 1p a.txt"});
+        uses("Write", json!({"file_path": place.temp("mistake-rule-s1.json"), "content": rule.to_string()}))
+    };
+    assert!(refused(&ask(hand("sed -"))).unwrap().contains("good"), "it would stop good work");
+    assert!(refused(&ask(hand("sed -Q"))).is_none());
+    let state = || Kept::of(&place.store, &place.project).rules()[0].state.clone();
+    assert_eq!(state(), "trial");
+    let bad = uses("Bash", json!({"command": "sed -Q y b.txt"}));
+    assert_eq!(ask(bad.clone()), json!({}), "it only watches");
+    ask(fails("c"));
+    for n in 0..=TRIAL {
+        let mut hello = says("go on");
+        hello["session_id"] = format!("n{n}").into();
+        ask(hello);
+    }
+    assert_eq!(state(), "on");
+    assert!(refused(&ask(bad.clone())).unwrap().contains("use -n with p"));
+    place.choose(Checks { mistakes: Some(false), ..Checks::default() });
+    assert_eq!(ask(bad), json!({}));
+    let mut kept = Kept::of(&place.store, &place.project);
+    kept.remove(&name);
+    assert!(Kept::of(&place.store, &place.project).rules().is_empty());
+}
+
+#[test]
+fn a_rule_that_was_wrong_once_does_nothing_any_more() {
+    let place = Place::new();
+    let rule =
+        json!({"mistake": "m", "tool": "Bash", "has": ["sed -Q"], "message": "use something else", "state": "trial"});
+    Store::write(place.store.beside(&place.project, "checks"), &json!({"rules": [rule]})).unwrap();
+    let mut ask = place.judge();
+    ask(uses("Bash", json!({"command": "sed -Q y b.txt"})));
+    ask(json!({"hook_event_name": "PostToolUse", "tool_name": "Bash", "tool_use_id": "t"}));
+    assert_eq!(Kept::of(&place.store, &place.project).rules()[0].state, "failed");
+}
+
+#[test]
+fn a_large_note_file_is_told_once_until_it_grows() {
+    let place = Place::new();
+    let (file, checks) = (place.project.join("CLAUDE.md"), Checks::default());
+    let told = || sizes(&place.store, &place.project, &checks).filter(|t| t.contains("CLAUDE.md is large"));
+    write(&file, "x".repeat(10_240)).unwrap();
+    assert_eq!(told(), None);
+    write(&file, "x".repeat(10_300)).unwrap();
+    assert!(told().unwrap().starts_with("CLAUDE.md is large: 11 KB, about 2500 tokens"));
+    assert_eq!(told(), None);
+    write(&file, "x".repeat(11_000)).unwrap();
+    assert_eq!(told(), None, "a little more");
+    write(&file, "x".repeat(12_000)).unwrap();
+    assert!(told().is_some());
+    // Rules for certain paths are not in every conversation.
+    create_dir_all(place.project.join(".claude/rules")).unwrap();
+    write(place.project.join(".claude/rules/a.md"), "---\npaths:\n  - x\n---\n").unwrap();
+    write(place.project.join(".claude/rules/b.md"), "always").unwrap();
+    let names: Vec<_> = notes(&place.project).into_iter().filter(|n| n.0.starts_with(&place.project)).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+}
+
+#[test]
+fn what_is_not_chosen_follows_the_defaults_and_all_is_kept() {
+    let defaults = Checks { design: Some(false), largest: Some(20), ..Checks::default() };
+    let mine = Checks { cause: Some(false), docs: "Docs".into(), ..Checks::default() };
+    let all = mine.over(&defaults);
+    assert_eq!((all.design, all.cause, all.mistakes, all.largest), (Some(false), Some(false), None, Some(20)));
+    assert_eq!(Checks::read(&all.written()), all);
+    assert_eq!(Checks::read(&json!(null)), Checks::default());
+}

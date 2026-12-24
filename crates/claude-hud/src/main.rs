@@ -8,6 +8,7 @@ mod autorun;
 mod away;
 mod changes;
 mod chat;
+mod checks;
 mod clawd;
 mod commands;
 mod face;
@@ -63,6 +64,7 @@ fn main() -> eframe::Result {
         }
         // Holds the conversations: `docs/KEEPER.md`.
         Some("--keep") => {
+            claude_link::judge_with(checks::judge);
             if let Some(pipe) = std::env::args().nth(2) {
                 let (tx, clicks) = std::sync::mpsc::channel();
                 let tray = claude_link::tray::Tray::new(icon::drawn, tx);
@@ -80,6 +82,7 @@ fn main() -> eframe::Result {
     }
     // SAFETY: nothing else runs yet.
     unsafe { claude_link::leave_parent_session() };
+    claude_link::judge_with(checks::judge);
     let mut start = Start::default();
     // Asked now: once the file has another name, Windows may tell that one.
     let own = std::env::current_exe().ok();

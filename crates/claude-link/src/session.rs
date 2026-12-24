@@ -3,6 +3,7 @@
 use crate::{
     Ask, Event,
     job::{Family, Job},
+    judge,
     link::Link,
     request,
 };
@@ -78,6 +79,8 @@ pub struct Options {
     pub extra_args: Vec<String>,
     /// All of it; empty: ours.
     pub env: Vec<(String, String)>,
+    /// For [`crate::judge_with`]: what its judge has to know. `Null`: Claude's steps are not checked.
+    pub checks: Value,
 }
 
 const REMOTE: &str = "remote";
@@ -105,6 +108,7 @@ pub(crate) struct Process {
     _job: Job,
     family: Family,
     out: Sender<Out>,
+    judge: Option<judge::Desk>,
 }
 
 impl Process {
@@ -166,8 +170,17 @@ impl Process {
         let (lines_in, inbox) = channel();
         let errors = thread::spawn(move || tail(stderr));
         let refuse = out.clone();
+        let judge = judge::start(&o.checks, {
+            let out = out.clone();
+            move |answer| drop(out.send(Out::Line(answer)))
+        });
+        let desk = judge.clone();
         thread::spawn(move || {
             read_lines(stdout, |line| {
+                // Between Claude and the judge: nobody else has to see it.
+                if judge.as_ref().is_some_and(|j| j.takes(line)) {
+                    return;
+                }
                 if line.contains("control_request")
                     && let Event::Unknown(v) = Event::parse(line)
                     && v["type"] == "control_request"
@@ -182,9 +195,12 @@ impl Process {
             let _ = lines_in.send(Raw::Exited(errors.join().unwrap_or_default()));
         });
 
-        let process = Process { child, _job: job, family: Family::default(), out };
+        let process = Process { child, _job: job, family: Family::default(), out, judge: desk };
         // Not the option `--prompt-suggestions`: a version without it would not start.
-        let wishes = if o.suggest { json!({"promptSuggestions": true}) } else { json!({}) };
+        let mut wishes = if o.suggest { json!({"promptSuggestions": true}) } else { json!({}) };
+        if process.judge.is_some() {
+            wishes["hooks"] = judge::hooks();
+        }
         process.send(request::control("hud-0", "initialize", wishes));
         Ok((process, inbox))
     }
@@ -194,6 +210,7 @@ impl Process {
     }
 
     pub fn send(&self, line: Value) {
+        self.judge.iter().for_each(|j| j.sees(&line));
         let _ = self.out.send(Out::Line(line));
     }
 

@@ -16,6 +16,7 @@ serde_json = { version = "1.0.157", features = ["preserve_order"] }
 png = "0.18"
 similar = "3"
 alacritty_terminal = "0.26"
+regex = "1"
 
 [build-dependencies]
 png = "0.18"

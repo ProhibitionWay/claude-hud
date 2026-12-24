@@ -7204,3 +7204,97 @@ fn both_looks_tell_the_same() {
     }
     crate::theme::apply(&egui::Context::default(), Default::default());
 }
+
+#[test]
+fn the_checks_are_on_the_settings_page_and_follow_the_defaults() {
+    let (dir, [one, _]) = folders(["one", "two"]);
+    std::fs::write(one.join("CLAUDE.md"), "x".repeat(30_000)).unwrap();
+    let store = Store(Some(dir.path().join("kept")));
+    let rule =
+        json!({"mistake": "Bash: sed", "tool": "Bash", "has": ["sed -Q"], "message": "sed has no Q", "state": "on"});
+    Store::write(store.beside(&one, "checks"), &json!({"rules": [rule]})).unwrap();
+    for (look, ..) in crate::theme::Look::ALL {
+        let mut w = window(Start { cwd: one.clone(), store: store.clone(), ..no_claude() });
+        crate::theme::wear(&w.ctx, look);
+        w.get_by_label("Project settings").click();
+        w.run_steps(12);
+        assert!(w.query_by_label("Cause check").is_none(), "the page stays short");
+        w.get_by_label("CHECKS  ·  all on  ·  1 too large  ·  1 from mistakes").click();
+        w.run_steps(12);
+        for text in
+            ["Design check", "Cause check", "Mistake rules", "Large note files", "Too large from", "Design documents"]
+        {
+            assert!(w.query_all_by_label(text).count() > 0, "{look:?}: {text}");
+        }
+        assert!(w.query_by_label_contains("CLAUDE.md is large: 30 KB").is_some(), "{look:?}");
+        assert!(w.query_by_label_contains("Mistake rule, on: sed has no Q").is_some(), "{look:?}");
+    }
+    let mut w = window(Start { cwd: one.clone(), store: store.clone(), ..no_claude() });
+    w.get_by_label("Project settings").click();
+    w.run_steps(12);
+    w.get_by_label_contains("CHECKS").click();
+    w.run_steps(12);
+    let row = |w: &Harness<'static, Window>, name: &str| {
+        w.get_by_role_and_label(egui::accesskit::Role::ComboBox, name).scroll_to_me();
+    };
+    row(&w, "Cause check");
+    w.run_steps(12);
+    w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Cause check").click();
+    w.run_steps(12);
+    // The list lies on top of the page.
+    w.get_all_by_label("Off").last().unwrap().click();
+    w.run_steps(12);
+    assert_eq!(store.project(&one).checks.cause, Some(false), "saved at once");
+    assert_eq!(store.project(&one).checks.design, None);
+    assert!(w.query_by_label_contains("3 of 4 on").is_some());
+    w.get_by_label("Remove").scroll_to_me();
+    w.run_steps(12);
+    w.get_by_label("Remove").click();
+    w.run_steps(12);
+    assert!(w.query_by_label_contains("sed has no Q").is_none());
+    crate::theme::apply(&egui::Context::default(), Default::default());
+}
+
+/// Uses a little Haiku. The checks answer the real Claude, and the hooks of the project run beside them.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_the_checks_speak_with_claude_beside_the_hooks_of_the_project() {
+    claude_link::judge_with(crate::checks::judge);
+    let (dir, [cwd, _]) = folders(["game", "other"]);
+    let store = Store(Some(dir.path().join("kept")));
+    std::fs::create_dir_all(cwd.join("Design")).unwrap();
+    std::fs::create_dir_all(cwd.join(".claude")).unwrap();
+    std::fs::write(
+        cwd.join("Design/Combat.md"),
+        "A hit never stuns the player. A hit takes 10 of the life, so that a fight lasts ten hits.\n",
+    )
+    .unwrap();
+    std::fs::write(cwd.join("hit.py"), "def hit(life):\n    return life - 25\n").unwrap();
+    let hook = |c: &str| json!([{"hooks": [{"type": "command", "command": c}]}]);
+    let hook =
+        json!({"hooks": {"PreToolUse": hook("echo x >> own-hook.txt"), "UserPromptSubmit": hook("cat > prompt.txt")}});
+    std::fs::write(cwd.join(".claude/settings.json"), hook.to_string()).unwrap();
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: cwd.clone(),
+        store,
+        model: Some("haiku".into()),
+        say: Some(
+            "In hit.py change 25 to 10 with the Edit tool. Then answer with one sentence that starts with \"The cause is\": why did a hit take so much life?".into(),
+        ),
+        extra_args: ["--setting-sources", "project"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    wait(&mut w, |a| !a.chat.busy && !a.chat.items.is_empty());
+    let log = std::fs::read_to_string(dir.path().join("kept/checks/log.txt")).unwrap_or_default();
+    println!("{:?}\n{:?}\n{log}", texts(&w.state().chat), notes(&w.state().chat));
+    assert!(std::fs::read_to_string(cwd.join("hit.py")).unwrap().contains("10"));
+    assert!(log.contains("| DESIGN |"), "a design check was handed in");
+    assert!(log.contains("| CAUSE"), "the end of the turn was looked at");
+    assert!(cwd.join("own-hook.txt").exists(), "the project's own hook ran too");
+    let prompt: serde_json::Value = serde_json::from_slice(&std::fs::read(cwd.join("prompt.txt")).unwrap()).unwrap();
+    println!("{}", prompt["prompt"]);
+    // Why `claude_link::SAID` exists. If this fails, Claude Code shows the whole message now.
+    assert!(prompt["prompt"].as_str().unwrap().starts_with("[Claude HUD]"));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}

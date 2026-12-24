@@ -7,6 +7,7 @@ use crate::{
     attach,
     autorun::{self, Auto, Mode},
     chat::Detail,
+    checks::{self, Checks},
     options::Options,
     rules::{self, Rules},
     servers::{self, Server},
@@ -44,6 +45,8 @@ pub struct Choices {
     pub servers: BTreeMap<String, bool>,
     /// Added to those of the defaults and of Claude's own settings.
     pub rules: Rules,
+    /// What the app looks at while Claude works.
+    pub checks: Checks,
     /// Remote Control: answering from the phone.
     pub remote: Option<bool>,
     /// Only the project's own: they are chosen beside its chat.
@@ -96,6 +99,7 @@ impl Choices {
             skills: switches("skills"),
             servers: switches("mcp_servers"),
             rules: Rules::read(&v["rules"]),
+            checks: Checks::read(&v["checks"]),
             remote: v["remote_control"].as_bool(),
             options: Options::read(&v["options"]),
             admin: v["admin"] == true,
@@ -108,6 +112,7 @@ impl Choices {
         let detail = self.detail.map(Detail::name);
         json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail,
             "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents, "skills": self.skills, "mcp_servers": self.servers, "rules": self.rules.written(),
+            "checks": self.checks.written(),
             "remote_control": self.remote, "options": self.options.written(), "admin": self.admin, "name": self.name, "titled": self.titled})
     }
 
@@ -129,6 +134,7 @@ impl Choices {
             skills,
             servers,
             rules: self.rules.and(&defaults.rules),
+            checks: self.checks.over(&defaults.checks),
             remote: self.remote.or(defaults.remote),
             options: self.options.clone(),
             admin: self.admin,
@@ -226,13 +232,18 @@ impl Store {
     }
 
     fn file(&self, project: &Path) -> Option<PathBuf> {
+        self.beside(project, "projects")
+    }
+
+    /// A file for this project in that folder of ours.
+    pub fn beside(&self, project: &Path, folder: &str) -> Option<PathBuf> {
         let plain = crate::window::plain(project);
         // FNV-1a: has to stay the same in every version of the app. The name is only for people.
         let hash =
             plain.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
         let name: String =
             name_of(project).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).take(40).collect();
-        Some(self.0.as_ref()?.join("projects").join(format!("{name}-{hash:016x}.json")))
+        Some(self.0.as_ref()?.join(folder).join(format!("{name}-{hash:016x}.json")))
     }
 
     fn read(file: Option<PathBuf>) -> Option<Value> {
@@ -240,7 +251,7 @@ impl Store {
     }
 
     /// First beside it: a crash must not leave half a file.
-    fn write(file: Option<PathBuf>, v: &Value) -> io::Result<()> {
+    pub fn write(file: Option<PathBuf>, v: &Value) -> io::Result<()> {
         let Some(file) = file else { return Ok(()) };
         fs::create_dir_all(file.parent().unwrap_or(&file))?;
         let new = file.with_extension("new");
@@ -517,10 +528,19 @@ pub struct Page {
     /// Unfolds the rules, once.
     pub show_rules: bool,
     pub servers: servers::Pane,
+    /// What the checks have to show of this project.
+    pub looked: Option<checks::Looked>,
     /// The owner is asked whether "Get it done" is to be on.
     pub sure: bool,
     rule: rules::Draft,
     search: String,
+}
+
+impl Page {
+    /// Of a project.
+    pub fn of(looked: checks::Looked) -> Page {
+        Page { looked: Some(looked), ..Page::default() }
+    }
 }
 
 pub enum Click {
@@ -643,6 +663,11 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
         page.sure = !yes && !no;
     }
     ui.add_space(10.0);
+    let title = checks::title(page.looked.as_ref(), &now.checks);
+    section(ui, "checks", title, None, |ui| {
+        checks::show(ui, page.looked.as_mut(), &mut choices.checks, defaults.map(|d| &d.checks));
+    });
+    ui.add_space(10.0);
     let ours = defaults.map(|d| ("the app's defaults".to_owned(), d.rules.clone()));
     let others: Vec<_> = ours.into_iter().chain(known.rules.iter().cloned()).collect();
     let in_project = defaults.is_some();
@@ -665,7 +690,7 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
     click.or(ask.flatten().map(Click::Servers))
 }
 
-fn on_off(on: bool) -> &'static str {
+pub fn on_off(on: bool) -> &'static str {
     if on { "On" } else { "Off" }
 }
 
@@ -676,7 +701,7 @@ fn section<R>(ui: &mut Ui, id: &str, title: String, open: Option<bool>, body: im
 }
 
 /// One line with a dropdown. `options`: value, what is shown, what it is about.
-fn pick(
+pub fn pick(
     ui: &mut Ui,
     name: &str,
     about: &str,

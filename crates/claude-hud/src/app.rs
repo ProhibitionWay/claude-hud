@@ -6,7 +6,7 @@ use crate::{
     away::{self, Seen},
     changes::{self, Click},
     chat::{Chat, Detail, Do, Item, Shell, Waiting},
-    clawd,
+    checks, clawd,
     commands::{self, Action},
     find::{self, Find, Scope},
     gauges,
@@ -1674,6 +1674,7 @@ impl App {
             permission_mode: mode.or(wants.mode),
             effort: wants.effort,
             suggest: !self.start.no_suggestions,
+            checks: checks::about(&self.start.store, &self.start.cwd),
             extra_args: tools
                 .chain(skills)
                 .chain(wants.options.args())
@@ -2356,7 +2357,8 @@ impl App {
         self.want_focus = true;
         if self.page.take().is_none() {
             self.changes = None;
-            self.page = Some(Page::default());
+            let looked = checks::Looked::at(&self.start.store, &self.start.cwd);
+            self.page = Some(Page::of(looked));
             self.read_known();
         }
     }
@@ -2613,7 +2615,15 @@ impl App {
         }
         if let Some(s) = &self.session {
             s.send(message);
+            let first = self.chat.items.is_empty();
             self.chat.said(&text, sent, uuid);
+            // Not before: a chat with something in it no longer shows its welcome.
+            if first
+                && command.is_none()
+                && let Some(large) = checks::sizes(&self.start.store, &self.start.cwd, &self.wants().checks)
+            {
+                self.chat.note(large, false);
+            }
         }
     }
 

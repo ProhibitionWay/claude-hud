@@ -21,6 +21,8 @@ Every turn re-reads the whole context, so cost = turns x context size. Never sav
 - **Short output:** a noisy or long command writes to a log file; show the exit code and the lines that matter. Never
   open a saved tool-result file whole. Filter process and window listings by name. `find` and `grep -r` must prune the
   never-read folders (Grep and Glob already skip git-ignored ones).
+- **No false alarms:** a command that only looks something up must not end as failed because it found nothing: end it with
+  `|| true` (PowerShell: `exit 0`). Never do this with a build, a test or another check, and never hide a real error.
 - **Images stay in context:** take a screenshot only when text can't answer, one at a time, cropped or small.
 - **No polling:** run long jobs in the background and wait for the notice.
 - **Do the work in this session.** No subagents (owner's decision), except `web-fetch` for reading a web page.

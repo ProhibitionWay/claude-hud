@@ -3,14 +3,12 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.48.1 (text: `select.rs`); admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.48.2 (text: `select.rs`); admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
 
 **The owner works on this app inside this app** (since 2026-12-23): the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1` does it, `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).
 
 ## Next steps
-0. Less red (owner, 2026-12-24): a failed step is amber, a refused one grey (`chat::outcome`, `view::went`): built, in no release yet. Still to do:
-   the rule against false alarms in `~/.claude/CLAUDE.md` "Short output" and our copy in `CLAUDE.md`; note for OmicronVega; then release v0.48.2 and put it into the owner's app (yes given 2026-12-24): `tools/release.ps1`, then `tools/update.ps1 -Exe ~/Downloads/claude-hud.exe -From target/publish/release/claude-hud.exe`. No build beside the tests.
 1. **What the owner saw** while using the app comes first; the rest of the phone test is under "Not checked".
 2. "Gaps found" in `docs/PARITY.md`, if the owner names one. Nothing is to be moved around (owner).
 
@@ -37,7 +35,7 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
   `desk.rs` + `desk/` hidden programs (`window_open`, `_read`, `_do`, `_look`, `_close`; `--desk-helper`).
 
 ## Git
-- Rules in `CLAUDE.md`. News for the collaborator's Claude: `docs/NOTE-FOR-OMICRONVEGA.md`; they see it once `main` is pushed.
+- Rules in `CLAUDE.md`. News for the collaborator's Claude: `docs/NOTE-FOR-OMICRONVEGA.md`.
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.

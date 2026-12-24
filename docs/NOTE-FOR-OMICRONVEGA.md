@@ -20,6 +20,7 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.48.2: a failed step of Claude is amber and a refused or skipped one grey, in every look (`chat::outcome`, `view::went`); red is only for what the user has to know. New rule in `CLAUDE.md`, "No false alarms".
 - v0.48.1: `offers_to_stop` closed real questions that only mentioned "new session" or "wrap up" (10 of 11 with ProhibitionWay). Now only what the question asks counts (`asked_in`) and the label of the recommended option, not its description. Keep the new cases in the test.
 - v0.48.0: your user's commit `407a15d` (no more questions about a wrap-up), and the tool `code` for Claude in Unreal projects: C++ by name instead of grep and Read (`crates/claude-media/src/code/`). Folders without a `.uproject` don't get it. On a busy PC the terminal tests time out: `cargo test -- --test-threads=4`.
 - v0.47.0: your user's branch `omicronvega` up to `8d5a1b1`: Enter and the arrow down in questions, the skills line, `release.rs`.

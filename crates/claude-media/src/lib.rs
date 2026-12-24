@@ -1,7 +1,8 @@
 //! Pictures and videos. `look` makes the small images Claude asks for, `desk` runs programs where nobody sees them,
-//! `server` offers both to Claude over MCP.
+//! `code` finds C++ in Unreal projects, `server` offers all to Claude over MCP.
 
 mod attach;
+mod code;
 mod desk;
 mod look;
 mod server;
@@ -9,6 +10,7 @@ mod video;
 mod voice;
 
 pub use attach::{Attachment, attach_file, attach_pixels, preview, preview_file, size, size_of_file};
+pub use code::Code;
 pub use desk::{Desk, helper as desk_helper};
 pub use look::{Look, Seen, look};
 pub use server::serve;

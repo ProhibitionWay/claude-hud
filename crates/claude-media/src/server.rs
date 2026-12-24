@@ -1,6 +1,6 @@
 //! The MCP server behind Claude's `look` and `window_` tools: JSON lines on stdin and stdout.
 
-use crate::{Desk, Look, look};
+use crate::{Code, Desk, Look, code, look};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
 use std::{
@@ -12,7 +12,8 @@ const USE: &str = "To see a picture or video file, use `look` in place of Read: 
     fewer tokens. Start small, then ask for a region or a time if you need detail.";
 
 /// Answers until the input ends. `helper` is a program that runs [`crate::desk_helper`] when started with `--desk-helper`.
-pub fn serve(from: impl BufRead, mut to: impl Write, helper: &Path) -> io::Result<()> {
+/// `code`: only with an Unreal project, as each tool costs tokens.
+pub fn serve(from: impl BufRead, mut to: impl Write, helper: &Path, mut code: Option<Code>) -> io::Result<()> {
     let mut desk = None;
     for line in from.split(b'\n') {
         let Ok(v) = serde_json::from_slice::<Value>(&line?) else { continue };
@@ -25,15 +26,16 @@ pub fn serve(from: impl BufRead, mut to: impl Write, helper: &Path) -> io::Resul
                     "protocolVersion": v["params"]["protocolVersion"],
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "hud", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": USE,
+                    "instructions": if code.is_some() { format!("{USE}{}", code::USE) } else { USE.into() },
                 });
             }
             Some("ping") => reply["result"] = json!({}),
-            Some("tools/list") => reply["result"] = json!({"tools": tools()}),
+            Some("tools/list") => reply["result"] = json!({"tools": tools(code.is_some())}),
             Some("tools/call") => {
                 let args = &v["params"]["arguments"];
                 let done = match v["params"]["name"].as_str() {
                     Some("look") => call(args),
+                    Some("code") if let Some(code) = &mut code => code.call(args),
                     Some(name) if name.starts_with("window_") => on_desk(&mut desk, helper, name, args),
                     _ => Err("unknown tool".into()),
                 };
@@ -69,8 +71,8 @@ fn on_desk(desk: &mut Option<Desk>, helper: &Path, name: &str, args: &Value) -> 
     reply
 }
 
-fn tools() -> Value {
-    json!([
+fn tools(unreal: bool) -> Value {
+    let mut tools = json!([
         look_tool(),
         {
             "name": "window_open",
@@ -122,7 +124,11 @@ fn tools() -> Value {
             "description": "End all programs opened with window_open.",
             "inputSchema": {"type": "object", "properties": {}}
         }
-    ])
+    ]);
+    if let Some(list) = tools.as_array_mut().filter(|_| unreal) {
+        list.push(code::tool());
+    }
+    tools
 }
 
 fn look_tool() -> Value {

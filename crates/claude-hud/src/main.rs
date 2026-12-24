@@ -54,7 +54,10 @@ fn main() -> eframe::Result {
     match std::env::args().nth(1).as_deref() {
         Some("--look-server") => {
             if let Ok(exe) = std::env::current_exe() {
-                let _ = claude_media::serve(std::io::stdin().lock(), std::io::stdout().lock(), &exe);
+                // Claude starts it in the folder of the project.
+                let keep = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("claude-hud"));
+                let code = std::env::current_dir().ok().zip(keep).and_then(|(d, k)| claude_media::Code::open(&d, &k));
+                let _ = claude_media::serve(std::io::stdin().lock(), std::io::stdout().lock(), &exe, code);
             }
             return Ok(());
         }

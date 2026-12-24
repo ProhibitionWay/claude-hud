@@ -30,7 +30,8 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - Smaller files: `docs/archive/2026-12-23.md`, "Smaller files".
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
   `failed.json`); `window.rs` `watch_versions`; `app.rs` `update`, `move_over`. Fake Claude for tests: `tests/fixtures/fake_claude.rs`.
-- `crates/claude-media`: `look.rs` small image from a picture or video, `video.rs` frames, `server.rs` MCP,
+- `crates/claude-media`: `look.rs` small image from a picture or video, `video.rs` frames, `server.rs` MCP, `code/` the `code` tool,
+  only in Unreal projects (names in the index of the engine change: raise `VERSION` in `engine.rs`),
   `desk.rs` + `desk/` hidden programs (`window_open`, `_read`, `_do`, `_look`, `_close`; `--desk-helper`).
 
 ## Git
@@ -44,13 +45,13 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - Closing the real app (keeper, setting, icon): `pwsh -File tools/close.ps1`; its own `--home`, so the owner's chats are safe.
 
 ## Not checked
+- `code` in real Unreal sessions (in no release yet): compare usage.
 - The "Admin" switch with a real yes to Windows: `docs/KEEPER.md`, "Real check".
 - Voice with real speech: Windows' "Online speech recognition" was still off on 2026-12-23.
 - More by hand: the archive, "Handoff, v0.34.0" and "Not checked, v0.21.0"; end of `docs/KEEPER.md`.
 
 ## Known gaps
-- A program that only just started can outlive its closed terminal: 16 of 640 with 128 terminals at once, and it fails a terminal test now and
-  then beside the other checks. A longer wait (`SETTLED`, 1.5 s: 7 of 640) is no cure; ending its conhost isn't either.
+- Terminal tests time out on a busy PC (a game): `cargo test -- --test-threads=4`. Leftovers: `docs/archive/2026-12-24.md`.
 - `docs/archive/2026-12-23.md`, "Handoff, v0.19.0" and "Handoff, v0.34.0".
 
 ## Open questions (for the owner)

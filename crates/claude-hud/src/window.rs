@@ -7,7 +7,7 @@ use crate::{
     history::{self, Hit},
     intro,
     overview::{self, Row},
-    release::{self, Found, News},
+    release::{self, News, Release},
     servers::{Ask, Server},
     settings::{self, Choices, Known, Page},
     theme, view,
@@ -67,10 +67,8 @@ enum Msg {
     Show(Option<PathBuf>),
     /// Another exe of the app is where ours was started from.
     Newer,
-    /// Time to look for a newer version of the app.
-    AskNews,
-    /// What is released or new in the source of the app. `None`: no network.
-    Released(Option<Found>),
+    /// The newest version of the app that is released.
+    Released(Option<Release>),
     /// What came of the question for admin rights, for the tab with this key.
     Raised(u64, Result<(), String>),
 }
@@ -452,9 +450,6 @@ impl Window {
         if let Some(updater) = updater {
             w.watch_versions(updater);
         }
-        if w.releases.asks() {
-            w.watch_news(release::EVERY);
-        }
         w.find_projects();
         w.held = w.hosts().flat_map(claude_link::Host::list).collect();
         w.held.retain(|k| !k.taken);
@@ -561,22 +556,8 @@ impl Window {
         });
     }
 
-    /// Asks by itself, however long nobody touches the window.
-    pub fn watch_news(&self, every: Duration) {
-        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        thread::spawn(move || {
-            loop {
-                thread::sleep(every);
-                if tx.send(Msg::AskNews).is_err() {
-                    return;
-                }
-                ctx.request_repaint();
-            }
-        });
-    }
-
-    /// Asks whether a newer version of the app is there: when the app opens, when its window is chosen again, when another
-    /// project is, and from time to time (`watch_news`).
+    /// Asks whether a newer version of the app is released. Without a timer: when the app opens, when its window is chosen
+    /// again, and when another project is.
     fn ask_news(&mut self) {
         let Some(source) = self.releases.due() else { return };
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
@@ -588,21 +569,6 @@ impl Window {
 
     /// Only tells it. To bring it in is work for Claude, when the owner wants it.
     fn tell_news(&mut self, ui: &mut Ui) {
-        if let Some(new) = self.releases.shown_work().cloned() {
-            let r = ui.menu_button(RichText::new("New commits on GitHub").color(theme::good()), |ui| {
-                if let Some(page) = &new.page
-                    && ui.button("What is new (GitHub)").clicked()
-                {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(page));
-                }
-                if ui.button("Hide until the next one").clicked() {
-                    self.releases.hidden_work.clone_from(&new.commit);
-                }
-            });
-            let about = "The source of Claude HUD has commits that you don't have. Nothing changes by itself: \
-                         tell Claude \"get latest\" when you want them";
-            r.response.on_hover_text(about);
-        }
         let Some(new) = self.releases.shown().cloned() else { return };
         let version = format!("v{}", claude_link::dotted(new.version));
         let r = ui.menu_button(RichText::new(format!("{version} is out")).color(theme::good()), |ui| {
@@ -1327,17 +1293,8 @@ impl Window {
                 }),
                 Msg::Show(folder) => self.come_forward(folder),
                 Msg::Newer => self.newer = true,
-                Msg::AskNews => {
-                    self.releases.ask_again();
-                    self.ask_news();
-                }
                 // Without a network what was known stays.
-                Msg::Released(None) => {}
-                Msg::Released(Some(found)) => {
-                    if self.releases.take(found) {
-                        self.shared.notify.give(&self.ctx, self.pane.id);
-                    }
-                }
+                Msg::Released(now) => self.releases.latest = now.or(self.releases.latest.take()),
                 Msg::Raised(key, told) => {
                     let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
                     if let Some(p) = panes.flat_map(|p| &mut p.open).find(|p| p.key == key) {
@@ -2369,7 +2326,6 @@ impl eframe::App for Window {
         storage.set_string("suggestions", (!self.shared.no_suggestions).to_string());
         storage.set_string("renew", self.base.renew.to_string());
         storage.set_string("hidden_release", self.releases.written());
-        storage.set_string("hidden_work", self.releases.hidden_work.clone());
         let drafts = if self.renewing.is_some() { self.drafts() } else { Vec::new() };
         let drafts: Vec<Value> = drafts.iter().map(|d| json!([d.0.to_string_lossy(), d.1])).collect();
         storage.set_string("drafts", Value::from(drafts).to_string());

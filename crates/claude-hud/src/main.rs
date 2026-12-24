@@ -194,7 +194,6 @@ fn main() -> eframe::Result {
             // Not for a picture, and not for an app that came as an exe.
             start.source = start.own.as_deref().filter(|_| start.shot.is_none()).and_then(release::source);
             start.hidden_release = text("hidden_release");
-            start.hidden_work = text("hidden_work");
             start.jarvis = cc.storage.and_then(|s| s.get_string("jarvis")).as_deref() != Some("false") || start.demo;
             let notify = cc.storage.and_then(|s| s.get_string("notify"));
             start.notify = notify.map(|n| notify::Notify::read(&n)).unwrap_or_default();

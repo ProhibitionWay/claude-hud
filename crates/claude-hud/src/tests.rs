@@ -5315,3 +5315,55 @@ fn two_clicks_take_the_word_and_three_the_paragraph() {
     assert_eq!(click(2).unwrap(), "bold");
     assert_eq!(click(3).unwrap(), "Some bold words here.");
 }
+
+/// How far this is above the lower edge of the conversation. Less than nothing: something covers it.
+fn room_below(w: &Harness<'static, Window>, last: &str) -> f32 {
+    let end = w.query_by_label(last).map(|n| n.rect().bottom());
+    end.map_or(f32::NEG_INFINITY, |end| w.state().shown_at.bottom() - end)
+}
+
+#[test]
+fn sending_goes_to_the_end_and_what_claude_does_never_covers_it() {
+    let all: Vec<String> = (0..120).map(|n| format!("Answer {n} says something.")).collect();
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    for look in [crate::theme::Look::Jarvis, crate::theme::Look::Terminal] {
+        let (_dir, mut w) = talk(&all, look);
+        assert!(room_below(&w, all[119]) >= 8.0, "{look:?}");
+        w.event(egui::Event::PointerMoved(egui::pos2(700.0, 200.0)));
+        w.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 900.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        });
+        w.run_steps(20);
+        assert!(w.query_by_label("Latest").is_some(), "{look:?}: scrolled up");
+        // Text that comes in leaves alone who reads further up.
+        w.state_mut().chat.live_text = "Not for now.".into();
+        w.run_steps(5);
+        assert!(w.query_by_label("Latest").is_some(), "{look:?}: still up");
+        w.state_mut().chat.live_text.clear();
+
+        w.state_mut().say("!exit".into());
+        w.run_steps(5);
+        assert!(w.query_by_label("Latest").is_none(), "{look:?}: at the end");
+
+        // What Claude does appears, and the answer grows. No picture shows the end covered.
+        w.state_mut().chat.said("My question.", Vec::new(), None);
+        w.run_steps(12);
+        let mut text = String::new();
+        for n in 0..10 {
+            text += &format!("Part {n}.\n\n");
+            w.state_mut().chat.live_text = text.clone();
+            w.step();
+            let room = room_below(&w, &format!("Part {n}."));
+            assert!(room >= 7.5, "{look:?}: {room} below part {n}");
+        }
+        w.state_mut().chat.live_text.clear();
+        w.state_mut().chat.items.push(Item::Text("Whole answer.".into()));
+        w.state_mut().chat.busy = false;
+        w.run_steps(12);
+        assert!(room_below(&w, "Whole answer.") >= 7.5, "{look:?}");
+    }
+}

@@ -4885,6 +4885,43 @@ fn a_new_version_takes_over() {
     keeper.join().unwrap();
 }
 
+/// The app comes back and there is also a newer Claude. Until all is told again a conversation at work looks idle, and was ended.
+#[test]
+fn a_newer_claude_waits_until_a_conversation_at_work_is_back() {
+    let (dir, (host, keeper)) = (tempfile::tempdir().unwrap(), keeper("newer"));
+    let exe = answering(dir.path());
+    // Much was said, so telling it again takes a while.
+    let script = std::fs::read_to_string(dir.path().join("fake.ps1")).unwrap();
+    let much = "if ($said -match 'much') { $l = '{\"type\":\"system\",\"subtype\":\"x\",\"a\":\"' + ('b' * 300) + '\"}'\n        \
+        [Console]::Out.WriteLine((@($l) * 20000) -join \"`n\") }\n    if ($said -match 'slowly') { Start-Sleep 6 }";
+    let slow = "if ($said -match 'slowly') { Start-Sleep 2 }";
+    assert!(script.contains(slow));
+    std::fs::write(dir.path().join("fake.ps1"), script.replace(slow, much)).unwrap();
+    let newer = dir.path().join("newer.cmd");
+    std::fs::copy(&exe, &newer).unwrap();
+    let start =
+        |exe: &Path| Start { exe: exe.into(), cwd: dir.path().into(), host: Some(host.clone()), ..Start::default() };
+    let mut w = window(start(&exe));
+    w.state_mut().say("much".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    let pid = w.state().session.as_ref().unwrap().pid();
+    w.state_mut().say("slowly".into());
+    wait(&mut w, |a| a.chat.busy);
+    w.run_steps(3);
+    leave(w, &host);
+
+    let mut w = window(start(&newer));
+    wait(&mut w, |a| a.chat.busy);
+    assert_eq!(w.state().session.as_ref().map(|s| s.pid()), Some(pid), "it goes on with its turn");
+    wait(&mut w, |a| answers(&a.chat).contains(&"answer 2".to_owned()));
+    // Then nothing is lost by it.
+    wait(&mut w, |a| a.session.as_ref().is_some_and(|s| s.pid() != pid));
+    eframe::App::on_exit(w.state_mut(), None);
+    drop(w);
+    host.end_rest().into_iter().for_each(|t| t.join().unwrap());
+    keeper.join().unwrap();
+}
+
 #[derive(Default)]
 struct Saved(std::collections::HashMap<String, String>);
 

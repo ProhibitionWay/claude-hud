@@ -777,6 +777,10 @@ impl App {
 
     /// Ends the old version's process once nothing would be lost by it.
     fn move_over(&mut self) {
+        // Until all is told again, one at work looks idle.
+        if self.coming_back {
+            return;
+        }
         if !self.outdated || self.switching.is_some() || !matches!(self.tab, Tab::Closed) || !self.chat.idle() {
             return;
         }

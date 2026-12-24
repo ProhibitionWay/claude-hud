@@ -547,14 +547,16 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
         ui.label(RichText::new("In this mode Claude does everything without asking you.").color(theme::warn()));
     }
     ui.add_space(10.0);
-    ui.label(RichText::new("WORKING BY ITSELF").color(theme::accent()));
+    // The auto mode and "Get it done" of a project are at its message field. Here are only their defaults.
+    let title = if defaults.is_some() { "CONTEXT" } else { "WORKING BY ITSELF" };
+    ui.label(RichText::new(title).color(theme::accent()));
     egui::Grid::new("by itself").num_columns(2).min_col_width(115.0).spacing([24.0, 8.0]).show(ui, |ui| {
         let modes: Vec<_> = Mode::ALL.iter().map(|m| (m.key().into(), m.name().into(), m.about().into())).collect();
-        let preset = defaults.and_then(|d| d.auto).unwrap_or_default().name().to_owned();
-        let none = if defaults.is_some() { open(Some(preset)) } else { preset };
-        let mut auto = choices.auto.map(|m| m.key().to_owned());
-        pick(ui, "Auto mode", now.auto.unwrap_or_default().about(), &mut auto, &modes, &none);
-        choices.auto = auto.as_deref().and_then(Mode::read);
+        if defaults.is_none() {
+            let mut auto = choices.auto.map(|m| m.key().to_owned());
+            pick(ui, "Auto mode", now.auto.unwrap_or_default().about(), &mut auto, &modes, Mode::default().name());
+            choices.auto = auto.as_deref().and_then(Mode::read);
+        }
         let about = "How full a conversation gets before Claude compacts it by itself, in tokens. \
                      A model with less room compacts earlier";
         let limits: Vec<_> = STEPS.iter().map(|k| ((k * 1000).to_string(), format!("{k}k"), String::new())).collect();
@@ -565,13 +567,13 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
         let mut limit = choices.limit.map(|n| n.to_string());
         pick(ui, "Context limit", about, &mut limit, &limits, &none);
         choices.limit = limit.and_then(|n| n.parse().ok());
-        let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
-        let both = [true, false].map(|on| (on.to_string(), on_off(on).to_owned(), String::new()));
-        let preset = on_off(defaults.and_then(|d| d.agents).unwrap_or_default()).to_owned();
-        let none = if defaults.is_some() { open(Some(preset)) } else { preset };
-        let mut agents = choices.agents.map(|on| on.to_string());
-        pick(ui, "Get it done", about, &mut agents, &both, &none);
-        choices.agents = agents.and_then(|on| on.parse().ok());
+        if defaults.is_none() {
+            let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
+            let both = [true, false].map(|on| (on.to_string(), on_off(on).to_owned(), String::new()));
+            let mut agents = choices.agents.map(|on| on.to_string());
+            pick(ui, "Get it done", about, &mut agents, &both, on_off(false));
+            choices.agents = agents.and_then(|on| on.parse().ok());
+        }
     });
     ui.add_space(10.0);
     let ours = defaults.map(|d| ("the app's defaults".to_owned(), d.rules.clone()));

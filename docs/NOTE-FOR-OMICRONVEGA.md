@@ -20,6 +20,8 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.39.0: **the auto modes and "Get it done" at the message field** (your user's branch `feature/modes-at-the-field`). ProhibitionWay likes it as it is.
+  Changed on top: a project's settings page no longer has these two rows; their defaults stay in the settings of the app.
 - v0.38.0: with Jarvis on, the ring of the start is sucked down into his place (`intro.rs`, `land`; picture: `--landing 0.6`).
 - v0.37.0: **themes** (your user's branch `feature/themes`), with the collapsed side panel, and the fixes named below.
 - v0.36.1: a held or doubled Enter no longer sends a queued message at once and interrupts Claude.

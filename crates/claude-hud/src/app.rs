@@ -40,6 +40,48 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+/// A window lower than this shows the options only if they fit beside the buttons.
+const LOW: f32 = 420.0;
+const HELPERS: &str = "Get it done";
+/// What the bars need beside the buttons in the look of a terminal.
+const BARS: f32 = 440.0;
+
+/// Between two groups of buttons.
+fn apart(ui: &mut Ui) {
+    ui.label(RichText::new("|").color(theme::dim()));
+}
+
+fn apart_width(ui: &Ui) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    ui.painter().layout_no_wrap("|".into(), font, theme::dim()).size().x + ui.spacing().item_spacing.x
+}
+
+/// How wide the options beside the message field's buttons are: the modes, then the one for helpers.
+fn option_widths(ui: &Ui) -> Vec<f32> {
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let wide = |text: &str| ui.painter().layout_no_wrap(text.into(), font.clone(), theme::text()).size().x;
+    let space = ui.spacing();
+    let modes = autorun::Mode::ALL.iter().map(|m| wide(m.name()) + 2.0 * space.button_padding.x);
+    modes
+        .chain([wide(HELPERS) + 2.0 * space.button_padding.x + apart_width(ui)])
+        .map(|w| w + space.item_spacing.x)
+        .collect()
+}
+
+/// Which of them stand together in a row of this width.
+fn option_rows(widths: &[f32], room: f32) -> Vec<std::ops::Range<usize>> {
+    let (mut rows, mut from, mut used) = (Vec::new(), 0, 0.0);
+    for (n, w) in widths.iter().enumerate() {
+        if n > from && used + w > room {
+            rows.push(from..n);
+            (from, used) = (n, 0.0);
+        }
+        used += w;
+    }
+    rows.push(from..widths.len());
+    rows
+}
+
 const MODE_AND_MODEL: &str =
     "The model, and what Claude may do without asking. Shift+Tab in the message field changes it here";
 
@@ -343,6 +385,12 @@ pub struct App {
     terminal_open: bool,
     /// Jarvis is on. The window tells it and looks after drawing whether it was changed: each has its own choice.
     pub jarvis_on: bool,
+    /// Upper edge of the buttons under the message field.
+    buttons_at: f32,
+    /// The owner is asked whether to switch "Get it done" on.
+    sure: bool,
+    /// Left edge of these and the options with them.
+    buttons_left: f32,
     /// The side panel is only a narrow button. As with Jarvis, each window has its own choice.
     pub narrow: bool,
     draft_options: options::Draft,
@@ -513,6 +561,9 @@ impl App {
             terminal: None,
             terminal_open: false,
             jarvis_on: false,
+            buttons_at: 0.0,
+            sure: false,
+            buttons_left: 0.0,
             narrow: false,
             first: None,
             draft_options: options::Draft::default(),
@@ -2479,8 +2530,7 @@ impl App {
         let settings = egui::Button::new("Project settings").selected(self.page.is_some());
         let settings = ui
             .add_enabled_ui(matches!(self.tab, Tab::Closed), |ui| ui.add_sized([ui.available_width(), 28.0], settings));
-        let about =
-            "Model, effort, permissions, detail, context limit, Auto-Run and skills, only for this project (Ctrl+,)";
+        let about = "Model, effort, permissions, detail, context limit and skills, only for this project (Ctrl+,)";
         if settings.inner.on_hover_text(about).clicked() {
             self.toggle_page();
         }
@@ -2633,9 +2683,14 @@ impl App {
                 }
             });
         });
-        let r = ui.put(collapse, egui::Button::new("Collapse").truncate());
+        let r = ui.put(collapse, egui::Button::new("◀ Collapse").truncate());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Collapse"));
         if r.on_hover_text("Makes this panel a narrow button at the edge").clicked() {
             self.narrow = true;
+            // Its button goes away with the panel.
+            if self.page.is_some() {
+                self.toggle_page();
+            }
         }
         if terminal {
             self.toggle_terminal();
@@ -2709,11 +2764,14 @@ impl App {
 
     /// As in a terminal: the bars under the message field, and the buttons at their right.
     fn below_plain(&mut self, ui: &mut Ui, rows: &[gauges::Row]) {
-        const BUTTONS: f32 = 290.0;
         self.bottom(ui, 0.0);
-        let row = ui.min_rect().bottom() - 4.0 - ui.spacing().interact_size.y;
         let left = ui.max_rect().left() + plain::indent(ui);
-        let size = egui::vec2((ui.max_rect().right() - BUTTONS - left).max(120.0), ui.max_rect().bottom() - row);
+        let (mut row, mut width) = (self.buttons_at, self.buttons_left - 16.0 - left);
+        if width < 300.0 {
+            // No room beside them: below.
+            (row, width) = (ui.min_rect().bottom() + 2.0, ui.max_rect().right() - left);
+        }
+        let size = egui::vec2(width, (ui.max_rect().bottom() - row).max(0.0));
         let place = egui::Rect::from_min_size(egui::pos2(left, row), size);
         ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
@@ -2721,6 +2779,81 @@ impl App {
             self.state_plain(ui);
         });
         ui.add_space(4.0);
+    }
+
+    /// How Claude works by itself in this project: some of the modes and "Get it done", from the right. Only
+    /// their defaults are in the settings.
+    fn by_itself(&mut self, ui: &mut Ui, some: std::ops::Range<usize>) {
+        let now = self.wants();
+        let (was, helpers) = (now.auto.unwrap_or_default(), now.agents.unwrap_or_default());
+        let (mut mode, mut agents) = (was, helpers);
+        let start = some.start;
+        for n in some.rev() {
+            let Some(one) = autorun::Mode::ALL.get(n).copied() else {
+                let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
+                let r = ui.add(egui::Button::new(RichText::new(HELPERS).small()).selected(helpers));
+                r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, helpers, HELPERS));
+                if r.on_hover_text(about).clicked() {
+                    // Off at once; on only after a question.
+                    agents = false;
+                    self.sure = !helpers;
+                }
+                if n > start {
+                    apart(ui);
+                }
+                continue;
+            };
+            let on = one == was;
+            let r = ui.add(egui::Button::new(RichText::new(one.name()).small()).selected(on));
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, one.name()));
+            if r.on_hover_text(one.about()).clicked() {
+                mode = one;
+            }
+        }
+        if mode != was {
+            // What the app has as its default is no choice of the project.
+            let auto = Some(mode).filter(|m| *m != self.start.defaults.auto.unwrap_or_default());
+            self.choose(Choices { auto, ..self.mine.clone() });
+            self.want_focus = true;
+        }
+        if agents != helpers {
+            self.use_helpers(agents);
+        }
+    }
+
+    fn use_helpers(&mut self, on: bool) {
+        let agents = Some(on).filter(|a| *a != self.start.defaults.agents.unwrap_or_default());
+        self.choose(Choices { agents, ..self.mine.clone() });
+        self.want_focus = true;
+    }
+
+    /// Before "Get it done" is switched on beside the message field.
+    fn ask_if_sure(&mut self, ui: &mut Ui) {
+        if !self.sure {
+            return;
+        }
+        let mut no = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let mut yes = false;
+        let window = egui::Window::new("Are you sure?").collapsible(false).resizable(false);
+        window.anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
+            ui.set_max_width(420.0);
+            ui.label(RichText::new("\"Get it done\" can use a massive amount of tokens.").color(theme::warn()));
+            ui.label(
+                "Claude then starts as many helper agents as the work allows, each with its own context. \
+                 Your 5-hour and weekly limits can run out much sooner. It stays on in this project until you switch it off.",
+            );
+            ui.horizontal(|ui| {
+                yes = ui.button(RichText::new("Yes, turn it on").color(theme::warn())).clicked();
+                no |= ui.button("Cancel").clicked();
+            });
+        });
+        if yes {
+            self.use_helpers(true);
+        }
+        if yes || no {
+            self.sure = false;
+            self.want_focus = true;
+        }
     }
 
     fn state_plain(&self, ui: &mut Ui) {
@@ -3114,6 +3247,10 @@ impl App {
             self.voice.iter().for_each(Voice::stop);
             self.want_focus = true;
         }
+        self.buttons_at = ui.cursor().top();
+        let widths = option_widths(ui);
+        let keep = if theme::terminal() { BARS } else { 0.0 };
+        let (mut beside, mut left) = (false, ui.max_rect().right());
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 send |= ui.button(RichText::new("Send").color(theme::accent())).clicked();
@@ -3142,6 +3279,12 @@ impl App {
                         None => self.listen(),
                     }
                 }
+                // Room is also left for "Stop", so that nothing jumps when Claude starts.
+                beside = widths.iter().sum::<f32>() + apart_width(ui) + 80.0 + keep <= ui.available_width();
+                if beside {
+                    apart(ui);
+                    self.by_itself(ui, 0..widths.len());
+                }
                 if self.chat.auto.stands()
                     && !self.chat.busy
                     && let Some(s) = &self.session
@@ -3161,12 +3304,29 @@ impl App {
                         self.want_focus = true;
                     }
                 }
+                left = ui.min_rect().left();
                 if self.voice.is_some() {
                     let text = if self.guess.is_empty() { "Listening…" } else { &self.guess };
                     ui.add(egui::Label::new(RichText::new(text).color(theme::dim())).truncate());
                 }
             });
         });
+        let low = ui.ctx().content_rect().height() < LOW;
+        // In a very low window the conversation needs the place.
+        if !beside && !low {
+            let room = (ui.available_width() - keep).max(200.0);
+            ui.spacing_mut().interact_size.y = 20.0;
+            ui.spacing_mut().item_spacing.y = 3.0;
+            for some in option_rows(&widths, room) {
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        self.by_itself(ui, some);
+                        left = left.min(ui.min_rect().left());
+                    });
+                });
+            }
+        }
+        self.buttons_left = left;
         if send && self.voice.take().is_some() {
             // The last words go along, as far as they were understood.
             let guess = std::mem::take(&mut self.guess);
@@ -3450,6 +3610,8 @@ impl App {
         if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Backtick)) {
             self.toggle_terminal();
         }
+        // Before the message field, which would take Escape to stop Claude.
+        self.ask_if_sure(ui);
         self.shortcuts(ui);
         self.refused(ui);
         self.commands(ui);

@@ -40,20 +40,35 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// A window lower than this shows no options under the message field.
+/// A window lower than this shows the options only if they fit beside the buttons.
 const LOW: f32 = 420.0;
-/// Height of a row of the options under the message field.
-const OPTION: f32 = 18.0;
 const HELPERS: &str = "Get it done";
+/// Between the options and the microphone.
+const APART: f32 = 18.0;
+/// What the bars need beside the buttons in the look of a terminal.
+const BARS: f32 = 440.0;
 
-/// How wide the options under the message field are: three modes, then two and the box for helpers.
-fn by_itself_columns(ui: &Ui) -> [f32; 2] {
+/// How wide the options beside the message field's buttons are: the modes, then the box for helpers.
+fn option_widths(ui: &Ui) -> Vec<f32> {
     let font = egui::TextStyle::Small.resolve(ui.style());
     let wide = |text: &str| ui.painter().layout_no_wrap(text.into(), font.clone(), theme::text()).size().x;
-    let more = ui.spacing().icon_width + ui.spacing().icon_spacing + 2.0;
-    let names = autorun::Mode::ALL.map(|m| wide(m.name()));
-    let most = |all: &[f32]| all.iter().copied().fold(0.0, f32::max) + more;
-    [most(&names[..3]) + 14.0, most(&[names[3], names[4], wide(HELPERS)])]
+    let space = ui.spacing();
+    let modes = autorun::Mode::ALL.iter().map(|m| wide(m.name()) + 2.0 * space.button_padding.x);
+    modes.chain([wide(HELPERS) + space.icon_width + space.icon_spacing]).map(|w| w + space.item_spacing.x).collect()
+}
+
+/// Which of them stand together in a row of this width.
+fn option_rows(widths: &[f32], room: f32) -> Vec<std::ops::Range<usize>> {
+    let (mut rows, mut from, mut used) = (Vec::new(), 0, 0.0);
+    for (n, w) in widths.iter().enumerate() {
+        if n > from && used + w > room {
+            rows.push(from..n);
+            (from, used) = (n, 0.0);
+        }
+        used += w;
+    }
+    rows.push(from..widths.len());
+    rows
 }
 
 const MODE_AND_MODEL: &str =
@@ -356,6 +371,8 @@ pub struct App {
     pub jarvis_on: bool,
     /// Upper edge of the buttons under the message field.
     buttons_at: f32,
+    /// Left edge of these and the options with them.
+    buttons_left: f32,
     /// The side panel is only a narrow button. As with Jarvis, each window has its own choice.
     pub narrow: bool,
     draft_options: options::Draft,
@@ -522,6 +539,7 @@ impl App {
             terminal_open: false,
             jarvis_on: false,
             buttons_at: 0.0,
+            buttons_left: 0.0,
             narrow: false,
             first: None,
             draft_options: options::Draft::default(),
@@ -2715,8 +2733,7 @@ impl App {
     fn below_plain(&mut self, ui: &mut Ui, rows: &[gauges::Row]) {
         self.bottom(ui, 0.0);
         let left = ui.max_rect().left() + plain::indent(ui);
-        let buttons = self.by_itself_size(ui).x + 16.0;
-        let (mut row, mut width) = (self.buttons_at, ui.max_rect().right() - buttons - left);
+        let (mut row, mut width) = (self.buttons_at, self.buttons_left - 16.0 - left);
         if width < 300.0 {
             // No room beside them: below.
             (row, width) = (ui.min_rect().bottom() + 2.0, ui.max_rect().right() - left);
@@ -2731,47 +2748,25 @@ impl App {
         ui.add_space(4.0);
     }
 
-    /// The widths of the two columns of `by_itself` together, and the height of its three rows.
-    fn by_itself_size(&self, ui: &Ui) -> egui::Vec2 {
-        let [a, b] = by_itself_columns(ui);
-        egui::vec2(a + b, 3.0 * OPTION)
-    }
-
-    /// Close under the buttons: how Claude works by itself in this project. The same choices as in its settings.
-    fn by_itself(&mut self, ui: &mut Ui) {
-        // In a very low window the conversation needs the place. They are also in the project settings.
-        if ui.ctx().content_rect().height() < LOW {
-            return;
-        }
-        let size = self.by_itself_size(ui);
-        ui.add_space(-ui.spacing().item_spacing.y + 2.0);
-        let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), size.y), egui::Sense::hover());
-        let left = (row.right() - size.x).max(row.left());
-        let [first, _] = by_itself_columns(ui);
-        let place = |n: usize| {
-            let at = egui::vec2(if n < 3 { 0.0 } else { first }, (n % 3) as f32 * OPTION);
-            let end = if n < 3 { left + first } else { row.right() };
-            let min = egui::pos2(left, row.top()) + at;
-            egui::Rect::from_min_max(min, egui::pos2(end.max(min.x), min.y + OPTION))
-        };
+    /// How Claude works by itself in this project: some of the modes and the box for helpers, from the right. The same
+    /// choices as in its settings.
+    fn by_itself(&mut self, ui: &mut Ui, some: std::ops::Range<usize>) {
         let (now, app) = (self.wants(), &self.start.defaults);
         let (was, helpers) = (now.auto.unwrap_or_default(), now.agents.unwrap_or_default());
         let (mut mode, mut agents) = (was, helpers);
-        let mut cell = |n: usize, add: &mut dyn FnMut(&mut Ui)| {
-            let layout = Layout::left_to_right(Align::Center);
-            let mut ui =
-                ui.new_child(egui::UiBuilder::new().id_salt(("by itself", n)).max_rect(place(n)).layout(layout));
-            ui.spacing_mut().interact_size.y = OPTION;
-            ui.spacing_mut().button_padding.y = 0.0;
-            add(&mut ui);
-        };
-        for (n, one) in autorun::Mode::ALL.into_iter().enumerate() {
-            let name = RichText::new(one.name()).small();
-            cell(n, &mut |ui| drop(ui.radio_value(&mut mode, one, name.clone()).on_hover_text(one.about())));
+        for n in some.rev() {
+            let Some(one) = autorun::Mode::ALL.get(n).copied() else {
+                let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
+                ui.checkbox(&mut agents, RichText::new(HELPERS).small()).on_hover_text(about);
+                continue;
+            };
+            let on = one == was;
+            let r = ui.add(egui::Button::new(RichText::new(one.name()).small()).selected(on));
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, one.name()));
+            if r.on_hover_text(one.about()).clicked() {
+                mode = one;
+            }
         }
-        let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
-        let name = RichText::new(HELPERS).small();
-        cell(5, &mut |ui| drop(ui.checkbox(&mut agents, name.clone()).on_hover_text(about)));
         if (mode, agents) == (was, helpers) {
             return;
         }
@@ -3179,6 +3174,9 @@ impl App {
             self.want_focus = true;
         }
         self.buttons_at = ui.cursor().top();
+        let widths = option_widths(ui);
+        let keep = if theme::terminal() { BARS } else { 0.0 };
+        let (mut beside, mut left) = (false, ui.max_rect().right());
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 send |= ui.button(RichText::new("Send").color(theme::accent())).clicked();
@@ -3207,6 +3205,12 @@ impl App {
                         None => self.listen(),
                     }
                 }
+                // Room is also left for "Stop", so that nothing jumps when Claude starts.
+                beside = widths.iter().sum::<f32>() + APART + 80.0 + keep <= ui.available_width();
+                if beside {
+                    ui.add_space(APART);
+                    self.by_itself(ui, 0..widths.len());
+                }
                 if self.chat.auto.stands()
                     && !self.chat.busy
                     && let Some(s) = &self.session
@@ -3226,13 +3230,29 @@ impl App {
                         self.want_focus = true;
                     }
                 }
+                left = ui.min_rect().left();
                 if self.voice.is_some() {
                     let text = if self.guess.is_empty() { "Listening…" } else { &self.guess };
                     ui.add(egui::Label::new(RichText::new(text).color(theme::dim())).truncate());
                 }
             });
         });
-        self.by_itself(ui);
+        let low = ui.ctx().content_rect().height() < LOW;
+        // In a very low window the conversation needs the place. They are also in the project settings.
+        if !beside && !low {
+            let room = (ui.available_width() - keep).max(200.0);
+            ui.spacing_mut().interact_size.y = 20.0;
+            ui.spacing_mut().item_spacing.y = 3.0;
+            for some in option_rows(&widths, room) {
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        self.by_itself(ui, some);
+                        left = left.min(ui.min_rect().left());
+                    });
+                });
+            }
+        }
+        self.buttons_left = left;
         if send && self.voice.take().is_some() {
             // The last words go along, as far as they were understood.
             let guess = std::mem::take(&mut self.guess);

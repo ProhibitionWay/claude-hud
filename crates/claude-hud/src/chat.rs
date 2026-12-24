@@ -7,6 +7,7 @@ use crate::{
 };
 use claude_link::{Ask, Block, Event, ToolResult};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 
 pub enum Item {
     User {
@@ -741,9 +742,18 @@ fn image(block: &Value) -> Option<&str> {
     (block["type"] == "image").then(|| block["source"]["data"].as_str().unwrap_or_default())
 }
 
-/// Pictures in the result of a tool.
-pub fn images(content: &Value) -> impl Iterator<Item = &str> {
-    content.as_array().into_iter().flatten().filter_map(image)
+/// Pictures in the result of this call, and the file each was made from, where that is known.
+pub fn looked_at(t: &Tool) -> impl Iterator<Item = (&str, Option<PathBuf>)> {
+    let content = t.result.as_ref().map_or(&Value::Null, |r| &r.content);
+    let asked = ["file_path", "path"].iter().find_map(|k| t.input[*k].as_str()).map(PathBuf::from);
+    let asked = asked.filter(|p| p.is_absolute());
+    // Claude writes it behind the picture where the tool itself had none.
+    let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
+    let written = |n: usize| {
+        let text = blocks.get(n + 1)?["text"].as_str()?.strip_prefix("[Image: source: ")?;
+        Some(PathBuf::from(text.lines().next()?.trim_end().strip_suffix(']')?)).filter(|p| p.is_absolute())
+    };
+    blocks.iter().enumerate().filter_map(move |(n, b)| Some((image(b)?, asked.clone().or_else(|| written(n)))))
 }
 
 fn between<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
@@ -755,10 +765,10 @@ fn between<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
 const SEND: &str = "SendUserFile";
 
 /// The files that Claude has sent with this call.
-pub fn sent(t: &Tool) -> Vec<std::path::PathBuf> {
+pub fn sent(t: &Tool) -> Vec<PathBuf> {
     let Some(r) = t.result.as_ref().filter(|r| t.name == SEND && !r.is_error) else { return Vec::new() };
     // Its answer has the whole path of each.
-    let told: Vec<std::path::PathBuf> =
+    let told: Vec<PathBuf> =
         r.text.lines().filter_map(|l| Some(l.split_once(" → file_uuid")?.0.trim().into())).collect();
     if !told.is_empty() {
         return told;

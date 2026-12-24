@@ -20,7 +20,8 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
-- v0.44.1: one even line of buttons with dividers between the groups; Left/Right go through the pictures of one message while one is large (`Cache::enlarge`, `show_large`); an answered question is there once (`chat::answers`, `view::input_of`). `f3cb7a0` ("Open its folder") is NOT in yet and changes the same places in `view.rs`: merge `main` first.
+- v0.44.2: your user's `f3cb7a0` ("Open its folder"), merged with the arrow keys: each picture in `Large::all` carries its file (`Source::path`), so the menu is about the one on screen.
+- v0.44.1: one even line of buttons with dividers between the groups; Left/Right go through the pictures of one message while one is large (`Cache::enlarge`, `show_large`); an answered question is there once (`chat::answers`, `view::input_of`).
 - v0.44.0: your user's branch `omicronvega` up to `da1110f`: Clawd in the terminal look, with the snow of Anthropic (ProhibitionWay wants it).
 - v0.43.3: your user's fix `da1110f` alone (a restart with a newer Claude ended conversations at work).
 - v0.43.2: the buttons under the message field are one line of one height (`Buttons` in `app.rs`; `option_rows` and `by_itself` with a range are

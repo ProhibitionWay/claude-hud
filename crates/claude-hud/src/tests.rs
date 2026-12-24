@@ -2079,6 +2079,19 @@ fn the_arrow_keys_go_through_the_pictures_of_a_message() {
         shows(&mut w, 3);
         w.get_by_label("The next picture").click();
         shows(&mut w, 4);
+        // The menu is about the one that is shown now, not about the clicked one.
+        for (key, n) in [(egui::Key::ArrowLeft, 3), (egui::Key::ArrowRight, 4)] {
+            w.key_press(key);
+            shows(&mut w, n);
+            crate::view::SHOWN.take();
+            w.get_by_label("Large picture").click_secondary();
+            w.run_steps(6);
+            w.get_by_label("Open its folder").click();
+            w.run_steps(6);
+            let file = dir.path().join(format!("{n}.png"));
+            assert_eq!(crate::view::SHOWN.take(), [format!("/select,\"{}\"", file.display())], "{look:?}");
+            shows(&mut w, n);
+        }
         w.key_press(egui::Key::Escape);
         w.run_steps(12);
         assert!(w.query_by_label("Large picture").is_none());
@@ -6661,6 +6674,63 @@ fn pictures_claude_took_are_small_in_the_chat_without_opening_anything() {
         w.get_by_label("Close the picture").click();
         w.run_steps(12);
         assert!(w.query_by_label("Large picture").is_none(), "{look:?}");
+    }
+}
+
+#[test]
+fn a_right_click_on_a_picture_opens_its_folder() {
+    use crate::{theme::Look, view::SHOWN};
+    for look in [Look::Jarvis, Look::Terminal] {
+        let (dir, mut w) = talk(&["Look."], look);
+        paste(&mut w, egui::Color32::BLUE);
+        wait(&mut w, |a| a.pictures.len() == 1);
+        let data = w.state().pictures[0].data.clone();
+        w.state_mut().pictures.clear();
+        let file = dir.path().join("my picture.png");
+        std::fs::write(&file, "x").unwrap();
+        let path = file.to_str().unwrap();
+        // As Claude may write it.
+        let slashes = path.replace('\\', "/");
+        let image = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}});
+        let source = json!({"type":"text","text":format!("[Image: source: {path}]")});
+        for (id, input, content) in [
+            ("asked", json!({"path": slashes}), json!([image])),
+            ("written", json!({}), json!([image, source])),
+            ("unknown", json!({}), json!([image])),
+        ] {
+            let call = json!([{"type":"tool_use","id":id,"name":"Shot","input":input}]);
+            let result = json!([{"type":"tool_result","tool_use_id":id,"content":content}]);
+            w.state_mut().event(Event::parse(&saved(&format!("a{id}"), None, "assistant", call)));
+            w.state_mut().event(Event::parse(&saved(&format!("r{id}"), None, "user", result)));
+            w.run_steps(12);
+        }
+        let choose = |w: &mut Harness<'static, Window>, n: usize| {
+            SHOWN.take();
+            w.get_all_by_label("Picture").nth(n).unwrap().click_secondary();
+            w.run_steps(6);
+            w.get_by_label("Open its folder").click();
+            w.run_steps(6);
+            w.key_press(egui::Key::Escape);
+            w.run_steps(6);
+            SHOWN.take()
+        };
+        let selected = format!("/select,\"{path}\"");
+        assert_eq!(choose(&mut w, 0), std::slice::from_ref(&selected), "{look:?}");
+        assert_eq!(choose(&mut w, 1), std::slice::from_ref(&selected), "{look:?}");
+        assert!(choose(&mut w, 2).is_empty(), "{look:?}: nobody knows its file");
+        // Also when it is large.
+        w.get_all_by_label("Picture").next().unwrap().click();
+        w.run_steps(12);
+        w.get_by_label("Large picture").click_secondary();
+        w.run_steps(6);
+        w.get_by_label("Open its folder").click();
+        w.run_steps(6);
+        assert_eq!(SHOWN.take(), [selected], "{look:?}");
+        w.get_by_label("Close the picture").click();
+        w.run_steps(12);
+        // The file is gone, its folder is not.
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(choose(&mut w, 0), [format!("\"{}\"", dir.path().display())], "{look:?}");
     }
 }
 

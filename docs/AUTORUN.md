@@ -60,6 +60,8 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   asks in its text goes back once (`asks_in_text`). A question that can wait is a line `ASK LATER: <question>`. The app keeps these
   lines (`Auto::later`), also over a compaction and a takeover, and has them asked together (`ASK_NOW`): at the end of the turn; in the modes
   that keep working at the end of the work, when it waits, or after the owner has said something.
+  After a reset of the usage limit they wait longer (2026-12-24): there the owner counts as away, and Auto-Compact-Restart asks only once
+  no command that Claude started since still runs (`Auto::returned`). Urgent questions always come at once.
 - The sign for "done" comes only once nothing goes on by itself (`Chat::stopped`): no work in the background, no wait for the reset.
 
 ## Seen on 2.1.357

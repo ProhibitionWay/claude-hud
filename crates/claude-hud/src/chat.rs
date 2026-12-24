@@ -231,7 +231,7 @@ impl Chat {
         if self.busy || !self.asks.is_empty() {
             return None;
         }
-        let text = self.auto.after_reset()?;
+        let text = self.auto.after_reset(&self.tasks)?;
         self.busy = true;
         Some(Do::Send(text))
     }

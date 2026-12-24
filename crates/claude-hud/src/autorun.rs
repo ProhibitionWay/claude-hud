@@ -319,6 +319,9 @@ pub struct Auto {
     reset: Option<u64>,
     /// It goes on by itself then.
     resume_at: Option<u64>,
+    /// Went on after a reset, and what was stopped is not finished yet: questions that can wait do. With the commands that ran
+    /// already then, such as a server: only what Claude started since is part of the job.
+    returned: Option<Vec<String>>,
     /// Opened again in a mode that keeps working: waits for the owner's click.
     pub reopened: bool,
     born: Instant,
@@ -359,6 +362,7 @@ impl Default for Auto {
             nudged: None,
             reset: None,
             resume_at: None,
+            returned: None,
             reopened: false,
             born: Instant::now(),
             short_lives: 0,
@@ -395,6 +399,7 @@ impl Auto {
             "window": self.window,
             "reset": self.reset,
             "resume_at": self.resume_at,
+            "returned": self.returned,
         })
     }
 
@@ -434,6 +439,9 @@ impl Auto {
             window: v["window"].as_u64(),
             reset: v["reset"].as_u64(),
             resume_at: v["resume_at"].as_u64(),
+            returned: v["returned"]
+                .as_array()
+                .map(|all| all.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect()),
             ..Auto::default()
         }
     }
@@ -574,6 +582,7 @@ impl Auto {
         self.sent_back = false;
         self.refused = false;
         self.resume_at = None;
+        self.returned = None;
         self.reopened = false;
     }
 
@@ -589,9 +598,12 @@ impl Auto {
     }
 
     /// The usage limit has reset: what to say.
-    pub fn after_reset(&mut self) -> Option<String> {
+    pub fn after_reset(&mut self, tasks: &[Task]) -> Option<String> {
         self.waits().filter(Duration::is_zero)?;
         (self.resume_at, self.held) = (None, false);
+        // Hours may have passed since the owner wrote.
+        self.present = false;
+        self.returned = Some(tasks.iter().map(|t| t.id.clone()).collect());
         let then = if self.mode.runs() { THEN_RUN } else { "Finish it, then end your turn and wait for the user." };
         Some(self.with_news(&format!("{RESET} {then}")))
     }
@@ -777,7 +789,16 @@ impl Auto {
                 return say(NOT_IN_TEXT);
             }
             // While it works alone the owner may be away, and a question would hold all of it up.
-            let time = !self.mode.runs() || !self.told_run || stops || self.present;
+            let time = stops
+                || if self.mode.runs() {
+                    !self.told_run || self.present
+                } else {
+                    let since = |r: &Vec<String>| tasks.iter().any(|t| !r.contains(&t.id));
+                    !self.returned.as_ref().is_some_and(since)
+                };
+            if time {
+                self.returned = None;
+            }
             if time
                 && self.wrapping.is_none()
                 && let Some(text) = self.ask_now()

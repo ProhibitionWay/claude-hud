@@ -3872,6 +3872,43 @@ fn what_the_usage_limit_stopped_goes_on_after_the_reset() {
 }
 
 #[test]
+fn questions_that_can_wait_do_not_come_right_after_a_reset() {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let limit = json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":now + 7200}});
+    let failed = json!({"type":"result","is_error":true,"result":"You've hit your 5-hour limit"});
+    let later =
+        json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"ASK LATER: Red or blue?"}]}});
+    let tasks = |ids: &[&str]| {
+        let all =
+            ids.iter().map(|id| json!({"task_id":id,"task_type":"local_bash","description":"x"})).collect::<Vec<_>>();
+        json!({"type":"system","subtype":"background_tasks_changed","tasks":all})
+    };
+    for mode in [Mode::Compact, Mode::Run] {
+        let mut chat = auto(mode);
+        chat.auto.news();
+        // The owner wrote just before the limit.
+        chat.auto.spoken();
+        happens(&mut chat, &tasks(&["server"]));
+        happens(&mut chat, &later);
+        happens(&mut chat, &limit);
+        happens(&mut chat, &failed);
+        chat.auto.later();
+        assert!(matches!(chat.after_reset(), Some(Do::Send(_))));
+        chat.auto = Auto::read(&chat.auto.written());
+        happens(&mut chat, &tasks(&["server", "build"]));
+        let asks = |sent: &Option<String>| sent.as_ref().is_some_and(|t| t.contains("Red or blue?"));
+        let sent = reply(&mut chat, 1000, false, "It builds.");
+        assert!(!asks(&sent), "{mode:?}: the job is not finished: {sent:?}");
+        happens(&mut chat, &tasks(&["server"]));
+        let sent = reply(&mut chat, 1000, false, "Built.");
+        assert_eq!(asks(&sent), mode == Mode::Compact, "{mode:?}: {sent:?}");
+        if mode == Mode::Run {
+            assert!(asks(&reply(&mut chat, 1000, false, "All done.\nAUTO-RUN DONE")));
+        }
+    }
+}
+
+#[test]
 fn auto_run_waits_for_continue_in_a_conversation_opened_again() {
     let mut a = Auto::default();
     a.reopened = true;

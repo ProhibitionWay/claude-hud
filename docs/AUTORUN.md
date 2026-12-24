@@ -47,6 +47,12 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   to 392k of 400k. In Auto-Compact-Restart a reply that still asks for one goes back once per turn (`asks_for_new_session`, compared
   with the terminal's pattern on 6,400 real replies: 56 of its 57 hits, none more).
 
+- Questions (OmicronVega69420, 2026-12-23), in every mode but Off: Claude is told to ask with `AskUserQuestion` (`ASK`), and a reply that
+  asks in its text goes back once (`asks_in_text`). A question that can wait is a line `ASK LATER: <question>`. The app keeps these
+  lines (`Auto::later`), also over a compaction and a takeover, and has them asked together (`ASK_NOW`): at the end of the turn; in the modes
+  that keep working at the end of the work, when it waits, or after the owner has said something.
+- The sign for "done" comes only once nothing goes on by itself (`Chat::stopped`): no work in the background, no wait for the reset.
+
 ## Seen on 2.1.357
 
 - A user message sent during a turn reaches Claude after the running tool, in the same turn. That is how it hears of the limit.

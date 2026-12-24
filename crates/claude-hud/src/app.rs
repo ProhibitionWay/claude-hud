@@ -1730,12 +1730,13 @@ impl App {
                 Msg::Claude(g, event) if g == self.generation => self.event(*event),
                 Msg::Claude(g, event) if self.parked.iter().any(|p| p.generation == g) => {
                     let (wanted, turn_end) = (self.start.notify.wants(&event), matches!(*event, Event::TurnEnd(_)));
-                    let what = self.parked.iter_mut().find(|p| p.generation == g).and_then(|p| p.apply(*event));
+                    let parked = self.parked.iter_mut().find(|p| p.generation == g);
+                    let (what, stopped) = parked.map_or((None, true), |p| (p.apply(*event), p.chat.stopped()));
                     let goes_on = what.is_some();
                     if let Some(what) = what {
                         self.act(g, what);
                     }
-                    self.alert |= wanted && !goes_on;
+                    self.alert |= wanted && !goes_on && (stopped || !turn_end);
                     if turn_end {
                         self.news |= !goes_on;
                         self.list_sessions();
@@ -1910,7 +1911,8 @@ impl App {
         // Only with a process there is somebody to tell.
         let what = self.session.is_some().then(|| self.chat.steer(&moment)).flatten();
         let goes_on = what.is_some();
-        self.alert |= wanted && !goes_on;
+        // Work in the background wakes Claude again: the sign comes when all of it has stopped.
+        self.alert |= wanted && !goes_on && (self.chat.stopped() || !turn_end);
         if self.chat.busy {
             self.rewind = None; // Claude began a turn by itself
         }

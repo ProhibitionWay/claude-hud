@@ -95,7 +95,7 @@ names). If there is neither, ask the user what to do.
 - The project's own rules hold: tests, commits, what needs approval. Commit each finished step. Push only as the project's rules say.
 - Ask for help when the same test fails twice, or when something major blocks the work. Decide smaller things yourself and say what \
 you chose. Never do anything destructive or outside what was asked without a yes.
-- To ask: send a phone notification first if you have a tool for it (PushNotification), then use AskUserQuestion.";
+- When you have to ask: send a phone notification first if you have a tool for it (PushNotification).";
 const RUN_OFF: &str = "Auto-Run is OFF: finish the current step, then wait for the user.";
 const GO_ON: &str = "Auto-Run is on. Go on with the next step.";
 const GO_ON_TASKS: &str = "Auto-Run is on and something still runs in the background. If there is other work that does not depend on \
@@ -114,6 +114,21 @@ const AGENTS_OFF: &str = "Get it done is OFF: agents already running may finish;
 const MORE_AGENTS: &str = "Get it done is on, and you are about to wait with fewer than two agents at work. Can anything else be \
     worked on at the same time (next steps, reviews, docs, checks that need no build)? Start agents on it now. If not, say so in one \
     line and end your turn.";
+
+/// A line with a question that can wait. The app keeps it, also over a compaction or a fresh conversation.
+const LATER: &str = "ASK LATER:";
+const ASK: &str = "Questions to the user: always ask them with the AskUserQuestion tool, never only in the text of a reply.
+- If the answer decides what you do now, ask at once.
+- If it can wait, do not interrupt the work: write it on a line of its own, \"ASK LATER: <the question, with what one has to know \
+to answer it>\", and go on. The app collects these lines and gives them back to you when it is time to ask them all together.";
+const ASK_OFF: &str =
+    "The rule to ask with AskUserQuestion and to collect questions with ASK LATER lines no longer counts.";
+const NOT_IN_TEXT: &str = "Your reply asks the user something in its text. Ask it with the AskUserQuestion tool now, with what they have to \
+    know to answer it. If it can wait, write an \"ASK LATER:\" line instead. If it was no real question, or already has its answer, say \
+    so in one line. A closing AUTO-RUN line goes at the end of your reply again.";
+const ASK_NOW: &str = "Now is the time for the questions you collected. Ask them together with the AskUserQuestion tool (up to 4 in one \
+    call, more in the next). Leave out what is answered or no longer matters. Act on the answers. A closing AUTO-RUN line goes at the \
+    end of your reply again. The questions:";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -238,6 +253,15 @@ pub struct Auto {
     told_compacts: bool,
     told_run: bool,
     told_agents: bool,
+    told_ask: bool,
+    /// Questions that could wait, until Claude is told to ask them.
+    later: Vec<String>,
+    /// The owner said something since it last went on by itself: a good time to ask.
+    present: bool,
+    /// Claude asked with the tool in this turn.
+    prompted: bool,
+    /// Its last reply asked in the text and was sent back.
+    asked_again: bool,
     pub tokens: Option<u64>,
     /// Room of the model.
     pub window: Option<u64>,
@@ -281,6 +305,11 @@ impl Default for Auto {
             told_compacts: false,
             told_run: false,
             told_agents: false,
+            told_ask: false,
+            later: Vec::new(),
+            present: false,
+            prompted: false,
+            asked_again: false,
             tokens: None,
             window: None,
             floor: 0,
@@ -313,6 +342,11 @@ impl Auto {
             "told_compacts": self.told_compacts,
             "told_run": self.told_run,
             "told_agents": self.told_agents,
+            "told_ask": self.told_ask,
+            "later": self.later,
+            "present": self.present,
+            "prompted": self.prompted,
+            "asked_again": self.asked_again,
             "fresh": self.fresh,
             "warned": self.warned,
             "told_filling": self.told_filling,
@@ -345,6 +379,11 @@ impl Auto {
             told_compacts: on("told_compacts"),
             told_run: on("told_run"),
             told_agents: on("told_agents"),
+            told_ask: on("told_ask"),
+            later: v["later"].as_array().into_iter().flatten().filter_map(|q| q.as_str().map(str::to_owned)).collect(),
+            present: on("present"),
+            prompted: on("prompted"),
+            asked_again: on("asked_again"),
             fresh: on("fresh"),
             warned: on("warned"),
             told_filling: on("told_filling"),
@@ -384,7 +423,13 @@ impl Auto {
     /// Reads the sizes. Whatever is missing or has another shape is left out.
     pub fn see(&mut self, event: &Event, model: Option<&str>) {
         match event {
-            Event::Assistant { raw, parent: None, .. } => {
+            Event::Ask(ask) => self.prompted |= ask.tool == "AskUserQuestion",
+            Event::Assistant { raw, blocks, parent: None, .. } => {
+                for b in blocks {
+                    if let Block::Text(text) = b {
+                        self.collect(text);
+                    }
+                }
                 let usage = &raw["message"]["usage"];
                 let parts = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"];
                 let sum: u64 = parts.iter().filter_map(|p| usage[*p].as_u64()).sum();
@@ -418,6 +463,7 @@ impl Auto {
                 self.told_filling = false;
                 self.told_run &= !self.mode.runs();
                 self.told_agents &= !self.agents;
+                self.told_ask &= self.mode == Mode::Off;
             }
             Event::RateLimit(v) => {
                 self.reset =
@@ -430,8 +476,25 @@ impl Auto {
         }
     }
 
+    /// Keeps the questions that can wait.
+    fn collect(&mut self, text: &str) {
+        if self.mode == Mode::Off {
+            return;
+        }
+        for line in text.lines() {
+            let line = line.trim_start_matches(['*', '`', '-', ' ']);
+            let Some(question) = line.strip_prefix(LATER) else { continue };
+            let question = question.trim_matches(['*', '`', ' ']);
+            if !question.is_empty() && !self.later.iter().any(|q| q == question) {
+                self.later.push(question.to_owned());
+            }
+        }
+    }
+
     /// The owner said something: it may go on by itself again.
     pub fn spoken(&mut self) {
+        self.present = true;
+        self.asked_again = false;
         self.held = false;
         self.empty_rounds = 0;
         self.wrapping = None;
@@ -474,7 +537,7 @@ impl Auto {
     /// The same choices for the conversation that takes over.
     pub fn fresh(&self) -> Auto {
         let short_lives = if self.born.elapsed() < SHORT { self.short_lives + 1 } else { 0 };
-        Auto { short_lives, ..self.again() }
+        Auto { short_lives, later: self.later.clone(), ..self.again() }
     }
 
     /// What a fresh conversation starts with, if it does not wait for the owner.
@@ -543,6 +606,12 @@ impl Auto {
         if std::mem::replace(&mut self.told_run, run) != run {
             news.push(if run { run_rules(self.mode) } else { RUN_OFF.to_owned() });
         }
+        // Not with the first message either. A reply that asks in its text is sent back anyway.
+        let ask = self.mode != Mode::Off;
+        if ask != self.told_ask && (run || !ask || (self.fresh || self.tokens.is_some()) && !self.warned) {
+            self.told_ask = ask;
+            news.push(if ask { ASK } else { ASK_OFF }.to_owned());
+        }
         if std::mem::replace(&mut self.told_agents, self.agents) != self.agents {
             news.push(if self.agents { AGENTS } else { AGENTS_OFF }.to_owned());
         }
@@ -591,6 +660,7 @@ impl Auto {
         self.warned = false;
         let worked = std::mem::take(&mut self.worked);
         let asked = std::mem::take(&mut self.compacting);
+        let prompted = std::mem::take(&mut self.prompted);
         if std::mem::take(&mut self.compacted) {
             let then = match self.mode {
                 Mode::Off => return None,
@@ -610,6 +680,20 @@ impl Auto {
             return None;
         }
         let last = text.trim_end().lines().last().unwrap_or_default();
+        let stops = last.contains(DONE) || last.contains(WAITING);
+        let asked_again = std::mem::take(&mut self.asked_again);
+        if self.mode != Mode::Off && !plan_used_up {
+            if !prompted && !asked_again && self.wrapping.is_none() && asks_in_text(text) {
+                self.asked_again = true;
+                return say(NOT_IN_TEXT);
+            }
+            // While it works alone the owner may be away, and a question would hold all of it up.
+            let time = !self.mode.runs() || !self.told_run || stops || self.present;
+            if time && self.wrapping.is_none() && !self.later.is_empty() {
+                let list: Vec<String> = self.later.drain(..).map(|q| format!("- {q}")).collect();
+                return say(&format!("{ASK_NOW}\n{}", list.join("\n")));
+            }
+        }
         if self.mode.restarts() {
             if last.contains(WRAPPED) {
                 self.checking = true;
@@ -634,7 +718,6 @@ impl Auto {
             self.sent_back = true;
             return say(NOT_NEEDED);
         }
-        let stops = last.contains(DONE) || last.contains(WAITING);
         let helpers = tasks.iter().filter(|t| t.kind.contains("agent")).count();
         if self.agents
             && !stops
@@ -653,6 +736,7 @@ impl Auto {
         if !tasks.is_empty() {
             return if worked { say(GO_ON_TASKS) } else { None };
         }
+        self.present = false;
         self.empty_rounds = if worked { 0 } else { self.empty_rounds + 1 };
         if self.empty_rounds >= EMPTY_ROUNDS {
             self.held = true;
@@ -697,6 +781,28 @@ pub fn asks_for_new_session(text: &str) -> bool {
     asked && (text.contains("/clear") || new() || full())
 }
 
+/// The end of the reply, or a point of a list in it, is a question. Code and what waits for later do not count.
+pub fn asks_in_text(text: &str) -> bool {
+    let mut code = false;
+    let lines = text.lines().map(str::trim).filter(|l| {
+        let fence = l.starts_with("```");
+        code ^= fence;
+        !code && !fence && !l.contains(LATER) && !l.contains("AUTO-RUN ")
+    });
+    let lines: Vec<&str> = lines.collect();
+    let asks = |l: &str| {
+        let plain: String = l.split('`').step_by(2).collect();
+        plain.split_whitespace().any(|w| w.trim_end_matches(['*', '_', ')', '"', '”', '’']).ends_with('?'))
+    };
+    let point = |l: &str| {
+        let number = l.trim_start_matches(|c: char| c.is_ascii_digit());
+        l.starts_with("- ") || l.starts_with("* ") || number.len() < l.len() && number.starts_with(['.', ')'])
+    };
+    let ends = |l: &str| l.trim_end_matches(['*', '_', ')', '"', '”', '’']).ends_with('?');
+    let end = lines.iter().rev().skip_while(|l| l.is_empty()).take_while(|l| !l.is_empty());
+    end.into_iter().any(|l| asks(l)) || lines.iter().any(|l| point(l) && ends(l))
+}
+
 fn hold(why: &str) -> Option<Step> {
     Some(Step::Hold(why.to_owned()))
 }
@@ -713,8 +819,8 @@ pub fn time(t: Duration) -> String {
 
 fn ends() -> String {
     format!(
-        "If all the work is done, end your reply with the line {DONE}. If nothing can go on without the user, ask them, or end \
-        your reply with the line {WAITING}."
+        "If all the work is done, end your reply with the line {DONE}. If nothing can go on without the user, ask them with \
+        AskUserQuestion, or end your reply with the line {WAITING}."
     )
 }
 
@@ -767,6 +873,12 @@ pub fn note(text: &str) -> Option<&str> {
 impl Auto {
     pub fn at(mode: Mode, tokens: u64) -> Auto {
         Auto { mode, tokens: Some(tokens), ..Auto::default() }
+    }
+
+    /// It has heard how to ask.
+    pub fn knows_how_to_ask(mut self) -> Auto {
+        self.told_ask = true;
+        self
     }
 
     /// The limit has reset.

@@ -62,7 +62,7 @@ impl Notify {
     pub fn settings(&mut self, ui: &mut egui::Ui) {
         ui.label("When this window is not in use, give a sign if Claude");
         ui.checkbox(&mut self.asks, "asks something");
-        ui.checkbox(&mut self.done, "is done");
+        ui.checkbox(&mut self.done, "is done and nothing goes on by itself");
         ui.label("The sign");
         ui.checkbox(&mut self.flash, "Flash in the taskbar");
         ui.checkbox(&mut self.sound, "Sound");

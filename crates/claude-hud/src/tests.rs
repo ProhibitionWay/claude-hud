@@ -536,9 +536,14 @@ fn terminal_runs_commands_and_leaves_nothing() {
 
 #[test]
 fn exit_closes_the_terminal_section() {
+    // It waits, so that the section is still open when it is looked at, however busy the computer is.
     let dir = tempfile::tempdir().unwrap();
-    let start =
-        Start { exe: "no-such.exe".into(), cwd: dir.path().into(), terminal: Some("exit".into()), ..Start::default() };
+    let start = Start {
+        exe: "no-such.exe".into(),
+        cwd: dir.path().into(),
+        terminal: Some("Start-Sleep 2; exit".into()),
+        ..Start::default()
+    };
     let mut w = window(start);
     assert!(w.state().terminal.is_some());
     wait(&mut w, |a| a.terminal.is_none());
@@ -5261,4 +5266,83 @@ fn two_clicks_take_the_word_and_three_the_paragraph() {
     };
     assert_eq!(click(2).unwrap(), "bold");
     assert_eq!(click(3).unwrap(), "Some bold words here.");
+}
+
+#[test]
+fn cutting_in_the_message_field_takes_its_text_not_the_selected_conversation() {
+    let (_dir, mut w) = talk(&["An answer of Claude."], crate::theme::Look::Jarvis);
+    let answer = w.get_by_label("An answer of Claude.").rect();
+    for event in [egui::Event::Copy, egui::Event::Cut] {
+        drag(&mut w, answer.left_center(), answer.right_center() + egui::vec2(50.0, 0.0));
+        assert_eq!(copied(&mut w).unwrap(), "An answer of Claude.");
+        // By the keyboard, so nothing was clicked that ends the selection above.
+        w.state_mut().write("");
+        w.run_steps(3);
+        w.event(egui::Event::Text("my words".into()));
+        w.run_steps(2);
+        w.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        w.run_steps(2);
+        w.event(event);
+        w.step();
+        let all: Vec<String> = w
+            .output()
+            .platform_output
+            .commands
+            .iter()
+            .filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None })
+            .collect();
+        assert_eq!(all.last().map(String::as_str), Some("my words"), "{all:?}");
+        w.state_mut().input.clear();
+        w.run_steps(2);
+    }
+}
+
+#[test]
+fn typing_on_in_a_long_message_shows_the_cursor() {
+    let (_dir, mut w) = talk(&[], crate::theme::Look::Terminal);
+    w.state_mut().write("");
+    w.run_steps(3);
+    w.event(egui::Event::Text((0..40).map(|n| format!("line {n}\n")).collect::<String>() + "end"));
+    w.run_steps(12);
+    w.event(egui::Event::Text("!".into()));
+    w.run_steps(12);
+    let color = crate::theme::text();
+    let seen = w.output().shapes.iter().any(|s| match &s.shape {
+        egui::Shape::Rect(r) => {
+            r.fill == color
+                && r.rect.width() < 14.0
+                && r.rect.height() > 12.0
+                && s.clip_rect.contains_rect(r.rect.shrink(1.0))
+        }
+        _ => false,
+    });
+    assert!(seen, "the cursor at the end of a long message is in sight");
+}
+
+/// How long one picture of a long conversation takes. Only by hand: `--ignored`, `--nocapture`.
+#[test]
+#[ignore]
+fn measure_drawing_a_long_conversation() {
+    let all: Vec<&str> = vec![LIST; 400];
+    let (_dir, mut w) = talk(&all, crate::theme::Look::Jarvis);
+    let time = |w: &mut Harness<'static, Window>, what: &str| {
+        let start = Instant::now();
+        for n in 0..100 {
+            w.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                source: egui::MouseWheelSource::Wheel,
+                delta: egui::vec2(0.0, 60.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            });
+            if n == 0 {
+                w.event(egui::Event::PointerMoved(egui::pos2(700.0, 300.0)));
+            }
+            w.step();
+        }
+        println!("{what}: {:.2} ms", start.elapsed().as_secs_f64() * 10.0);
+    };
+    time(&mut w, "scrolling");
+    drag(&mut w, egui::pos2(700.0, 200.0), egui::pos2(900.0, 500.0));
+    time(&mut w, "scrolling with a selection");
 }

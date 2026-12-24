@@ -221,7 +221,10 @@ impl Select {
             self.dragging = false;
         }
         self.paint(ui);
-        if ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy | Event::Cut))) {
+        // A field with a selection of its own, such as the message, has copied that already. It is meant before this one.
+        let copied = |c: &egui::OutputCommand| matches!(c, egui::OutputCommand::CopyText(_));
+        let in_field = ui.ctx().output(|o| o.commands.iter().any(copied));
+        if !in_field && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy | Event::Cut))) {
             let text = self.text(raw);
             if !text.is_empty() {
                 ui.ctx().copy_text(text);

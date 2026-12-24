@@ -1536,7 +1536,7 @@ impl Window {
             .return_key(egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
             .desired_rows(rows)
             .desired_width(f32::INFINITY);
-        ScrollArea::vertical().id_salt("words").max_height(150.0).show(ui, |ui| ui.add(words));
+        ScrollArea::vertical().id_salt("words").max_height(150.0).show(ui, |ui| view::typing(ui, words, Some('A')));
         let about = "Opens the chat tab. Earlier chats are in its list";
         chat |= free && ui.button("Start chat").on_hover_text(about).clicked();
         if let Some(why) = &self.pane.no_chat {

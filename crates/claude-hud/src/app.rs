@@ -3207,6 +3207,7 @@ impl App {
             plain::rule(ui, Some(&self.name()));
         }
         let before = plain::indent(ui);
+        let first = hint.chars().next();
         let mut edit = egui::TextEdit::multiline(&mut self.input)
             .id(field)
             .hint_text(hint)
@@ -3216,10 +3217,12 @@ impl App {
             .min_size(egui::vec2(0.0, tall))
             .desired_width(f32::INFINITY);
         if look {
-            let margin = egui::Margin { left: before as i8, ..egui::Margin::ZERO };
+            // At the right there is room for the cursor behind a full line.
+            let margin = egui::Margin { left: before as i8, right: (before / 2.0).ceil() as i8, ..egui::Margin::ZERO };
             edit = edit.frame(egui::Frame::NONE.inner_margin(margin));
         }
-        let area = ScrollArea::vertical().id_salt("input").max_height(220.0).show(ui, |ui| ui.add(edit));
+        let area =
+            ScrollArea::vertical().id_salt("input").max_height(220.0).show(ui, |ui| view::typing(ui, edit, first));
         // A long text is cut off by the area, and the area knows its size only before it shrinks.
         let shown = area.inner.rect.intersect(area.inner_rect);
         if look {

@@ -117,6 +117,47 @@ pub fn markdown(ui: &mut Ui, md: &mut CommonMarkCache, text: &str) {
     }
 }
 
+/// Where the block of a message field stands, and the letter under it.
+pub fn block(ui: &Ui, field: &egui::text_edit::TextEditOutput, hint: Option<char>) -> (egui::Rect, Option<char>) {
+    let galley = &field.galley;
+    let at = field.state.cursor.range(galley).map_or_else(|| galley.end(), |r| r.primary);
+    let place = galley.layout_from_cursor(at);
+    let row = galley.rows.get(place.row);
+    let glyph = row.and_then(|r| r.glyphs.get(place.column.0));
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let letter = if galley.text().is_empty() { hint } else { glyph.map(|g| g.chr) }.filter(|c| !c.is_whitespace());
+    let width = |c| ui.fonts_mut(|f| f.glyph_width(&font, c));
+    // At the end of a line as wide as in the middle of a word.
+    let wide = glyph.map(|g| g.advance_width).or(letter.map(width)).filter(|w| *w > 2.0).unwrap_or_else(|| width('n'));
+    let line = galley.pos_from_cursor(at).translate(field.galley_pos.to_vec2());
+    (egui::Rect::from_min_size(line.min, egui::vec2(wide, line.height())), letter)
+}
+
+/// A message field with the block of an old terminal for a cursor. It is always there: full where the keys go, else hollow.
+/// `hint`: the first letter of what an empty field says.
+pub fn typing(ui: &mut Ui, field: TextEdit<'_>, hint: Option<char>) -> egui::Response {
+    let own = std::mem::replace(
+        &mut ui.visuals_mut().text_cursor,
+        egui::style::TextCursorStyle { stroke: Stroke::NONE, blink: false, ..Default::default() },
+    );
+    let out = field.show(ui);
+    ui.visuals_mut().text_cursor = own;
+    let (rect, letter) = block(ui, &out, hint);
+    let color = if theme::terminal() { theme::text() } else { theme::accent() };
+    let r = out.response.response;
+    let paint = ui.painter();
+    if r.has_focus() && ui.input(|i| i.focused) {
+        paint.rect_filled(rect, 0.0, color);
+        if let Some(c) = letter {
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            paint.text(rect.min, egui::Align2::LEFT_TOP, c, font, ui.visuals().panel_fill);
+        }
+    } else {
+        paint.rect_stroke(rect, 0.0, Stroke::new(1.0, color), egui::StrokeKind::Inside);
+    }
+    r
+}
+
 /// The widest line that is still easy to read; code and tables need more than plain text would.
 pub const COLUMN: f32 = 760.0;
 

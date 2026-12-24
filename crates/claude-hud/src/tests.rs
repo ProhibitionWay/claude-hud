@@ -5097,3 +5097,41 @@ fn spoken_words_go_where_the_cursor_is() {
     w.run_steps(3);
     assert!(w.query_by_label("Open Windows settings").is_none());
 }
+
+#[test]
+fn the_cursor_is_a_block_that_is_always_there() {
+    use crate::theme::{self, Look};
+    for look in [Look::Jarvis, Look::Terminal] {
+        let (_dir, [one]) = folders(["one"]);
+        let mut w = windows(Start { look, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one));
+        w.run_steps(12);
+        let color = if look == Look::Terminal { theme::text() } else { theme::accent() };
+        // The blocks in the lower part of the window: where, and whether they are full.
+        let blocks = |w: &Harness<'static, Window>| -> Vec<(egui::Rect, bool)> {
+            let all = w.output().shapes.iter().filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.width() < 14.0 && r.rect.height() > 12.0 => Some(r),
+                _ => None,
+            });
+            let all = all.filter(|r| r.fill == color || r.stroke == egui::Stroke::new(1.0, color));
+            all.map(|r| (r.rect, r.fill == color)).collect()
+        };
+        let start = blocks(&w);
+        assert!(start.len() == 1 && start[0].1, "{look:?}, empty: {start:?}");
+        let font = egui::TextStyle::Body.resolve(&w.ctx.global_style());
+        let wide = w.ctx.fonts_mut(|f| f.glyph_width(&font, 'M'));
+        assert!((start[0].0.width() - wide).abs() < 0.1, "{look:?}: as wide as the first letter of the hint");
+        w.event(egui::Event::Text("hello".into()));
+        w.run_steps(12);
+        let end = blocks(&w);
+        assert!(end.len() == 1 && end[0].1 && end[0].0.left() > start[0].0.left() + 20.0, "{look:?}: {end:?}");
+        w.key_press(egui::Key::ArrowLeft);
+        w.run_steps(7);
+        let back = blocks(&w);
+        assert!(back.len() == 1 && back[0].1 && back[0].0.left() < end[0].0.left(), "{look:?}: {back:?}");
+        assert!((back[0].0.right() - end[0].0.left()).abs() < 1.5, "as wide as its letter: {back:?} {end:?}");
+        // The keys go elsewhere: still there, in its place, but hollow.
+        w.input_mut().focused = false;
+        w.run_steps(3);
+        assert_eq!(blocks(&w), [(back[0].0, false)], "{look:?}");
+    }
+}

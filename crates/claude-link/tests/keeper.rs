@@ -195,7 +195,8 @@ fn a_terminal_goes_on_without_the_window() {
     while host.consoles()[0].taken {
         assert!(Instant::now() < end);
     }
-    thread::sleep(Duration::from_millis(1500));
+    // The ping takes one second, and more on a busy computer.
+    thread::sleep(Duration::from_millis(4000));
 
     let known = &host.consoles()[0];
     assert_eq!((known.about["open"].as_bool(), known.cwd.as_path(), known.pid), (Some(true), dir.path(), pid));

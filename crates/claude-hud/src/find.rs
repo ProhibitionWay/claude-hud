@@ -59,6 +59,8 @@ pub enum Do {
     Close,
     /// Look through the saved conversations.
     Look,
+    /// Show or hide the list of chats in the side panel.
+    List,
 }
 
 #[derive(Default)]
@@ -159,6 +161,11 @@ impl Find {
         self.refused = Some(id.to_owned());
     }
 
+    /// It could not be opened, because another program has it.
+    pub fn refused(&self, id: &str) -> bool {
+        self.refused.as_deref() == Some(id)
+    }
+
     #[cfg(test)]
     pub fn is_done(&self) -> bool {
         self.search.as_ref().is_some_and(|s| s.done)
@@ -187,8 +194,8 @@ impl Find {
         }
     }
 
-    /// The row above the conversation.
-    pub fn bar(&mut self, ui: &mut Ui) -> Option<Do> {
+    /// The row above the conversation. `list`: the side panel lists the chats.
+    pub fn bar(&mut self, ui: &mut Ui, list: bool) -> Option<Do> {
         let mut what = None;
         // Before the message field, where Escape stops Claude.
         if self.focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -264,6 +271,18 @@ impl Find {
                     }
                     None => {}
                 }
+            }
+            ui.separator();
+            let r = ui.add(egui::Button::new("Chat list").selected(list));
+            r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, list, "Chat list"));
+            let about = if list {
+                "Hide the chats of this project in the side panel"
+            } else {
+                "Show the chats of this project in the side panel"
+            };
+            if r.on_hover_text(about).clicked() {
+                what = Some(Do::List);
+                self.want_focus = true;
             }
             let x = ui.button("✖").on_hover_text("Close (Esc)");
             x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close the search"));

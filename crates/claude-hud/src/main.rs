@@ -183,6 +183,7 @@ fn main() -> eframe::Result {
             start.jarvis = cc.storage.and_then(|s| s.get_string("jarvis")).as_deref() != Some("false") || start.demo;
             let notify = cc.storage.and_then(|s| s.get_string("notify"));
             start.notify = notify.map(|n| notify::Notify::read(&n)).unwrap_or_default();
+            start.chat_list = cc.storage.and_then(|s| s.get_string("chat_list")).as_deref() == Some("true");
             start.commands |= cc.storage.and_then(|s| s.get_string("commands")).as_deref() == Some("true");
             // Saved with the settings: a debug run would leave its red boxes to the release build.
             cc.egui_ctx.options_mut(|o| o.warn_on_id_clash = cfg!(debug_assertions));

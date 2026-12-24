@@ -5719,6 +5719,7 @@ fn what_the_search_finds_is_listed_the_newest_first() {
         after: " here".into(),
     };
     let find = w.state_mut().find.as_mut().unwrap();
+    find.text = "cave".into();
     let (old, stop) = find.start();
     let (id, _) = find.start();
     assert!(stop.load(std::sync::atomic::Ordering::Relaxed), "the one before ends");
@@ -5730,6 +5731,101 @@ fn what_the_search_finds_is_listed_the_newest_first() {
     assert!(titles == ["Chat 3", "Chat 2", "Chat 1"] && find.is_done(), "{titles:?}");
     w.run_steps(1);
     w.get_by_label("p3: Chat 3");
+}
+
+#[test]
+fn the_chat_list_is_hidden_until_the_search_shows_it() {
+    let (_dir, [one, two]) = folders(["one", "two"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
+    w.run_steps(12);
+    let saved = |id: &str| history::Saved {
+        id: id.into(),
+        title: format!("Chat {id}"),
+        file: PathBuf::new(),
+        changed: std::time::SystemTime::now(),
+        open_elsewhere: false,
+    };
+    // Again before each look: the app reads the real, empty list in the background.
+    let fill = |w: &mut Harness<'static, Window>| {
+        w.state_mut().sessions = vec![saved("a"), saved("b")];
+        w.step();
+    };
+    w.run_steps(4);
+    fill(&mut w);
+    assert!(w.query_by_label("Chat a").is_none() && w.query_by_label("Chat list").is_none());
+    w.get_by_label("Search Conversations").click();
+    w.run_steps(4);
+    w.get_by_label("Chat list").click();
+    w.run_steps(4);
+    fill(&mut w);
+    assert!(w.get_by_label("Chat a").rect().right() < w.state().shown_at.left());
+    // It stays after the search, counts in all projects, and is kept.
+    w.key_press(egui::Key::Escape);
+    w.run_steps(4);
+    fill(&mut w);
+    assert!(w.state().find.is_none() && w.query_by_label("Chat b").is_some());
+    w.state_mut().open_folder(two);
+    w.run_steps(12);
+    assert!(w.state().start.chat_list);
+    let mut storage = Saved::default();
+    eframe::App::save(w.state_mut(), &mut storage);
+    assert_eq!(storage.0["chat_list"], "true");
+    w.get_by_label("Search Conversations").click();
+    w.run_steps(4);
+    w.get_by_label("Chat list").click();
+    w.run_steps(4);
+    assert!(!w.state().start.chat_list && w.state().find.is_some());
+}
+
+#[test]
+fn the_chat_list_follows_the_search_to_all_projects() {
+    let (_dir, [one, two]) = folders(["one", "two"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one.clone()));
+    w.run_steps(12);
+    w.state_mut().start.chat_list = true;
+    let saved = |id: &str, age: u64| history::Saved {
+        id: id.into(),
+        title: format!("Chat {id}"),
+        file: PathBuf::from("no such file"),
+        changed: std::time::SystemTime::now() - Duration::from_secs(age),
+        open_elsewhere: false,
+    };
+    // Again before each look: the app reads the real ones in the background.
+    let fill = |w: &mut Harness<'static, Window>| {
+        w.state_mut().sessions = vec![saved("a", 60)];
+        w.state_mut().everywhere = vec![(two.clone(), saved("b", 5)), (one.clone(), saved("a", 60))];
+        w.step();
+    };
+    w.get_by_label("Search Conversations").click();
+    w.run_steps(4);
+    for (scope, all) in
+        [("This project", false), ("All projects", true), ("This project", false), ("All projects", true)]
+    {
+        w.get_by_label(scope).click();
+        w.run_steps(2);
+        fill(&mut w);
+        assert_eq!(w.query_by_label("Chat a").is_some(), !all, "{scope}");
+        assert_eq!(w.query_by_label("two: Chat b").is_some(), all, "{scope}");
+    }
+    let top = |w: &Harness<'static, Window>, label: &str| w.get_by_label(label).rect().top();
+    assert!(top(&w, "two: Chat b") < top(&w, "one: Chat a"), "the newest first");
+    // One of another project opens there, without a search in it.
+    w.get_by_label("two: Chat b").click();
+    w.step();
+    w.run_steps(12);
+    assert!(on_screen(&w) == two && w.state().find.is_none() && open(&w) == ["one", "two"]);
+}
+
+/// Reads the owner's own conversations and prints only numbers: `cargo test real_chat_list -- --ignored --nocapture`.
+#[test]
+#[ignore = "reads the owner's files"]
+fn how_long_the_real_chat_list_of_all_projects_takes() {
+    for _ in 0..3 {
+        let start = Instant::now();
+        let all = history::all_sessions();
+        println!("{} chats after {:?}", all.len(), start.elapsed());
+        assert!(all.is_sorted_by(|a, b| a.1.changed >= b.1.changed));
+    }
 }
 
 /// Reads the owner's own conversations and prints only numbers: `cargo test real_search -- --ignored --nocapture`.

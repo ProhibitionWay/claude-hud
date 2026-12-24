@@ -99,6 +99,8 @@ enum Msg {
     /// The same for one that only waits in the list.
     Waits(u64, String, std::io::Result<Box<Chat>>),
     Sessions(PathBuf, Vec<Saved>),
+    /// The same of all projects.
+    Everywhere(Vec<(PathBuf, Saved)>),
     /// A saved conversation with what was searched for; `None`: all were looked through.
     Found(u64, Option<Hit>),
     Modes(Vec<String>),
@@ -167,6 +169,8 @@ pub struct Start {
     pub settings: bool,
     /// The command panel is open.
     pub commands: bool,
+    /// The conversations of the project are listed in the side panel.
+    pub chat_list: bool,
     /// Jarvis shows all he can.
     pub demo: bool,
     /// Jarvis is in the side panel.
@@ -243,6 +247,7 @@ impl Start {
             demo: std::mem::take(&mut self.demo),
             terminal_commands: self.terminal_commands.clone(),
             commands: self.commands,
+            chat_list: self.chat_list,
             notify: self.notify,
             stop_on_close: self.stop_on_close,
             no_suggestions: self.no_suggestions,
@@ -266,6 +271,7 @@ pub struct Shared {
     pub notify: Notify,
     pub defaults: Choices,
     pub commands: bool,
+    pub chat_list: bool,
     pub stop_on_close: bool,
     pub no_suggestions: bool,
     pub hide_refused: bool,
@@ -390,7 +396,10 @@ pub struct App {
     pub select: select::Select,
     /// The reply that was copied just now, by its first item.
     copied: Option<(usize, Instant)>,
-    sessions: Vec<Saved>,
+    pub sessions: Vec<Saved>,
+    /// Those of all projects, with their folders. Read once the list shows them.
+    pub everywhere: Vec<(PathBuf, Saved)>,
+    everywhere_read: bool,
     pub terminal: Option<Terminal>,
     /// Hidden, the shell goes on.
     terminal_open: bool,
@@ -420,7 +429,8 @@ pub struct App {
     /// The search, while it is open.
     pub find: Option<Find>,
     /// A conversation from the search that is to be shown, wherever it is.
-    pub wants_hit: Option<Hit>,
+    /// With the text that is searched for. Empty: it was in the list of chats.
+    pub wants_hit: Option<(Hit, String)>,
     /// The switch for admin rights was clicked. The window does it, as all of this starts again.
     pub wants_rights: bool,
     /// He is on screen: a low window has no room for him.
@@ -473,7 +483,7 @@ fn before(cwd: &std::path::Path, about: &Value) -> Chat {
     chat.session_id = about["id"].as_str().map(str::to_owned);
     chat.read_waiting(&about["waiting"]);
     if about["took_over"] == true {
-        chat.note("A fresh conversation took over. The old one is in the list on the left.", false);
+        chat.note("A fresh conversation took over. The old one is in the chat list (Search Conversations).", false);
     }
     chat
 }
@@ -584,6 +594,8 @@ impl App {
             select: select::Select::default(),
             copied: None,
             sessions: Vec::new(),
+            everywhere: Vec::new(),
+            everywhere_read: false,
             terminal: None,
             terminal_open: false,
             terminal_again: None,
@@ -878,6 +890,7 @@ impl App {
             notify: self.start.notify,
             defaults: self.start.defaults.clone(),
             commands: self.start.commands,
+            chat_list: self.start.chat_list,
             stop_on_close: self.start.stop_on_close,
             no_suggestions: self.start.no_suggestions,
             hide_refused: self.hide_refused,
@@ -888,6 +901,7 @@ impl App {
     pub fn share(&mut self, now: &Shared) {
         self.start.notify = now.notify;
         self.start.commands = now.commands;
+        self.start.chat_list = now.chat_list;
         self.start.stop_on_close = now.stop_on_close;
         if self.start.no_suggestions != now.no_suggestions {
             self.start.no_suggestions = now.no_suggestions;
@@ -1157,7 +1171,9 @@ impl App {
     fn search_bar(&mut self, ui: &mut Ui) {
         let Some(find) = &mut self.find else { return };
         find.read(&self.chat.items, self.generation);
-        match Panel::top("search").resizable(false).show(ui, |ui| find.bar(ui)).inner {
+        let list = self.start.chat_list;
+        match Panel::top("search").resizable(false).show(ui, |ui| find.bar(ui, list)).inner {
+            Some(find::Do::List) => self.start.chat_list = !list,
             Some(find::Do::Close) => {
                 self.find = None;
                 self.want_focus = true;
@@ -1181,9 +1197,11 @@ impl App {
 
     /// The conversations that were found, in the place of the one on screen.
     fn show_found(&mut self, ui: &mut Ui) -> bool {
-        let Some(find) = self.find.as_ref().filter(|f| f.scope != Scope::Chat) else { return false };
+        // With nothing to search for the conversation stays in sight.
+        let searches = |f: &&Find| f.scope != Scope::Chat && !f.text.trim().is_empty();
+        let Some(find) = self.find.as_ref().filter(searches) else { return false };
         if let Some(hit) = view::column(ui, |ui| find.list(ui)) {
-            self.wants_hit = Some(hit);
+            self.wants_hit = Some((hit, find.text.trim().to_owned()));
         }
         true
     }
@@ -1199,7 +1217,9 @@ impl App {
         if !(comes && !self.coming_back) && self.chat.session_id.as_deref() != Some(&hit.id) {
             self.resume(hit.id, hit.file);
         }
-        self.find.get_or_insert_default().go_in(text);
+        if !text.is_empty() {
+            self.find.get_or_insert_default().go_in(text);
+        }
     }
 
     /// Shows or hides the changes in the project.
@@ -1974,7 +1994,11 @@ impl App {
                     self.shell.take_if(|s| s.0 == id);
                     self.chat.shell_done(id, output);
                 }
-                Msg::Sessions(cwd, list) if cwd == self.start.cwd => self.sessions = list,
+                Msg::Sessions(cwd, list) if cwd == self.start.cwd => {
+                    self.sessions = list;
+                    self.everywhere_read = false;
+                }
+                Msg::Everywhere(list) => self.everywhere = list,
                 Msg::Sessions(..) => {}
                 Msg::Modes(modes) => self.modes = modes,
                 Msg::Files(cwd, list) if cwd == self.start.cwd => {
@@ -2726,35 +2750,76 @@ impl App {
         if search.on_hover_text("In this chat, in the project or in all projects (Ctrl+F)").clicked() {
             if open { self.find = None } else { self.search() }
         }
-        let mut open = None;
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            for s in &self.sessions {
-                if self.parked.iter().any(|p| p.is(&s.id)) {
-                    continue; // it is above, at work
-                }
+        let open = if self.start.chat_list { self.chat_list(ui) } else { None };
+        if new {
+            return self.new_chat();
+        }
+        let Some((cwd, id, file)) = open else { return };
+        // What is searched for would cover it.
+        self.find.iter_mut().for_each(|f| f.text.clear());
+        if crate::window::same(&cwd, &self.start.cwd) {
+            return self.resume(id, file);
+        }
+        let hit = |s: &Saved| Hit {
+            cwd: cwd.clone(),
+            id: s.id.clone(),
+            file: s.file.clone(),
+            title: s.title.clone(),
+            changed: s.changed,
+            count: 0,
+            before: String::new(),
+            hit: String::new(),
+            after: String::new(),
+        };
+        let found = self.everywhere.iter().find(|s| s.1.id == id).map(|s| hit(&s.1));
+        self.wants_hit = found.map(|h| (h, String::new()));
+    }
+
+    /// The saved conversations, newest first: of this project, or of all while the search is about all. Returns the one that was clicked.
+    fn chat_list(&mut self, ui: &mut Ui) -> Option<(PathBuf, String, PathBuf)> {
+        let all = self.find.as_ref().is_some_and(|f| f.scope == Scope::All);
+        if all && !std::mem::replace(&mut self.everywhere_read, true) {
+            self.background(|| Msg::Everywhere(history::all_sessions()));
+        }
+        if all && self.everywhere.is_empty() {
+            ui.spinner();
+            return None;
+        }
+        let cwd = &self.start.cwd;
+        // Those at work are above.
+        let above = |s: &Saved| self.parked.iter().any(|p| p.is(&s.id));
+        let rows: Vec<(&Path, &Saved)> = if all {
+            self.everywhere.iter().map(|s| (s.0.as_path(), &s.1)).filter(|s| !above(s.1)).collect()
+        } else {
+            self.sessions.iter().map(|s| (cwd.as_path(), s)).filter(|s| !above(s.1)).collect()
+        };
+        let (mut open, high) = (None, ui.spacing().interact_size.y);
+        let area = ScrollArea::vertical().id_salt(("chats", all)).auto_shrink(false);
+        area.show_rows(ui, high, rows.len(), |ui, seen| {
+            for (cwd, s) in &rows[seen] {
                 let here = self.chat.session_id.as_ref() == Some(&s.id);
-                let elsewhere = s.open_elsewhere && !self.is_ours(s);
+                let refused = self.find.as_ref().is_some_and(|f| f.refused(&s.id));
+                // One of another project may be in one of our tabs; the window looks for it there.
+                let elsewhere = s.open_elsewhere && !self.is_ours(s) && crate::window::same(cwd, &self.start.cwd);
+                let elsewhere = elsewhere || refused && !here;
+                let name = if all { format!("{}: {}", history::short_name(cwd), s.title) } else { s.title.clone() };
                 // Titles repeat; the age tells them apart.
-                let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+                let size = egui::vec2(ui.available_width(), high);
                 let row = ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
                     ui.label(RichText::new(short_ago(s.changed)).small().color(theme::dim()));
                     ui.with_layout(Layout::left_to_right(Align::Center).with_main_justify(true), |ui| {
-                        let title = egui::Button::selectable(here, (&s.title, egui::Atom::grow())).truncate();
+                        let title = egui::Button::selectable(here, (&name, egui::Atom::grow())).truncate();
                         ui.add_enabled(!elsewhere, title)
                     })
                     .inner
                 });
                 let r = row.inner.on_disabled_hover_text("Open in another window");
-                if r.on_hover_text(format!("{}\n{}", s.title, ago(s.changed))).clicked() && !here {
-                    open = Some((s.id.clone(), s.file.clone()));
+                if r.on_hover_text(format!("{name}\n{}", ago(s.changed))).clicked() && !here {
+                    open = Some((cwd.to_path_buf(), s.id.clone(), s.file.clone()));
                 }
             }
         });
-        if new {
-            self.new_chat();
-        } else if let Some((id, file)) = open {
-            self.resume(id, file);
-        }
+        open
     }
 
     /// The switch for admin rights, under "Project settings".

@@ -35,6 +35,7 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod vector;
 mod view;
 mod watch;
 mod window;

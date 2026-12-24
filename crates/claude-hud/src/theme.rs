@@ -10,7 +10,7 @@ pub enum Look {
     Jarvis,
     /// As Claude Code in a new Windows Terminal: its dark theme, their colours and font.
     Terminal,
-    /// After the game Cyberpunk 2077: nearly black, red lines, yellow, cyan for what is chosen, and cut corners.
+    /// After the game Cyberpunk 2077: nearly black, red lines, yellow, also for what is chosen, and cut corners.
     Night,
 }
 
@@ -179,9 +179,9 @@ const NIGHT: Palette = Palette {
     deep: rgb(7, 4, 11),
     back: rgb(11, 7, 17),
     line: rgb(92, 28, 44),
-    marked: rgb(14, 84, 96),
-    chosen: rgb(110, 240, 250),
-    fill: rgb(34, 158, 172),
+    marked: rgb(104, 90, 38),
+    chosen: rgb(255, 240, 158),
+    fill: rgb(222, 204, 110),
     buttons: [rgb(34, 14, 28), rgb(62, 20, 38), rgb(92, 26, 48), rgb(48, 16, 32)],
     letters: rgb(230, 218, 222),
     cursor: rgb(248, 230, 50),

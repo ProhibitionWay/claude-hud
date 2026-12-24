@@ -95,6 +95,8 @@ fn main() -> eframe::Result {
             // For pictures: `terminal`, `jarvis`.
             "--look" => look = args.next(),
             "--narrow" => start.narrow = true,
+            // For pictures: the start on its way into the place of Jarvis, 0 to 1.
+            "--landing" => start.landing = args.next().and_then(|t| t.parse().ok()),
             "--shot" => start.shot = args.next().map(PathBuf::from),
             "--" => start.extra_args = args.by_ref().collect(),
             _ => folders.push(PathBuf::from(a)),

@@ -347,6 +347,8 @@ pub struct Window {
     limits: Vec<crate::chat::Limit>,
     /// The animation is on screen since then.
     intro_since: Option<Instant>,
+    /// After it, the ring is on its way into the place of Jarvis.
+    landing_since: Option<Instant>,
     /// The defaults for projects, in the settings.
     page: Page,
     looking: bool,
@@ -402,6 +404,7 @@ impl Window {
             recent: Vec::new(),
             limits: Vec::new(),
             intro_since: (base.intro && !base.skip_intro).then(Instant::now),
+            landing_since: None,
             page: Page::default(),
             looking: false,
             not_kept: None,
@@ -1944,6 +1947,12 @@ impl Window {
         Kept { projects, active, behind: all.iter().flat_map(behind).collect() }
     }
 
+    /// How far the ring of the start is on its way into the place of Jarvis, 0 to 1.
+    fn coming_down(&self) -> Option<f32> {
+        let t = |since: Instant| since.elapsed().as_secs_f32() / intro::LANDING.as_secs_f32();
+        self.base.landing.or_else(|| self.landing_since.map(t).filter(|t| *t < 1.0))
+    }
+
     /// Everything in one window.
     fn draw(&mut self, ui: &mut Ui) {
         self.shortcuts(ui);
@@ -1956,7 +1965,10 @@ impl Window {
         self.new_project(ui);
         self.rename(ui);
         let (jarvis, narrow) = (self.pane.jarvis, self.pane.narrow);
+        // Only the main window has a start.
+        let landing = self.coming_down().filter(|_| self.pane.id == ViewportId::ROOT);
         if let Some(app) = self.app_mut() {
+            app.jarvis_light = landing.map_or(1.0, intro::arrived);
             app.jarvis_on = jarvis;
             app.narrow = narrow;
             app.ui(ui);
@@ -2086,10 +2098,13 @@ impl eframe::App for Window {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         if let Some(since) = self.intro_since {
-            if intro::show(ui, since) {
+            let lands = self.pane.jarvis && !self.pane.narrow && self.app().is_some();
+            if intro::show(ui, since, lands) {
                 return;
             }
             self.intro_since = None;
+            // Not after a key or a click: that one wants to go on at once.
+            self.landing_since = (lands && since.elapsed() >= intro::LENGTH).then(Instant::now);
             // What ended it may be the start of a message: the field gets its first letters only now.
             let typed = |e: &egui::Event| if let egui::Event::Text(t) = e { Some(t.clone()) } else { None };
             let typed: String = ui.input(|i| i.events.iter().filter_map(typed).collect());
@@ -2098,7 +2113,14 @@ impl eframe::App for Window {
                 None => self.pane.search += &typed,
             }
         }
+        if intro::skipped(ui) {
+            self.landing_since = None;
+        }
         self.draw(ui);
+        if let Some(t) = self.coming_down() {
+            intro::land(ui, t, self.app().and_then(|a| a.jarvis_at));
+            ui.ctx().request_repaint();
+        }
         self.draw_others();
         self.shoot();
     }

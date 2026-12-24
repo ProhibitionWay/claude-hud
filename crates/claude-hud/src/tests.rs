@@ -1491,6 +1491,70 @@ fn the_ring_of_the_start_is_round() {
 }
 
 #[test]
+fn the_ring_of_the_start_lands_in_the_place_of_jarvis() {
+    // Where the `#` of the outer ring are on screen: around what, and how big.
+    let ring = |w: &Harness<'static, Window>| {
+        let mut all = egui::Rect::NOTHING;
+        for s in &w.output().shapes {
+            let egui::Shape::Text(t) = &s.shape else { continue };
+            if t.galley.text() == "#" || t.galley.text().contains("####") {
+                for row in &t.galley.rows {
+                    for g in row.glyphs.iter().filter(|g| g.chr == '#') {
+                        let middle = egui::vec2(g.advance_width / 2.0, -g.font_height * 0.3);
+                        all.extend_with(t.pos + row.pos.to_vec2() + g.pos.to_vec2() + middle);
+                    }
+                }
+            }
+        }
+        all
+    };
+    let through = |jarvis: bool, narrow: bool, intro: bool| {
+        let mut w = window(Start { intro, jarvis, narrow, ..no_claude() });
+        w.step();
+        let start = ring(&w);
+        let (mut seen, end) = (Vec::new(), Instant::now() + Duration::from_secs(20));
+        while intro && w.query_by_label("Show the side panel").is_none() && w.query_by_label("New chat").is_none() {
+            assert!(Instant::now() < end, "the start does not end");
+            w.step();
+        }
+        let until = Instant::now() + intro::LANDING + Duration::from_millis(300);
+        while Instant::now() < until {
+            seen.push((ring(&w), w.state().app().unwrap().jarvis_light));
+            w.step();
+        }
+        (w, start, seen)
+    };
+
+    let (w, start, seen) = through(true, false, true);
+    let first = seen[0].0;
+    assert!((first.center() - start.center()).length() < 12.0, "it goes on where it was: {start:?} {first:?}");
+    assert!(seen[0].1 < 0.1, "his place is still empty");
+    let place = w.state().app().unwrap().jarvis_at.expect("he is on screen");
+    let last = seen.iter().rfind(|s| s.0.is_positive()).unwrap().0;
+    let far = |r: egui::Rect| r.center().distance(place.center());
+    assert!(far(last) < far(first) / 2.0, "{last:?} is not on its way to {place:?}");
+    assert_eq!(seen.last().unwrap().1, 1.0, "then he is there as always");
+    assert!(!ring(&w).is_positive(), "and the ring is gone");
+
+    for (jarvis, narrow, intro) in [(false, false, true), (true, true, true), (true, false, false)] {
+        let (_, _, seen) = through(jarvis, narrow, intro);
+        assert!(seen.iter().all(|s| !s.0.is_positive() && s.1 == 1.0), "{jarvis} {narrow} {intro}");
+    }
+
+    // A key ends it at once, and is not lost.
+    let mut w = window(Start { intro: true, jarvis: true, ..no_claude() });
+    while w.query_by_label("New chat").is_none() {
+        w.step();
+    }
+    assert!(w.state().app().unwrap().jarvis_light < 1.0);
+    w.event(egui::Event::Text("h".into()));
+    w.step();
+    assert!(!ring(&w).is_positive() && w.state().app().unwrap().jarvis_light == 1.0);
+    w.run_steps(2);
+    assert_eq!(w.state().input, "h");
+}
+
+#[test]
 fn the_start_powers_up_and_the_first_letter_is_kept() {
     let lit = |t| intro::frame(t).iter().flatten().filter(|c| c.1 != intro::Light::Off).count();
     let steps: Vec<usize> = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0].map(lit).into();
@@ -4067,7 +4131,7 @@ fn the_owner_chooses_whether_claude_goes_on_without_a_window() {
 fn the_eye_of_the_start_is_that_of_jarvis() {
     // Always the same moment, however slow the computer is.
     let mut w = Harness::builder().with_size([1200.0, 800.0]).build_ui(move |ui| {
-        intro::show(ui, Instant::now().checked_sub(intro::LENGTH.mul_f32(0.85)).unwrap());
+        intro::show(ui, Instant::now().checked_sub(intro::LENGTH.mul_f32(0.85)).unwrap(), false);
     });
     w.step();
     let colors = |c: char| {

@@ -29,9 +29,10 @@ pub struct Cache {
 
 /// Longest side of a picture over the whole window. Those sent along are not larger.
 const WHOLE: u32 = 2048;
-/// Longest side of a picture in the chat when the mouse is on it, and the height without.
-const LARGE: u32 = 640;
-const SMALL: f32 = 150.0;
+/// A picture in the chat is not larger than this, as on a phone. A click shows it large.
+const SMALL: egui::Vec2 = egui::vec2(180.0, 96.0);
+/// Its longest side in pixels: sharp on a screen of twice the points too.
+const SHARP: u32 = 360;
 
 impl Cache {
     pub fn pictures<'a>(&mut self, ui: &mut Ui, all: impl Iterator<Item = &'a str>) {
@@ -51,17 +52,13 @@ impl Cache {
                         continue;
                     }
                     self.made = frame;
-                    self.pictures.insert(key, texture(ui.ctx(), data, LARGE));
+                    self.pictures.insert(key, texture(ui.ctx(), data, SHARP));
                 }
                 match &self.pictures[&key] {
                     Some(p) => {
-                        let small = egui::Image::new(p).max_height(SMALL).alt_text("Picture");
+                        let small = egui::Image::new(p).max_size(SMALL).corner_radius(4).alt_text("Picture");
                         let r = ui.add(small.sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::ZoomIn);
-                        let r = r.on_hover_ui(|ui| {
-                            ui.image(p);
-                            ui.label(RichText::new("Click to see it large").small().color(theme::dim()));
-                        });
-                        if r.clicked() {
+                        if r.on_hover_text("Click to see it large").clicked() {
                             self.large = texture(ui.ctx(), data, WHOLE);
                             ui.ctx().request_repaint();
                         }
@@ -70,6 +67,18 @@ impl Cache {
                 }
             }
         });
+    }
+
+    /// Those that Claude took or looked at in these steps.
+    pub fn pictures_of(&mut self, ui: &mut Ui, items: &[Item]) {
+        let results = items.iter().filter_map(|i| if let Item::Tool(t) = i { t.result.as_ref() } else { None });
+        self.pictures(ui, results.flat_map(|r| images(&r.content)));
+    }
+
+    /// Shows this one over the whole window.
+    pub fn enlarge(&mut self, ctx: &egui::Context, data: &str) {
+        self.large = texture(ctx, data, WHOLE);
+        ctx.request_repaint();
     }
 
     /// The clicked picture, as large as it is or fits. The X, a click beside it or Escape puts it back.
@@ -206,11 +215,15 @@ pub fn unit(ui: &mut Ui, cache: &mut Cache, items: &[Item], detail: Detail) {
             let font = egui::TextStyle::Body.resolve(ui.style());
             let title = format!("{steps} steps: {}", names.join(", "));
             let title = egui::text::LayoutJob::simple_singleline(title, font, theme::dim());
-            egui::CollapsingHeader::new(one_line(ui, title)).id_salt("steps").show(ui, |ui| {
+            let steps = egui::CollapsingHeader::new(one_line(ui, title)).id_salt("steps").show(ui, |ui| {
                 for (n, i) in items.iter().enumerate() {
                     ui.push_id(n, |ui| item(ui, cache, i, detail));
                 }
             });
+            // Closed, the pictures are still there to be seen.
+            if steps.body_returned.is_none() {
+                cache.pictures_of(ui, items);
+            }
         }
         _ => {
             for i in items.iter().filter(|i| detail != Detail::Normal || !matches!(i, Item::Thinking(_))) {
@@ -300,10 +313,10 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
                     ui.separator();
                     output(ui, &r.text, r.is_error);
                 }
-                if let Some(r) = &t.result {
-                    cache.pictures(ui, images(&r.content));
-                }
             });
+        if let Some(r) = &t.result {
+            cache.pictures(ui, images(&r.content));
+        }
     });
 }
 

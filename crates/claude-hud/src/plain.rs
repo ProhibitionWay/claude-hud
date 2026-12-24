@@ -107,6 +107,8 @@ pub fn unit(ui: &mut Ui, cache: &mut Cache, items: &[Item], detail: Detail) {
             for (n, i) in items.iter().enumerate() {
                 ui.push_id(n, |ui| item(ui, cache, i, detail));
             }
+        } else {
+            cache.pictures_of(ui, items);
         }
     });
 }

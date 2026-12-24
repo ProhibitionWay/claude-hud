@@ -6106,3 +6106,39 @@ fn a_terminal_that_windows_refuses_for_a_moment_is_tried_again() {
     let last = w.state().chat.items.last();
     assert!(matches!(last, Some(Item::Note { text, error: true }) if text.contains("1920")));
 }
+
+#[test]
+fn pictures_claude_took_are_small_in_the_chat_without_opening_anything() {
+    use crate::theme::Look;
+    for look in [Look::Jarvis, Look::Terminal] {
+        let (_dir, mut w) = talk(&["Look."], look);
+        paste(&mut w, egui::Color32::BLUE);
+        wait(&mut w, |a| a.pictures.len() == 1);
+        let data = w.state().pictures[0].data.clone();
+        w.state_mut().pictures.clear();
+        let shot = |w: &mut Harness<'static, Window>, n: usize| {
+            let image = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}});
+            let call = json!([{"type":"tool_use","id":format!("t{n}"),"name":"Shot","input":{}}]);
+            let result = json!([{"type":"tool_result","tool_use_id":format!("t{n}"),"content":[image]}]);
+            w.state_mut().event(Event::parse(&saved(&format!("a{n}"), None, "assistant", call)));
+            w.state_mut().event(Event::parse(&saved(&format!("r{n}"), None, "user", result)));
+            w.run_steps(12);
+        };
+        // One step alone, then several folded into one line.
+        for n in 1..4 {
+            shot(&mut w, n);
+            let all: Vec<egui::Rect> = w.query_all_by_label("Picture").map(|p| p.rect()).collect();
+            assert_eq!(all.len(), n, "{look:?}");
+            assert!(
+                all.iter().all(|r| r.width() <= 180.5 && r.height() <= 96.5 && r.height() > 5.0),
+                "{look:?}: {all:?}"
+            );
+        }
+        w.get_all_by_label("Picture").last().unwrap().click();
+        w.run_steps(12);
+        w.get_by_label("Large picture");
+        w.get_by_label("Close the picture").click();
+        w.run_steps(12);
+        assert!(w.query_by_label("Large picture").is_none(), "{look:?}");
+    }
+}

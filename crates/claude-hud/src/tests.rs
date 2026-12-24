@@ -7298,3 +7298,42 @@ fn live_the_checks_speak_with_claude_beside_the_hooks_of_the_project() {
     assert!(prompt["prompt"].as_str().unwrap().starts_with("[Claude HUD]"));
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
+
+#[test]
+fn a_tab_needs_the_owner_only_when_nothing_goes_on_without_them() {
+    for text in [
+        "Pushed.\nAUTO-RUN WAITING",
+        "**Next:** the crucible. I haven't started because building it closes your game, so say when. After that come the doors.",
+        "Done.\n\nI’m still waiting for your answer on the paths.",
+        "I'll wait for your OK.\nASK LATER: red?",
+    ] {
+        assert!(autorun::needs_in_text(text), "{text}");
+    }
+    for text in [
+        "Done.",
+        "",
+        "I'm waiting for your answer.\nAUTO-RUN DONE",
+        "I'll wait for your OK, I said.\n\nNow it is pushed.",
+        "The next session will wait for your word.",
+    ] {
+        assert!(!autorun::needs_in_text(text), "{text}");
+    }
+    let mut chat = auto(Mode::Run);
+    chat.auto.spoken();
+    chat.auto.news();
+    let task = |tasks: serde_json::Value| {
+        Event::parse(&json!({"type":"system","subtype":"background_tasks_changed","tasks":tasks}).to_string())
+    };
+    chat.apply(task(json!([{"task_id":"b","task_type":"local_bash","description":"build"}])));
+    assert_eq!(reply(&mut chat, 1000, false, "The tests run.\nAUTO-RUN WAITING"), None);
+    let sign = |chat: &Chat| crate::overview::Row::of(1, chat, None, true);
+    assert!(sign(&chat).sign != Sign::Asks, "it is woken when the build ends");
+    chat.apply(task(json!([])));
+    assert_eq!((sign(&chat).sign, sign(&chat).what.as_str()), (Sign::Asks, "Goes on only after a word from you"));
+    let again = Chat { auto: Auto::read(&chat.auto.written()), ..Chat::default() };
+    assert!(again.needs_owner(), "a window that comes back knows it too");
+    chat.auto.spoken();
+    assert!(!chat.needs_owner());
+    assert_eq!(reply(&mut chat, 1000, false, "All done.\nAUTO-RUN DONE"), None);
+    assert!(sign(&chat).sign == Sign::Done);
+}

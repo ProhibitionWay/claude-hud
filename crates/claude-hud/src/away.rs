@@ -99,6 +99,7 @@ fn tell(chat: &Chat, new: &[Item], gone: Duration) -> Option<Vec<Line>> {
     match () {
         () if chat.ended => open.push("Claude has ended".to_owned()),
         () if !chat.asks.is_empty() => open.push("Claude asks you something".into()),
+        () if chat.needs_owner() => open.push("Claude waits for a word from you".into()),
         () if chat.busy => open.push("Claude is still at work".into()),
         () if chat.auto.stands() => open.push("Auto-Run stands still".into()),
         () if !chat.tasks.is_empty() => open.push("something still runs in the background".into()),

@@ -23,7 +23,7 @@ impl Row {
     /// `done`: it ended and the owner has not looked yet.
     pub fn of(generation: u64, chat: &Chat, title: Option<&str>, done: bool) -> Row {
         let sign = match () {
-            () if !chat.asks.is_empty() => Sign::Asks,
+            () if chat.needs_owner() => Sign::Asks,
             () if chat.busy || chat.helpers() => Sign::Working,
             () if chat.auto.waits().is_some() => Sign::Limit,
             () if done => Sign::Done,
@@ -31,7 +31,7 @@ impl Row {
             () => Sign::Quiet,
         };
         let mut what = match sign {
-            Sign::Asks => chat.asks.first().map(question).unwrap_or_default(),
+            Sign::Asks => chat.asks.first().map_or_else(|| "Goes on only after a word from you".into(), question),
             Sign::Working if chat.busy => chat.doing(),
             Sign::Working => "Helper agents are at work".into(),
             Sign::Limit => "Goes on once the usage limit has reset".into(),

@@ -221,6 +221,11 @@ impl Chat {
         self.take(step)
     }
 
+    /// Nothing goes on before the owner does something.
+    pub fn needs_owner(&self) -> bool {
+        !self.asks.is_empty() || !self.busy && !self.ended && self.tasks.is_empty() && self.auto.needs()
+    }
+
     /// What to say once the usage limit has reset. It counts as sent.
     pub fn after_reset(&mut self) -> Option<Do> {
         if self.busy || !self.asks.is_empty() {

@@ -17,6 +17,8 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   Mercurial; Claude may give a reason). Pushing is Claude's own call under the project's rules.
 - After the 5-hour reset only Auto-Run and unfinished conversations start again. X asks first if something works. After a start of the
   app, Auto-Run conversations wait for a click on Continue.
+- A tab is amber ("Needs you") only when nothing goes on without the owner: an open question, a last line AUTO-RUN WAITING or words like
+  "say when" with nothing running in the background, or an error that stopped it for good (`Chat::needs_owner`, `needs_in_text`).
 
 ## Steps
 

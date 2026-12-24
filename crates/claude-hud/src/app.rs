@@ -380,6 +380,7 @@ pub enum Sign {
     /// Goes on by itself once the usage limit has reset.
     Limit,
     Working,
+    /// Nothing goes on without the owner: a question is open, or Claude said that it waits for them.
     Asks,
 }
 
@@ -1029,7 +1030,7 @@ impl App {
         let in_tab = matches!(self.tab, Tab::Open(_));
         let all = || std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat));
         match () {
-            () if all().any(|c| !c.asks.is_empty()) => Sign::Asks,
+            () if all().any(Chat::needs_owner) => Sign::Asks,
             () if all().any(|c| c.busy || c.helpers()) || self.tab_busy && in_tab => Sign::Working,
             () if all().any(|c| c.auto.waits().is_some()) => Sign::Limit,
             // First: with a server or a watcher running, the owner would never see that Claude is done.

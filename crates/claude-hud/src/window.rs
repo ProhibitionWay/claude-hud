@@ -1349,7 +1349,7 @@ impl Window {
     fn set_title(&mut self) {
         let app = if self.others.is_empty() { TITLE.into() } else { format!("{} - {TITLE}", self.pane.name()) };
         let title = match self.pane.open.iter().map(Window::sign).max() {
-            Some(Sign::Asks) => format!("Asks you - {app}"),
+            Some(Sign::Asks) => format!("Needs you - {app}"),
             Some(Sign::Working) => format!("Working - {app}"),
             _ => app,
         };
@@ -2423,7 +2423,7 @@ pub fn draw_sign(ui: &Ui, at: Pos2, sign: Sign, color: egui::Color32) {
 pub fn shown(p: &Project) -> (Sign, egui::Color32, &'static str) {
     let sign = Window::sign(p);
     let (color, state) = match sign {
-        Sign::Asks => (theme::warn(), "Asks you"),
+        Sign::Asks => (theme::warn(), "Needs you"),
         Sign::Working => (theme::accent(), "Working"),
         // One look, seen or not. That a command still runs must not wait for the owner's click.
         Sign::Done if p.app.as_ref().is_some_and(App::command_runs) => {

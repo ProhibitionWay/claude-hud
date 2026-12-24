@@ -112,7 +112,8 @@ you chose. Never do anything destructive or outside what was asked without a yes
 const RUN_OFF: &str = "Auto-Run is OFF: finish the current step, then wait for the user.";
 const GO_ON: &str = "Auto-Run is on. Go on with the next step.";
 const GO_ON_TASKS: &str = "Auto-Run is on and something still runs in the background. If there is other work that does not depend on \
-    it, do that now. If you have to wait for it, say so in one line and end your turn: you are woken when it ends.";
+    it, do that now. If you have to wait for it, say so in one line and end your turn: you are woken when it ends. If it can't go on \
+    before the user does something (such as closing a program that blocks it), ask them for that with AskUserQuestion.";
 const AGENTS: &str = "Get it done is ON: until the user unticks it, use as many helper agents as the work allows.
 - Split each piece of work first. What can be done independently goes to agents at the same time: searching, reading, looking into \
 causes, reviewing a change, checking results, separate small jobs.
@@ -309,6 +310,8 @@ pub struct Auto {
     pub checking: bool,
     /// Until the owner says something.
     held: bool,
+    /// Its last reply says that nothing goes on without the owner, or it stands still.
+    needs: bool,
     worked: bool,
     empty_rounds: u8,
     nudged: Option<Instant>,
@@ -350,6 +353,7 @@ impl Default for Auto {
             wrapping: None,
             checking: false,
             held: false,
+            needs: false,
             worked: false,
             empty_rounds: 0,
             nudged: None,
@@ -384,6 +388,7 @@ impl Auto {
             "compacted": self.compacted,
             "checking": self.checking,
             "held": self.held,
+            "needs": self.needs,
             "worked": self.worked,
             "reopened": self.reopened,
             "tokens": self.tokens,
@@ -422,6 +427,7 @@ impl Auto {
             compacted: on("compacted"),
             checking: on("checking"),
             held: on("held"),
+            needs: on("needs"),
             worked: on("worked"),
             reopened: on("reopened"),
             tokens: v["tokens"].as_u64(),
@@ -560,6 +566,7 @@ impl Auto {
         self.present = true;
         self.asked_again = false;
         self.held = false;
+        self.needs = false;
         self.empty_rounds = 0;
         self.wrapping = None;
         self.checking = false;
@@ -568,6 +575,11 @@ impl Auto {
         self.refused = false;
         self.resume_at = None;
         self.reopened = false;
+    }
+
+    /// Only the owner can move it on, though no question of Claude is open.
+    pub fn needs(&self) -> bool {
+        self.needs && self.resume_at.is_none()
     }
 
     /// How long until it goes on after the reset of the usage limit.
@@ -717,6 +729,8 @@ impl Auto {
             Moment::Broken | Moment::Failed => {
                 (self.warned, self.compacting, self.compacted, self.held) = (false, false, false, true);
                 self.wrapping = None;
+                // The owner knows of a turn they stopped.
+                self.needs = *moment == Moment::Failed;
                 let now = seconds();
                 let reset = self.reset.filter(|r| (now..now + FARTHEST_RESET).contains(r));
                 if let Some(reset) = reset.filter(|_| *moment == Moment::Failed && self.mode != Mode::Off) {
@@ -732,6 +746,7 @@ impl Auto {
 
     fn ended(&mut self, text: &str, tasks: &[Task], plan_used_up: bool) -> Option<Step> {
         (self.warned, self.refused) = (false, false);
+        self.needs = needs_in_text(text);
         let worked = std::mem::take(&mut self.worked);
         let asked = std::mem::take(&mut self.compacting);
         let prompted = std::mem::take(&mut self.prompted);
@@ -815,7 +830,7 @@ impl Auto {
         self.present = false;
         self.empty_rounds = if worked { 0 } else { self.empty_rounds + 1 };
         if self.empty_rounds >= EMPTY_ROUNDS {
-            self.held = true;
+            (self.held, self.needs) = (true, true);
             return hold(
                 "Auto-Run paused: Claude did nothing three times in a row. Your next message starts it again.",
             );
@@ -920,6 +935,30 @@ pub fn asks_in_text(text: &str) -> bool {
     let ends = |l: &str| l.trim_end_matches(['*', '_', ')', '"', '”', '’']).ends_with('?');
     let end = lines.iter().rev().skip_while(|l| l.is_empty()).take_while(|l| !l.is_empty());
     end.into_iter().any(|l| asks(l)) || lines.iter().any(|l| point(l) && ends(l))
+}
+
+/// Its end says that it waits for the owner. Only for the sign on the tab: these words are too often about something else to send
+/// Claude back for them (of 6,752 replies 41 had such words, and in about half of those the work really stood still).
+pub fn needs_in_text(text: &str) -> bool {
+    const SAY: [&str; 9] = [
+        "say when",
+        "say the word",
+        "i'm waiting for your",
+        "i am waiting for your",
+        "still waiting for your",
+        "i still need your",
+        "i'll wait for your",
+        "i will wait for your",
+        "holding. waiting for your",
+    ];
+    let lines = || text.trim_end().lines().rev().map(str::trim);
+    let last = lines().next().unwrap_or_default();
+    if last.contains(WAITING) || last.contains(DONE) {
+        return last.contains(WAITING);
+    }
+    let end = lines().skip_while(|l| l.is_empty() || l.contains(LATER)).take_while(|l| !l.is_empty());
+    let end = end.collect::<Vec<_>>().join("\n").to_lowercase().replace('’', "'");
+    SAY.iter().any(|s| end.contains(s))
 }
 
 fn hold(why: &str) -> Option<Step> {

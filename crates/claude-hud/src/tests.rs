@@ -6593,9 +6593,9 @@ fn going_to_the_end_comes_to_rest() {
     }
 }
 
-/// From the text field of a question the arrow down goes to its button, or to the next open question first; Enter sends.
+/// In the text field of a question Enter sends, and the arrow down goes to the button; both to the next open question first.
 #[test]
-fn the_arrow_down_goes_from_the_text_of_a_question_to_its_button() {
+fn the_arrow_down_and_enter_in_the_text_of_a_question() {
     use crate::theme::Look;
     use egui::{Key, Role};
     let options = json!([{"label":"One","description":"first"},{"label":"Two","description":"second"}]);
@@ -6612,9 +6612,9 @@ fn the_arrow_down_goes_from_the_text_of_a_question_to_its_button() {
         (tool("ExitPlanMode", json!({"plan":"Step one"})), "Keep planning", 1, true),
         (form, "Answer", 1, false),
     ];
-    for look in [Look::Jarvis, Look::Terminal] {
+    for (look, key) in Look::ALL.into_iter().flat_map(|(l, ..)| [(l, Key::ArrowDown), (l, Key::Enter)]) {
         for (n, (request, button, texts, ready)) in cases.iter().enumerate() {
-            let what = format!("{look:?}, case {n}");
+            let what = format!("{look:?}, {key:?}, case {n}");
             let dir = tempfile::tempdir().unwrap();
             let mut w = window(Start { look, cwd: dir.path().into(), ..no_claude() });
             w.set_size(egui::vec2(1200.0, 1000.0));
@@ -6636,23 +6636,28 @@ fn the_arrow_down_goes_from_the_text_of_a_question_to_its_button() {
             drop(all);
             w.run_steps(3);
             assert!(field(&w, 0), "{what}");
-            if !ready {
-                w.key_press(Key::ArrowDown);
+            if !ready || key == Key::Enter {
+                w.key_press(key);
                 w.run_steps(3);
-                assert!(!sends(&w), "{what}: nothing to send yet");
+                assert!(!sends(&w) && w.state().chat.asks.len() == 1, "{what}: nothing to send yet");
                 if *texts == 2 {
                     assert!(field(&w, 1), "{what}: to the other open one");
                     w.event(egui::Event::Text("second".into()));
                     w.run_steps(3);
-                    w.key_press(Key::ArrowDown);
+                    w.key_press(key);
                     w.run_steps(3);
                 }
                 assert!(field(&w, 0), "{what}: back to the one that is open");
             }
             w.event(egui::Event::Text("first".into()));
             w.run_steps(3);
-            w.key_press(Key::ArrowDown);
+            assert_eq!(w.state().chat.asks.len(), 1, "{what}");
+            w.key_press(key);
             w.run_steps(12);
+            if key == Key::Enter {
+                assert!(w.state().chat.asks.is_empty(), "{what}: sent from the text");
+                continue;
+            }
             assert!(sends(&w), "{what}: the button is chosen and stays so");
             // Its text is above it, or beside it with a permission.
             w.key_press(if *ready { Key::ArrowRight } else { Key::ArrowUp });

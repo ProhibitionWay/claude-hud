@@ -129,9 +129,9 @@ impl Field {
         }
     }
 
-    /// Whether the arrow down was pressed in its text field.
-    fn show(&mut self, ui: &mut Ui) -> bool {
-        let mut down = false;
+    /// Whether the arrow down, and whether Enter was pressed in its text field.
+    fn show(&mut self, ui: &mut Ui) -> (bool, bool) {
+        let mut keys = (false, false);
         let title = if self.needed { self.title.clone() } else { format!("{} (optional)", self.title) };
         if self.kind == Kind::Yes {
             ui.checkbox(&mut self.yes, &self.title);
@@ -158,11 +158,15 @@ impl Field {
             _ => {
                 let r = ui.add(TextEdit::singleline(&mut self.text).desired_width(360.0));
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, &title));
-                down = view::down(ui, &r);
+                keys = (view::down(ui, &r), view::enter(ui, &r));
+                if keys.1 {
+                    // If something is still missing, one goes on writing here.
+                    r.request_focus();
+                }
             }
         }
         ui.add_space(6.0);
-        down
+        keys
     }
 }
 
@@ -188,10 +192,12 @@ pub fn show(ui: &mut Ui, ask: &Ask, form: &mut Option<Vec<Field>>) -> Option<Val
     }
     let fields = form.get_or_insert_with(|| fields(asked));
     let room = (ui.ctx().content_rect().height() * 0.4).max(120.0);
-    let mut down = false;
+    let (mut down, mut enter) = (false, false);
     ScrollArea::vertical().id_salt("form").max_height(room).show(ui, |ui| {
         for (i, f) in fields.iter_mut().enumerate() {
-            down |= ui.push_id(i, |ui| f.show(ui)).inner;
+            let keys = ui.push_id(i, |ui| f.show(ui)).inner;
+            down |= keys.0;
+            enter |= keys.1;
         }
     });
     let ready = answers(fields);
@@ -202,7 +208,7 @@ pub fn show(ui: &mut Ui, ask: &Ask, form: &mut Option<Vec<Field>>) -> Option<Val
         if down && ready.is_ok() {
             send.request_focus();
         }
-        if send.clicked() {
+        if send.clicked() || enter {
             reply = ready.as_ref().ok().map(|a| request::elicited(ask, "accept", Some(a)));
         }
         reply = reply.take().or_else(|| decline(ui, ask));

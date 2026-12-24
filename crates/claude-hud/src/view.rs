@@ -765,6 +765,11 @@ pub fn down(ui: &Ui, field: &egui::Response) -> bool {
     field.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown))
 }
 
+/// Enter was pressed in this text field of a question: that sends it, as its button does.
+pub fn enter(ui: &Ui, field: &egui::Response) -> bool {
+    field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
 /// Draws a waiting ask. Gives the reply once the user has decided.
 pub fn ask(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draft) -> Option<Value> {
     if draft.request_id != ask.request_id {
@@ -833,6 +838,13 @@ fn permission(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draf
             // What is written there goes with a no.
             deny.request_focus();
         }
+        if enter(ui, &field) {
+            // Nothing written is no answer yet.
+            match draft.reason.trim() {
+                "" => field.request_focus(),
+                reason => reply = Some(request::deny(ask, reason)),
+            }
+        }
         ui.label(RichText::new("Alt+Y yes, Alt+N no").small().color(theme::dim()));
     });
     reply
@@ -869,8 +881,8 @@ fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft) -> O
     draft.picks.resize(questions.len(), Vec::new());
     draft.other.resize(questions.len(), String::new());
     let mut answers = Vec::new();
-    // The questions that are still open, by their text field, and the one in which the arrow down was pressed.
-    let (mut open, mut from) = (Vec::new(), None);
+    // The questions that are still open, by their text field, and the one in which the arrow down or Enter was pressed.
+    let (mut open, mut from, mut entered) = (Vec::new(), None, false);
     let room = (ui.ctx().content_rect().height() * 0.5).max(120.0);
     ScrollArea::vertical().id_salt("questions").max_height(room).show(ui, |ui| {
         for (i, q) in questions.iter().enumerate() {
@@ -910,8 +922,10 @@ fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft) -> O
             } else {
                 answers.push((text.to_owned(), all.join(", ")));
             }
-            if down(ui, &typed) {
+            let enter = enter(ui, &typed);
+            if down(ui, &typed) || enter {
                 from = Some(i);
+                entered = enter;
             }
         }
     });
@@ -926,7 +940,7 @@ fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft) -> O
                 None => send.request_focus(),
             }
         }
-        if send.clicked() {
+        if send.clicked() || (entered && ready) {
             reply = Some(request::answer_questions(ask, &answers));
         }
         if ui.button("Skip").clicked() {

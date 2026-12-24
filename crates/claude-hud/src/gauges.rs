@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Stroke, StrokeKind,
 /// The least it needs, and the most it takes.
 pub const WIDTH: f32 = 340.0;
 pub const WIDE: f32 = 430.0;
-const ROW: f32 = 21.0;
+const ROW: f32 = 26.0;
 const PAD: f32 = 7.0;
 const WEEK: u64 = 7 * 24 * 3600;
 

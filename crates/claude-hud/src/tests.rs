@@ -1586,9 +1586,7 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
                     all.extend(["Get it done", "Speak", "Add file", "Send"].map(|n| w.get_by_label(n).rect()));
                     assert!(!busy || before == all, "{at}: nothing jumps");
                     before.clone_from(&all);
-                    if busy {
-                        all.insert(6, w.get_by_label("Stop").rect());
-                    }
+                    all.insert(6, w.get_by_label("Stop").rect());
                     assert!(all.iter().all(|r| (r.height() - 24.0).abs() < 0.6), "{at}: one height, {all:?}");
                     assert!(all.iter().all(|r| r.min.x >= 0.0 && r.max.x <= width && r.max.y <= height), "{at}");
                     if width > 1000.0 {
@@ -1597,13 +1595,14 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
                         // Lines between the groups: the modes, "Get it done", and what belongs to the message.
                         let mut lines: Vec<f32> = w.get_all_by_label("|").map(|n| n.rect().center().x).collect();
                         lines.sort_by(f32::total_cmp);
-                        let speak = all.len() - 3;
                         assert_eq!(lines.len(), 2, "{at}");
                         assert!((all[4].right()..all[5].left()).contains(&lines[0]), "{at}: {lines:?} {all:?}");
-                        assert!(
-                            (all[speak - 1].right()..all[speak].left()).contains(&lines[1]),
-                            "{at}: {lines:?} {all:?}"
-                        );
+                        assert!((all[5].right()..all[6].left()).contains(&lines[1]), "{at}: {lines:?} {all:?}");
+                        // Even: the same between all, also to the lines.
+                        for (n, r) in all.windows(2).enumerate() {
+                            let gap = r[1].left() - r[0].right() - if n == 4 || n == 5 { 8.0 } else { 0.0 };
+                            assert!((gap - 6.0).abs() < 1.2, "{at}: {gap} after {n}, {all:?}");
+                        }
                     }
                 }
             }
@@ -1623,6 +1622,13 @@ fn the_buttons_are_as_high_and_in_the_same_place_in_both_looks() {
                 w.set_size(egui::vec2(width, height));
                 w.run_steps(12);
                 let jarvis = if look == Look::Terminal { "CLAWD" } else { "J.A.R.V.I.S" };
+                // The line above goes on over the side panel, and its buttons begin right below.
+                let (panel, line) = w.state().lines;
+                let top = w.get_by_role_and_label(egui::Role::Button, "Terminal").rect().top();
+                assert!(
+                    (panel - line).abs() < 0.6 && (top - line - 6.0).abs() < 1.5,
+                    "{look:?} {width} {short}: {line} {top}"
+                );
                 ["Terminal", "Changes", "Commands", jarvis, "Collapse", "Get it done", "Speak", "Add file", "Send"]
                     .map(|n| w.get_by_role_and_label(egui::Role::Button, n).rect().y_range())
             });
@@ -5930,10 +5936,15 @@ fn the_chat_list_is_hidden_until_the_search_shows_it() {
         changed: std::time::SystemTime::now(),
         open_elsewhere: false,
     };
-    // Again before each look: the app reads the real, empty list in the background.
+    // Again before each look: the app reads the real, empty list in the background, and that may come in the same step.
     let fill = |w: &mut Harness<'static, Window>| {
-        w.state_mut().sessions = vec![saved("a"), saved("b")];
-        w.step();
+        for _ in 0..20 {
+            w.state_mut().sessions = vec![saved("a"), saved("b")];
+            w.step();
+            if w.state().sessions.len() == 2 {
+                break;
+            }
+        }
     };
     w.run_steps(4);
     fill(&mut w);
@@ -5975,11 +5986,17 @@ fn the_chat_list_follows_the_search_to_all_projects() {
         changed: std::time::SystemTime::now() - Duration::from_secs(age),
         open_elsewhere: false,
     };
-    // Again before each look: the app reads the real ones in the background.
+    // Again before each look: the app reads the real ones in the background, and those may come in the same step.
     let fill = |w: &mut Harness<'static, Window>| {
-        w.state_mut().sessions = vec![saved("a", 60)];
-        w.state_mut().everywhere = vec![(two.clone(), saved("b", 5)), (one.clone(), saved("a", 60))];
-        w.step();
+        for _ in 0..20 {
+            w.state_mut().sessions = vec![saved("a", 60)];
+            w.state_mut().everywhere = vec![(two.clone(), saved("b", 5)), (one.clone(), saved("a", 60))];
+            w.step();
+            let ours = |s: &[history::Saved]| s.len() == 1 && s[0].id == "a";
+            if ours(&w.state().sessions) && w.state().everywhere.first().is_some_and(|(_, s)| s.id == "b") {
+                break;
+            }
+        }
     };
     w.get_by_label("Search Conversations").click();
     w.run_steps(4);

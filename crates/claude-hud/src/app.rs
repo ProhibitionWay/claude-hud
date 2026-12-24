@@ -60,94 +60,106 @@ fn card(all: f32) -> f32 {
 
 /// Height of all buttons under the message field.
 const TALL: f32 = 24.0;
-/// What the line between two groups of them takes, without the gaps.
+/// Between two of them, and to the line between two groups, in both looks.
+const SPACE: f32 = 6.0;
+/// What that line takes itself.
 const APART: f32 = 2.0;
+/// The place of "Stop" among the buttons, and of "Continue".
+const STOP: usize = 6;
 
-/// How the buttons under the message field are drawn: all of one height, each as wide as its text.
+/// From the line above the message field down to the buttons: the same in both looks, so that all beside it is too.
+fn above_buttons(rows: &[gauges::Row], short: bool) -> f32 {
+    if short { 86.0 } else { gauges::height(rows) + 2.0 * SPACE }
+}
+
+/// The buttons under the message field: of one height, and with the same room around each text and between them.
 struct Buttons {
     font: egui::FontId,
-    /// Left and right of the text.
-    pad: f32,
-    gap: f32,
-    /// The modes and "Get it done", from the left.
-    options: Vec<f32>,
-    /// The place of "Stop" or "Continue", which stays free without them, then the microphone, "Add file" and "Send".
-    actions: Vec<f32>,
+    /// The modes, "Get it done", "Stop", the microphone, "Add file", "Send".
+    places: Vec<egui::Rect>,
+    /// Where a line is between two groups: the modes, "Get it done", and what belongs to the message.
+    apart: Vec<egui::Pos2>,
 }
 
 impl Buttons {
-    fn new(ui: &Ui, scale: f32, pad: f32, gap: f32) -> Buttons {
-        let mut font = egui::TextStyle::Small.resolve(ui.style());
-        font.size *= scale;
-        let mut new = Buttons { font, pad, gap, options: Vec::new(), actions: Vec::new() };
+    /// From `at` over the whole width of `room`, in one line if there is any way. `many`: in more if not. `stop`: what
+    /// is in the place of "Stop".
+    fn new(ui: &Ui, at: egui::Pos2, room: f32, many: bool, stop: &str) -> Buttons {
         let modes = autorun::Mode::ALL.iter().map(|m| m.name());
-        new.options = modes.chain([HELPERS]).map(|t| new.wide(ui, t)).collect();
-        let stop = new.wide(ui, "Stop").max(new.wide(ui, "Continue"));
-        new.actions = [stop].into_iter().chain(["🎤", "Add file", "Send"].map(|t| new.wide(ui, t))).collect();
+        let names: Vec<&str> = modes.chain([HELPERS, stop, "🎤", "Add file", "Send"]).collect();
+        let small = egui::TextStyle::Small.resolve(ui.style());
+        let sized = |scale: f32| {
+            let font = egui::FontId::new(small.size * scale, small.family.clone());
+            let wide = |t: &str| ui.painter().layout_no_wrap(t.into(), font.clone(), theme::text()).size().x;
+            (names.iter().map(|t| wide(t)).collect::<Vec<f32>>(), font.clone())
+        };
+        // Left of it is a line.
+        let first = |n: usize| n == STOP - 1 || n == STOP;
+        // The room left and right of each text, if these stand in one line.
+        let pad = |wide: &[f32], some: &std::ops::Range<usize>| {
+            let lines = some.clone().skip(1).filter(|n| first(*n)).count() as f32;
+            let gaps = (some.len() - 1) as f32 * SPACE + lines * (APART + SPACE);
+            (room - gaps - wide[some.clone()].iter().sum::<f32>()) / (2 * some.len()) as f32
+        };
+        let all = 0..names.len();
+        let one = [1.0, 0.95, 0.9].map(sized).into_iter().find(|(wide, _)| pad(wide, &all) >= LEAST);
+        let (wide, font, rows) = match one {
+            Some((wide, font)) => (wide, font, vec![all]),
+            None => {
+                let (wide, font) = sized(1.0);
+                let mut rows: Vec<_> = std::iter::once(STOP..names.len()).collect();
+                let mut from = 0;
+                for n in 1..=if many { STOP } else { 0 } {
+                    if n == STOP || pad(&wide, &(from..n + 1)) < LEAST {
+                        rows.push(from..n);
+                        from = n;
+                    }
+                }
+                (wide, font, rows)
+            }
+        };
+        let mut new = Buttons { font, places: vec![egui::Rect::NOTHING; names.len()], apart: Vec::new() };
+        for (line, some) in rows.into_iter().enumerate() {
+            let pad = pad(&wide, &some);
+            let (mut x, y) = (at.x, at.y + line as f32 * (TALL + SPACE));
+            for n in some.clone() {
+                if n > some.start && first(n) {
+                    new.apart.push(egui::pos2(x + APART / 2.0, y + TALL / 2.0));
+                    x += APART + SPACE;
+                }
+                new.places[n] = egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(wide[n] + 2.0 * pad, TALL));
+                x += wide[n] + 2.0 * pad + SPACE;
+            }
+        }
         new
     }
 
-    /// All in one line of this width: closer together if they have to be.
-    fn line(ui: &Ui, room: f32) -> Option<Buttons> {
-        let tries = [
-            (1.0, 9.0, 8.0),
-            (1.0, 7.0, 6.0),
-            (1.0, 6.0, 5.0),
-            (1.0, 5.0, 4.0),
-            (1.0, 4.0, 4.0),
-            (0.95, 4.0, 3.0),
-            (0.9, 3.0, 3.0),
-        ];
-        tries.into_iter().map(|(scale, pad, gap)| Buttons::new(ui, scale, pad, gap)).find(|b| b.width() <= room)
+    /// Whether they are in one line under the message field in this width, with ample room.
+    fn fit(ui: &Ui, room: f32) -> bool {
+        let new = Buttons::new(ui, egui::Pos2::ZERO, room, true, "Continue");
+        let small = egui::TextStyle::Small.resolve(ui.style());
+        let text = ui.painter().layout_no_wrap("Off".into(), small.clone(), theme::text()).size().x;
+        new.font.size == small.size
+            && new.places[STOP].top() == new.places[0].top()
+            && new.places[0].width() >= text + 18.0
     }
 
-    fn wide(&self, ui: &Ui, text: &str) -> f32 {
-        let text = ui.painter().layout_no_wrap(text.into(), self.font.clone(), theme::text());
-        (text.size().x + 2.0 * self.pad).ceil()
+    fn lines(&self, ui: &mut Ui) {
+        for at in &self.apart {
+            let place = egui::Rect::from_center_size(*at, egui::vec2(APART + SPACE, TALL));
+            let mut own = ui.new_child(egui::UiBuilder::new().id_salt(("apart", at.x as i32)).max_rect(place));
+            let line = own.allocate_rect(place, egui::Sense::hover());
+            line.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, "|"));
+            let line = egui::Stroke::new(1.0, theme::dim());
+            own.painter().vline(at.x, place.y_range().shrink(4.0), line);
+        }
     }
 
-    fn width(&self) -> f32 {
-        let all = self.options.iter().chain(&self.actions);
-        all.map(|w| w + self.gap).sum::<f32>() + 2.0 * (APART + self.gap)
-    }
-
-    /// The places of the options from here to the right, in a new line where this width ends.
-    fn places(&self, from: egui::Pos2, room: f32) -> Vec<egui::Rect> {
-        let mut at = from;
-        let place = |(n, w): (usize, &f32)| {
-            // The line between the modes and "Get it done".
-            if n == autorun::Mode::ALL.len() {
-                at.x += APART + self.gap;
-            }
-            if at.x > from.x && at.x + w > from.x + room {
-                at = egui::pos2(from.x, at.y + TALL + 4.0);
-            }
-            let place = egui::Rect::from_min_size(at, egui::vec2(*w, TALL));
-            at.x += w + self.gap;
-            place
-        };
-        self.options.iter().enumerate().map(place).collect()
-    }
-
-    /// A line between two groups, left of this button.
-    fn apart(&self, ui: &mut Ui, button: egui::Rect) {
-        let middle = egui::pos2(button.left() - self.gap - APART / 2.0, button.center().y);
-        let place = egui::Rect::from_center_size(middle, egui::vec2(12.0, TALL));
-        let mut own = ui.new_child(egui::UiBuilder::new().id_salt("apart").max_rect(place));
-        own.put(place, egui::Label::new(RichText::new("|").color(theme::dim())).selectable(false));
-    }
-
-    fn show(
-        &self,
-        ui: &mut Ui,
-        place: egui::Rect,
-        text: &str,
-        color: Option<egui::Color32>,
-        on: bool,
-    ) -> egui::Response {
-        // By name: "Stop" comes and goes. And without taking space of its own.
+    fn show(&self, ui: &mut Ui, n: usize, text: &str, color: Option<egui::Color32>, on: bool) -> egui::Response {
+        // By name, and without taking space of its own.
+        let place = self.places[n];
         let mut own = ui.new_child(egui::UiBuilder::new().id_salt(("button", text)).max_rect(place));
-        own.spacing_mut().button_padding = egui::vec2(self.pad, 0.0);
+        own.spacing_mut().button_padding = egui::Vec2::ZERO;
         own.spacing_mut().interact_size.y = TALL;
         let mut text = RichText::new(text).font(self.font.clone());
         if let Some(color) = color {
@@ -156,6 +168,9 @@ impl Buttons {
         own.put(place, egui::Button::new(text).selected(on).wrap_mode(egui::TextWrapMode::Extend))
     }
 }
+
+/// The least room left and right of the text of a button.
+const LEAST: f32 = 4.0;
 
 const MODE_AND_MODEL: &str =
     "The model, and what Claude may do without asking. Shift+Tab in the message field changes it here";
@@ -489,6 +504,8 @@ pub struct App {
     sure: bool,
     /// Left edge of these.
     buttons_left: f32,
+    /// Lower edge of these.
+    buttons_end: f32,
     /// The side panel is only a narrow button. As with Jarvis, each window has its own choice.
     pub narrow: bool,
     /// Context, limits and pace are one line. As with Jarvis, each window has its own choice.
@@ -681,6 +698,7 @@ impl App {
             buttons_at: 0.0,
             sure: false,
             buttons_left: 0.0,
+            buttons_end: 0.0,
             narrow: false,
             short: false,
             first: None,
@@ -3104,10 +3122,12 @@ impl App {
     /// the place of the buttons in the side panel: where they are in the other look too.
     fn below_plain(&mut self, ui: &mut Ui, rows: &[gauges::Row]) -> Option<egui::Rect> {
         let all = ui.max_rect();
-        self.bottom(ui, 0.0, all.min.x, Some(rows));
+        // Two lines in the look of Jarvis, as without the bars in one line.
+        let tall = if theme::terminal() { 0.0 } else { 48.0 };
+        self.bottom(ui, tall, all.min.x, Some(rows));
         self.state_line(ui, all.min.x + plain::indent(ui));
-        let tall = if self.short { 62.0 } else { gauges::height(rows) };
-        let low = self.buttons_at - ui.spacing().item_spacing.y;
+        let low = self.buttons_at - SPACE;
+        let tall = above_buttons(rows, self.short) - 2.0 * SPACE;
         let place = egui::Rect::from_x_y_ranges(all.x_range(), low - tall..=low);
         (all.width() >= gauges::WIDTH + GAP + FIELD).then_some(place)
     }
@@ -3118,7 +3138,7 @@ impl App {
             let right = self.buttons_left - GAP;
             egui::Rect::from_min_max(egui::pos2(left, self.buttons_at), egui::pos2(right, self.buttons_at + TALL))
         } else {
-            let top = ui.min_rect().bottom();
+            let top = self.buttons_end + 2.0;
             egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(ui.max_rect().right(), top + 20.0))
         };
         let line = egui::UiBuilder::new().id_salt("state").max_rect(place);
@@ -3133,14 +3153,14 @@ impl App {
     }
 
     /// How Claude works by itself in this project: the modes and "Get it done". Only their defaults are in the settings.
-    fn by_itself(&mut self, ui: &mut Ui, look: &Buttons, places: &[egui::Rect]) {
+    fn by_itself(&mut self, ui: &mut Ui, look: &Buttons) {
         let now = self.wants();
         let (was, helpers) = (now.auto.unwrap_or_default(), now.agents.unwrap_or_default());
         let (mut mode, mut agents) = (was, helpers);
-        for (n, place) in places.iter().enumerate() {
+        for n in 0..STOP {
             let Some(one) = autorun::Mode::ALL.get(n).copied() else {
                 let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
-                let r = look.show(ui, *place, HELPERS, None, helpers);
+                let r = look.show(ui, n, HELPERS, None, helpers);
                 r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, helpers, HELPERS));
                 if r.on_hover_text(about).clicked() {
                     // Off at once; on only after a question.
@@ -3150,7 +3170,7 @@ impl App {
                 continue;
             };
             let on = one == was;
-            let r = look.show(ui, *place, one.name(), None, on);
+            let r = look.show(ui, n, one.name(), None, on);
             r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, one.name()));
             if r.on_hover_text(one.about()).clicked() {
                 mode = one;
@@ -3171,33 +3191,19 @@ impl App {
     /// under what is left of the field too. `true`: send.
     fn buttons(&mut self, ui: &mut Ui, from: f32) -> bool {
         let (top, right) = (ui.cursor().top(), ui.max_rect().right());
-        let roomy = Buttons::new(ui, 1.0, 9.0, 8.0);
         let all = right - from;
-        let beside = roomy.width() <= all - GAP - card(all);
-        let line = if beside { Some(roomy) } else { Buttons::line(ui, right - from) };
-        let one = line.is_some();
-        let look = line.unwrap_or_else(|| Buttons::new(ui, 1.0, 6.0, 5.0));
-        let left = if beside { right - look.width() + look.gap } else { from };
-        self.buttons_at = top;
-        self.buttons_left = if beside { left } else { from };
-
-        let mut end = right;
-        let mut places = look.actions.iter().rev().enumerate().map(|(n, w)| {
-            let place = egui::Rect::from_min_max(egui::pos2(end - w, top), egui::pos2(end, top + TALL));
-            end -= w + look.gap;
-            // The line left of the microphone.
-            if n == 2 {
-                end -= APART + look.gap;
-            }
-            place
-        });
-        let mut next = || places.next().unwrap_or(egui::Rect::NOTHING);
-        let (at_send, at_add, at_speak, at_stop) = (next(), next(), next(), next());
-
-        look.apart(ui, at_speak);
-        let send = look.show(ui, at_send, "Send", Some(theme::accent()), false).clicked();
+        let field = all - GAP - card(all);
+        let left = if Buttons::fit(ui, field) { right - field } else { from };
+        // In a very low window the conversation needs the place of more lines.
+        let many = ui.ctx().content_rect().height() >= LOW;
+        let goes_on = !self.chat.busy && self.session.is_some() && self.chat.auto.stands();
+        let stop = if goes_on { "Continue" } else { "Stop" };
+        let look = Buttons::new(ui, egui::pos2(left, top), right - left, many, stop);
+        (self.buttons_at, self.buttons_left) = (top, left);
+        look.lines(ui);
+        let send = look.show(ui, STOP + 3, "Send", Some(theme::accent()), false).clicked();
         let about = "Send a picture along or mention a file. You can also drop it here, or paste a picture";
-        if look.show(ui, at_add, "Add file", None, false).on_hover_text(about).clicked() {
+        if look.show(ui, STOP + 2, "Add file", None, false).on_hover_text(about).clicked() {
             let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), self.start.cwd.clone());
             thread::spawn(move || {
                 if let Some(files) = rfd::FileDialog::new().set_directory(from).pick_files() {
@@ -3213,7 +3219,7 @@ impl App {
                 ("Speak", about, theme::dim())
             }
         };
-        let r = look.show(ui, at_speak, "🎤", Some(color), false);
+        let r = look.show(ui, STOP + 1, "🎤", Some(color), false);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
         if r.on_hover_text(about).clicked() {
             match &self.voice {
@@ -3221,42 +3227,31 @@ impl App {
                 None => self.listen(),
             }
         }
-        // The place is kept free without them, so that nothing jumps when Claude starts.
-        let own = |ui: &Ui, text| at_stop.with_min_x(at_stop.right() - look.wide(ui, text));
-        if self.chat.auto.stands()
-            && !self.chat.busy
-            && let Some(s) = &self.session
-            && look
-                .show(ui, own(ui, "Continue"), "Continue", Some(theme::accent()), false)
-                .on_hover_text("Auto-Run stands still here. This lets it go on with the next step")
-                .clicked()
-        {
-            s.say(&self.chat.auto.go_on());
-            self.chat.busy = true;
-            self.to_end = true;
-        }
+        // One of the two is always there, so that nothing jumps when Claude starts.
         if self.chat.busy {
             let about = if self.chat.waiting.is_empty() { "Esc" } else { "Esc. Claude then reads what waits" };
-            let r = look.show(ui, own(ui, "Stop"), "Stop", Some(theme::bad()), false).on_hover_text(about);
+            let r = look.show(ui, STOP, "Stop", Some(theme::bad()), false).on_hover_text(about);
             if r.clicked() || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 self.session.as_ref().map(Session::interrupt);
                 self.want_focus = true;
             }
-        }
-        let mut bottom = top + TALL;
-        // In a very low window the conversation needs the place of more lines.
-        if one || ui.ctx().content_rect().height() >= LOW {
-            let first = egui::pos2(left, if one { top } else { bottom + 4.0 });
-            let places = look.places(first, if one { f32::INFINITY } else { right - from });
-            self.by_itself(ui, &look, &places);
-            if let [.., mode, done] = places[..]
-                && mode.top() == done.top()
-            {
-                look.apart(ui, done);
+        } else if let Some(s) = self.session.as_ref().filter(|_| goes_on) {
+            let about = "Auto-Run stands still here. This lets it go on with the next step";
+            if look.show(ui, STOP, "Continue", Some(theme::accent()), false).on_hover_text(about).clicked() {
+                s.say(&self.chat.auto.go_on());
+                self.chat.busy = true;
+                self.to_end = true;
             }
-            bottom = places.last().map_or(bottom, |p| p.bottom());
+        } else {
+            let still = ui.add_enabled_ui(false, |ui| look.show(ui, STOP, "Stop", None, false)).inner;
+            still.on_disabled_hover_text("Claude is not at work");
         }
-        let all = egui::Rect::from_min_max(egui::pos2(left.min(from), top), egui::pos2(right, bottom));
+        if look.places[0].is_positive() {
+            self.by_itself(ui, &look);
+        }
+        let bottom = look.places.iter().filter(|p| p.is_positive()).map(|p| p.bottom()).fold(top + TALL, f32::max);
+        self.buttons_end = bottom;
+        let all = egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom));
         ui.expand_to_include_rect(all);
         ui.advance_cursor_after_rect(all);
         send
@@ -3294,6 +3289,7 @@ impl App {
             return self.hears(ui);
         }
         ui.horizontal(|ui| {
+            self.remote(ui);
             let mut parts: Vec<(String, egui::Color32)> = self.chat.mode.iter().map(|m| plain::mode(m)).collect();
             parts.extend(self.shells_told().map(|t| (t, theme::ansi(14))));
             if self.chat.busy {
@@ -3302,14 +3298,13 @@ impl App {
             let model = self.chat.model.as_deref().map(|m| m.trim_start_matches("claude-").to_owned());
             parts.extend(model.map(|m| (m, theme::dim())));
             let mut job = egui::text::LayoutJob::default();
-            let font = egui::TextStyle::Body.resolve(ui.style());
+            let font = egui::TextStyle::Small.resolve(ui.style());
             for (n, (text, color)) in parts.iter().enumerate() {
                 let dot = if n > 0 { " · " } else { "" };
                 job.append(dot, 0.0, egui::TextFormat::simple(font.clone(), theme::dim()));
                 job.append(text, 0.0, egui::TextFormat::simple(font.clone(), *color));
             }
             ui.add(egui::Label::new(job).truncate()).on_hover_text(MODE_AND_MODEL);
-            self.remote(ui);
         });
     }
 
@@ -3709,8 +3704,9 @@ impl App {
         };
         self.raised = 0.0;
         if !look && ui.cursor().top() > start + 1.0 {
-            ui.add_space(6.0);
-            self.raised = ui.cursor().top() - start;
+            ui.add_space(8.0);
+            // The line is as far above the field as the buttons are below, with the 2 of the panel's margin.
+            self.raised = ui.cursor().top() - start - SPACE + 2.0;
         }
         self.rule_at = look.then(|| plain::rule(ui, Some(&self.name())));
         let before = plain::indent(ui);
@@ -3769,13 +3765,25 @@ impl App {
             self.want_focus = true;
         }
         if let Some(rows) = bars {
-            let (left, top) = (from + plain::indent(ui), ui.cursor().top());
+            // What is over is above and below the bars.
+            let lines = if self.short { 1.0 } else { rows.len() as f32 };
+            let row = ui.text_style_height(&egui::TextStyle::Body);
+            let bars = if self.short { row.max(20.0) } else { lines * row + (lines - 1.0) } + SPACE;
+            // From the line above to here while nothing is written: the two lines with the field between them, or the field.
+            let head = if look { 1.5 * plain::RULE + 3.0 * SPACE + row.max(20.0) } else { tall + 2.0 * SPACE };
+            let over = (above_buttons(rows, self.short) - head - bars).round().max(0.0);
+            let before = (over / 2.0).floor();
+            ui.add_space(before);
+            // As near to the line above as to the buttons.
+            let up = if look { 1.0 } else { 0.0 };
+            let (left, top) = (from + plain::indent(ui), ui.cursor().top() - up);
             let place = egui::Rect::from_min_max(egui::pos2(left, top), ui.max_rect().max);
             ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().item_spacing.y = 1.0;
                 if self.short { gauges::line(ui, rows) } else { plain::gauges(ui, rows) }
             });
             self.shorten(ui, left, top);
+            ui.add_space(over - before + up);
         }
         send |= self.buttons(ui, from);
         if send && self.voice.take().is_some() {

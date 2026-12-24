@@ -221,9 +221,12 @@ pub fn worked(ui: &mut Ui, time: Duration) {
     }
 }
 
+/// The height a line above or below the message field takes.
+pub const RULE: f32 = 8.0;
+
 /// A line over the whole width, above and below the message field. Returns where it begins.
 pub fn rule(ui: &mut Ui, name: Option<&str>) -> f32 {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 12.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), RULE), Sense::hover());
     let (paint, line) = (ui.painter(), Stroke::new(1.0, theme::rule()));
     let mut end = rect.right();
     if let Some(name) = name {

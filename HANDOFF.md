@@ -25,7 +25,7 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 - `alone.rs`, `claude-link/src/keeper.rs`, `link.rs`, `pipe.rs`, `console.rs`, `tray.rs`: the keeper (`--keep`) outlives the app: `docs/KEEPER.md`.
 - `chat.rs` events to items (no drawing), `Chat::waiting`: sent but not read yet (`App::waiting` draws, `take_back`), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
 - `theme.rs` the looks (`Look`, `Palette`; colours are functions, `wear` switches); `plain.rs` draws "Claude terminal"; `App::narrow`: side panel collapsed.
-- `overview.rs` all conversations, `find.rs` the search, `watch.rs` background work, `away.rs`.
+- `overview.rs`, `find.rs` (search), `watch.rs`, `away.rs`.
 - `options.rs`, `jarvis.rs`: archive, "Map lines, v0.30.0".
 - Smaller files: `docs/archive/2026-12-23.md`, "Smaller files".
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
@@ -45,7 +45,7 @@ keeper we did not start, nor replace the exe it runs from by hand: `tools/update
 
 ## Not checked
 - The "Admin" switch with a real yes to Windows: `docs/KEEPER.md`, "Real check".
-- Voice with real speech (tests never open the owner's microphone): Windows' "Online speech recognition" was still off on 2026-12-23.
+- Voice with real speech: Windows' "Online speech recognition" was still off on 2026-12-23.
 - More by hand: the archive, "Handoff, v0.34.0" and "Not checked, v0.21.0"; end of `docs/KEEPER.md`.
 
 ## Known gaps

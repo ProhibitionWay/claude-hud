@@ -2527,8 +2527,7 @@ impl App {
         let settings = egui::Button::new("Project settings").selected(self.page.is_some());
         let settings = ui
             .add_enabled_ui(matches!(self.tab, Tab::Closed), |ui| ui.add_sized([ui.available_width(), 28.0], settings));
-        let about =
-            "Model, effort, permissions, detail, context limit, Auto-Run and skills, only for this project (Ctrl+,)";
+        let about = "Model, effort, permissions, detail, context limit and skills, only for this project (Ctrl+,)";
         if settings.inner.on_hover_text(about).clicked() {
             self.toggle_page();
         }
@@ -2779,8 +2778,8 @@ impl App {
         ui.add_space(4.0);
     }
 
-    /// How Claude works by itself in this project: some of the modes and "Get it done", from the right. The same
-    /// choices as in its settings.
+    /// How Claude works by itself in this project: some of the modes and "Get it done", from the right. Only
+    /// their defaults are in the settings.
     fn by_itself(&mut self, ui: &mut Ui, some: std::ops::Range<usize>) {
         let now = self.wants();
         let (was, helpers) = (now.auto.unwrap_or_default(), now.agents.unwrap_or_default());
@@ -3310,7 +3309,7 @@ impl App {
             });
         });
         let low = ui.ctx().content_rect().height() < LOW;
-        // In a very low window the conversation needs the place. They are also in the project settings.
+        // In a very low window the conversation needs the place.
         if !beside && !low {
             let room = (ui.available_width() - keep).max(200.0);
             ui.spacing_mut().interact_size.y = 20.0;

@@ -3317,18 +3317,20 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     assert!(w.query_by_label("Context limit").is_none(), "only in the settings");
     w.get_by_label("Project settings").click();
     w.run_steps(12);
-    for (name, preset, choice) in [
-        ("Context limit", "App default: 300k", "150k"),
-        ("Auto mode", "App default: Auto-Compact-Restart", "Auto-Compact-AutoRun"),
-        ("Get it done", "App default: Off", "On"),
-    ] {
-        w.get_by_role_and_label(egui::accesskit::Role::ComboBox, name).click();
-        w.run_steps(12);
-        w.get_by_label(preset);
-        // Under the message field there is one of the same name; the list is on top.
-        w.get_all_by_label(choice).last().unwrap().click();
-        w.run_steps(12);
-    }
+    let list =
+        |w: &Harness<'static, Window>, name| w.query_by_role_and_label(egui::accesskit::Role::ComboBox, name).is_some();
+    assert!(!list(&w, "Auto mode") && !list(&w, "Get it done"), "those are at the message field");
+    w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Context limit").click();
+    w.run_steps(12);
+    w.get_by_label("App default: 300k");
+    w.get_by_label("150k").click();
+    w.run_steps(12);
+    w.get_by_role_and_label(egui::Role::RadioButton, "Auto-Compact-AutoRun").click();
+    w.run_steps(12);
+    w.get_by_role_and_label(egui::Role::Button, "Get it done").click();
+    w.run_steps(12);
+    w.get_by_label("Yes, turn it on").click();
+    w.run_steps(12);
     let mine = Choices { auto: Some(Mode::Run), agents: Some(true), ..limit(150_000) };
     assert_eq!(store.project(&one), mine, "saved at once");
     assert_eq!(now(&w), (Mode::Run, 150_000, true), "also in the open conversation");
@@ -3337,6 +3339,9 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     w.state_mut().open_folder(two);
     w.run_steps(12);
     assert_eq!(now(&w), (Mode::Off, 200_000, true), "the other project has its own");
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    assert!(list(&w, "Auto mode") && list(&w, "Get it done"), "the defaults for all projects stay in the settings");
 }
 
 #[test]

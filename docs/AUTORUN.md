@@ -8,7 +8,8 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 
 - New conversations start in **Auto-Compact-Restart**, for everyone. The limit is 400k tokens unless the settings say
   otherwise (owner, 2026-12-23): the app's defaults, then the project. Since v0.22.0 the mode and "Get it done" too
-  (`Choices::tune`), and nothing of it is per conversation or at the message field any more. A model with less room lowers it to 80% of what it has.
+  (`Choices::tune`), and nothing of it is per conversation. A project's mode and "Get it done" are buttons at the message field
+  (`App::by_itself`), no longer on its settings page; the defaults for all projects stay in the settings. A model with less room lowers it to 80% of what it has.
 - "Get it done" (many helper agents) is off at the start, on until switched off.
 - Auto-Run works from the handoff notes, else it asks. It asks for help when the same test fails twice or something major blocks it;
   otherwise it keeps working. Signs: phone, taskbar, sound.

@@ -20,6 +20,8 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.53.0: a message can get a time (`timed.rs`, the clock button left of the microphone): the app sends it into its conversation, on screen or not.
+- v0.52.0: a panel at the right with all pictures of the conversation.
 - v0.51.0: each look has its own icon (`icon.rs`), at once in the taskbar (`Window::dress`, `place::Icons`) and by the clock (`"do": "look"`). A new look needs one too: `each_look_has_its_own_icon`.
 - v0.50.0: the last entry of the icon's menu closes the app and ends all Claudes (`Click::Quit`, `end_all` in `keeper.rs`, `Window::close_all`); one icon also beside a normal keeper from before v0.49.2 (`pipe::there`).
 - v0.49.2: one icon by the clock for both keepers (`follow_admin` in `keeper.rs`, `docs/KEEPER.md`); it needs both keepers to be new.

@@ -5,6 +5,7 @@
 
 mod admin;
 mod check;
+pub mod clock;
 pub mod console;
 mod event;
 mod job;

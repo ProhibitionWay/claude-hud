@@ -1839,7 +1839,7 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
                     let mut all: Vec<_> = crate::autorun::Mode::ALL
                         .map(|m| w.get_by_role_and_label(egui::Role::RadioButton, m.name()).rect())
                         .into();
-                    all.extend(["Get it done", "Speak", "Add file", "Send"].map(|n| w.get_by_label(n).rect()));
+                    all.extend(["Get it done", "Timer", "Speak", "Add file", "Send"].map(|n| w.get_by_label(n).rect()));
                     assert!(!busy || before == all, "{at}: nothing jumps");
                     before.clone_from(&all);
                     all.insert(4, w.get_by_label("Stop").rect());
@@ -1885,8 +1885,19 @@ fn the_buttons_are_as_high_and_in_the_same_place_in_all_looks() {
                     (panel - line).abs() < 0.6 && (top - line - 6.0).abs() < 1.5,
                     "{look:?} {width} {short}: {line} {top}"
                 );
-                ["Terminal", "Changes", "Commands", jarvis, "Collapse", "Get it done", "Speak", "Add file", "Send"]
-                    .map(|n| w.get_by_role_and_label(egui::Role::Button, n).rect().y_range())
+                [
+                    "Terminal",
+                    "Changes",
+                    "Commands",
+                    jarvis,
+                    "Collapse",
+                    "Get it done",
+                    "Timer",
+                    "Speak",
+                    "Add file",
+                    "Send",
+                ]
+                .map(|n| w.get_by_role_and_label(egui::Role::Button, n).rect().y_range())
             });
             for (look, other) in Look::ALL.iter().zip(&all) {
                 for (a, b) in all[0].iter().zip(other) {
@@ -7585,4 +7596,205 @@ fn holding_questions_after_a_reset_is_chosen_for_each_mode_in_the_settings() {
         assert_eq!((kept.hold_compact, kept.hold_run), (Some(false), (n == 1).then_some(false)), "{label}");
     }
     assert!(!w.state().chat.auto.hold_compact && !w.state().chat.auto.hold_run, "at once, also in open conversations");
+}
+
+#[test]
+fn a_time_is_read_as_people_write_it() {
+    use crate::timed::{shown, when, written};
+    use claude_link::clock::{Local, at, local};
+    // A Wednesday, 14:00 wherever this runs.
+    let now = at(Local { year: 2026, month: 12, day: 23, hour: 14, minute: 0, weekday: 0 }).unwrap();
+    assert_eq!(local(now).unwrap().weekday, 3);
+    for (text, minutes) in [
+        ("45", 45),
+        ("45m", 45),
+        ("in 1h 30m", 90),
+        ("1h30", 0),
+        ("2 hours", 120),
+        ("1 day", 1440),
+        ("14:30", 30),
+        ("2:30 pm", 30),
+        ("3PM", 60),
+        ("9:00", 19 * 60),
+        ("9am", 19 * 60),
+        ("12 am", 10 * 60),
+        ("tomorrow 14:00", 1440),
+        ("tomorrow at 2 pm", 1440),
+        ("fri 14:00", 2 * 1440),
+        ("wednesday 13:00", 7 * 1440 - 60),
+        ("wednesday 15:00", 60),
+        ("2026-12-31 14:00", 8 * 1440),
+        // Over, or no time at all.
+        ("today 13:00", 0),
+        ("2026-12-01 14:00", 0),
+        ("2026-02-31 14:00", 0),
+        ("0", 0),
+        ("25:00", 0),
+        ("13 pm", 0),
+        ("99999999999999999999", 0),
+        ("9999999999999 days", 0),
+        ("later", 0),
+        ("ä:30", 0),
+        ("", 0),
+    ] {
+        assert_eq!(when(text, now), (minutes > 0).then(|| now + minutes * 60), "{text}");
+    }
+    for minutes in [30, 1440, 2 * 1440, 6 * 1440, 9 * 1440] {
+        let then = now + minutes * 60;
+        assert_eq!(when(&written(then, now), now), Some(then), "{}", written(then, now));
+    }
+    assert!(shown(now + 86_400, now).starts_with("tomorrow "));
+}
+
+/// The time of the first one has come.
+fn due(w: &mut Harness<'static, Window>) {
+    w.state_mut().timed[0].at = crate::timed::now();
+    // It tries once a second.
+    std::thread::sleep(Duration::from_millis(1100));
+    w.run_steps(4);
+}
+
+#[test]
+fn a_message_gets_a_time_and_others_are_sent_meanwhile() {
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let store = Store(Some(home.path().into()));
+    let mut w = window(Start { cwd: dir.path().into(), store: store.clone(), ..no_claude() });
+    w.run_steps(12);
+    let place = |w: &Harness<'static, Window>, n: &str| w.get_by_label(n).rect();
+    let (stop, timer, mic) = (place(&w, "Stop"), place(&w, "Timer"), place(&w, "Speak"));
+    assert!(stop.right() < timer.left() && timer.right() < mic.left() && timer.top() == mic.top());
+
+    // One in 2 hours, one before it.
+    for (text, time) in [("later", "2 h"), ("sooner", "15 min")] {
+        w.state_mut().input = text.into();
+        w.get_by_label("Timer").click();
+        w.run_steps(4);
+        w.get_by_label(time).click();
+        w.run_steps(3);
+        w.get_by_label("Set timer").click();
+        w.run_steps(4);
+        assert!(w.state().input.is_empty() && w.state().timing.is_none());
+    }
+    let texts = |w: &Harness<'static, Window>| w.state().timed.iter().map(|m| m.text.clone()).collect::<Vec<_>>();
+    assert_eq!(texts(&w), ["sooner", "later"]);
+    assert_eq!(crate::timed::read(&store, dir.path()).len(), 2, "saved");
+    assert!(crate::timed::next(&store, dir.path(), crate::timed::now()).is_some());
+
+    // Neither an unknown time nor a command of the app is taken, and the words stay.
+    for (text, time) in [("words", "soon"), ("!dir", "15m"), ("/diff", "15m")] {
+        w.state_mut().input = text.into();
+        w.state_mut().timing = Some(crate::timed::Choosing { time: time.into(), ..Default::default() });
+        w.run_steps(3);
+        w.get_by_label("Set timer").click();
+        w.run_steps(4);
+        assert_eq!((w.state().input.as_str(), w.state().timed.len()), (text, 2));
+        assert!(w.state().timing.as_ref().is_some_and(|t| t.problem.is_some()));
+    }
+    w.key_press(egui::Key::Escape);
+    w.run_steps(3);
+    assert!(w.state().timing.is_none());
+
+    // A message without a time does not wait, and what is being written stays when one is due.
+    w.state_mut().input = "a draft".into();
+    due(&mut w);
+    assert_eq!(w.state().input, "a draft");
+    assert!(w.state().timed[0].problem.is_some(), "there is no Claude here, so it is kept");
+    w.state_mut().input.clear();
+
+    // Edit brings back text and time.
+    w.state_mut().timed.remove(0);
+    w.run_steps(3);
+    w.get_by_label("Edit").click();
+    w.run_steps(4);
+    assert_eq!(w.state().input, "later");
+    assert!(crate::timed::when(&w.state().timing.as_ref().unwrap().time, crate::timed::now()).is_some());
+    assert!(w.state().timed.is_empty() && crate::timed::read(&store, dir.path()).is_empty());
+}
+
+#[test]
+fn a_timed_message_that_was_missed_waits_for_the_owner() {
+    use crate::timed::{LATE, Timed, now, read, write};
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let store = Store(Some(home.path().into()));
+    let missed = Timed { at: now() - LATE - 60, text: "old news".into(), ..Timed::default() };
+    write(&store, dir.path(), &[missed]).unwrap();
+    let mut w = window(Start { cwd: dir.path().into(), store: store.clone(), ..no_claude() });
+    w.run_steps(12);
+    assert!(w.state().timed[0].problem.is_some());
+    assert!(!w.state().chat.items.iter().any(|i| matches!(i, Item::User { .. })), "it was not sent");
+    assert_eq!(w.state().waits_for_time(), 0, "nothing to ask at the cross");
+    w.get_by_label("Delete").click();
+    w.run_steps(3);
+    assert!(read(&store, dir.path()).is_empty());
+}
+
+#[test]
+fn a_timed_message_wakes_a_project_that_was_not_on_screen() {
+    use crate::timed::{Timed, now, write};
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+    [&a, &b].iter().for_each(|d| std::fs::create_dir_all(d).unwrap());
+    let store = Store(Some(home.path().into()));
+    write(&store, &b, &[Timed { at: now(), text: "go on".into(), ..Timed::default() }]).unwrap();
+    let last = Kept { projects: vec![(a.clone(), None), (b, None)], ..Kept::default() };
+    let mut w = windows(Start { store, ..no_claude() }, Restart::Conversations, last, None);
+    w.run_steps(12);
+    let open = &w.state().pane.open;
+    assert!(open[0].app.is_some() && open[1].app.is_some(), "it runs, but is not shown");
+    assert_eq!(w.state().app().unwrap().start.cwd, a);
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_timed_messages_go_into_their_conversations() {
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        store: Store(Some(home.path().into())),
+        model: Some("haiku".into()),
+        say: Some("Reply with the word apple.".into()),
+        extra_args: ["--setting-sources", "project"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    let set = |w: &mut Harness<'static, Window>, text: &str| {
+        w.state_mut().input = text.into();
+        w.get_by_label("Timer").click();
+        w.run_steps(4);
+        w.get_by_label("2 h").click();
+        w.run_steps(3);
+        w.get_by_label("Set timer").click();
+        w.run_steps(4);
+    };
+    w.run_steps(12);
+    wait(&mut w, |a| !a.chat.busy && a.chat.session_id.is_some());
+    let first = w.state().chat.session_id.clone();
+    let count = |c: &Chat| c.items.iter().filter(|i| matches!(i, Item::User { .. })).count();
+
+    // On screen, beside a draft.
+    set(&mut w, "Reply with the word banana.");
+    w.state_mut().input = "a draft".into();
+    due(&mut w);
+    assert!(w.state().timed.is_empty());
+    wait(&mut w, |a| !a.chat.busy && count(&a.chat) == 2);
+    assert_eq!((w.state().input.as_str(), &w.state().chat.session_id), ("a draft", &first));
+
+    // Its conversation was closed for a new one: it goes on behind that.
+    set(&mut w, "Reply with the word cherry.");
+    w.state_mut().new_chat();
+    w.run_steps(4);
+    // For an empty conversation that is gone.
+    set(&mut w, "Reply with the word date.");
+    w.state_mut().new_chat();
+    w.run_steps(4);
+    let now = crate::timed::now();
+    w.state_mut().timed.iter_mut().for_each(|m| m.at = now);
+    wait(&mut w, |a| a.timed.is_empty() && a.parked.len() == 2 && a.parked.iter().all(|p| !p.chat.busy));
+    let old = w.state().parked.iter().find(|p| p.chat.session_id == first).expect("the same conversation");
+    assert_eq!(count(&old.chat), 3);
+    assert!(old.chat.items.iter().any(|i| matches!(i, Item::Text(t) if t.to_lowercase().contains("cherry"))));
+    let new = w.state().parked.iter().find(|p| p.chat.session_id != first).expect("a new one");
+    assert!(new.chat.items.iter().any(|i| matches!(i, Item::Text(t) if t.to_lowercase().contains("date"))));
+    assert!(w.state().chat.items.is_empty(), "the one on screen is left alone");
 }

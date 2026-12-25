@@ -24,7 +24,9 @@ use crate::{
     settings::{self, Advice, Choices, Known, MODE, Page, Skill, Store},
     shell,
     terminal::Terminal,
-    theme, view,
+    theme,
+    timed::{self, Choosing, Timed},
+    view,
     watch::{self, Watch},
 };
 use claude_link::{
@@ -75,7 +77,7 @@ fn above_buttons(rows: &[gauges::Row], short: bool) -> f32 {
 /// The buttons under the message field: of one height, and with the same room around each text and between them.
 struct Buttons {
     font: egui::FontId,
-    /// The modes, "Get it done", "Stop", the microphone, "Add file", "Send".
+    /// The modes, "Get it done", "Stop", the timer, the microphone, "Add file", "Send".
     places: Vec<egui::Rect>,
     /// Where a line is between two groups: the modes, "Get it done", and what belongs to the message.
     apart: Vec<egui::Pos2>,
@@ -86,7 +88,7 @@ impl Buttons {
     /// is in the place of "Stop".
     fn new(ui: &Ui, at: egui::Pos2, room: f32, many: bool, stop: &str) -> Buttons {
         let modes = autorun::Mode::ALL.iter().map(|m| m.name());
-        let names: Vec<&str> = modes.chain([HELPERS, stop, "🎤", "Add file", "Send"]).collect();
+        let names: Vec<&str> = modes.chain([HELPERS, stop, "⏰", "🎤", "Add file", "Send"]).collect();
         let small = egui::TextStyle::Small.resolve(ui.style());
         let sized = |scale: f32| {
             let font = egui::FontId::new(small.size * scale, small.family.clone());
@@ -467,6 +469,16 @@ pub struct App {
     /// Somebody is speaking a message, and what Windows makes of the last words so far.
     voice: Option<Voice>,
     pub voice_id: u64,
+    /// Messages that are sent at a set time, the next one first.
+    pub timed: Vec<Timed>,
+    timed_id: u64,
+    /// The time for the one in the message field is being chosen.
+    pub timing: Option<Choosing>,
+    /// When one that is due was last tried.
+    timed_tried: Option<Instant>,
+    /// The saved conversation that is being read for the screen, and those read to go on behind it.
+    opening: Option<String>,
+    reading: Vec<String>,
     pub guess: String,
     pub voice_problem: Option<Problem>,
     command_search: String,
@@ -670,6 +682,12 @@ impl App {
             cursor_to: None,
             voice: None,
             voice_id: 0,
+            timed: timed::read(&start.store, &start.cwd),
+            timed_id: 1 << 32,
+            timing: None,
+            timed_tried: None,
+            opening: None,
+            reading: Vec::new(),
             guess: String::new(),
             voice_problem: None,
             command_search: String::new(),
@@ -1445,6 +1463,7 @@ impl App {
         self.want_focus = true;
         self.tab = Tab::Closed;
         self.switching = None;
+        self.opening = None;
         self.rewind = None;
         self.stop_shell();
         self.resume_at = None;
@@ -1620,6 +1639,7 @@ impl App {
         }
         self.show(Chat::default());
         self.chat.note("Loading…", false);
+        self.opening = Some(id.clone());
         let generation = self.generation;
         self.background(move || Msg::Loaded(generation, id, history::load(&file).map(Box::new)));
     }
@@ -1637,9 +1657,7 @@ impl App {
         self.chat.tasks.clear();
         self.chat.remote = None;
         let resume_at = self.resume_at.clone().filter(|_| resume.is_some());
-        let file = resume.as_ref().and_then(|id| history::file_of(&self.start.cwd, id));
-        let bytes = file.and_then(|f| f.metadata().ok()).map_or(0, |m| m.len());
-        self.base = Base { id: resume.clone(), bytes, resume_at: resume_at.clone(), told: Value::Null };
+        self.base = self.base_of(resume.clone(), resume_at.clone());
         match self.start_claude(self.generation, resume, resume_at, self.chat.mode.clone()) {
             Ok(session) => self.session = Some(session),
             Err(e) => {
@@ -1647,6 +1665,12 @@ impl App {
                 self.chat.note(no_start(&self.start.exe, &self.start.cwd, &e), true);
             }
         }
+    }
+
+    fn base_of(&self, id: Option<String>, resume_at: Option<String>) -> Base {
+        let file = id.as_ref().and_then(|id| history::file_of(&self.start.cwd, id));
+        let bytes = file.and_then(|f| f.metadata().ok()).map_or(0, |m| m.len());
+        Base { id, bytes, resume_at, told: Value::Null }
     }
 
     /// Its events come with this number.
@@ -1783,10 +1807,16 @@ impl App {
             let Some(file) = history::file_of(&self.start.cwd, &id).filter(|_| !history::is_open(&id)) else {
                 continue;
             };
-            self.last_generation += 1;
-            let generation = self.last_generation;
-            self.background(move || Msg::Waits(generation, id, history::load(&file).map(Box::new)));
+            self.read_behind(id, file);
         }
+    }
+
+    /// Puts a saved conversation in the list of those at work. It has no process yet.
+    fn read_behind(&mut self, id: String, file: PathBuf) {
+        self.reading.push(id.clone());
+        self.last_generation += 1;
+        let generation = self.last_generation;
+        self.background(move || Msg::Waits(generation, id, history::load(&file).map(Box::new)));
     }
 
     /// The conversations at work behind the one on screen, for the next start.
@@ -1974,6 +2004,7 @@ impl App {
                     Err(_) => {}
                 },
                 Msg::Loaded(g, id, chat) if g == self.generation => {
+                    self.opening = None;
                     self.heights.clear();
                     match chat {
                         Ok(chat) => {
@@ -1985,7 +2016,21 @@ impl App {
                         Err(e) => self.chat.note(format!("Could not read the session: {e}"), true),
                     }
                 }
-                Msg::Waits(generation, id, Ok(chat)) => {
+                Msg::Waits(generation, id, chat) => {
+                    self.reading.retain(|r| *r != id);
+                    // The owner may have opened it meanwhile.
+                    let open = self.opening.as_ref() == Some(&id) || self.has(&id);
+                    let chat = match chat {
+                        Ok(chat) if !open => chat,
+                        Ok(_) => continue,
+                        Err(e) => {
+                            let now = timed::now();
+                            for m in self.timed.iter_mut().filter(|m| m.to.as_ref() == Some(&id) && m.at <= now) {
+                                m.problem = Some(format!("Its conversation could not be read: {e}"));
+                            }
+                            continue;
+                        }
+                    };
                     let mut chat = Chat { busy: false, session_id: Some(id), ..*chat };
                     self.wants().tune(&mut chat.auto);
                     chat.auto.reopened = true;
@@ -1998,7 +2043,6 @@ impl App {
                 Msg::Rewound(g, index, to) if g == self.generation => self.rewound(index, to),
                 Msg::Claude(..)
                 | Msg::Loaded(..)
-                | Msg::Waits(..)
                 | Msg::Moved(..)
                 | Msg::Back(..)
                 | Msg::Switched(..)
@@ -2487,11 +2531,7 @@ impl App {
             self.pictures.extend(pictures);
             return self.open_rules();
         }
-        let command = text.strip_prefix('/').and_then(|t| t.split_whitespace().next());
-        let reported = |c: &str| self.info["commands"].as_array().is_some_and(|all| all.iter().any(|r| r["name"] == c));
-        let in_terminal =
-            |c: &str| self.terminal_commands().iter().any(|t| t == c) || commands::is_screen(c) && !reported(c);
-        if command.is_some_and(in_terminal) {
+        if command_of(&text).is_some_and(|c| self.in_terminal_only(c)) {
             self.pictures = pictures;
             self.open_tab(Some(text));
             return;
@@ -2513,47 +2553,223 @@ impl App {
             }
         }
         self.rewind = None;
-        // A command has to stand alone to be one.
-        let mut shells = if command.is_some() { Vec::new() } else { self.chat.take_shells() };
-        self.chat.auto.spoken();
-        if command.is_none() {
-            shells.extend(self.chat.auto.news());
-        }
-        let full = match command {
-            Some("compact") => autorun::compact(text.strip_prefix("/compact").unwrap_or_default()),
-            _ => text.clone(),
-        };
-        let mut message = request::user_content(attach::content(&full, &pictures, &shells));
-        // Claude echoes a message with commands in it only if it has an id from us, and a rewind needs one.
-        let uuid = (waits || !shells.is_empty()).then(new_uuid);
-        if let Some(id) = &uuid {
-            message["uuid"] = json!(id);
-        }
-        let sent = pictures.into_iter().map(|p| p.data).collect();
-        if waits && let (Some(s), Some(uuid)) = (&self.session, &uuid) {
-            s.send(message);
-            let uuid = uuid.clone();
-            self.chat.waiting.push(Waiting { uuid, text, pictures: sent, shells, whole: true, back: None });
+        let (first, command) = (self.chat.items.is_empty(), command_of(&text).is_some());
+        let message = compose(&mut self.chat, text, pictures, waits);
+        if waits {
             self.queued = Some(Instant::now());
-            return;
         }
         if let Some(waiting) = &mut self.switching {
-            self.chat.said(&text, sent, uuid);
             waiting.push(message);
             return;
         }
         if let Some(s) = &self.session {
             s.send(message);
-            let first = self.chat.items.is_empty();
-            self.chat.said(&text, sent, uuid);
             // Not before: a chat with something in it no longer shows its welcome.
             if first
-                && command.is_none()
+                && !waits
+                && !command
                 && let Some(large) = checks::sizes(&self.start.store, &self.start.cwd, &self.wants().checks)
             {
                 self.chat.note(large, false);
             }
         }
+    }
+
+    /// A command that `claude -p` does not have.
+    fn in_terminal_only(&self, command: &str) -> bool {
+        let reported = || self.info["commands"].as_array().is_some_and(|all| all.iter().any(|r| r["name"] == command));
+        self.terminal_commands().iter().any(|t| t == command) || commands::is_screen(command) && !reported()
+    }
+
+    /// What is in the message field gets its time.
+    fn set_timer(&mut self, text: String) {
+        let Some(timing) = &mut self.timing else { return };
+        let Some(at) = timed::when(&timing.time, timed::now()) else {
+            timing.problem = Some(timed::NO_TIME.into());
+            timing.focus = true;
+            return;
+        };
+        // These do something in the app or its terminal, and Claude never hears of them.
+        let ours = text.strip_prefix('!').is_some_and(|c| !c.trim().is_empty())
+            || ["/diff", "/permissions"].contains(&text.as_str())
+            || command_of(&text).is_some_and(|c| self.in_terminal_only(c));
+        if ours {
+            let why = "Only what goes to Claude can wait for a time, not a command that the app or the terminal runs";
+            self.timing.iter_mut().for_each(|t| t.problem = Some(why.into()));
+            return;
+        }
+        self.timing = None;
+        self.input.clear();
+        self.want_focus = true;
+        self.timed_id += 1;
+        self.timed.push(Timed {
+            id: self.timed_id,
+            at,
+            text,
+            pictures: std::mem::take(&mut self.pictures).into_iter().map(|p| p.data).collect(),
+            to: self.opening.clone().or_else(|| self.chat.session_id.clone()),
+            title: if self.chat.items.is_empty() { String::new() } else { self.chat.title() },
+            here: Some(self.generation),
+            problem: None,
+        });
+        self.keep_timed();
+    }
+
+    fn keep_timed(&mut self) {
+        self.timed.sort_by_key(|m| m.at);
+        if let Err(e) = timed::write(&self.start.store, &self.start.cwd, &self.timed) {
+            self.chat.note(format!("The timed messages could not be saved: {e}"), true);
+        }
+    }
+
+    /// So many wait for their time, and closing would keep them from being sent.
+    pub fn waits_for_time(&self) -> usize {
+        self.timed.iter().filter(|m| m.problem.is_none()).count()
+    }
+
+    fn timed_list(&mut self, ui: &mut Ui) {
+        let click = timed::list(ui, &self.timed, self.generation);
+        let Some(timed::Click::Now(id) | timed::Click::Edit(id) | timed::Click::Delete(id)) = click else { return };
+        let Some(i) = self.timed.iter().position(|m| m.id == id) else { return };
+        if let Some(timed::Click::Now(_)) = click {
+            (self.timed[i].at, self.timed[i].problem) = (timed::now(), None);
+            self.timed_tried = None;
+            self.ctx.request_repaint();
+        } else {
+            let m = self.timed.remove(i);
+            if let Some(timed::Click::Edit(_)) = click {
+                let now = timed::now();
+                let time = if m.at > now { timed::written(m.at, now) } else { String::new() };
+                self.timing = Some(Choosing { time, ..Choosing::default() });
+                self.chat.given_back.push((m.text, m.pictures));
+            }
+            self.want_focus = true;
+        }
+        self.keep_timed();
+    }
+
+    /// Sends the messages whose time has come, each into its conversation, on screen or not.
+    fn keep_time(&mut self) {
+        const AGAIN: Duration = Duration::from_secs(1);
+        if self.timed.is_empty() {
+            return;
+        }
+        // A conversation gets its id with its first message, and another one with `/clear`.
+        let mut changed = false;
+        for m in &mut self.timed {
+            let here = std::iter::once((self.generation, &self.chat));
+            let open: Vec<_> = here.chain(self.parked.iter().map(|p| (p.generation, &p.chat))).collect();
+            let same = open.iter().find(|o| Some(o.0) == m.here);
+            let same = same.or_else(|| open.iter().find(|o| m.to.is_some() && o.1.session_id == m.to));
+            m.here = same.map(|o| o.0);
+            if let Some((_, chat)) = same
+                && chat.session_id.is_some()
+                && chat.session_id != m.to
+            {
+                (m.to, m.title) = (chat.session_id.clone(), chat.title());
+                changed = true;
+            }
+        }
+        let now = timed::now();
+        for m in self.timed.iter_mut().filter(|m| m.at + timed::LATE < now) {
+            let why = "The app was closed, the computer slept or the conversation was not free when its time came";
+            m.problem.get_or_insert_with(|| why.into());
+        }
+        let next = self.timed.iter().filter(|m| m.problem.is_none()).map(|m| m.at).min();
+        if let Some(left) = next.map(|at| at.saturating_sub(now)).filter(|left| *left > 0) {
+            // Not in one go: the computer may sleep in between.
+            self.ctx.request_repaint_after(Duration::from_secs(left.min(60)));
+        } else if next.is_some() {
+            self.ctx.request_repaint_after(AGAIN);
+            if self.timed_tried.is_none_or(|at| at.elapsed() >= AGAIN) {
+                self.timed_tried = Some(Instant::now());
+                let due = self.timed.iter().filter(|m| m.at <= now && m.problem.is_none()).cloned();
+                for m in due.collect::<Vec<_>>() {
+                    match self.send_timed(&m) {
+                        Ok(false) => {}
+                        Ok(true) => {
+                            self.timed.retain(|t| t.id != m.id);
+                            changed = true;
+                        }
+                        Err(why) => {
+                            self.alert = true;
+                            self.timed.iter_mut().filter(|t| t.id == m.id).for_each(|t| t.problem = Some(why.clone()));
+                        }
+                    }
+                }
+            }
+        }
+        if changed {
+            self.keep_timed();
+        }
+    }
+
+    /// `false`: not yet, its conversation is on its way.
+    fn send_timed(&mut self, m: &Timed) -> Result<bool, String> {
+        let pictures = |ctx: &egui::Context| m.pictures.iter().filter_map(|p| Picture::again(ctx, p.clone())).collect();
+        if m.here == Some(self.generation) {
+            if self.coming_back || self.opening.is_some() || !matches!(self.tab, Tab::Closed) {
+                return Ok(false);
+            }
+            // The owner may be writing something else or reading further up.
+            let draft = (std::mem::take(&mut self.input), std::mem::take(&mut self.pictures));
+            let (away, to_end) = (self.away.take(), self.to_end);
+            self.tell(m.text.clone(), pictures(&self.ctx));
+            // What could not be sent is back in the field.
+            let sent = self.input.is_empty() && self.pictures.is_empty();
+            (self.input, self.pictures) = draft;
+            (self.away, self.to_end) = (away, to_end);
+            return if sent { Ok(true) } else { Err("Claude did not start".into()) };
+        }
+        let at = match (m.here.and_then(|g| self.parked.iter().position(|p| p.generation == g)), &m.to) {
+            (Some(at), _) => at,
+            (None, Some(id)) => {
+                // One whose process is still ending, or that is open elsewhere: two at once would mix up the file.
+                if self.opening.as_ref() == Some(id) || self.reading.contains(id) || history::is_open(id) {
+                    return Ok(false);
+                }
+                let file = history::file_of(&self.start.cwd, id).ok_or("Its conversation is gone")?;
+                self.read_behind(id.clone(), file);
+                return Ok(false);
+            }
+            (None, None) => {
+                self.last_generation += 1;
+                let mut new = Parked { generation: self.last_generation, ..Parked::default() };
+                self.wants().tune(&mut new.chat.auto);
+                self.parked.push(new);
+                self.parked.len() - 1
+            }
+        };
+        let p = &self.parked[at];
+        if p.coming_back {
+            return Ok(false);
+        }
+        if p.session.is_none() || p.chat.ended {
+            let (generation, id, mode) = (p.generation, p.chat.session_id.clone(), p.chat.mode.clone());
+            let resume_at = p.resume_at.clone().filter(|_| id.is_some());
+            let base = self.base_of(id.clone(), resume_at.clone());
+            let session = match self.start_claude(generation, id, resume_at, mode) {
+                Ok(session) => session,
+                Err(e) => {
+                    if self.parked[at].chat.items.is_empty() {
+                        self.parked.remove(at);
+                    }
+                    return Err(no_start(&self.start.exe, &self.start.cwd, &e));
+                }
+            };
+            let exe = self.start.exe.clone();
+            let p = &mut self.parked[at];
+            (p.base, p.exe, p.chat.ended) = (base, exe, false);
+            p.chat.tasks.clear();
+            let old = p.session.replace(session);
+            self.end(old);
+        }
+        let pictures = pictures(&self.ctx);
+        let p = &mut self.parked[at];
+        let waits = p.chat.busy;
+        let message = compose(&mut p.chat, m.text.clone(), pictures, waits);
+        p.session.iter().for_each(|s| s.send(message.clone()));
+        Ok(true)
     }
 
     fn run(&mut self, command: String) {
@@ -3199,9 +3415,9 @@ impl App {
         let look = Buttons::new(ui, egui::pos2(left, top), right - left, many, stop);
         (self.buttons_at, self.buttons_left) = (top, left);
         look.lines(ui);
-        let send = look.show(ui, STOP + 3, "Send", Some(theme::accent()), false).clicked();
+        let send = look.show(ui, STOP + 4, "Send", Some(theme::accent()), false).clicked();
         let about = "Send a picture along or mention a file. You can also drop it here, or paste a picture";
-        if look.show(ui, STOP + 2, "Add file", None, false).on_hover_text(about).clicked() {
+        if look.show(ui, STOP + 3, "Add file", None, false).on_hover_text(about).clicked() {
             let (tx, ctx, from) = (self.tx.clone(), self.ctx.clone(), self.start.cwd.clone());
             thread::spawn(move || {
                 if let Some(files) = rfd::FileDialog::new().set_directory(from).pick_files() {
@@ -3217,13 +3433,23 @@ impl App {
                 ("Speak", about, theme::dim())
             }
         };
-        let r = look.show(ui, STOP + 1, "🎤", Some(color), false);
+        let r = look.show(ui, STOP + 2, "🎤", Some(color), false);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
         if r.on_hover_text(about).clicked() {
             match &self.voice {
                 Some(v) => v.stop(),
                 None => self.listen(),
             }
+        }
+        let color = if self.timing.is_some() || !self.timed.is_empty() { theme::accent() } else { theme::dim() };
+        let r = look.show(ui, STOP + 1, "⏰", Some(color), self.timing.is_some());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Timer"));
+        let about = "Send this message at a set time. The app waits, not Claude, so that costs no tokens";
+        if r.on_hover_text(about).clicked() {
+            // Without a message that comes first.
+            let focus = !self.input.trim().is_empty() || !self.pictures.is_empty();
+            self.want_focus = self.timing.is_some() || !focus;
+            self.timing = self.timing.is_none().then(|| Choosing { focus, ..Choosing::default() });
         }
         // One of the two is always there, so that nothing jumps when Claude starts.
         if self.chat.busy {
@@ -3686,6 +3912,16 @@ impl App {
             self.want_focus = true;
         }
         self.waiting(ui);
+        self.timed_list(ui);
+        let chosen = self.timing.as_mut().and_then(|t| timed::choose(ui, t));
+        match chosen {
+            Some(timed::Chosen::Set) => send = true,
+            Some(timed::Chosen::Cancel) => {
+                self.timing = None;
+                self.want_focus = true;
+            }
+            None => {}
+        }
         self.attached(ui);
         let look = theme::terminal();
         let rows = self.input.lines().count().clamp(if look { 1 } else { 2 }, 10);
@@ -3797,7 +4033,15 @@ impl App {
         } else if send || self.send_then {
             self.send_then = false;
             let text = self.input.trim().to_owned();
-            if !text.is_empty() || !self.pictures.is_empty() {
+            let empty = text.is_empty() && self.pictures.is_empty();
+            if let Some(timing) = &mut self.timing {
+                if empty {
+                    timing.problem = Some("Write the message first".into());
+                    self.want_focus = true;
+                } else {
+                    self.set_timer(text);
+                }
+            } else if !empty {
                 self.input.clear();
                 let pictures = std::mem::take(&mut self.pictures);
                 self.tell(text, pictures);
@@ -4091,6 +4335,7 @@ impl App {
         self.move_over();
         self.look_at_tab();
         self.after_reset();
+        self.keep_time();
         self.tell_keeper();
         if std::mem::take(&mut self.alert) {
             self.start.notify.give(ctx, window);
@@ -4143,7 +4388,8 @@ impl App {
             // That of the side panel stays.
             let pictures = !self.pictures.is_empty() || self.loading > 0;
             let empty = self.input.is_empty() && self.voice_problem.is_none();
-            let plain = empty && !pictures && self.chat.waiting.is_empty();
+            let timers = self.timing.is_some() || !self.timed.is_empty();
+            let plain = empty && !pictures && !timers && self.chat.waiting.is_empty();
             // The line of the side panel goes on in the one above the field, whichever look draws that.
             let start = self.rule_at.unwrap_or(area.min.y + self.raised);
             if self.rule_at.is_none() {
@@ -4205,6 +4451,37 @@ fn high_button(ui: &mut Ui, sign: &str, name: &str, no: Option<&str>) -> bool {
 /// The name of a folder, for the screen.
 pub fn name_of(folder: &std::path::Path) -> String {
     folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned()
+}
+
+/// The name of the command that this message is. It has to stand alone to be one.
+fn command_of(text: &str) -> Option<&str> {
+    text.strip_prefix('/').and_then(|t| t.split_whitespace().next())
+}
+
+/// Puts a message of the owner in the conversation and gives it as Claude takes it. `waits`: Claude is at work and reads it later.
+fn compose(chat: &mut Chat, text: String, pictures: Vec<Picture>, waits: bool) -> Value {
+    let command = command_of(&text);
+    let mut shells = if command.is_some() { Vec::new() } else { chat.take_shells() };
+    chat.auto.spoken();
+    if command.is_none() {
+        shells.extend(chat.auto.news());
+    }
+    let full = match command {
+        Some("compact") => autorun::compact(text.strip_prefix("/compact").unwrap_or_default()),
+        _ => text.clone(),
+    };
+    let mut message = request::user_content(attach::content(&full, &pictures, &shells));
+    // Claude echoes a message with commands in it only if it has an id from us, and a rewind needs one.
+    let uuid = (waits || !shells.is_empty()).then(new_uuid);
+    if let Some(id) = &uuid {
+        message["uuid"] = json!(id);
+    }
+    let pictures = pictures.into_iter().map(|p| p.data).collect();
+    match uuid {
+        Some(uuid) if waits => chat.waiting.push(Waiting { uuid, text, pictures, shells, whole: true, back: None }),
+        uuid => chat.said(&text, pictures, uuid),
+    }
+    message
 }
 
 /// A random UUID (version 4).

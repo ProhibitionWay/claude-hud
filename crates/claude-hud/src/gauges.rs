@@ -47,7 +47,7 @@ fn colors(share: f64) -> (Color32, Color32) {
 }
 
 /// 4d 16h, 2h 05m, 12m
-fn span(seconds: u64) -> String {
+pub fn span(seconds: u64) -> String {
     let (days, hours, minutes) = (seconds / 86400, seconds / 3600 % 24, seconds / 60 % 60);
     match (days, hours) {
         (0, 0) => format!("{minutes}m"),

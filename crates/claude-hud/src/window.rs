@@ -10,7 +10,7 @@ use crate::{
     release::{self, News, Release},
     servers::{Ask, Server},
     settings::{self, Choices, Known, Page},
-    theme, view,
+    theme, timed, view,
 };
 use claude_link::{
     State, Updater,
@@ -387,6 +387,8 @@ pub struct Window {
     renewing: Option<bool>,
     /// The last sign of the owner here.
     touched: Instant,
+    /// When projects that do not run yet were last asked for timed messages.
+    timed_asked: Option<Instant>,
     /// For so many frames more the window is kept out of the owner's way.
     settling: u8,
     /// While a project runs as admin its keeper knows that the app is open, and does not end between two conversations.
@@ -450,6 +452,7 @@ impl Window {
             focused: false,
             renewing: None,
             touched: Instant::now(),
+            timed_asked: None,
             admin_here: None,
             worn: Arc::new(Mutex::new(base.look.written())),
             icons: Vec::new(),
@@ -904,6 +907,38 @@ impl Window {
         self.start(at);
     }
 
+    /// Starts projects that were not on screen yet when one of their timed messages is due; they send it themselves.
+    fn wake_timed(&mut self) {
+        const PAUSE: Duration = Duration::from_secs(10);
+        if self.base.shot.is_some()
+            || self.renewing.is_some()
+            || self.timed_asked.is_some_and(|at| at.elapsed() < PAUSE)
+        {
+            return;
+        }
+        self.timed_asked = Some(Instant::now());
+        self.wake_timed_here();
+        for i in 0..self.others.len() {
+            self.within(i, Window::wake_timed_here);
+        }
+    }
+
+    fn wake_timed_here(&mut self) {
+        let now = timed::now();
+        for at in 0..self.pane.open.len() {
+            let p = &self.pane.open[at];
+            if p.app.is_some() || p.blank() || p.raise.is_some() || p.after.iter().any(|t| !t.is_finished()) {
+                continue;
+            }
+            let Some(next) = timed::next(&self.base.store, &p.cwd, now) else { continue };
+            if next <= now {
+                self.start(at);
+            } else {
+                self.ctx.request_repaint_after(Duration::from_secs((next - now).min(60)));
+            }
+        }
+    }
+
     fn start(&mut self, at: usize) {
         let p = &mut self.pane.open[at];
         if p.app.is_some() {
@@ -1000,7 +1035,7 @@ impl Window {
     /// Closes the tab, or asks first if that would stop something.
     pub fn close(&mut self, key: u64) {
         let Some(at) = self.at(key) else { return };
-        if self.pane.open[at].app.as_ref().is_some_and(App::at_work) {
+        if self.pane.open[at].app.as_ref().is_some_and(|a| a.at_work() || a.waits_for_time() > 0) {
             self.pane.asked = Some(key);
         } else {
             self.close_now(key);
@@ -1801,14 +1836,23 @@ impl Window {
     fn ask_to_close(&mut self, ui: &mut Ui) {
         let Some(at) = self.pane.asked.and_then(|key| self.at(key)) else { return };
         let (key, name) = (self.pane.open[at].key, name_of(&self.pane.open[at].cwd));
+        let app = self.pane.open[at].app.as_ref();
+        let (works, timed) = (app.is_some_and(App::at_work), app.map_or(0, App::waits_for_time));
         let (mut close, mut keep) = (false, ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)));
         let window =
             egui::Window::new(format!("Close {name}?")).id(egui::Id::unique("close project")).collapsible(false);
         window.resizable(false).anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
-            ui.label("Something is still going on in this project. Closing it stops that.");
-            ui.label("The conversation stays in the project's list.");
+            if works {
+                ui.label("Something is still going on in this project. Closing it stops that.");
+                ui.label("The conversation stays in the project's list.");
+            }
+            if timed > 0 {
+                ui.label(unsent(timed, "project"));
+            }
             ui.horizontal(|ui| {
-                close = ui.button(RichText::new("Stop and close").color(theme::bad())).clicked();
+                close = ui
+                    .button(RichText::new(if works { "Stop and close" } else { "Close" }).color(theme::bad()))
+                    .clicked();
                 keep |= ui.button("Keep it open").clicked();
             });
         });
@@ -1847,7 +1891,7 @@ impl Window {
             return;
         }
         // A second click on the cross means it.
-        if !self.pane.leaving && self.pane.apps().any(App::ends_with_window) {
+        if !self.pane.leaving && self.pane.apps().any(|a| a.ends_with_window() || a.waits_for_time() > 0) {
             self.pane.leaving = true;
             self.ctx.send_viewport_cmd_to(id, ViewportCommand::CancelClose);
             // It may have been closed from the taskbar.
@@ -1865,6 +1909,8 @@ impl Window {
         }
         let count: usize = self.pane.apps().map(App::working).sum();
         let kept = self.goes_on();
+        let ends = self.pane.apps().any(App::ends_with_window);
+        let timed: usize = self.pane.apps().map(App::waits_for_time).sum();
         let text = match count {
             _ if kept => "A command is still running.".to_owned(),
             0 => "Something is still going on.".to_owned(),
@@ -1876,14 +1922,20 @@ impl Window {
             if self.others.is_empty() { ("Close Claude HUD?", "app") } else { ("Close this window?", "window") };
         let window = egui::Window::new(title).collapsible(false).resizable(false);
         window.anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
-            ui.label(format!("{text} Closing the {what} stops that."));
+            if ends {
+                ui.label(format!("{text} Closing the {what} stops that."));
+            }
+            if timed > 0 {
+                ui.label(unsent(timed, what));
+            }
             ui.label(if kept {
                 "Conversations and terminals go on without the window. They are back when you open the project again."
             } else {
                 "Conversations stay in the list. Auto-Run can go on there later with Continue."
             });
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("Stop and close").color(theme::bad())).clicked() {
+                let close = if ends { "Stop and close" } else { "Close" };
+                if ui.button(RichText::new(close).color(theme::bad())).clicked() {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 }
                 keep |= ui.button("Keep it open").clicked();
@@ -2307,6 +2359,7 @@ impl eframe::App for Window {
                 }
             }
         }
+        self.wake_timed();
         self.sync();
         self.tell_admin();
         if ctx.input(|i| !i.events.is_empty()) {
@@ -2400,6 +2453,12 @@ impl eframe::App for Window {
             let _ = t.join();
         }
     }
+}
+
+/// What the owner is told of timed messages before they close something.
+fn unsent(count: usize, what: &str) -> String {
+    let some = if count == 1 { "1 timed message waits".to_owned() } else { format!("{count} timed messages wait") };
+    format!("{some} for the time to be sent. With the {what} closed that does not happen; you find it here again.")
 }
 
 /// As `save` wrote them.

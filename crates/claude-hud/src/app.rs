@@ -4357,8 +4357,17 @@ impl App {
         let sign = |e: &egui::Event| {
             matches!(e, egui::Event::PointerMoved(_) | egui::Event::Key { .. } | egui::Event::Text(_))
         };
-        if self.seen.is_some() && !ui.input(|i| i.events.iter().any(sign)) || self.coming_back {
+        let here = ui.input(|i| i.events.iter().any(sign));
+        if self.seen.is_some() && !here || self.coming_back {
             return;
+        }
+        if here
+            && self.session.is_some()
+            && self.switching.is_none()
+            && let Some(what) = self.chat.owner_is_back()
+        {
+            self.act(self.generation, what);
+            self.to_end = true;
         }
         let seen = self.seen.as_ref().filter(|_| !self.start.no_away);
         let news = seen.and_then(|s| s.since(self.generation, &self.chat));

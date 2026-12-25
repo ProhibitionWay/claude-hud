@@ -43,6 +43,8 @@ pub struct Choices {
     /// Questions that can wait do so after a reset of the usage limit: in Auto-Compact-Restart, and in Auto-Compact-AutoRun.
     pub hold_compact: Option<bool>,
     pub hold_run: Option<bool>,
+    /// While the owner is away questions wait, and Claude takes other work first.
+    pub park: Option<bool>,
     /// Minutes without news until Claude looks after what runs in the background. 0: never.
     pub check: Option<u64>,
     pub skills: BTreeMap<String, bool>,
@@ -103,6 +105,7 @@ impl Choices {
             agents: v["get_it_done"].as_bool(),
             hold_compact: v["hold_after_reset"].as_bool(),
             hold_run: v["hold_after_reset_autorun"].as_bool(),
+            park: v["park_questions"].as_bool(),
             check: v["check_background"].as_u64().map(|n| n.min(24 * 60)),
             skills: switches("skills"),
             servers: switches("mcp_servers"),
@@ -121,6 +124,7 @@ impl Choices {
         json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail,
             "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents,
             "hold_after_reset": self.hold_compact, "hold_after_reset_autorun": self.hold_run,
+            "park_questions": self.park,
             "check_background": self.check,
             "skills": self.skills, "mcp_servers": self.servers, "rules": self.rules.written(),
             "checks": self.checks.written(),
@@ -144,6 +148,7 @@ impl Choices {
             agents: self.agents.or(defaults.agents),
             hold_compact: self.hold_compact.or(defaults.hold_compact),
             hold_run: self.hold_run.or(defaults.hold_run),
+            park: self.park.or(defaults.park),
             check: self.check.or(defaults.check),
             skills,
             servers,
@@ -163,6 +168,7 @@ impl Choices {
         auto.agents = self.agents.unwrap_or_default();
         auto.hold_compact = self.hold_compact.unwrap_or(true);
         auto.hold_run = self.hold_run.unwrap_or(true);
+        auto.park = self.park.unwrap_or_default();
         auto.check = self.check.unwrap_or(autorun::CHECK);
         auto.wanted = self.limit.unwrap_or(autorun::LIMIT);
     }
@@ -686,6 +692,12 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
                 pick(ui, &format!("Hold questions, {short}"), &about, &mut hold, &both, on_off(true));
                 *chosen = hold.and_then(|on| on.parse().ok());
             }
+            let about = "When nobody has touched this PC for 10 minutes, questions wait in the list above the message field. In \
+                         Auto-Compact-AutoRun Claude first takes other open work. They are asked once nothing is left or runs, or when \
+                         you use the project's window again. Off: they come at once, also to your phone";
+            let mut park = choices.park.map(|on| on.to_string());
+            pick(ui, "Park questions while away", about, &mut park, &both, on_off(false));
+            choices.park = park.and_then(|on| on.parse().ok());
         }
     });
     if page.sure {

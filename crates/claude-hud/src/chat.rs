@@ -10,7 +10,7 @@ use claude_link::{Ask, Block, Event, ToolResult, request};
 use serde_json::{Value, json};
 use std::{
     path::PathBuf,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 pub enum Item {
@@ -220,6 +220,8 @@ impl Chat {
         if matches!(moment, Moment::Ended(_)) && !self.waiting.is_empty() {
             return None; // the owner's message comes first, and the end of its turn asks again
         }
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        self.auto.timed = !self.timers.at(now).is_empty();
         let step = self.auto.step(moment, &self.tasks, autorun::used_up(&self.limits))?;
         self.take(step)
     }
@@ -249,16 +251,23 @@ impl Chat {
         Some(Do::Send(text))
     }
 
+    /// The owner is back: the questions that waited for that, if Claude can be asked now. Else the end of its turn asks.
+    pub fn owner_is_back(&mut self) -> Option<Do> {
+        if !self.auto.owner_is_back() || self.busy || self.ended || !self.asks.is_empty() || !self.waiting.is_empty() {
+            return None;
+        }
+        let text = self.auto.ask_now()?;
+        self.busy = true;
+        Some(Do::Send(text))
+    }
+
     fn take(&mut self, step: Step) -> Option<Do> {
         let text = match step {
             Step::Say(text) => text,
-            Step::Refuse(id, why) => {
+            Step::Refuse(id, why, note) => {
                 let reply = request::deny(self.asks.iter().find(|a| a.request_id == id)?, autorun::CLOSED);
                 self.answered(&id);
-                self.note(
-                    "Claude asked whether to stop or go on in another session. It was told to go on here.",
-                    false,
-                );
+                self.note(note, false);
                 return Some(Do::Reply(why, reply));
             }
             Step::Compact => {

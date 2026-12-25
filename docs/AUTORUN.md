@@ -54,9 +54,17 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   lines (`Auto::later`), also over a compaction and a takeover, and has them asked together (`ASK_NOW`): at the end of the turn; in the modes
   that keep working at the end of the work, when it waits, or after the owner has said something.
   After a reset of the usage limit they wait longer (2026-12-24): there the owner counts as away, and Auto-Compact-Restart asks only once
-  no command that Claude started since still runs (`Auto::returned`). Each can be switched off in the settings, under WORKING BY ITSELF. Urgent questions always come at once.
+  no command that Claude started since still runs (`Auto::returned`). Each can be switched off in the settings, under WORKING BY ITSELF. Urgent questions always come at once, unless parked (below).
   A conversation read from its file (opened again, also as admin) collects its old lines anew: those in an `ASK_NOW` message were asked and
   are dropped (`Auto::told`).
+- Parked questions (OmicronVega69420, 2026-12-25: four conversations stood still at a question for up to 7 hours one night). A setting,
+  **off at first**: "Park questions while away". Away: nobody touched the PC for 10 minutes (`clock::untouched`).
+  - Auto-Compact-AutoRun: a question that would hold up the work is closed (`Auto::park`), kept with its options, and Claude is told that no
+    answer is not a yes and to take other open work. When it stops, it is sent to other work again (`OTHER_WORK`), until it says
+    `NOTHING LEFT` or stops within 2 minutes. Then the questions are shown and it waits. The same question again is shown.
+  - In every mode but Off, collected questions wait while something runs or a timer of Claude's own is set: an open question keeps that from Claude.
+  - They are asked too when the owner uses that conversation's window again (`Auto::owner_is_back`), or with "Ask me now".
+  - Permission questions and plans are not parked. Who answers from the phone should leave it off.
 - Health check (OmicronVega69420, 2026-12-24): when a turn has ended, something still runs in the background and nothing was heard for 15 minutes,
   the app has Claude look once whether it hangs (`Auto::look`), in every mode but Off, also without a window. A look that finds all well
   makes the next wait longer (15, 30, 45, then 55 minutes: later the cache is gone and the look dear). `STAYS OPEN` as the last line: a server,

@@ -1,11 +1,17 @@
 //! The clock on the wall: local time as Windows knows it, with summer time.
 
+use std::time::Duration;
 use windows_sys::Win32::{
     Foundation::{FILETIME, SYSTEMTIME},
     Globalization::{GetTimeFormatEx, TIME_NOSECONDS},
-    System::Time::{
-        FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime, TzSpecificLocalTimeToSystemTime,
+    System::{
+        SystemInformation::GetTickCount,
+        Time::{
+            FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime,
+            TzSpecificLocalTimeToSystemTime,
+        },
     },
+    UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
 };
 
 /// From 1601, where Windows begins to count, to 1970, in seconds.
@@ -76,6 +82,15 @@ pub fn shown(time: Local) -> String {
     }
     // Some languages have a narrow space there that our fonts don't know.
     String::from_utf16_lossy(&text[..len as usize - 1]).replace(['\u{202f}', '\u{a0}'], " ")
+}
+
+/// How long nobody has touched the mouse or the keyboard of this PC, in any program. Not known: no time at all.
+pub fn untouched() -> Duration {
+    let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    // SAFETY: the pointer is to our own value, and its size is said in it.
+    let now = unsafe { (GetLastInputInfo(&mut last) != 0).then(|| GetTickCount()) };
+    // The count begins again after 49 days.
+    now.map_or(Duration::ZERO, |now| Duration::from_millis(now.wrapping_sub(last.dwTime).into()))
 }
 
 fn system(t: Local) -> SYSTEMTIME {

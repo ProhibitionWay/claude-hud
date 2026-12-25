@@ -136,6 +136,19 @@ const ASK_NOW: &str = "Now is the time for the questions you collected. Ask them
     call, more in the next). Leave out what is answered or no longer matters. Act on the answers. A closing AUTO-RUN line goes at the \
     end of your reply again. The questions:";
 
+/// Nobody touched the PC for so long: the owner is away.
+const AWAY: Duration = Duration::from_secs(600);
+/// The last line of a reply when there is no other work either.
+const NOTHING: &str = "NOTHING LEFT";
+/// Work that is over again so soon was only a look whether there is any, in seconds.
+const SHORT: u64 = 120;
+const PARKED: &str = "The user is away. Your question was not shown: the app keeps it and has you ask it later. No answer is not a \
+    yes: do nothing that depends on it, and leave that part as it is, in a state that can stay. Don't write the question down again.";
+/// Behind it stand the questions, so that a conversation read from its file has them too.
+const KEPT: &str = "\n\nKept for later:";
+const OTHER_WORK: &str = "The user is away, and the app keeps your questions until later. No answer is not a yes: do nothing that depends \
+    on one.";
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
     Off,
@@ -206,8 +219,10 @@ pub enum Moment {
     /// Claude uses a tool, so the turn goes on and a message still reaches it.
     Tool,
     Ended(String),
-    /// It asks the owner whether to stop, wrap up or go on in another session: the id of the question.
-    Stopping(String),
+    /// It asks the owner something: the id, and each question with its options.
+    Asking(String, Vec<String>),
+    /// It asks whether to stop, wrap up or go on in another session.
+    Stopping(String, Vec<String>),
     /// Stopped by the owner.
     Broken,
     /// Ended by an error, such as a used up limit.
@@ -224,7 +239,10 @@ impl Moment {
                 Moment::Tool
             }
             Event::Ask(ask) if ask.tool == "AskUserQuestion" && offers_to_stop(&ask.input) => {
-                Moment::Stopping(ask.request_id.clone())
+                Moment::Stopping(ask.request_id.clone(), questions(&ask.input))
+            }
+            Event::Ask(ask) if ask.tool == "AskUserQuestion" => {
+                Moment::Asking(ask.request_id.clone(), questions(&ask.input))
             }
             Event::TurnEnd(t) if t.reason.as_ref().is_some_and(|r| r.starts_with("aborted")) => Moment::Broken,
             Event::TurnEnd(t) if t.is_error => Moment::Failed,
@@ -237,8 +255,8 @@ impl Moment {
 #[derive(Debug, PartialEq)]
 pub enum Step {
     Say(String),
-    /// The question with this id does not reach the owner, and Claude is told this.
-    Refuse(String, String),
+    /// The question with this id does not reach the owner. What Claude is told, and what the chat notes.
+    Refuse(String, String, &'static str),
     Compact,
     /// It no longer goes on by itself, and why.
     Hold(String),
@@ -254,6 +272,18 @@ pub struct Auto {
     /// After a reset of the usage limit the questions that can wait do so, in either mode.
     pub hold_compact: bool,
     pub hold_run: bool,
+    /// While the owner is away questions wait, and Claude takes other work first.
+    pub park: bool,
+    /// Claude has set itself a timer. An open question would hold it up.
+    pub timed: bool,
+    /// Whether the owner is away, instead of looking: for tests.
+    pub away: Option<bool>,
+    /// Questions wait for the owner to come back.
+    kept_back: bool,
+    /// When it was last sent to other work, in seconds since 1970.
+    sent_on: Option<u64>,
+    /// It was told to ask what it collected: these questions are shown.
+    asking: bool,
     /// So many minutes without news, and it looks after what runs in the background. 0: never.
     pub check: u64,
     /// When, in seconds since 1970, and how often it has looked at these same tasks.
@@ -319,6 +349,12 @@ impl Default for Auto {
             agents: false,
             hold_compact: true,
             hold_run: true,
+            park: false,
+            timed: false,
+            away: None,
+            kept_back: false,
+            sent_on: None,
+            asking: false,
             check: CHECK,
             look_at: None,
             looks: 0,
@@ -363,6 +399,10 @@ impl Auto {
             "empty_rounds": self.empty_rounds,
             "hold_compact": self.hold_compact,
             "hold_run": self.hold_run,
+            "park": self.park,
+            "kept_back": self.kept_back,
+            "sent_on": self.sent_on,
+            "asking": self.asking,
             "check": self.check,
             "look_at": self.look_at,
             "looks": self.looks,
@@ -411,6 +451,10 @@ impl Auto {
             empty_rounds: small("empty_rounds").unwrap_or_default(),
             hold_compact: v["hold_compact"] != false,
             hold_run: v["hold_run"] != false,
+            park: on("park"),
+            kept_back: on("kept_back"),
+            sent_on: v["sent_on"].as_u64(),
+            asking: on("asking"),
             check: v["check"].as_u64().unwrap_or(CHECK),
             look_at: v["look_at"].as_u64(),
             looks: v["looks"].as_u64().unwrap_or_default(),
@@ -485,6 +529,7 @@ impl Auto {
             window: self.window,
             hold_compact: self.hold_compact,
             hold_run: self.hold_run,
+            park: self.park,
             check: self.check,
             ..Auto::default()
         }
@@ -560,6 +605,7 @@ impl Auto {
         if self.later.is_empty() {
             return None;
         }
+        (self.asking, self.kept_back, self.sent_on) = (true, false, None);
         let list: Vec<String> = self.later.drain(..).map(|q| format!("- {q}")).collect();
         Some(format!("{TAG} {ASK_NOW}\n{}", list.join("\n")))
     }
@@ -568,6 +614,12 @@ impl Auto {
     pub fn told(&mut self, text: &str) {
         if let Some((_, list)) = text.split_once(ASK_NOW) {
             self.later.retain(|q| !list.lines().any(|l| l.strip_prefix("- ") == Some(q)));
+        } else if text.contains(PARKED)
+            && let Some((_, list)) = text.split_once(KEPT)
+        {
+            let new = list.lines().filter_map(|l| l.strip_prefix("- ")).filter(|q| !self.later.iter().any(|l| l == q));
+            let new: Vec<String> = new.map(str::to_owned).collect();
+            self.later.extend(new);
         }
     }
 
@@ -586,9 +638,43 @@ impl Auto {
         }
     }
 
+    /// Questions are not shown now: nobody is there to answer.
+    fn parks(&self) -> bool {
+        let away = || self.away.unwrap_or_else(|| claude_link::clock::untouched() >= AWAY);
+        self.park && self.mode != Mode::Off && away()
+    }
+
+    /// Keeps a question that holds up the work, so that other work can go on. Asked again in the same words it reaches the owner.
+    fn park(&mut self, id: &str, questions: &[String]) -> Option<Step> {
+        if !self.parks() || !self.mode.runs() || !self.told_run || self.asking || self.held || questions.is_empty() {
+            return None;
+        }
+        if questions.iter().all(|q| self.later.contains(q)) {
+            self.later.retain(|q| !questions.contains(q));
+            return None;
+        }
+        for q in questions {
+            if !self.later.contains(q) {
+                self.later.push(q.clone());
+            }
+        }
+        (self.kept_back, self.prompted, self.sent_on) = (true, false, Some(seconds()));
+        let note = "You are away: this question waits in the list, and Claude goes on with other work.";
+        let kept: String = questions.iter().map(|q| format!("\n- {q}")).collect();
+        Some(Step::Refuse(id.to_owned(), format!("{TAG} {PARKED} {}{KEPT}{kept}", other_work()), note))
+    }
+
+    /// The owner is back at this conversation. `true`: questions waited for that.
+    pub fn owner_is_back(&mut self) -> bool {
+        let waited = std::mem::take(&mut self.kept_back) && !self.later.is_empty();
+        self.present |= waited;
+        waited
+    }
+
     /// The owner said something: it may go on by itself again.
     pub fn spoken(&mut self) {
         self.present = true;
+        (self.kept_back, self.sent_on) = (false, None);
         self.asked_again = false;
         self.held = false;
         self.needs = false;
@@ -732,13 +818,23 @@ impl Auto {
                 }
                 None
             }
-            Moment::Stopping(id) => {
-                // With the plan used up there is a reason to stop.
-                if !self.mode.compacts() || self.refused || self.held || plan_used_up {
+            Moment::Asking(id, questions) => {
+                if plan_used_up {
                     return None;
                 }
+                self.park(id, questions)
+            }
+            Moment::Stopping(id, questions) => {
+                // With the plan used up there is a reason to stop.
+                if !self.mode.compacts() || self.held || plan_used_up {
+                    return None;
+                }
+                if self.refused {
+                    return self.park(id, questions);
+                }
                 (self.refused, self.prompted) = (true, false);
-                Some(Step::Refuse(id.clone(), format!("{TAG} {NO_STOP}")))
+                let note = "Claude asked whether to stop or go on in another session. It was told to go on here.";
+                Some(Step::Refuse(id.clone(), format!("{TAG} {NO_STOP}"), note))
             }
             Moment::Broken | Moment::Failed => {
                 (self.look_at, self.looking) = (None, false);
@@ -766,6 +862,7 @@ impl Auto {
     fn ended(&mut self, text: &str, tasks: &[Task], plan_used_up: bool, looked: bool) -> Option<Step> {
         (self.warned, self.refused) = (false, false);
         self.needs = needs_in_text(text);
+        self.asking = false;
         let worked = std::mem::take(&mut self.worked);
         let asked = std::mem::take(&mut self.compacting);
         let prompted = std::mem::take(&mut self.prompted);
@@ -795,6 +892,24 @@ impl Auto {
                 self.asked_again = true;
                 return say(NOT_IN_TEXT);
             }
+            let parks = !self.later.is_empty() && self.parks();
+            if parks {
+                self.kept_back = true;
+                // A server that stays open is nothing to wait for.
+                let stays = looked && last.contains(STAYS);
+                let runs = self.timed || !stays && tasks.iter().any(|t| !self.stays.contains(&t.id));
+                let alone = self.mode.runs() && self.told_run;
+                let ends = stops || stays || !alone;
+                let again = |at: u64| worked && !looked && seconds().saturating_sub(at) >= SHORT;
+                if self.over() {
+                    // Compacted first: it goes on from there.
+                } else if alone && ends && !last.contains(NOTHING) && self.sent_on.is_none_or(again) {
+                    self.sent_on = Some(seconds());
+                    return say(&format!("{OTHER_WORK} {}", other_work()));
+                } else if ends && !runs {
+                    return self.ask_now().map(Step::Say);
+                }
+            }
             // While it works alone the owner may be away, and a question would hold all of it up.
             let time = stops
                 || if self.mode.runs() {
@@ -803,6 +918,7 @@ impl Auto {
                     let since = |r: &Vec<String>| tasks.iter().any(|t| !r.contains(&t.id));
                     !self.returned.as_ref().is_some_and(since)
                 };
+            let time = time && !parks;
             if time {
                 self.returned = None;
             }
@@ -992,6 +1108,29 @@ fn ends() -> String {
     )
 }
 
+fn other_work() -> String {
+    format!(
+        "Take other open work now that needs no answer: from what the user asked for, the handoff notes or the project's TODO list. The \
+        project's rules hold as before, also for what needs the user's yes. If there is none, end your reply with the line \
+        {WAITING}, {NOTHING}."
+    )
+}
+
+/// Each question on one line, with what can be chosen: the list is all that is left of it.
+fn questions(input: &Value) -> Vec<String> {
+    let line = |v: &Value| v.as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+    let one = |q: &Value| {
+        let text = line(&q["question"]);
+        let options = q["options"].as_array().into_iter().flatten().map(|o| {
+            let (label, about) = (line(&o["label"]), line(&o["description"]));
+            if about.is_empty() { label } else { format!("{label}: {about}") }
+        });
+        let options: Vec<String> = options.filter(|o| !o.is_empty()).collect();
+        if text.is_empty() || options.is_empty() { text } else { format!("{text} (Options: {})", options.join(" | ")) }
+    };
+    input["questions"].as_array().into_iter().flatten().map(one).filter(|q| !q.is_empty()).collect()
+}
+
 fn run_rules() -> String {
     format!("{RUN}\n- {}", ends())
 }
@@ -1044,6 +1183,11 @@ impl Auto {
     /// The limit has reset.
     pub fn later(&mut self) {
         self.resume_at = self.resume_at.map(|_| seconds());
+    }
+
+    /// So long ago it was sent to other work.
+    pub fn sent_on_before(&mut self, seconds: u64) {
+        self.sent_on = self.sent_on.map(|at| at - seconds);
     }
 
     /// The time until the next look is over.

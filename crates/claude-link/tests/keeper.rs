@@ -335,6 +335,38 @@ fn one_icon(app_first: bool) {
     }
 }
 
+/// An update does not replace a keeper that runs, and one before v0.49.2 never asks the other what it holds.
+#[test]
+fn beside_an_old_keeper_there_is_no_second_icon() {
+    use std::sync::mpsc::channel;
+    let pipe = format!(r"\\.\pipe\claude-hud-test-old-keeper-{}", std::process::id());
+    let old = claude_link::pipe::Listener::bind(&pipe).unwrap();
+    let admin = Host { pipe, exe: "none".into(), admin: false }.admin();
+    let ((_click, clicks), (tx, news)) = (channel(), channel());
+    let name = admin.pipe.clone();
+    let keeper = thread::spawn(move || {
+        let show = move |s| drop(tx.send(s));
+        claude_link::keeper::keep_shown(&name, decide, Duration::from_millis(1500), &clicks, show).unwrap();
+    });
+    while !admin.runs() {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (s, _events) = admin.start("one", &options(&dir), &json!({})).unwrap();
+    // Longer than it ever waited for the question.
+    let end = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < end {
+        assert!(!news.recv_timeout(LONG).unwrap().shown(), "the old one has an icon already");
+    }
+    drop(old);
+    let end = Instant::now() + LONG;
+    while !news.recv_timeout(LONG).unwrap().shown() {
+        assert!(Instant::now() < end, "back when the old one has ended");
+    }
+    s.close(LONG);
+    keeper.join().unwrap();
+}
+
 /// The keeper here has no admin rights; it only has the name of one that does.
 #[test]
 fn one_with_admin_rights_never_starts_by_itself_and_is_left_when_not_needed() {

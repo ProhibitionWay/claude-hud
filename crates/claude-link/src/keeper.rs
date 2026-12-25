@@ -27,8 +27,6 @@ use std::{
 };
 
 const TICK: Duration = Duration::from_secs(1);
-/// So long the keeper with admin rights waits with an icon of its own: the other one mostly takes that over.
-const PATIENCE: Duration = Duration::from_secs(3);
 /// One of an older version does not know the question for its projects. Each one keeps it from its end for a while, so not often.
 const LATER: Duration = Duration::from_secs(60);
 
@@ -99,13 +97,10 @@ struct Keeper {
     apps: Mutex<BTreeMap<u64, Sender<Value>>>,
     /// How to open the app: what the last one said about itself.
     launch: Mutex<Value>,
-    /// We have admin rights, and what we hold gets them.
-    admin: bool,
+    /// We have admin rights, and what we hold gets them: the pipe of the keeper without.
+    without: Option<String>,
     /// What the keeper with admin rights holds, as long as it tells us.
     admins: Mutex<Vec<(PathBuf, Doing)>>,
-    /// How many show our projects in their icon.
-    shown_by: Mutex<usize>,
-    since: Instant,
 }
 
 /// The app wants it to end with the window, however that goes.
@@ -141,14 +136,12 @@ pub fn keep_shown(
         decide,
         apps: Mutex::default(),
         launch: Mutex::default(),
-        admin: admin::is_admin(name),
+        without: admin::without(name).map(str::to_owned),
         admins: Mutex::default(),
-        shown_by: Mutex::default(),
-        since: Instant::now(),
     });
     // Until we return.
     let runs = Arc::new(());
-    if !k.admin {
+    if k.without.is_none() {
         let (k, pipe, runs) = (k.clone(), admin::beside(name), Arc::downgrade(&runs));
         // We ask, not the one with the rights: it must not trust whoever has our pipe.
         thread::spawn(move || {
@@ -158,10 +151,14 @@ pub fn keep_shown(
             }
         });
     }
-    let server = k.clone();
+    let (server, serves) = (k.clone(), Arc::downgrade(&runs));
     thread::spawn(move || {
         loop {
-            match listener.accept() {
+            let from = listener.accept();
+            if serves.strong_count() == 0 {
+                return;
+            }
+            match from {
                 Ok(from) => {
                     let k = server.clone();
                     lock(&k.open).0 += 1;
@@ -193,6 +190,9 @@ pub fn keep_shown(
         let empty = all.is_empty() && lock(&k.screens).is_empty();
         let open = lock(&k.open);
         if empty && open.0 == 0 && open.2.elapsed() > idle {
+            drop(runs);
+            // Wakes the thread that listens, so that the name is free.
+            let _ = pipe::connect(name);
             return Ok(());
         }
     }
@@ -220,15 +220,15 @@ impl Keeper {
         Status {
             open: !lock(&self.apps).is_empty(),
             projects: self.projects(),
-            admin: self.admin,
+            admin: self.without.is_some(),
             admins: lock(&self.admins).clone(),
-            elsewhere: self.admin && (*lock(&self.shown_by) > 0 || self.since.elapsed() < PATIENCE),
+            // Also when that one is too old to know of us: it runs on after an update, and two icons are worse.
+            elsewhere: self.without.as_deref().is_some_and(pipe::there),
         }
     }
 
     /// Another keeper shows our projects for as long as this connection is.
     fn shown_elsewhere(&self, mut to: File) -> io::Result<()> {
-        *lock(&self.shown_by) += 1;
         // It must not keep us from our end.
         lock(&self.open).0 -= 1;
         let gone = loop {
@@ -240,7 +240,6 @@ impl Keeper {
             thread::sleep(TICK / 2);
         };
         lock(&self.open).0 += 1;
-        *lock(&self.shown_by) -= 1;
         Err(gone)
     }
 
@@ -271,7 +270,7 @@ impl Keeper {
         }
         let launch = lock(&self.launch).clone();
         let Some(exe) = launch["exe"].as_str() else { return };
-        if self.admin {
+        if self.without.is_some() {
             // The app itself must not get our rights. What the desktop starts has none; it takes no arguments for the app.
             let _ = Command::new("explorer.exe").arg(exe).spawn();
             return;

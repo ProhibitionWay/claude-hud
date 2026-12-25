@@ -61,7 +61,7 @@ pub struct Status {
     pub admin: bool,
     /// Those of the keeper with admin rights, for which this icon stands too.
     pub admins: Vec<(PathBuf, Doing)>,
-    /// The icon of the other keeper shows ours.
+    /// The other keeper runs, and its icon stands for ours too.
     pub elsewhere: bool,
 }
 

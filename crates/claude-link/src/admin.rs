@@ -29,8 +29,9 @@ pub(crate) fn beside(pipe: &str) -> String {
     format!("{pipe}{NAME}")
 }
 
-pub(crate) fn is_admin(pipe: &str) -> bool {
-    pipe.ends_with(NAME)
+/// The pipe of the keeper without them, if this one is of a keeper with admin rights.
+pub(crate) fn without(pipe: &str) -> Option<&str> {
+    pipe.strip_suffix(NAME)
 }
 
 /// Whether we have admin rights ourselves.

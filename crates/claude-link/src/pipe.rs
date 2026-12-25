@@ -9,7 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE, LocalFree},
+    Foundation::{
+        CloseHandle, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_SEM_TIMEOUT, GetLastError, HANDLE,
+        INVALID_HANDLE_VALUE, LocalFree,
+    },
     Security::{
         Authorization::{
             ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -20,7 +23,7 @@ use windows_sys::Win32::{
     System::{
         Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-            PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+            PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, WaitNamedPipeW,
         },
         Threading::{GetCurrentProcess, OpenProcessToken},
     },
@@ -126,6 +129,12 @@ fn instance(name: &[u16], access: &[u16], first: bool) -> io::Result<File> {
         LocalFree(descriptor);
         if handle == INVALID_HANDLE_VALUE { Err(failed) } else { Ok(File::from_raw_handle(handle)) }
     }
+}
+
+/// Whether somebody listens there. Does not connect, so the other side notices nothing.
+pub(crate) fn there(name: &str) -> bool {
+    // SAFETY: the string outlives the call.
+    unsafe { WaitNamedPipeW(wide(name).as_ptr(), 1) != 0 || GetLastError() == ERROR_SEM_TIMEOUT }
 }
 
 /// Fails at once if nobody listens there.

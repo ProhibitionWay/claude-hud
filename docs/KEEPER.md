@@ -43,7 +43,8 @@ The owner of the app (same day): no question at each opening, but a switch per p
   get admin rights without a question from Windows. A window of its own with admin rights would not have this gap.
 - `!command` runs in the app and so without the rights; the chat says so. Changes and rewinding are done by the app too.
 - One icon by the clock for both (owner, 2026-12-24): the keeper without rights asks the other one twice a second what it holds (`"do": "icon"`,
-  `follow_admin`) and shows it as "name (admin)"; the other one hides its icon meanwhile. Only alone it shows its own, "Projects with admin
+  `follow_admin`) and shows it as "name (admin)"; the other one hides its icon as long as the pipe of the first is there, also when that keeper
+  is from before v0.49.2 and never asks (its icon does not list the admin projects then). Only alone it shows its own, "Projects with admin
   rights": a click there with the app closed starts the app through Explorer, so without the rights; `--home` is lost there.
 - Real check, with a yes for Windows: `$env:HUD_ASK=1; cargo test really_admin -- --ignored`.
 

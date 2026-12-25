@@ -285,6 +285,8 @@ pub struct Start {
     pub stop_on_close: bool,
     /// Claude does not guess the next message.
     pub no_suggestions: bool,
+    /// Who comes back is not told what happened.
+    pub no_away: bool,
     /// Holds the conversations, so that they outlive the window. Without it they end with it.
     pub host: Option<Host>,
     /// The one with admin rights, for projects the owner opens that way. `None`: there is nothing to switch.
@@ -343,6 +345,7 @@ impl Start {
             notify: self.notify,
             stop_on_close: self.stop_on_close,
             no_suggestions: self.no_suggestions,
+            no_away: self.no_away,
             defaults: self.defaults.clone(),
             store: self.store.clone(),
             host: self.host.clone(),
@@ -366,6 +369,7 @@ pub struct Shared {
     pub chat_list: bool,
     pub stop_on_close: bool,
     pub no_suggestions: bool,
+    pub no_away: bool,
     pub hide_refused: bool,
     /// The refused version the owner chose anyway; it stays until the app closes.
     pub trying: Option<PathBuf>,
@@ -1009,6 +1013,7 @@ impl App {
             chat_list: self.start.chat_list,
             stop_on_close: self.start.stop_on_close,
             no_suggestions: self.start.no_suggestions,
+            no_away: self.start.no_away,
             hide_refused: self.hide_refused,
             trying: self.trying.clone(),
         }
@@ -1023,6 +1028,10 @@ impl App {
             self.start.no_suggestions = now.no_suggestions;
             // Claude hears it only at its start: the conversation goes on in a new process once it is idle.
             self.outdated |= self.session.is_some() && !self.chat.ended;
+        }
+        self.start.no_away = now.no_away;
+        if now.no_away {
+            self.away = None;
         }
         self.hide_refused = now.hide_refused;
         if self.start.defaults != now.defaults {
@@ -4350,7 +4359,8 @@ impl App {
         if self.seen.is_some() && !ui.input(|i| i.events.iter().any(sign)) || self.coming_back {
             return;
         }
-        let news = self.seen.as_ref().and_then(|s| s.since(self.generation, &self.chat));
+        let seen = self.seen.as_ref().filter(|_| !self.start.no_away);
+        let news = seen.and_then(|s| s.since(self.generation, &self.chat));
         self.away = news.or(self.away.take());
         self.seen = Some(Seen::now(self.generation, &self.chat));
     }

@@ -190,6 +190,7 @@ fn main() -> eframe::Result {
             start.again = again.map(|a| app::Again { drafts: window::drafts(&text("drafts")), ..a });
             start.stop_on_close = cc.storage.and_then(|s| s.get_string("keep_running")).as_deref() == Some("false");
             start.no_suggestions = cc.storage.and_then(|s| s.get_string("suggestions")).as_deref() == Some("false");
+            start.no_away = cc.storage.and_then(|s| s.get_string("away")).as_deref() == Some("false");
             start.narrow |= text("narrow") == "true";
             start.assets |= text("assets") == "true";
             start.short |= text("short") == "true";

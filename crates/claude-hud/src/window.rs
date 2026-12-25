@@ -418,6 +418,7 @@ impl Window {
                 chat_list: base.chat_list,
                 stop_on_close: base.stop_on_close,
                 no_suggestions: base.no_suggestions,
+                no_away: base.no_away,
                 ..Shared::default()
             },
             versions: updater.as_ref().map(Updater::known).unwrap_or_default(),
@@ -1980,7 +1981,7 @@ impl Window {
         // The id is not the title: what egui kept under that is the small window of before v0.24.
         let window = egui::Window::new("Settings of the app").id(egui::Id::unique("app settings window"));
         let window = window.open(&mut self.pane.settings).collapsible(false).pivot(Align2::CENTER_CENTER);
-        let window = window.default_pos(screen.center()).default_size(vec2(920.0, 1000.0).min(most)).max_size(most);
+        let window = window.default_pos(screen.center()).default_size(vec2(920.0, 1060.0).min(most)).max_size(most);
         let mut click = None;
         window.min_size([420.0_f32.min(most.x), 200.0]).show(ui.ctx(), |ui| {
             ScrollArea::vertical().id_salt("app settings").auto_shrink(false).show(ui, |ui| {
@@ -2005,6 +2006,12 @@ impl Window {
                 ui.checkbox(&mut suggest, "Suggest the next message");
                 self.shared.no_suggestions = !suggest;
                 let text = "After each turn Claude guesses what you may write next, with a small request. Tab takes it. For all projects.";
+                ui.label(RichText::new(text).color(theme::dim()));
+                ui.separator();
+                let mut away = !self.shared.no_away;
+                ui.checkbox(&mut away, "Show what happened while you were away");
+                self.shared.no_away = !away;
+                let text = "A few lines above the message field when you are back after 10 minutes or more. The app writes them itself, without tokens.";
                 ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
                 ui.checkbox(&mut self.base.renew, "Restart by itself when a new version of the app is there");
@@ -2419,6 +2426,7 @@ impl eframe::App for Window {
         storage.set_string("notify", self.shared.notify.written());
         storage.set_string("keep_running", (!self.renewing.unwrap_or(self.shared.stop_on_close)).to_string());
         storage.set_string("suggestions", (!self.shared.no_suggestions).to_string());
+        storage.set_string("away", (!self.shared.no_away).to_string());
         storage.set_string("renew", self.base.renew.to_string());
         storage.set_string("hidden_release", self.releases.written());
         let drafts = if self.renewing.is_some() { self.drafts() } else { Vec::new() };

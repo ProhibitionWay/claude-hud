@@ -6815,6 +6815,35 @@ fn who_comes_back_is_told_what_happened() {
     assert!(w.state().away.is_none());
     let old = Seen::now(0, &w.state().chat);
     assert!(old.since(0, &w.state().chat).is_none());
+
+    // Turned off in the settings: what is there goes at once, and nothing comes the next time.
+    let more = |w: &mut Harness<'static, Window>, x: f32| {
+        for _ in 0..3 {
+            use_tool(w, "Read", json!({"file_path":"a.rs"}), false);
+        }
+        away(w, 60);
+        move_mouse(w, x);
+    };
+    let switch = |w: &mut Harness<'static, Window>| {
+        w.state_mut().pane.settings = true;
+        w.run_steps(12);
+        w.get_by_label("Show what happened while you were away").click();
+        w.run_steps(3);
+        w.state_mut().pane.settings = false;
+        w.run_steps(12);
+        let mut storage = Saved::default();
+        eframe::App::save(w.state_mut(), &mut storage);
+        storage.0["away"].clone()
+    };
+    more(&mut w, 650.0);
+    w.get_by_label("While you were away");
+    assert_eq!(switch(&mut w), "false", "at the next start too");
+    assert!(w.query_by_label("While you were away").is_none());
+    more(&mut w, 660.0);
+    assert!(w.state().away.is_none());
+    assert_eq!(switch(&mut w), "true");
+    more(&mut w, 670.0);
+    w.get_by_label("While you were away");
 }
 
 fn hit_in(cwd: &Path, id: &str, file: PathBuf) -> history::Hit {

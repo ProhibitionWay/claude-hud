@@ -261,6 +261,8 @@ pub struct Start {
     pub jarvis: bool,
     /// The side panel is collapsed.
     pub narrow: bool,
+    /// The panel with the pictures is open.
+    pub assets: bool,
     /// Context, limits and pace are one line.
     pub short: bool,
     pub look: crate::theme::Look,
@@ -511,6 +513,8 @@ pub struct App {
     buttons_end: f32,
     /// The side panel is only a narrow button. As with Jarvis, each window has its own choice.
     pub narrow: bool,
+    /// The panel at the right with the pictures of the conversation is open, else it is a narrow button. Each window has its own choice.
+    pub assets: bool,
     /// Context, limits and pace are one line. As with Jarvis, each window has its own choice.
     pub short: bool,
     draft_options: options::Draft,
@@ -694,6 +698,7 @@ impl App {
             buttons_left: 0.0,
             buttons_end: 0.0,
             narrow: false,
+            assets: false,
             short: false,
             first: None,
             draft_options: options::Draft::default(),
@@ -2742,11 +2747,56 @@ impl App {
         // Jarvis is not there to say what Claude does.
         self.jarvis_shown = false;
         self.jarvis_at = None;
-        ui.spacing_mut().button_padding.x = 0.0;
-        let r = ui.add_sized(ui.available_size(), egui::Button::new(RichText::new("▶").color(theme::accent())));
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Show the side panel"));
-        if r.on_hover_text("Show the side panel").clicked() {
+        if high_button(ui, "▶", "Show the side panel", None) {
             self.narrow = false;
+        }
+    }
+
+    /// At the right edge: the pictures of the conversation, or the narrow button that opens them.
+    fn assets(&mut self, ui: &mut Ui) {
+        /// The conversation keeps at least this.
+        const LEAST: f32 = 400.0;
+        let frame = egui::Frame::side_top_panel(ui.style());
+        let bar = ui.spacing().scroll.allocated_width();
+        let wide = view::SMALL.x + bar + frame.total_margin().sum().x;
+        // The commands stand beside it.
+        let commands = self.start.commands && matches!(self.tab, Tab::Closed);
+        let id = ui.scope_id().with_salt(egui::IdSalt::new("commands"));
+        let beside = egui::PanelState::load(ui, id).filter(|_| commands).map_or(0.0, |s| s.size().x);
+        let fits = ui.available_width() >= wide + beside + LEAST;
+        if !self.assets || !fits {
+            let no = (!fits).then_some("This window is too narrow for the pictures");
+            // Slim: the bars keep their place beside the message field in a window of 1200 points with the commands.
+            let frame = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(2, 3));
+            let side = Panel::right("narrow assets").resizable(false).frame(frame);
+            if side.exact_size(18.0).show(ui, |ui| high_button(ui, "◀", "Show the pictures", no)).inner {
+                self.assets = true;
+            }
+            return;
+        }
+        let all = view::assets(&self.chat.items);
+        let side = Panel::right("assets").resizable(false).frame(frame).exact_size(wide);
+        let close = side.show(ui, |ui| {
+            let foot = Panel::bottom("close assets").resizable(false).show_separator_line(false);
+            let close = foot.frame(egui::Frame::NONE.inner_margin(egui::Margin { top: 6, ..Default::default() })).show(
+                ui,
+                |ui| {
+                    ui.spacing_mut().button_padding.y = 0.0;
+                    let r = ui.add_sized([ui.available_width(), TALL], egui::Button::new("Collapse ▶"));
+                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Collapse the pictures"));
+                    r.on_hover_text("Makes this panel a narrow button at the edge").clicked()
+                },
+            );
+            if all.is_empty() {
+                let text = "The pictures of this conversation show up here, the newest at the bottom.";
+                ui.label(RichText::new(text).small().color(theme::dim()));
+            } else {
+                self.cache.column(ui, &all, ("assets", self.key, self.generation));
+            }
+            close.inner
+        });
+        if close.inner {
+            self.assets = false;
         }
     }
 
@@ -4069,6 +4119,7 @@ impl App {
         } else {
             Panel::left("side").default_size(230.0).size_range(160.0..=420.0).show(ui, |ui| self.side(ui));
         }
+        self.assets(ui);
         if ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::Backtick)) {
             self.toggle_terminal();
         }
@@ -4139,6 +4190,16 @@ fn shortened(ui: &Ui, hint: &str, end: &str, wide: f32, lines: usize) -> String 
     let cut = |n: usize| format!("{}…{end}", hint[..ends[n]].trim_end());
     let most = ends.partition_point(|at| fits(&format!("{}…{end}", hint[..*at].trim_end())));
     cut(most.saturating_sub(1).min(ends.len() - 1))
+}
+
+/// A collapsed panel: one button as high as the window. `no`: why it can't be opened now. Gives whether it was clicked.
+fn high_button(ui: &mut Ui, sign: &str, name: &str, no: Option<&str>) -> bool {
+    ui.spacing_mut().button_padding.x = 0.0;
+    let size = ui.available_size();
+    let button = egui::Button::new(RichText::new(sign).color(theme::accent()));
+    let r = ui.add_enabled_ui(no.is_none(), |ui| ui.add_sized(size, button)).inner;
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, no.is_none(), name));
+    r.on_hover_text(name).on_disabled_hover_text(no.unwrap_or_default()).clicked()
 }
 
 /// The name of a folder, for the screen.

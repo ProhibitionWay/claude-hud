@@ -110,6 +110,7 @@ fn main() -> eframe::Result {
             // For pictures: `terminal`, `jarvis`.
             "--look" => look = args.next(),
             "--narrow" => start.narrow = true,
+            "--assets" => start.assets = true,
             "--short" => start.short = true,
             // For pictures: the start on its way into the place of Jarvis, 0 to 1.
             "--landing" => start.landing = args.next().and_then(|t| t.parse().ok()),
@@ -189,6 +190,7 @@ fn main() -> eframe::Result {
             start.stop_on_close = cc.storage.and_then(|s| s.get_string("keep_running")).as_deref() == Some("false");
             start.no_suggestions = cc.storage.and_then(|s| s.get_string("suggestions")).as_deref() == Some("false");
             start.narrow |= text("narrow") == "true";
+            start.assets |= text("assets") == "true";
             start.short |= text("short") == "true";
             season::watch();
             // Not for a picture, and not for an app that came as an exe.

@@ -1642,6 +1642,148 @@ fn the_side_panel_collapses_to_a_high_button() {
     assert!(w.query_by_label("New chat").is_some() && (field(&w) - before).abs() < 1.0, "as wide as before");
 }
 
+/// The pictures in the panel at the right, from top to bottom.
+fn listed<'a>(w: &'a Harness<'static, Window>) -> Vec<egui_kittest::Node<'a>> {
+    let left = w.get_by_label("Collapse the pictures").rect().left() - 1.0;
+    let mut all: Vec<_> = w.query_all_by_label("Picture").filter(|p| p.rect().left() >= left).collect();
+    all.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+    all
+}
+
+#[test]
+fn the_panel_at_the_right_lists_all_pictures_the_newest_at_the_bottom() {
+    use crate::{theme::Look, view::SHOWN};
+    let dir = tempfile::tempdir().unwrap();
+    // Each of another shape, so that one sees which it is: the owner's, one Claude looked at, two it sent.
+    let sizes = [(400, 400), (400, 200), (100, 400), (400, 100)];
+    let files: Vec<PathBuf> = sizes
+        .iter()
+        .enumerate()
+        .map(|(n, (width, height))| {
+            let path = dir.path().join(format!("{n}.png"));
+            crate::app::save_png(&path, &egui::ColorImage::filled([*width, *height], egui::Color32::RED)).unwrap();
+            path
+        })
+        .collect();
+    let image = |n: usize| {
+        let data = claude_media::attach_file(&files[n]).unwrap().base64;
+        json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}})
+    };
+    for look in Look::ALL.map(|l| l.0) {
+        let (_dir, mut w) = talk(&[], look);
+        w.set_size(egui::vec2(1400.0, 1000.0));
+        w.state_mut().pane.assets = true;
+        w.run_steps(12);
+        w.get_by_label_contains("The pictures of this conversation show up here");
+        let mine = json!([image(0), {"type":"text","text":"Look at this"}]);
+        w.state_mut().event(Event::parse(&saved("u", None, "user", mine)));
+        let sent: Vec<String> = files[2..].iter().map(|p| format!("  {} → file_uuid: x", p.display())).collect();
+        for (id, name, input, content) in [
+            ("read", "Read", json!({"file_path": files[1]}), json!([image(1)])),
+            ("sent", "SendUserFile", json!({"files": files[2..]}), json!(sent.join("\n"))),
+        ] {
+            let call = json!([{"type":"tool_use","id":id,"name":name,"input":input}]);
+            let result = json!([{"type":"tool_result","tool_use_id":id,"content":content}]);
+            w.state_mut().event(Event::parse(&saved(&format!("a{id}"), None, "assistant", call)));
+            w.state_mut().event(Event::parse(&saved(&format!("r{id}"), None, "user", result)));
+        }
+        w.run_steps(20);
+        let shapes: Vec<f32> = listed(&w).iter().map(|p| p.rect().size()).map(|s| s.x / s.y).collect();
+        assert_eq!(shapes.len(), 4, "{look:?}: {shapes:?}");
+        for (shape, (width, height)) in shapes.iter().zip(sizes) {
+            assert!((shape / (width as f32 / height as f32) - 1.0).abs() < 0.05, "{look:?}: {shapes:?}");
+        }
+        let column: Vec<egui::Rect> = listed(&w).iter().map(|p| p.rect()).collect();
+        assert!(column.iter().all(|r| r.width() <= 180.5 && r.height() <= 96.5), "{look:?}: {column:?}");
+        assert!(column.windows(2).all(|r| r[0].bottom() < r[1].top()), "{look:?}: one below the other {column:?}");
+        assert_eq!(w.query_all_by_label("Picture").count(), 8, "{look:?}: those in the chat stay");
+
+        // A click shows it large, and the arrows go through all of the list.
+        listed(&w)[1].click();
+        w.run_steps(6);
+        w.get_by_label("Large picture");
+        w.get_by_label("2 of 4");
+        w.key_press(egui::Key::ArrowRight);
+        w.run_steps(6);
+        w.get_by_label("3 of 4");
+        w.get_by_label("Close the picture").click();
+        w.run_steps(12);
+
+        // The same menu as in the chat. Nobody knows the file of one that was put into a message.
+        for (n, file) in [(0, None), (1, Some(&files[1])), (3, Some(&files[3]))] {
+            SHOWN.take();
+            listed(&w)[n].click_secondary();
+            w.run_steps(6);
+            w.get_by_label("Open its folder").click();
+            w.run_steps(6);
+            w.key_press(egui::Key::Escape);
+            w.run_steps(6);
+            let want: Vec<String> = file.iter().map(|p| format!("/select,\"{}\"", p.display())).collect();
+            assert_eq!(SHOWN.take(), want, "{look:?} {n}");
+        }
+
+        // More than fit: the newest is in sight, and the list can be scrolled up.
+        for n in 0..12 {
+            let mine = json!([image(if n == 11 { 2 } else { 1 }), {"type":"text","text":"One more"}]);
+            w.state_mut().event(Event::parse(&saved(&format!("more{n}"), None, "user", mine)));
+        }
+        w.run_steps(30);
+        let last = listed(&w).last().unwrap().rect();
+        assert!(last.width() < last.height(), "{look:?}: the newest {last:?}");
+        assert!(last.bottom() <= w.get_by_label("Collapse the pictures").rect().top(), "{look:?}: {last:?}");
+        w.event(egui::Event::PointerMoved(last.center()));
+        let (unit, source) = (egui::MouseWheelUnit::Point, egui::MouseWheelSource::Unknown);
+        let modifiers = egui::Modifiers::NONE;
+        let (delta, phase) = (egui::vec2(0.0, 5000.0), egui::TouchPhase::Move);
+        w.event(egui::Event::MouseWheel { unit, source, delta, phase, modifiers });
+        w.run_steps(30);
+        let first = listed(&w)[0].rect();
+        assert!((first.width() - first.height()).abs() < 1.0, "{look:?}: the oldest {first:?}");
+    }
+}
+
+#[test]
+fn the_panel_with_the_pictures_collapses_to_a_high_button() {
+    let (_dir, [one, two]) = folders(["one", "two"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
+    w.state_mut().open_folder(two);
+    w.run_steps(12);
+    let kept = |w: &mut Harness<'static, Window>| {
+        let mut kept = Saved::default();
+        eframe::App::save(w.state_mut(), &mut kept);
+        kept.0["assets"].clone()
+    };
+    let r = w.get_by_label("Show the pictures").rect();
+    assert!(r.width() < 30.0 && r.height() > 600.0 && r.right() > 1190.0, "{r}");
+    assert_eq!(kept(&mut w), "false");
+    w.get_by_label("Show the pictures").click();
+    w.run_steps(12);
+    assert!(w.get_by_label("Collapse the pictures").rect().right() > 1180.0);
+    w.get_by_label("one").click();
+    w.run_steps(12);
+    w.get_by_label("Collapse the pictures");
+    assert_eq!(kept(&mut w), "true", "in all tabs, and at the next start");
+
+    // Too narrow for it, by itself or with the commands: the conversation goes first. It comes back with the room.
+    for (width, commands) in [(700.0, false), (1000.0, true)] {
+        w.state_mut().start.commands = commands;
+        w.set_size(egui::vec2(width, 800.0));
+        w.run_steps(12);
+        assert!(w.query_by_label("Collapse the pictures").is_none(), "{width}");
+        w.get_by_label("Show the pictures").click();
+        w.run_steps(12);
+        assert!(w.query_by_label("Collapse the pictures").is_none(), "{width}");
+        w.state_mut().start.commands = false;
+        w.set_size(egui::vec2(1200.0, 800.0));
+        w.run_steps(12);
+        w.get_by_label("Collapse the pictures");
+    }
+    w.get_by_label("Collapse the pictures").click();
+    w.run_steps(12);
+    assert_eq!(w.get_by_label("Show the pictures").rect(), r, "as before");
+    assert_eq!(kept(&mut w), "false");
+}
+
 #[test]
 fn the_modes_are_left_of_the_microphone() {
     use crate::autorun::Mode;

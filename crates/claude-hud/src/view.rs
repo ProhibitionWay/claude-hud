@@ -68,6 +68,38 @@ impl Source {
     }
 }
 
+/// A picture of the conversation, as the panel at the right lists it.
+pub enum Asset<'a> {
+    /// With its file, if that is known.
+    Data(&'a str, Option<PathBuf>),
+    File(PathBuf),
+}
+
+impl Asset<'_> {
+    fn path(&self) -> Option<&Path> {
+        match self {
+            Asset::Data(_, path) => path.as_deref(),
+            Asset::File(path) => Some(path),
+        }
+    }
+}
+
+/// All pictures that the chat shows, the oldest first: the owner's, those in results and those Claude has sent.
+pub fn assets(items: &[Item]) -> Vec<Asset<'_>> {
+    let mut all = Vec::new();
+    for item in items {
+        match item {
+            Item::User { pictures, .. } => all.extend(pictures.iter().map(|p| Asset::Data(p, None))),
+            Item::Tool(t) => {
+                all.extend(looked_at(t).map(|(data, path)| Asset::Data(data, path)));
+                all.extend(chat::sent(t).into_iter().filter(|p| claude_media::is_picture(p)).map(Asset::File));
+            }
+            _ => {}
+        }
+    }
+    all
+}
+
 /// The picture over the whole window, and those that came with it.
 struct Large {
     /// Each with the small one, which stands in until the whole one is made.
@@ -123,7 +155,7 @@ impl Large {
 /// Longest side of a picture over the whole window. Those sent along are not larger.
 const WHOLE: u32 = 2048;
 /// A picture in the chat is not larger than this, as on a phone. A click shows it large.
-const SMALL: egui::Vec2 = egui::vec2(180.0, 96.0);
+pub const SMALL: egui::Vec2 = egui::vec2(180.0, 96.0);
 /// Its longest side in pixels: sharp on a screen of twice the points too.
 const SHARP: u32 = 360;
 
@@ -137,32 +169,93 @@ impl Cache {
         let mut clicked = None;
         ui.horizontal_wrapped(|ui| {
             for (n, (data, path)) in all.iter().enumerate() {
-                let key = (data.as_ptr() as usize, data.len());
-                let frame = ui.ctx().cumulative_frame_nr();
-                if !self.pictures.contains_key(&key) {
-                    if self.made == frame {
-                        // One a frame, so a page full of them does not freeze the window.
-                        ui.spinner();
-                        ui.ctx().request_repaint();
-                        continue;
-                    }
-                    self.made = frame;
-                    self.pictures.insert(key, texture(ui.ctx(), data, SHARP));
-                }
-                match &self.pictures[&key] {
-                    Some(p) => {
-                        if small(ui, p, path.as_deref()) {
+                match self.of_data(ui.ctx(), data) {
+                    Some(Some(p)) => {
+                        if small(ui, &p, path.as_deref()) {
                             clicked = Some(n);
                         }
                     }
-                    None => drop(ui.label(RichText::new("A picture that can't be shown").small().color(theme::dim()))),
+                    Some(None) => unreadable(ui),
+                    None => drop(ui.spinner()),
                 }
             }
         });
         if let Some(n) = clicked {
-            let small = |d: &str| self.pictures.get(&(d.as_ptr() as usize, d.len())).cloned();
+            let small = |d: &str| self.pictures.get(&place(d)).cloned();
             let group = all.iter().map(|(d, path)| (Source::Data((*d).to_owned(), path.clone()), small(d))).collect();
             self.enlarge(ui.ctx(), group, n);
+        }
+    }
+
+    /// The small one of this data. `None`: not made yet, `Some(None)`: not a picture we can read.
+    fn of_data(&mut self, ctx: &egui::Context, data: &str) -> Option<Option<egui::TextureHandle>> {
+        if !self.pictures.contains_key(&place(data)) {
+            self.turn(ctx)?;
+            self.pictures.insert(place(data), texture(ctx, data, SHARP));
+        }
+        self.pictures.get(&place(data)).cloned()
+    }
+
+    /// The same of a file.
+    fn of_file(&mut self, ctx: &egui::Context, path: &Path) -> Option<Option<egui::TextureHandle>> {
+        if !self.files.contains_key(path) {
+            self.turn(ctx)?;
+            let made = claude_media::preview_file(path, SHARP).ok().map(|p| load(ctx, p));
+            self.files.insert(path.to_owned(), made);
+        }
+        self.files.get(path).cloned()
+    }
+
+    /// Whether one may be made now: one a frame, so a page full of them does not freeze the window.
+    fn turn(&mut self, ctx: &egui::Context) -> Option<()> {
+        let frame = ctx.cumulative_frame_nr();
+        if self.made == frame {
+            ctx.request_repaint();
+            return None;
+        }
+        self.made = frame;
+        Some(())
+    }
+
+    /// All pictures of a conversation in one column, the newest at the bottom, where it stays. Only those in sight are made.
+    /// `id`: of the conversation, each has its own place in the list.
+    pub fn column(&mut self, ui: &mut Ui, all: &[Asset], id: impl egui::AsIdSalt) {
+        let mut clicked = None;
+        let area = ScrollArea::vertical().id_salt(id).auto_shrink(false).stick_to_bottom(true);
+        area.show_rows(ui, SMALL.y, all.len(), |ui, seen| {
+            for n in seen {
+                // All of one height, so that the list does not move while they are made.
+                let line = egui::vec2(ui.available_width(), SMALL.y);
+                let mut place = ui.allocate_exact_size(line, egui::Sense::hover()).0;
+                let made = match &all[n] {
+                    Asset::Data(data, _) => self.of_data(ui.ctx(), data),
+                    Asset::File(path) => self.of_file(ui.ctx(), path),
+                };
+                if let Some(Some(p)) = &made {
+                    // What is free beside it is not to be clicked, as in the chat.
+                    place = egui::Rect::from_center_size(place.center(), small_size(p));
+                }
+                let middle = egui::Layout::centered_and_justified(egui::Direction::TopDown);
+                let mut own = ui.new_child(egui::UiBuilder::new().id_salt(n).max_rect(place).layout(middle));
+                match made {
+                    Some(Some(p)) => {
+                        if small(&mut own, &p, all[n].path()) {
+                            clicked = Some(n);
+                        }
+                    }
+                    Some(None) => unreadable(&mut own),
+                    None => drop(own.spinner()),
+                }
+            }
+        });
+        if let Some(n) = clicked {
+            let group = all.iter().map(|a| match a {
+                Asset::Data(d, path) => {
+                    (Source::Data((*d).to_owned(), path.clone()), self.pictures.get(&place(d)).cloned())
+                }
+                Asset::File(p) => (Source::File(p.clone()), self.files.get(p).cloned()),
+            });
+            self.enlarge(ui.ctx(), group.collect(), n);
         }
     }
 
@@ -175,24 +268,14 @@ impl Cache {
                     file(ui, path);
                     continue;
                 }
-                if !self.files.contains_key(path) {
-                    let frame = ui.ctx().cumulative_frame_nr();
-                    if self.made == frame {
-                        ui.spinner();
-                        ui.ctx().request_repaint();
-                        continue;
-                    }
-                    self.made = frame;
-                    let made = claude_media::preview_file(path, SHARP).ok().map(|p| load(ui.ctx(), p));
-                    self.files.insert(path.clone(), made);
-                }
-                match &self.files[path] {
-                    Some(p) => {
-                        if small(ui, p, Some(path)) {
+                match self.of_file(ui.ctx(), path) {
+                    Some(Some(p)) => {
+                        if small(ui, &p, Some(path)) {
                             clicked = Some(n);
                         }
                     }
-                    None => file(ui, path),
+                    Some(None) => file(ui, path),
+                    None => drop(ui.spinner()),
                 }
             }
         });
@@ -287,6 +370,15 @@ impl Cache {
     }
 }
 
+/// By where the data stands in memory.
+fn place(data: &str) -> (usize, usize) {
+    (data.as_ptr() as usize, data.len())
+}
+
+fn unreadable(ui: &mut Ui) {
+    ui.label(RichText::new("A picture that can't be shown").small().color(theme::dim()));
+}
+
 /// `None`: not a picture we can read.
 fn texture(ctx: &egui::Context, data: &str, longest: u32) -> Option<egui::TextureHandle> {
     Some(load(ctx, claude_media::preview(data, longest).ok()?))
@@ -295,6 +387,11 @@ fn texture(ctx: &egui::Context, data: &str, longest: u32) -> Option<egui::Textur
 fn load(ctx: &egui::Context, (size, rgba): ([usize; 2], Vec<u8>)) -> egui::TextureHandle {
     let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
     ctx.load_texture("picture", image, egui::TextureOptions::LINEAR)
+}
+
+/// As large as `small` shows it.
+fn small_size(p: &egui::TextureHandle) -> egui::Vec2 {
+    egui::Image::new(p).max_size(SMALL).calc_size(SMALL, Some(p.resolution_vec2()))
 }
 
 /// A picture in the chat, with its file, if that is known. Returns whether it was clicked.

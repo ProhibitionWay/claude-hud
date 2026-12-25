@@ -693,8 +693,9 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
                 *chosen = hold.and_then(|on| on.parse().ok());
             }
             let about = "When nobody has touched this PC for 10 minutes, questions wait in the list above the message field. In \
-                         Auto-Compact-AutoRun Claude first takes other open work. They are asked once nothing is left or runs, or when \
-                         you use the project's window again. Off: they come at once, also to your phone";
+                         Auto-Compact-AutoRun Claude first takes other open work, also when it had already stopped. Questions are \
+                         asked once nothing is left or runs, or when you use the project's window again. Uses more of your plan. \
+                         Off: they come at once, also to your phone";
             let mut park = choices.park.map(|on| on.to_string());
             pick(ui, "Park questions while away", about, &mut park, &both, on_off(false));
             choices.park = park.and_then(|on| on.parse().ok());

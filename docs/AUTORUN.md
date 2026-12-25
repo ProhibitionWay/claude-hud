@@ -62,6 +62,8 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   - Auto-Compact-AutoRun: a question that would hold up the work is closed (`Auto::park`), kept with its options, and Claude is told that no
     answer is not a yes and to take other open work. When it stops, it is sent to other work again (`OTHER_WORK`), until it says
     `NOTHING LEFT` or stops within 2 minutes. Then the questions are shown and it waits. The same question again is shown.
+  - The same without any question, after AUTO-RUN WAITING and AUTO-RUN DONE (OmicronVega69420, same day), also if it had stopped before the
+    owner went away (`Auto::owner_left`, from `App::after_reset` and the keeper). Not again after `NOTHING LEFT`, until the owner writes.
   - In every mode but Off, collected questions wait while something runs or a timer of Claude's own is set: an open question keeps that from Claude.
   - They are asked too when the owner uses that conversation's window again (`Auto::owner_is_back`), or with "Ask me now".
   - Permission questions and plans are not parked. Who answers from the phone should leave it off.

@@ -6269,6 +6269,48 @@ fn questions_come_at_once_if_the_owner_is_there_or_did_not_choose_to_park_them()
 }
 
 #[test]
+fn a_conversation_that_has_stopped_takes_other_work_while_the_owner_is_away() {
+    let sends_on = |sent: Option<String>| sent.is_some_and(|t| t.contains("Take other open work"));
+    for end in ["Please try it.\nAUTO-RUN WAITING", "All done.\nAUTO-RUN DONE"] {
+        // It stops while the owner is away.
+        let mut chat = left_alone();
+        assert!(sends_on(reply(&mut chat, 1000, false, end)), "{end}");
+        assert_eq!(reply(&mut chat, 1000, false, &format!("{end}, NOTHING LEFT")), None);
+        chat.busy = false;
+        assert!(chat.owner_left().is_none(), "nothing left: it is not asked again and again");
+        // It had stopped before the owner went away.
+        let mut chat = left_alone();
+        chat.auto.away = Some(false);
+        assert_eq!(reply(&mut chat, 1000, false, end), None);
+        chat.busy = false;
+        assert!(chat.auto.rests() && chat.owner_left().is_none(), "the owner is there");
+        chat.auto = Auto::read(&chat.auto.written());
+        chat.auto.away = Some(true);
+        chat.busy = true;
+        assert!(chat.owner_left().is_none(), "at work");
+        chat.busy = false;
+        let Some(Do::Send(text)) = chat.owner_left() else { panic!("{end}") };
+        assert!(sends_on(Some(text)) && chat.busy && !chat.auto.rests());
+        // It only looked, and stopped at once.
+        assert_eq!(reply(&mut chat, 1000, true, end), None);
+        chat.busy = false;
+        assert!(chat.owner_left().is_none());
+    }
+    // Not where it was not chosen, does not keep working, or was stopped by the owner.
+    for (park, mode) in [(false, Mode::Run), (true, Mode::Compact)] {
+        let mut chat = left_alone();
+        (chat.auto.park, chat.auto.mode) = (park, mode);
+        assert!(!sends_on(reply(&mut chat, 1000, false, "AUTO-RUN DONE")), "{park} {mode:?}");
+        chat.busy = false;
+        assert!(chat.owner_left().is_none());
+    }
+    let mut chat = left_alone();
+    happens(&mut chat, &json!({"type":"result","terminal_reason":"aborted_streaming","result":"AUTO-RUN DONE"}));
+    chat.busy = false;
+    assert!(chat.owner_left().is_none());
+}
+
+#[test]
 fn parked_questions_are_asked_when_the_owner_is_back() {
     let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"ASK LATER: Wide?"}]}});
     let nothing = "AUTO-RUN WAITING, NOTHING LEFT";
@@ -6325,6 +6367,29 @@ fn parking_questions_is_chosen_in_the_settings() {
     w.run_steps(12);
     assert_eq!(store.defaults().unwrap().park, Some(true));
     assert!(w.state().chat.auto.park, "at once, also in open conversations");
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_parked_window_that_has_stopped_finds_other_work() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("TODO.md"), "- [ ] Create two.txt containing 2. Needs no answer.\n").unwrap();
+    let say = "Create one.txt containing 1 and nothing else for now, then end your reply with the line AUTO-RUN DONE.";
+    let mut start = Start { say: Some(say.into()), ..haiku_start(dir.path(), "Read,Write,Edit,Glob") };
+    start.defaults.auto = Some(Mode::Run);
+    start.defaults.park = Some(true);
+    let mut w = window(start);
+    w.state_mut().chat.auto.away = Some(false);
+    wait(&mut w, |a| !a.chat.busy && a.chat.auto.rests());
+    assert!(dir.path().join("one.txt").exists() && !dir.path().join("two.txt").exists());
+    w.state_mut().chat.auto.away = Some(true);
+    wait(&mut w, |a| a.chat.busy);
+    wait(&mut w, |a| !a.chat.busy);
+    let chat = &w.state().chat;
+    println!("{:#?}", texts(chat));
+    assert!(dir.path().join("two.txt").exists() && !chat.auto.rests());
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 
 /// Uses a little Haiku.

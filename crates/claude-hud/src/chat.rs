@@ -251,6 +251,17 @@ impl Chat {
         Some(Do::Send(text))
     }
 
+    /// What to say if it had stopped and the owner has gone away since. It counts as sent.
+    pub fn owner_left(&mut self) -> Option<Do> {
+        let free = !self.busy && !self.ended && self.asks.is_empty() && self.waiting.is_empty();
+        if !free || autorun::used_up(&self.limits) {
+            return None;
+        }
+        let text = self.auto.owner_left()?;
+        self.busy = true;
+        Some(Do::Send(text))
+    }
+
     /// The owner is back: the questions that waited for that, if Claude can be asked now. Else the end of its turn asks.
     pub fn owner_is_back(&mut self) -> Option<Do> {
         if !self.auto.owner_is_back() || self.busy || self.ended || !self.asks.is_empty() || !self.waiting.is_empty() {

@@ -146,8 +146,8 @@ const PARKED: &str = "The user is away. Your question was not shown: the app kee
     yes: do nothing that depends on it, and leave that part as it is, in a state that can stay. Don't write the question down again.";
 /// Behind it stand the questions, so that a conversation read from its file has them too.
 const KEPT: &str = "\n\nKept for later:";
-const OTHER_WORK: &str = "The user is away, and the app keeps your questions until later. No answer is not a yes: do nothing that depends \
-    on one.";
+const OTHER_WORK: &str = "The user is away. What waits for them can wait: leave it as it is, the app keeps your questions until later. No \
+    answer is not a yes: do nothing that depends on one.";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -282,6 +282,8 @@ pub struct Auto {
     kept_back: bool,
     /// When it was last sent to other work, in seconds since 1970.
     sent_on: Option<u64>,
+    /// It has stopped. Once the owner is away it looks for other work.
+    rests: bool,
     /// It was told to ask what it collected: these questions are shown.
     asking: bool,
     /// So many minutes without news, and it looks after what runs in the background. 0: never.
@@ -354,6 +356,7 @@ impl Default for Auto {
             away: None,
             kept_back: false,
             sent_on: None,
+            rests: false,
             asking: false,
             check: CHECK,
             look_at: None,
@@ -395,14 +398,10 @@ impl Default for Auto {
 impl Auto {
     /// All of it, for the keeper and for the window that comes back.
     pub fn written(&self) -> Value {
-        json!({"mode": self.mode.key(), "wanted": self.wanted, "agents": self.agents, "floor": self.floor,
+        let mut all = json!({"mode": self.mode.key(), "wanted": self.wanted, "agents": self.agents, "floor": self.floor,
             "empty_rounds": self.empty_rounds,
             "hold_compact": self.hold_compact,
             "hold_run": self.hold_run,
-            "park": self.park,
-            "kept_back": self.kept_back,
-            "sent_on": self.sent_on,
-            "asking": self.asking,
             "check": self.check,
             "look_at": self.look_at,
             "looks": self.looks,
@@ -433,7 +432,14 @@ impl Auto {
             "reset": self.reset,
             "resume_at": self.resume_at,
             "returned": self.returned,
-        })
+        });
+        // One `json!` can't hold more.
+        let away = json!({"park": self.park, "kept_back": self.kept_back, "sent_on": self.sent_on, "rests": self.rests,
+            "asking": self.asking});
+        if let (Some(all), Value::Object(away)) = (all.as_object_mut(), away) {
+            all.extend(away);
+        }
+        all
     }
 
     /// What is missing is as in a new conversation.
@@ -454,6 +460,7 @@ impl Auto {
             park: on("park"),
             kept_back: on("kept_back"),
             sent_on: v["sent_on"].as_u64(),
+            rests: on("rests"),
             asking: on("asking"),
             check: v["check"].as_u64().unwrap_or(CHECK),
             look_at: v["look_at"].as_u64(),
@@ -664,6 +671,21 @@ impl Auto {
         Some(Step::Refuse(id.to_owned(), format!("{TAG} {PARKED} {}{KEPT}{kept}", other_work()), note))
     }
 
+    /// It has stopped, and goes on with other work once the owner is away.
+    pub fn rests(&self) -> bool {
+        self.rests && self.park && self.mode.runs() && !self.held && !self.reopened && self.resume_at.is_none()
+    }
+
+    /// It had stopped before the owner went away: what to say now.
+    pub fn owner_left(&mut self) -> Option<String> {
+        (self.rests() && self.told_run && self.parks()).then(|| self.send_on())
+    }
+
+    fn send_on(&mut self) -> String {
+        (self.rests, self.sent_on) = (false, Some(seconds()));
+        format!("{TAG} {OTHER_WORK} {}", other_work())
+    }
+
     /// The owner is back at this conversation. `true`: questions waited for that.
     pub fn owner_is_back(&mut self) -> bool {
         let waited = std::mem::take(&mut self.kept_back) && !self.later.is_empty();
@@ -674,7 +696,7 @@ impl Auto {
     /// The owner said something: it may go on by itself again.
     pub fn spoken(&mut self) {
         self.present = true;
-        (self.kept_back, self.sent_on) = (false, None);
+        (self.kept_back, self.sent_on, self.rests) = (false, None, false);
         self.asked_again = false;
         self.held = false;
         self.needs = false;
@@ -837,7 +859,7 @@ impl Auto {
                 Some(Step::Refuse(id.clone(), format!("{TAG} {NO_STOP}"), note))
             }
             Moment::Broken | Moment::Failed => {
-                (self.look_at, self.looking) = (None, false);
+                (self.look_at, self.looking, self.rests) = (None, false, false);
                 (self.warned, self.compacting, self.compacted, self.held) = (false, false, false, true);
                 // The owner knows of a turn they stopped.
                 self.needs = *moment == Moment::Failed;
@@ -886,29 +908,33 @@ impl Auto {
         }
         let last = text.trim_end().lines().last().unwrap_or_default();
         let stops = last.contains(DONE) || last.contains(WAITING);
+        let alone = self.mode.runs() && self.told_run;
+        self.rests = alone && stops && !last.contains(NOTHING);
         let asked_again = std::mem::take(&mut self.asked_again);
         if self.mode != Mode::Off && !plan_used_up {
             if !prompted && !asked_again && asks_in_text(text) {
                 self.asked_again = true;
                 return say(NOT_IN_TEXT);
             }
-            let parks = !self.later.is_empty() && self.parks();
-            if parks {
-                self.kept_back = true;
+            let away = self.parks();
+            let parks = away && !self.later.is_empty();
+            if away {
+                self.kept_back |= parks;
                 // A server that stays open is nothing to wait for.
                 let stays = looked && last.contains(STAYS);
                 let runs = self.timed || !stays && tasks.iter().any(|t| !self.stays.contains(&t.id));
-                let alone = self.mode.runs() && self.told_run;
                 let ends = stops || stays || !alone;
                 let again = |at: u64| worked && !looked && seconds().saturating_sub(at) >= SHORT;
                 if self.over() {
                     // Compacted first: it goes on from there.
                 } else if alone && ends && !last.contains(NOTHING) && self.sent_on.is_none_or(again) {
-                    self.sent_on = Some(seconds());
-                    return say(&format!("{OTHER_WORK} {}", other_work()));
-                } else if ends && !runs {
+                    return Some(Step::Say(self.send_on()));
+                } else if parks && ends && !runs {
                     return self.ask_now().map(Step::Say);
                 }
+                self.rests = false;
+            } else {
+                self.sent_on = None;
             }
             // While it works alone the owner may be away, and a question would hold all of it up.
             let time = stops
@@ -1111,8 +1137,8 @@ fn ends() -> String {
 fn other_work() -> String {
     format!(
         "Take other open work now that needs no answer: from what the user asked for, the handoff notes or the project's TODO list. The \
-        project's rules hold as before, also for what needs the user's yes. If there is none, end your reply with the line \
-        {WAITING}, {NOTHING}."
+        project's rules hold as before, also for what needs the user's yes. If there is none, or the user told you to stop or wait, end \
+        your reply with the line {DONE}, {NOTHING}, or {WAITING}, {NOTHING} if something waits for the user."
     )
 }
 

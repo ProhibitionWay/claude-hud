@@ -1928,7 +1928,12 @@ impl App {
                 // Not in one go: the computer may sleep in between.
                 self.ctx.request_repaint_after(left.clamp(Duration::from_secs(1), Duration::from_secs(60)));
             }
-            due.extend(chat.after_reset().or_else(|| chat.look()).map(|what| (generation, what)));
+            if chat.auto.rests() && !chat.busy {
+                self.ctx.request_repaint_after(Duration::from_secs(60));
+            }
+            due.extend(
+                chat.after_reset().or_else(|| chat.look()).or_else(|| chat.owner_left()).map(|what| (generation, what)),
+            );
         }
         for (generation, what) in due {
             self.act(generation, what);

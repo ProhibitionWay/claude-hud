@@ -53,7 +53,7 @@ impl Alone for Lone {
         if self.chat.ended {
             return Vec::new();
         }
-        let what = self.chat.after_reset().or_else(|| self.chat.look());
+        let what = self.chat.after_reset().or_else(|| self.chat.look()).or_else(|| self.chat.owner_left());
         self.act(what)
     }
 

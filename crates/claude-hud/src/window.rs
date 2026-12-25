@@ -2022,6 +2022,13 @@ impl Window {
                 };
                 ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
+                if ui.checkbox(&mut self.base.direct3d, "Draw with Direct3D 12 instead of OpenGL").changed() {
+                    self.not_kept = self.base.store.keep_direct3d(self.base.direct3d).err().map(|e| e.to_string());
+                }
+                let text = "For a window that stays white, such as over remote desktop while no monitor is connected. \
+                            Uses more memory. Counts from the next start of the app.";
+                ui.label(RichText::new(text).color(theme::dim()));
+                ui.separator();
                 ui.label("Theme");
                 let look = self.base.look;
                 ui.horizontal(|ui| {

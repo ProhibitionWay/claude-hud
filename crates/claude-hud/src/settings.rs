@@ -307,6 +307,19 @@ impl Store {
         Store::write(self.defaults_file(), &choices.written())
     }
 
+    fn drawing_file(&self) -> Option<PathBuf> {
+        Some(self.0.as_ref()?.join("drawing.json"))
+    }
+
+    /// The window is drawn with Direct3D 12, not with OpenGL. A file of its own: it is read before there is a window.
+    pub fn direct3d(&self) -> bool {
+        Store::read(self.drawing_file()).is_some_and(|v| v["direct3d"] == true)
+    }
+
+    pub fn keep_direct3d(&self, on: bool) -> io::Result<()> {
+        Store::write(self.drawing_file(), &json!({"direct3d": on}))
+    }
+
     /// Projects with settings, which can be some that Claude was never used in.
     pub fn folders(&self) -> Vec<PathBuf> {
         let Some(dir) = &self.0 else { return Vec::new() };

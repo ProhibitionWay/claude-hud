@@ -144,12 +144,16 @@ fn main() -> eframe::Result {
     let (next, host, to_icon) = (start.next.clone(), start.host.clone(), same.clone());
     let hosts: Vec<_> = start.host.iter().chain(&start.admin).cloned().collect();
     let host_here = host.clone();
+    let store = home.clone().map_or_else(settings::Store::of_this_user, |d| settings::Store(Some(d)));
+    let direct3d = store.direct3d();
     let front = again.as_ref().is_none_or(|a| a.front);
     let options = eframe::NativeOptions {
         persistence_path: home.as_ref().map(|d| d.join("app.ron")),
         viewport: theme::window().with_title(window::TITLE).with_inner_size([1200.0, 800.0]).with_active(front),
+        renderer: if direct3d { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow },
         ..Default::default()
     };
+    let store_here = store.clone();
     let done = eframe::run_native(
         "claude-hud",
         options,
@@ -174,7 +178,8 @@ fn main() -> eframe::Result {
             }
             let known = cc.storage.and_then(|s| s.get_string("terminal_commands")).unwrap_or_default();
             start.terminal_commands = known.split_whitespace().map(str::to_owned).collect();
-            start.store = home.map_or_else(settings::Store::of_this_user, |d| settings::Store(Some(d)));
+            start.store = store_here;
+            start.direct3d = direct3d;
             start.defaults = start.store.defaults().unwrap_or_else(|| {
                 // Until v0.18 the detail was one for all projects.
                 let detail = text("detail");
@@ -214,6 +219,14 @@ fn main() -> eframe::Result {
             Ok(Box::new(window))
         }),
     );
+    // No Direct3D 12 here: back to OpenGL, in a process of its own, as a window can be made only once in each.
+    if direct3d && done.is_err() && store.keep_direct3d(false).is_ok() {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if own.is_some_and(|exe| claude_link::renew::start(&exe, &args).is_ok()) {
+            return Ok(());
+        }
+        return done;
+    }
     // All is saved and the window is gone.
     let next = next.lock().ok().and_then(|mut n| n.take());
     if let (Some(next), Some(exe), true) = (next, own, host.is_some()) {

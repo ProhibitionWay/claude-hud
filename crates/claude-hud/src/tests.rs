@@ -4178,6 +4178,8 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     assert!(list(&w, "Auto mode") && list(&w, "Get it done"), "the defaults for all projects stay in the settings");
     let agents = || store.defaults().unwrap_or_default().agents;
     for way in ["cancel", "escape", "yes"] {
+        w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Get it done").scroll_to_me();
+        w.run_steps(12);
         w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Get it done").click();
         w.run_steps(12);
         w.get_all_by_label("On").last().unwrap().click();
@@ -6348,6 +6350,24 @@ fn a_conversation_opened_again_still_has_its_parked_questions() {
     let file = dir.path().join("s.jsonl");
     std::fs::write(&file, json!({"type":"user","message":{"role":"user","content":told}}).to_string()).unwrap();
     assert_eq!(history::load(&file).unwrap().auto.saved(), chat.auto.saved());
+}
+
+#[test]
+fn direct3d_is_chosen_in_the_settings_for_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().join("kept")));
+    assert!(!store.direct3d() && !Store(None).direct3d(), "OpenGL until it is chosen");
+    let mut w = window(Start { store: store.clone(), ..no_claude() });
+    w.run_steps(3);
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    for on in [true, false] {
+        w.get_by_label("Draw with Direct3D 12 instead of OpenGL").scroll_to_me();
+        w.run_steps(12);
+        w.get_by_label("Draw with Direct3D 12 instead of OpenGL").click();
+        w.run_steps(12);
+        assert_eq!(store.direct3d(), on);
+    }
 }
 
 #[test]

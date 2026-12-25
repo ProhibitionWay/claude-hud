@@ -15,4 +15,12 @@ OmicronVega asks that you explain it to ProhibitionWay and ask with AskUserQuest
   If ProhibitionWay answers from the phone while away, off is the better choice.
 - **Not parked:** permission questions and plans.
 
-How it works: `docs/AUTORUN.md`, "Parked questions". Once ProhibitionWay has answered, this file can go.
+## 2026-12-25: "Draw with Direct3D 12", also off for ProhibitionWay
+
+On OmicronVega's PC (AMD) the window was white over Chrome Remote Desktop: with no monitor connected, the graphics driver doesn't show
+what OpenGL draws. The new setting helps there. It brings a new dependency, `wgpu` with only `dx12` (26 more packages in `Cargo.lock`
+from crates.io). Nothing changes while it is off, but the exe is larger.
+
+---
+
+How parking works: `docs/AUTORUN.md`, "Parked questions". Once ProhibitionWay has answered, this file can go.

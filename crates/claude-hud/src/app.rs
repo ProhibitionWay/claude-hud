@@ -279,6 +279,8 @@ pub struct Start {
     /// For what a project does not choose itself.
     pub defaults: Choices,
     pub store: Store,
+    /// Chosen for the next start: `Store::direct3d`.
+    pub direct3d: bool,
     /// Where the last new project was made.
     pub place: Option<PathBuf>,
     /// Claude ends with the window that has it, instead of going on in the keeper.

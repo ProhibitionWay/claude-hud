@@ -4387,7 +4387,8 @@ fn a_held_or_doubled_enter_does_not_hurry_what_it_just_queued() {
 fn keeper(name: &str) -> (claude_link::Host, std::thread::JoinHandle<()>) {
     let pipe = format!(r"\\.\pipe\claude-hud-test-{name}-{}", std::process::id());
     let there = pipe.clone();
-    let idle = Duration::from_millis(500);
+    // Nothing may be connected for so long, also on a busy PC: then it ends for good.
+    let idle = Duration::from_secs(3);
     let t = std::thread::spawn(move || claude_link::keeper::keep(&there, crate::alone::decide, idle).unwrap());
     while claude_link::pipe::connect(&pipe).is_err() {
         std::thread::sleep(Duration::from_millis(5));
@@ -4503,7 +4504,7 @@ fn admin_rights_are_a_switch_of_the_project() {
 
     // With them Claude runs in the other keeper.
     let pipe = admin.pipe.clone();
-    let idle = Duration::from_millis(500);
+    let idle = Duration::from_secs(3);
     let high = std::thread::spawn(move || claude_link::keeper::keep(&pipe, crate::alone::decide, idle).unwrap());
     while !admin.runs() {
         std::thread::sleep(Duration::from_millis(5));
@@ -4520,7 +4521,7 @@ fn admin_rights_are_a_switch_of_the_project() {
     wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
     let ours = |h: &claude_link::Host| h.list().into_iter().map(|k| k.options.cwd).collect::<Vec<_>>();
     assert_eq!((ours(&admin), ours(&host)), (vec![two.clone()], vec![one.clone()]));
-    std::thread::sleep(idle * 3);
+    std::thread::sleep(idle + Duration::from_millis(1500));
     assert!(admin.runs(), "it stays while the project is open");
 
     // It goes on without the window, and is found there again without a question.
@@ -4541,9 +4542,7 @@ fn admin_rights_are_a_switch_of_the_project() {
         std::thread::sleep(Duration::from_millis(10));
     }
     leave(w, &host);
-    // Its name stays taken until the end of this process, so this is another one.
-    let gone = claude_link::Host { pipe: format!("{}-gone", host.pipe), ..host.clone() }.admin();
-    let mut w = windows(Start { admin: Some(gone), ..start() }, Restart::Conversations, last, None);
+    let mut w = windows(start(), Restart::Conversations, last, None);
     w.run_steps(12);
     assert_eq!(raise(&w), Some(Raise::Wait));
     assert!(w.state().app().is_none());

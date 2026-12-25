@@ -64,7 +64,7 @@ enum Msg {
     /// News about Claude's versions.
     Update(State),
     /// The icon by the clock was clicked, or a project in its menu.
-    Show(Option<PathBuf>),
+    Tray(claude_link::tray::Click),
     /// Another exe of the app is where ours was started from.
     Newer,
     /// The newest version of the app that is released.
@@ -483,10 +483,10 @@ impl Window {
     }
 
     /// What a click on the icon by the clock does.
-    pub fn on_click(&self) -> impl FnMut(Option<PathBuf>) + Send + 'static {
+    pub fn on_click(&self) -> impl FnMut(claude_link::tray::Click) + Send + 'static {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
-        move |folder| {
-            let _ = tx.send(Msg::Show(folder));
+        move |click| {
+            let _ = tx.send(Msg::Tray(click));
             ctx.request_repaint();
         }
     }
@@ -628,18 +628,21 @@ impl Window {
 
     /// Lets go of the conversations, closes the app and has the new version started (`main.rs`). Claude notices nothing.
     pub fn renew(&mut self) {
-        let owners = self.shared.stop_on_close;
-        self.renewing = Some(owners);
-        if owners {
-            // Only this once Claude goes on.
-            self.shared.stop_on_close = false;
-            let shared = self.shared.clone();
-            self.apps_mut().for_each(|a| a.share(&shared));
-        }
         let see = |i: &egui::InputState| (i.viewport().focused == Some(true), i.viewport().minimized == Some(true));
         let (front, minimized) = self.ctx.input_for(ViewportId::ROOT, see);
         if let Ok(mut next) = self.base.next.lock() {
             *next = Some(crate::app::Again { front, minimized, drafts: Vec::new() });
+        }
+        self.close_all(false);
+    }
+
+    /// Closes all windows without a question. `ends`: whether Claude ends too, only this once instead of what the owner has set.
+    fn close_all(&mut self, ends: bool) {
+        self.renewing.get_or_insert(self.shared.stop_on_close);
+        if self.shared.stop_on_close != ends {
+            self.shared.stop_on_close = ends;
+            let shared = self.shared.clone();
+            self.apps_mut().for_each(|a| a.share(&shared));
         }
         self.ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
     }
@@ -1291,7 +1294,9 @@ impl Window {
                         new.place = place.to_string_lossy().into_owned();
                     }
                 }),
-                Msg::Show(folder) => self.come_forward(folder),
+                Msg::Tray(claude_link::tray::Click::Open(folder)) => self.come_forward(folder),
+                // The icon has asked already.
+                Msg::Tray(claude_link::tray::Click::Quit) => self.close_all(true),
                 Msg::Newer => self.newer = true,
                 // Without a network what was known stays.
                 Msg::Released(now) => self.releases.latest = now.or(self.releases.latest.take()),

@@ -2,9 +2,10 @@
 # It has its own settings and its own keeper (--home), so the owner's app and conversations are not touched. Build first.
 # "again": another exe is put in the place of the running one, and the app goes over into it by itself while Claude works.
 # "reboot": tools/reboot.ps1 does it for an app that does not do it by itself.
-#   pwsh -File tools/close.ps1 [off | on | icon | again | reboot]     each alone: they can run side by side
+# "quit": "Close Claude in the background" on the icon, with the app open and closed.
+#   pwsh -File tools/close.ps1 [off | on | icon | again | reboot | quit]     each alone: they can run side by side
 # "icon" shows the icon by the clock for a few seconds; the others have none, because their desktop has no taskbar.
-param([ValidateSet('off', 'on', 'icon', 'again', 'reboot')][string[]]$Runs = @('off', 'on', 'icon', 'again', 'reboot'))
+param([ValidateSet('off', 'on', 'icon', 'again', 'reboot', 'quit')][string[]]$Runs = @('off', 'on', 'icon', 'again', 'reboot', 'quit'))
 Add-Type -TypeDefinition @"
 using System; using System.Text; using System.Threading; using System.Runtime.InteropServices;
 public static class Desk {
@@ -40,6 +41,17 @@ public static class Desk {
     return tip;
   }
   public static void Click(int of) { Icon(of, true, w => PostMessageW(w, 0x8002, IntPtr.Zero, (IntPtr)0x202)); }
+  // What its menu does for the last entry.
+  public static string Says(int of) { string text = ""; Icon(of, true, w => { var s = new StringBuilder(200); GetWindowTextW(w, s, 200); text = s.ToString(); }); return text; }
+  public static void Quit(int of) { Icon(of, true, w => PostMessageW(w, 0x8003, IntPtr.Zero, IntPtr.Zero)); }
+  // Answers its question: 6 yes, 7 no. Gives whether there was one.
+  public static bool Answer(int of, int with) {
+    bool found = false;
+    var t = new Thread(() => { SetThreadDesktop(desk);
+      EnumDesktopWindows(desk, (w, l) => { int pid; GetWindowThreadProcessId(w, out pid);
+        if (pid == of && IsWindowVisible(w) && Class(w) == "#32770") { found = true; PostMessageW(w, 0x111, (IntPtr)with, IntPtr.Zero); } return true; }, IntPtr.Zero); });
+    t.Start(); t.Join(); return found;
+  }
   [StructLayout(LayoutKind.Sequential)] struct Gui { public int cb, flags; public IntPtr active, focus, capture, menu, move, caret; public Rect r; }
   [DllImport("user32")] static extern bool GetGUIThreadInfo(int thread, ref Gui g);
   [DllImport("user32")] static extern IntPtr GetForegroundWindow();
@@ -161,7 +173,36 @@ if ($Runs -contains 'reboot') {
   Assert-That (Wait-For { -not (Test-Running $claude) } 10) 'all is ended'
   if (-not $script:failed) { Remove-Item -Recurse -Force $h }
 }
-foreach ($keep in $Runs | Where-Object { $_ -notin 'again', 'reboot' }) {
+if ($Runs -contains 'quit') {
+  '--- quit'
+  $h = "${base}quit"; $project = "$h\project"; $pipe = "claude-hud-keeper-$sid-" + ($h -replace '[^A-Za-z0-9]', '')
+  $null = New-Item -ItemType Directory -Force $project
+  foreach ($open in $true, $false) {
+    $app = Start-App $h "`"$project`" --say `"Write a story of 3000 words about a ship. No tools.`""
+    Assert-That (Wait-For { $script:busy = @((Get-Held $pipe).Where({ $_.busy })); $script:busy.Count -eq 1 }) "Claude works, app open: $open"
+    $claude = $script:busy[0].pid
+    $keeper = Get-Hud $pipe '--keep'
+    if (-not $open) {
+      $null = [Desk]::Cross($app)
+      Assert-That (Wait-For { -not (Test-Running $app) } 20) 'the app is closed'
+      Assert-That (Test-Running $claude) 'Claude goes on'
+    }
+    # Without a taskbar there is no icon, but the text is there. The keeper renews it once a second.
+    Assert-That (Wait-For { [Desk]::Says($keeper) -like '*working*' } 5) "the icon knows: $([Desk]::Says($keeper) -replace "`n", ' / ')"
+    [Desk]::Quit($keeper)
+    Assert-That (Wait-For { [Desk]::Answer($keeper, 7) } 5) 'it asks, because Claude works'
+    Start-Sleep 2
+    Assert-That ((Test-Running $claude) -and (Test-Running $app) -eq $open) 'after a no all goes on'
+    [Desk]::Quit($keeper)
+    Assert-That (Wait-For { [Desk]::Answer($keeper, 6) } 5) 'it asks again'
+    $start = Get-Date
+    Assert-That (Wait-For { -not (Test-Running $app) -and -not (Test-Running $claude) } 20) 'after a yes the app and Claude are gone'
+    Assert-That (Wait-For { -not (Get-Hud $pipe '') } 5) "and the keeper ($([int]((Get-Date) - $start).TotalSeconds) s)"
+    Assert-That ((Get-Content "$h\app.ron" -Raw) -match '"keep_running":\s*"true"') 'the setting is as before'
+  }
+  if (-not $script:failed) { Remove-Item -Recurse -Force $h }
+}
+foreach ($keep in $Runs | Where-Object { $_ -notin 'again', 'reboot', 'quit' }) {
   "--- $keep"
   $h = "$base$keep"; $project = "$h\project"; $pipe = "claude-hud-keeper-$sid-" + ($h -replace '[^A-Za-z0-9]', '')
   $null = New-Item -ItemType Directory -Force $project

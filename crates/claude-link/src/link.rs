@@ -5,6 +5,7 @@ use crate::{
     console::{Piece, Program, our_env},
     keeper, pipe,
     session::CREATE_NO_WINDOW,
+    tray::Click,
 };
 use serde_json::{Value, json};
 use std::{
@@ -223,13 +224,13 @@ impl Host {
     }
 
     /// Tells the keeper that the app is open, until our process ends or `on` is false, and how to open it again with `args`.
-    /// `show`: the owner clicked on the icon by the clock, perhaps on a project.
+    /// `clicked`: what the owner chose on the icon by the clock.
     pub fn here(
         &self,
         exe: PathBuf,
         args: Vec<String>,
         on: Arc<AtomicBool>,
-        mut show: impl FnMut(Option<PathBuf>) + Send + 'static,
+        mut clicked: impl FnMut(Click) + Send + 'static,
     ) {
         let host = self.clone();
         thread::spawn(move || {
@@ -248,7 +249,10 @@ impl Host {
                     for line in from.lines().map_while(Result::ok).take_while(|_| on.load(Ordering::Relaxed)) {
                         let v: Value = serde_json::from_str(&line).unwrap_or_default();
                         if let Some(folder) = v["show"].as_str() {
-                            show(Some(folder).filter(|f| !f.is_empty()).map(PathBuf::from));
+                            clicked(Click::Open(Some(folder).filter(|f| !f.is_empty()).map(PathBuf::from)));
+                        }
+                        if v["quit"] == true {
+                            clicked(Click::Quit);
                         }
                     }
                 }

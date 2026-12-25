@@ -17,15 +17,17 @@ use windows_sys::Win32::{
         WindowsAndMessaging::{
             ASFW_ANY, AllowSetForegroundWindow, AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW,
             DefWindowProcW, DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics,
-            HICON, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, RegisterClassW, RegisterWindowMessageW,
-            SM_CXSMICON, SetForegroundWindow, SetWindowTextW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-            TrackPopupMenu, WM_APP, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_POPUP,
+            HICON, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_SETFOREGROUND, MB_YESNO, MF_GRAYED, MF_SEPARATOR,
+            MF_STRING, MSG, MessageBoxW, PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON,
+            SetForegroundWindow, SetWindowTextW, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP,
+            WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_POPUP,
         },
     },
 };
 
 const NEWS: u32 = WM_APP + 1;
 const CLICK: u32 = WM_APP + 2;
+const QUIT: u32 = WM_APP + 3;
 
 /// What goes on in a project, the most urgent last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -75,6 +77,11 @@ impl Status {
         self.projects.iter().chain(&self.admins)
     }
 
+    /// Ending all now would stop something: a conversation at work or a terminal.
+    pub fn at_work(&self) -> bool {
+        self.all().any(|p| p.1 != Doing::Idle)
+    }
+
     pub fn title(&self) -> &'static str {
         match (self.admin, self.open) {
             (false, true) => "Claude HUD is open",
@@ -119,8 +126,13 @@ impl Status {
 /// The picture in this size, RGBA, with the app open or closed.
 pub type Picture = fn(u32, bool) -> Vec<u8>;
 
-/// Clicks: open the app, with this project if one was chosen.
-pub type Click = Option<PathBuf>;
+#[derive(Debug, Clone, PartialEq)]
+pub enum Click {
+    /// Open the app, with this project if one was chosen.
+    Open(Option<PathBuf>),
+    /// Close the app and end all that runs, also what would go on without it.
+    Quit,
+}
 
 /// Dropping it leaves the icon to the end of the process.
 pub struct Tray {
@@ -207,8 +219,9 @@ fn taskbar_started() -> u32 {
 unsafe extern "system" fn message(window: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match m {
         NEWS => refresh(window),
-        CLICK if l as u32 == WM_LBUTTONUP => click(None),
+        CLICK if l as u32 == WM_LBUTTONUP => click(Click::Open(None)),
         CLICK if l as u32 == WM_RBUTTONUP => menu(window),
+        QUIT => quit(window),
         m if m == taskbar_started() => {
             INSIDE.with(|i| i.borrow_mut().iter_mut().for_each(|i| i.now = None));
             refresh(window);
@@ -224,10 +237,10 @@ fn status() -> Status {
     inside.map(|s| s.lock().unwrap_or_else(PoisonError::into_inner).clone()).unwrap_or_default()
 }
 
-fn click(folder: Click) {
+fn click(click: Click) {
     // SAFETY: the owner clicked us, so we may let the app come to the front.
     unsafe { AllowSetForegroundWindow(ASFW_ANY) };
-    INSIDE.with(|i| i.borrow().iter().for_each(|i| drop(i.clicks.send(folder.clone()))));
+    INSIDE.with(|i| i.borrow().iter().for_each(|i| drop(i.clicks.send(click.clone()))));
 }
 
 fn refresh(window: HWND) {
@@ -272,7 +285,10 @@ fn refresh(window: HWND) {
     });
 }
 
-/// The projects, and the way to the app. It runs messages meanwhile, so nothing may be borrowed here.
+/// The number of the last entry of the menu; the projects count up from 2.
+const LAST: usize = 0xF000;
+
+/// The projects, the way to the app and the end of all. It runs messages meanwhile, so nothing may be borrowed here.
 fn menu(window: HWND) {
     let status = status();
     let text = |s: &str| wide(&s.replace('&', "&&"));
@@ -289,6 +305,8 @@ fn menu(window: HWND) {
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, 1, text(if status.open { "Show window" } else { "Open Claude HUD" }).as_ptr());
+        let end = if status.open { "Close Claude HUD and end Claude" } else { "Close Claude in the background" };
+        AppendMenuW(menu, MF_STRING, LAST, text(end).as_ptr());
         let mut at = POINT::default();
         GetCursorPos(&raw mut at);
         // Else it stays open when the owner clicks elsewhere.
@@ -301,9 +319,29 @@ fn menu(window: HWND) {
     };
     match chosen {
         0 => {}
-        1 => click(None),
-        n => click(status.all().nth(n - 2).map(|p| p.0.clone())),
+        1 => click(Click::Open(None)),
+        // SAFETY: a window that is gone is only an error.
+        LAST => drop(unsafe { PostMessageW(window, QUIT, 0, 0) }),
+        n => click(Click::Open(status.all().nth(n - 2).map(|p| p.0.clone()))),
     }
+}
+
+/// Asks first if that would stop something. It runs messages meanwhile, like the menu.
+fn quit(window: HWND) {
+    let status = status();
+    if status.at_work() {
+        let text = format!(
+            "This stops what is going on now:\n\n{}\n\nConversations stay in the lists of their projects.",
+            status.lines().join("\n")
+        );
+        let how = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND;
+        // SAFETY: both strings outlive the call.
+        let said = unsafe { MessageBoxW(window, wide(&text).as_ptr(), wide("Close Claude?").as_ptr(), how) };
+        if said != IDYES {
+            return;
+        }
+    }
+    click(Click::Quit);
 }
 
 #[cfg(test)]
@@ -321,7 +359,7 @@ mod tests {
             projects: vec![(r"C:\a\one".into(), Doing::Working), (r"C:\two".into(), Doing::Idle)],
             ..Status::default()
         };
-        assert!(s.shown());
+        assert!(s.shown() && s.at_work());
         assert_eq!(s.tip(), "Claude HUD is closed\none: working\ntwo: ready");
         s.admin = true;
         assert_eq!(s.tip(), "Projects with admin rights, Claude HUD is closed\none: working\ntwo: ready");

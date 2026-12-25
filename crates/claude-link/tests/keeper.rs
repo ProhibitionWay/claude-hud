@@ -55,7 +55,7 @@ fn decide(left: &Left) -> Box<dyn Alone> {
 fn host(name: &str) -> (Host, JoinHandle<()>) {
     let pipe = format!(r"\\.\pipe\claude-hud-test-{name}-{}", std::process::id());
     let (server, there) = (pipe.clone(), pipe.clone());
-    let t = thread::spawn(move || keep(&server, decide, Duration::from_millis(500)).unwrap());
+    let t = thread::spawn(move || keep(&server, decide, Duration::from_secs(2)).unwrap());
     while claude_link::pipe::connect(&there).is_err() {
         thread::sleep(Duration::from_millis(5));
     }
@@ -223,14 +223,14 @@ fn a_terminal_goes_on_without_the_window() {
 
 #[test]
 fn the_icon_knows_what_runs_and_brings_the_app() {
-    use claude_link::tray::Doing;
+    use claude_link::tray::{Click, Doing};
     use std::sync::mpsc::channel;
     let pipe = format!(r"\\.\pipe\claude-hud-test-icon-{}", std::process::id());
     let ((click, clicks), (tx, news)) = (channel(), channel());
     let there = pipe.clone();
     let keeper = thread::spawn(move || {
         let show = move |s| drop(tx.send(s));
-        claude_link::keeper::keep_shown(&there, decide, Duration::from_millis(500), &clicks, show).unwrap();
+        claude_link::keeper::keep_shown(&there, decide, Duration::from_secs(2), &clicks, show).unwrap();
     });
     while claude_link::pipe::connect(&pipe).is_err() {
         thread::sleep(Duration::from_millis(5));
@@ -254,7 +254,7 @@ fn the_icon_knows_what_runs_and_brings_the_app() {
     s.say("hi");
     until("a question", &|s| is(s, Doing::Asks) && s.open);
 
-    click.send(Some(dir.path().into())).unwrap();
+    click.send(Click::Open(Some(dir.path().into()))).unwrap();
     let mut lines = std::io::BufRead::lines(std::io::BufReader::new(app));
     let shown =
         lines.by_ref().map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap()).find(|v| v["show"].is_string());
@@ -278,7 +278,7 @@ fn one_icon_shows_the_projects_of_both_keepers() {
 
 /// `app_first`: the app is closed before the project with admin rights ends.
 fn one_icon(app_first: bool) {
-    use claude_link::tray::{Doing, Status};
+    use claude_link::tray::{Click, Doing, Status};
     use std::sync::mpsc::{Receiver, channel};
     let pipe = format!(r"\\.\pipe\claude-hud-test-one-icon-{app_first}-{}", std::process::id());
     let plain = Host { pipe, exe: "none".into(), admin: false };
@@ -314,7 +314,7 @@ fn one_icon(app_first: bool) {
     until(&with_rights.1, "and its own is gone", &|s| !s.shown() && s.projects == ours);
 
     // Clicks on such a project go to the app like all others.
-    without.2.send(Some(dir.path().into())).unwrap();
+    without.2.send(Click::Open(Some(dir.path().into()))).unwrap();
     let mut lines = std::io::BufRead::lines(std::io::BufReader::new(app));
     let said = lines.by_ref().map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap());
     assert_eq!(said.into_iter().find(|v| v["show"].is_string()).unwrap()["show"], json!(dir.path()));
@@ -367,6 +367,46 @@ fn beside_an_old_keeper_there_is_no_second_icon() {
     keeper.join().unwrap();
 }
 
+/// "Close Claude in the background" on the icon: the app is told to close, then all ends, in both keepers.
+#[test]
+fn the_icon_ends_all() {
+    use claude_link::tray::Click;
+    use std::sync::mpsc::channel;
+    let pipe = format!(r"\\.\pipe\claude-hud-test-quit-{}", std::process::id());
+    let plain = Host { pipe, exe: "none".into(), admin: false };
+    let admin = plain.admin();
+    // The one without rights would wait for long; the other has nobody who tells it that all is over.
+    let run = |host: &Host, idle| {
+        let ((click, clicks), pipe) = (channel(), host.pipe.clone());
+        let keeper = thread::spawn(move || claude_link::keeper::keep_shown(&pipe, decide, idle, &clicks, |_| {}));
+        while !host.runs() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        (keeper, click)
+    };
+    let (ours, click) = run(&plain, Duration::from_secs(600));
+    let (theirs, _click) = run(&admin, Duration::from_secs(2));
+    let mut app = claude_link::pipe::connect(&plain.pipe).unwrap();
+    std::io::Write::write_all(&mut app, b"{\"do\":\"here\",\"exe\":\"none\"}\n").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let o = options(&dir);
+    let (busy, _events) = plain.start("one", &o, &json!({})).unwrap();
+    busy.say("hi");
+    let (idle, _more) = admin.start("two", &o, &json!({})).unwrap();
+    let pids = [busy.pid(), idle.pid()];
+    assert!(pids.iter().all(|p| is_running(*p)));
+
+    click.send(Click::Quit).unwrap();
+    let mut lines = std::io::BufRead::lines(std::io::BufReader::new(app));
+    let mut said = lines.by_ref().map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap());
+    assert!(said.any(|v| v["quit"] == true));
+    assert!(pids.iter().all(|p| is_running(*p)), "the app closes first");
+    drop((busy, idle, lines));
+    ours.join().unwrap().unwrap();
+    theirs.join().unwrap().unwrap();
+    assert!(!pids.iter().any(|p| is_running(*p)));
+}
+
 /// The keeper here has no admin rights; it only has the name of one that does.
 #[test]
 fn one_with_admin_rights_never_starts_by_itself_and_is_left_when_not_needed() {
@@ -378,7 +418,7 @@ fn one_with_admin_rights_never_starts_by_itself_and_is_left_when_not_needed() {
     assert!(refused.to_string().contains("admin rights") && !admin.runs(), "{refused}");
 
     let pipe = admin.pipe.clone();
-    let keeper = thread::spawn(move || keep(&pipe, decide, Duration::from_millis(500)).unwrap());
+    let keeper = thread::spawn(move || keep(&pipe, decide, Duration::from_secs(2)).unwrap());
     while !admin.runs() {
         thread::sleep(Duration::from_millis(5));
     }

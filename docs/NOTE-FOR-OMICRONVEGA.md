@@ -20,6 +20,7 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.50.0: the last entry of the icon's menu closes the app and ends all Claudes (`Click::Quit`, `end_all` in `keeper.rs`, `Window::close_all`); one icon also beside a normal keeper from before v0.49.2 (`pipe::there`).
 - v0.49.2: one icon by the clock for both keepers (`follow_admin` in `keeper.rs`, `docs/KEEPER.md`); it needs both keepers to be new.
 - v0.49.1: the time beside Jarvis is that of the action it names (`Chat::tick`, `action_time`), no longer of the whole turn. A timer that looks for new versions was added and taken back unreleased (`3597f4f`, `da12068`).
 - v0.49.0: your user's commits up to `23b5486`, unchanged. Seen while reading: the design check does not see code changed by a command in Bash or PowerShell.

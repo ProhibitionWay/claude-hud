@@ -4,7 +4,7 @@
 //! second one. Once the first ends, for whatever reason, the conversation is alone and its [`Alone`] decides.
 
 use crate::{
-    Options, admin,
+    Host, Options, admin,
     console::{Console, Past, Piece, Program, read_env},
     pipe,
     session::{CREATE_NO_WINDOW, Process, Raw},
@@ -20,6 +20,7 @@ use std::{
     process::Command,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError, Weak,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
@@ -29,6 +30,8 @@ use std::{
 const TICK: Duration = Duration::from_secs(1);
 /// One of an older version does not know the question for its projects. Each one keeps it from its end for a while, so not often.
 const LATER: Duration = Duration::from_secs(60);
+/// So long the app may take to close: it gives Claude 5 seconds to end.
+const LEAVES: Duration = Duration::from_secs(20);
 
 /// What to do for a conversation that is alone.
 #[derive(Debug, PartialEq)]
@@ -101,6 +104,8 @@ struct Keeper {
     without: Option<String>,
     /// What the keeper with admin rights holds, as long as it tells us.
     admins: Mutex<Vec<(PathBuf, Doing)>>,
+    /// The owner has ended all: no reason to wait for more.
+    quit: AtomicBool,
 }
 
 /// The app wants it to end with the window, however that goes.
@@ -138,6 +143,7 @@ pub fn keep_shown(
         launch: Mutex::default(),
         without: admin::without(name).map(str::to_owned),
         admins: Mutex::default(),
+        quit: AtomicBool::new(false),
     });
     // Until we return.
     let runs = Arc::new(());
@@ -175,7 +181,11 @@ pub fn keep_shown(
     });
     loop {
         match clicks.recv_timeout(TICK) {
-            Ok(folder) => k.open_app(folder),
+            Ok(Click::Open(folder)) => k.open_app(folder),
+            Ok(Click::Quit) => {
+                let (k, pipe) = (k.clone(), name.to_owned());
+                thread::spawn(move || k.end_all(pipe));
+            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => thread::sleep(TICK),
         }
@@ -189,7 +199,7 @@ pub fn keep_shown(
         }
         let empty = all.is_empty() && lock(&k.screens).is_empty();
         let open = lock(&k.open);
-        if empty && open.0 == 0 && open.2.elapsed() > idle {
+        if empty && open.0 == 0 && (open.2.elapsed() > idle || k.quit.load(Ordering::Relaxed)) {
             drop(runs);
             // Wakes the thread that listens, so that the name is free.
             let _ = pipe::connect(name);
@@ -261,8 +271,26 @@ impl Keeper {
         projects.into_iter().collect()
     }
 
+    /// Has the app close, then ends what we hold and what the keeper with admin rights does.
+    fn end_all(&self, pipe: String) {
+        lock(&self.apps).values().for_each(|to| drop(to.send(json!({"quit": true}))));
+        // It ends its own conversations and saves what it has open.
+        let end = Instant::now() + LEAVES;
+        while !lock(&self.apps).is_empty() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(50));
+        }
+        // Like the app does it, so it also works with a keeper of another version. It never has to start one.
+        let ours = Host { pipe, exe: PathBuf::new(), admin: self.without.is_some() };
+        let other = self.without.is_none().then(|| ours.admin());
+        let ending: Vec<_> = other.iter().chain([&ours]).flat_map(Host::end_rest).collect();
+        for t in ending {
+            let _ = t.join();
+        }
+        self.quit.store(true, Ordering::Relaxed);
+    }
+
     /// Shows the app that is open, or starts it.
-    fn open_app(&self, folder: Click) {
+    fn open_app(&self, folder: Option<PathBuf>) {
         let folder = folder.map(|f| f.to_string_lossy().into_owned());
         let show = json!({"show": folder.as_deref().unwrap_or_default()});
         if lock(&self.apps).values().next_back().is_some_and(|to| to.send(show).is_ok()) {

@@ -22,6 +22,9 @@ close a tab." Branch `feature/chats-survive`, made on v0.23.0, in `main` since v
 - **Icon by the clock** (`claude-link/src/tray.rs`), there while the app is open or something runs: the projects, what they do, open or
   closed (grey ring). Left click: the app; right click: the list. The keeper shows it, so it runs whenever the app is open: the app keeps
   a connection (`Host::here`), on which the clicks come back.
+- **"Close Claude in the background"** (owner, 2026-12-24), the last entry of the icon's menu; with the app open "Close Claude HUD and end Claude".
+  It asks if something is at work or a terminal is open. The keeper has the app close (`"quit"`, `Window::close_all`), ends what is left in both keepers
+  (`end_all`) and then ends itself at once. The setting stays as it is.
 - `--home FOLDER`: own settings and own keeper, for checks. `tools/close.ps1` closes the real app with the setting off and on.
 
 ## Projects with admin rights

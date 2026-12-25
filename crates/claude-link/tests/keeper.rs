@@ -427,7 +427,7 @@ fn one_with_admin_rights_never_starts_by_itself_and_is_left_when_not_needed() {
     let (s, _events) = admin.start("one", &options(&dir), &json!({})).unwrap();
     assert!(admin.list().iter().all(|k| k.admin && k.taken) && admin.list().len() == 1);
     s.close(LONG);
-    thread::sleep(Duration::from_millis(2000));
+    thread::sleep(Duration::from_secs(3));
     assert!(admin.runs(), "the app still wants it");
     on.store(false, std::sync::atomic::Ordering::Relaxed);
     keeper.join().unwrap();

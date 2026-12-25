@@ -58,7 +58,11 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   A conversation read from its file (opened again, also as admin) collects its old lines anew: those in an `ASK_NOW` message were asked and
   are dropped (`Auto::told`).
 - Parked questions (OmicronVega69420, 2026-12-25: four conversations stood still at a question for up to 7 hours one night). A setting,
-  **off at first**: "Park questions while away". Away: nobody touched the PC for 10 minutes (`clock::untouched`).
+  **off at first**: "Park questions": Off, While away, Always. Away: nobody touched the PC for 10 minutes (`clock::untouched`).
+  - Always (OmicronVega69420, same day: "I'll click the button to answer questions when I'm ready"): in Auto-Compact-AutoRun all of this also
+    with the owner there, and no question opens before "Ask me now" (`Auto::always`), not even the same one again or with nothing left:
+    then the tab is amber. Stops within 2 minutes are sent on 3 times in a row. In the other modes as While away.
+  - Claude is told to read a notes file first that several Claudes share, and to take nothing another one works on (`other_work`).
   - Auto-Compact-AutoRun: a question that would hold up the work is closed (`Auto::park`), kept with its options, and Claude is told that no
     answer is not a yes and to take other open work. When it stops, it is sent to other work again (`OTHER_WORK`), until it says
     `NOTHING LEFT` or stops within 2 minutes. Then the questions are shown and it waits. The same question again is shown.

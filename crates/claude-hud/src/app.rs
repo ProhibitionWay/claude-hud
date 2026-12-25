@@ -3742,7 +3742,7 @@ impl App {
             r.on_hover_text(format!("Claude asks them together:\n{all}")).clicked()
         });
         if now.inner
-            && let Some(text) = self.chat.auto.ask_now()
+            && let Some(text) = self.chat.auto.ask_me(self.chat.busy)
         {
             self.act(self.generation, Do::Send(text));
             self.chat.busy = true;

@@ -5,7 +5,7 @@
 use crate::{
     app::name_of,
     attach,
-    autorun::{self, Auto, Mode},
+    autorun::{self, Auto, Mode, Park},
     chat::Detail,
     checks::{self, Checks},
     options::Options,
@@ -44,7 +44,7 @@ pub struct Choices {
     pub hold_compact: Option<bool>,
     pub hold_run: Option<bool>,
     /// While the owner is away questions wait, and Claude takes other work first.
-    pub park: Option<bool>,
+    pub park: Option<Park>,
     /// Minutes without news until Claude looks after what runs in the background. 0: never.
     pub check: Option<u64>,
     pub skills: BTreeMap<String, bool>,
@@ -105,7 +105,7 @@ impl Choices {
             agents: v["get_it_done"].as_bool(),
             hold_compact: v["hold_after_reset"].as_bool(),
             hold_run: v["hold_after_reset_autorun"].as_bool(),
-            park: v["park_questions"].as_bool(),
+            park: Park::read(&v["park_questions"]),
             check: v["check_background"].as_u64().map(|n| n.min(24 * 60)),
             skills: switches("skills"),
             servers: switches("mcp_servers"),
@@ -124,7 +124,7 @@ impl Choices {
         json!({"model": self.model, "effort": self.effort, "mode": self.mode, "detail": detail,
             "context_limit": self.limit, "auto_mode": self.auto.map(Mode::key), "get_it_done": self.agents,
             "hold_after_reset": self.hold_compact, "hold_after_reset_autorun": self.hold_run,
-            "park_questions": self.park,
+            "park_questions": self.park.map(Park::written),
             "check_background": self.check,
             "skills": self.skills, "mcp_servers": self.servers, "rules": self.rules.written(),
             "checks": self.checks.written(),
@@ -705,13 +705,23 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
                 pick(ui, &format!("Hold questions, {short}"), &about, &mut hold, &both, on_off(true));
                 *chosen = hold.and_then(|on| on.parse().ok());
             }
-            let about = "When nobody has touched this PC for 10 minutes, questions wait in the list above the message field. In \
-                         Auto-Compact-AutoRun Claude first takes other open work, also when it had already stopped. Questions are \
-                         asked once nothing is left or runs, or when you use the project's window again. Uses more of your plan. \
-                         Off: they come at once, also to your phone";
-            let mut park = choices.park.map(|on| on.to_string());
-            pick(ui, "Park questions while away", about, &mut park, &both, on_off(false));
-            choices.park = park.and_then(|on| on.parse().ok());
+            let about = "Questions wait in the list above the message field. In Auto-Compact-AutoRun Claude takes other open work \
+                         meanwhile, also when it had already stopped. Uses more of your plan. Off: they come at once, also to your phone";
+            let more = |p: Park| match p {
+                Park::Off => "",
+                Park::Away => {
+                    "When nobody has touched this PC for 10 minutes. They are asked once nothing is left or runs, or when you use \
+                     the project's window again"
+                }
+                Park::Always => {
+                    "In Auto-Compact-AutoRun also while you are there: a question is only asked when you click \"Ask me now\". \
+                     In the other modes as \"While away\""
+                }
+            };
+            let all = Park::ALL.map(|p| (p.name().to_owned(), p.name().to_owned(), more(p).to_owned()));
+            let mut park = choices.park.map(|p| p.name().to_owned());
+            pick(ui, "Park questions", about, &mut park, &all, Park::Off.name());
+            choices.park = park.and_then(|name| Park::ALL.into_iter().find(|p| p.name() == name));
         }
     });
     if page.sure {

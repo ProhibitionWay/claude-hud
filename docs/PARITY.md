@@ -24,7 +24,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Messages while Claude works | Native | T L | above the field, grey until Claude reads them; Up or Edit takes one back (`cancel_async_message`), Enter or Send now stops the step (`interrupt` with `send_now`) |
 | Messages at a set time | Native | T L | ours, not in the terminal: the clock button left of the microphone. The app waits, so no tokens; it has to be open with the project (`timed.rs`) |
 | White window without a monitor (remote desktop) | Native | T L | ours, off at first: "Draw with Direct3D 12" in the settings (`drawing.json`). Measured 2026-12-25 on an RX 7900 XTX with no monitor connected: OpenGL 100% white, Direct3D 12 and Vulkan right; about 90 MB more memory |
-| Parked questions while the owner is away | Native | T L | ours, off at first: "Park questions while away" in the settings, `docs/AUTORUN.md` |
+| Parked questions, while the owner is away or always | Native | T L | ours, off at first: "Park questions" in the settings, `docs/AUTORUN.md` |
 | Timers that Claude sets itself | Native | T L | ours: a line above the message field with the next time. Read from the answers of `CronCreate`, `CronList`, `CronDelete` and `ScheduleWakeup`, so no tokens (`timers.rs`) |
 | `#` | Native | - | no special key: Claude reads it as a message and saves the memory itself (tried over the protocol) |
 | Conversations: list, resume, search, new | Native | T L | |

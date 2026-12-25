@@ -1,7 +1,7 @@
 use crate::{
     app::{Again, App, Sign, Start, Tab},
     attach,
-    autorun::{self, Auto, Mode, Moment},
+    autorun::{self, Auto, Mode, Moment, Park},
     changes,
     chat::{Chat, Detail, Do, Item, Limit, Waiting, summary},
     gauges, history, icon, intro,
@@ -6196,7 +6196,7 @@ fn runs_in_background(ids: &[&str]) -> serde_json::Value {
 /// Auto-Run, told of it, with the setting on and nobody at the PC.
 fn left_alone() -> Chat {
     let mut chat = auto(Mode::Run);
-    (chat.auto.park, chat.auto.away) = (true, Some(true));
+    (chat.auto.park, chat.auto.away) = (Park::Away, Some(true));
     chat.auto.news();
     chat.auto.tokens = Some(1000);
     chat.auto.news();
@@ -6261,13 +6261,15 @@ fn parked_questions_never_go_round_in_circles() {
 
 #[test]
 fn questions_come_at_once_if_the_owner_is_there_or_did_not_choose_to_park_them() {
-    for (park, away, mode) in [(false, true, Mode::Run), (true, false, Mode::Run), (true, true, Mode::Compact)] {
+    for (park, away, mode) in
+        [(Park::Off, true, Mode::Run), (Park::Away, false, Mode::Run), (Park::Always, true, Mode::Compact)]
+    {
         let mut chat = left_alone();
         (chat.auto.park, chat.auto.away, chat.auto.mode) = (park, Some(away), mode);
-        assert_eq!(happens(&mut chat, &asks_with_tool("a", "Red or blue?")), None, "{park} {away} {mode:?}");
+        assert_eq!(happens(&mut chat, &asks_with_tool("a", "Red or blue?")), None, "{park:?} {away} {mode:?}");
         assert_eq!(chat.asks.len(), 1);
     }
-    assert!(!Auto::default().park, "off until it is chosen");
+    assert_eq!(Auto::default().park, Park::Off, "off until it is chosen");
 }
 
 #[test]
@@ -6299,10 +6301,10 @@ fn a_conversation_that_has_stopped_takes_other_work_while_the_owner_is_away() {
         assert!(chat.owner_left().is_none());
     }
     // Not where it was not chosen, does not keep working, or was stopped by the owner.
-    for (park, mode) in [(false, Mode::Run), (true, Mode::Compact)] {
+    for (park, mode) in [(Park::Off, Mode::Run), (Park::Away, Mode::Compact), (Park::Always, Mode::Compact)] {
         let mut chat = left_alone();
         (chat.auto.park, chat.auto.mode) = (park, mode);
-        assert!(!sends_on(reply(&mut chat, 1000, false, "AUTO-RUN DONE")), "{park} {mode:?}");
+        assert!(!sends_on(reply(&mut chat, 1000, false, "AUTO-RUN DONE")), "{park:?} {mode:?}");
         chat.busy = false;
         assert!(chat.owner_left().is_none());
     }
@@ -6378,15 +6380,77 @@ fn parking_questions_is_chosen_in_the_settings() {
     w.run_steps(3);
     w.get_by_label("Settings").click();
     w.run_steps(12);
-    let (role, label) = (egui::accesskit::Role::ComboBox, "Park questions while away");
+    let (role, label) = (egui::accesskit::Role::ComboBox, "Park questions");
     w.get_by_role_and_label(role, label).scroll_to_me();
     w.run_steps(12);
     w.get_by_role_and_label(role, label).click();
     w.run_steps(12);
-    w.get_all_by_label("On").last().unwrap().click();
+    w.get_all_by_label("Always").last().unwrap().click();
     w.run_steps(12);
-    assert_eq!(store.defaults().unwrap().park, Some(true));
-    assert!(w.state().chat.auto.park, "at once, also in open conversations");
+    assert_eq!(store.defaults().unwrap().park, Some(Park::Always));
+    assert_eq!(w.state().chat.auto.park, Park::Always, "at once, also in open conversations");
+    // As it was written before there were three.
+    for (old, park) in [(json!(true), Park::Away), (json!(false), Park::Off)] {
+        assert_eq!((Park::read(&old), park.written()), (Some(park), old));
+    }
+}
+
+#[test]
+fn questions_always_wait_for_the_click_if_the_owner_wants_that() {
+    let sends_on =
+        |sent: Option<String>| sent.is_some_and(|t| t.contains("Take other open work") && t.contains("notes file"));
+    let there = || {
+        let mut chat = left_alone();
+        (chat.auto.park, chat.auto.away) = (Park::Always, Some(false));
+        chat
+    };
+    // Also in the same words, and with the owner at the window.
+    let mut chat = there();
+    for id in ["a", "b"] {
+        assert!(sends_on(happens(&mut chat, &asks_with_tool(id, "Red or blue?"))));
+        assert!(chat.asks.is_empty() && chat.auto.saved().len() == 1 && !chat.needs_owner());
+    }
+    assert!(
+        notes(&chat).iter().any(|n| n.contains("Ask me now"))
+            && !notes(&chat).iter().any(|n| n.contains("You are away"))
+    );
+    // It stops, soon or late: other work, but not without end.
+    for _ in 0..3 {
+        assert!(sends_on(reply(&mut chat, 1000, true, "A short job.\nAUTO-RUN DONE")));
+    }
+    chat.auto.sent_on_before(3600);
+    assert!(sends_on(reply(&mut chat, 1000, true, "A long one.\nAUTO-RUN WAITING")));
+    for _ in 0..3 {
+        assert!(sends_on(reply(&mut chat, 1000, true, "AUTO-RUN DONE")));
+    }
+    assert_eq!(reply(&mut chat, 1000, true, "AUTO-RUN DONE"), None);
+    // Nothing left: the tab calls, but nothing opens by itself.
+    let mut chat = there();
+    happens(&mut chat, &asks_with_tool("a", "Red or blue?"));
+    assert_eq!(reply(&mut chat, 1000, false, "AUTO-RUN DONE, NOTHING LEFT"), None);
+    chat.busy = false;
+    assert!(chat.needs_owner() && chat.owner_is_back().is_none() && chat.owner_left().is_none());
+    // The click. In the middle of a turn that ends before Claude has read it, too.
+    for busy in [false, true] {
+        let mut chat = there();
+        happens(&mut chat, &asks_with_tool("a", "Red or blue?"));
+        assert!(chat.auto.ask_me(busy).unwrap().contains("Red or blue?"));
+        if busy {
+            reply(&mut chat, 1000, true, "A step.");
+        }
+        assert_eq!(happens(&mut chat, &asks_with_tool("b", "Red or blue?")), None);
+        assert_eq!(chat.asks.len(), 1);
+    }
+    // It had stopped before this was chosen, and the app was started again beside an older keeper.
+    let mut chat = left_alone();
+    chat.auto.away = Some(false);
+    assert_eq!(reply(&mut chat, 1000, false, "AUTO-RUN WAITING"), None);
+    let mut old = chat.auto.written();
+    old.as_object_mut().unwrap().remove("rests");
+    chat.auto = Auto::back(&json!({"auto": old, "questions": chat.auto.beside()}));
+    chat.auto.park = Park::Always;
+    chat.busy = false;
+    assert!(matches!(chat.owner_left(), Some(Do::Send(text)) if sends_on(Some(text.clone()))));
 }
 
 /// Uses a little Haiku.
@@ -6398,7 +6462,7 @@ fn live_a_parked_window_that_has_stopped_finds_other_work() {
     let say = "Create one.txt containing 1 and nothing else for now, then end your reply with the line AUTO-RUN DONE.";
     let mut start = Start { say: Some(say.into()), ..haiku_start(dir.path(), "Read,Write,Edit,Glob") };
     start.defaults.auto = Some(Mode::Run);
-    start.defaults.park = Some(true);
+    start.defaults.park = Some(Park::Away);
     let mut w = window(start);
     w.state_mut().chat.auto.away = Some(false);
     wait(&mut w, |a| !a.chat.busy && a.chat.auto.rests());
@@ -6415,6 +6479,29 @@ fn live_a_parked_window_that_has_stopped_finds_other_work() {
 /// Uses a little Haiku.
 #[test]
 #[ignore = "runs the real Claude"]
+fn live_a_question_waits_for_the_click() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("TODO.md"), "- [ ] Create two.txt containing 2. Needs no answer.\n").unwrap();
+    let say = "First ask me with the AskUserQuestion tool whether the title in one.txt should be Red or Blue, and write one.txt \
+               only after my answer. The other open work is in TODO.md.";
+    let mut start = Start { say: Some(say.into()), ..haiku_start(dir.path(), "Read,Write,Edit,AskUserQuestion") };
+    start.defaults.auto = Some(Mode::Run);
+    start.defaults.park = Some(Park::Always);
+    let mut w = window(start);
+    w.state_mut().chat.auto.away = Some(false);
+    wait(&mut w, |a| !a.chat.busy && a.chat.needs_owner());
+    let chat = &w.state().chat;
+    println!("{:#?}\n{:#?}", texts(chat), notes(chat));
+    assert!(chat.asks.is_empty() && !chat.auto.saved().is_empty(), "it waits in the list");
+    assert!(dir.path().join("two.txt").exists() && !dir.path().join("one.txt").exists());
+    w.get_by_label("Ask me now").click();
+    wait(&mut w, |a| !a.chat.asks.is_empty());
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
 fn live_a_parked_question_lets_claude_do_its_other_work() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("TODO.md"), "- [ ] Create two.txt containing 2. Needs no answer.\n").unwrap();
@@ -6422,7 +6509,7 @@ fn live_a_parked_question_lets_claude_do_its_other_work() {
                only after my answer. The other open work is in TODO.md.";
     let mut start = Start { say: Some(say.into()), ..haiku_start(dir.path(), "Read,Write,Edit,AskUserQuestion") };
     start.defaults.auto = Some(Mode::Run);
-    start.defaults.park = Some(true);
+    start.defaults.park = Some(Park::Away);
     let mut w = window(start);
     w.state_mut().chat.auto.away = Some(true);
     wait(&mut w, |a| !a.chat.asks.is_empty());

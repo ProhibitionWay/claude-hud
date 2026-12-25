@@ -142,11 +142,13 @@ const AWAY: Duration = Duration::from_secs(600);
 const NOTHING: &str = "NOTHING LEFT";
 /// Work that is over again so soon was only a look whether there is any, in seconds.
 const SHORT: u64 = 120;
-const PARKED: &str = "The user is away. Your question was not shown: the app keeps it and has you ask it later. No answer is not a \
+/// With [`Park::Always`] so many short ones in a row, and it stops: a real job can be short too.
+const SHORT_ROUNDS: u8 = 3;
+const PARKED: &str = "Your question was not shown: the app keeps it and has you ask it later. No answer is not a \
     yes: do nothing that depends on it, and leave that part as it is, in a state that can stay. Don't write the question down again.";
 /// Behind it stand the questions, so that a conversation read from its file has them too.
 const KEPT: &str = "\n\nKept for later:";
-const OTHER_WORK: &str = "The user is away. What waits for them can wait: leave it as it is, the app keeps your questions until later. No \
+const OTHER_WORK: &str = "What waits for the user can wait: leave it as it is, the app keeps your questions until later. No \
     answer is not a yes: do nothing that depends on one.";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -157,6 +159,43 @@ pub enum Mode {
     Compact,
     /// Compacts at the limit and keeps working.
     Run,
+}
+
+/// When questions wait in the list while Claude takes other open work.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Park {
+    #[default]
+    Off,
+    /// Nobody touched the PC for a while.
+    Away,
+    /// Whether the owner is there or not: they click "Ask me now" when they are ready. Only where Claude keeps working by itself,
+    /// elsewhere as `Away`.
+    Always,
+}
+
+impl Park {
+    pub const ALL: [Park; 3] = [Park::Off, Park::Away, Park::Always];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Park::Off => "Off",
+            Park::Away => "While away",
+            Park::Always => "Always",
+        }
+    }
+
+    /// The first two as before there was a third.
+    pub fn written(self) -> Value {
+        match self {
+            Park::Off => json!(false),
+            Park::Away => json!(true),
+            Park::Always => json!("always"),
+        }
+    }
+
+    pub fn read(v: &Value) -> Option<Park> {
+        Park::ALL.into_iter().find(|p| p.written() == *v)
+    }
 }
 
 impl Mode {
@@ -272,8 +311,8 @@ pub struct Auto {
     /// After a reset of the usage limit the questions that can wait do so, in either mode.
     pub hold_compact: bool,
     pub hold_run: bool,
-    /// While the owner is away questions wait, and Claude takes other work first.
-    pub park: bool,
+    /// When questions wait, and Claude takes other work first.
+    pub park: Park,
     /// Claude has set itself a timer. An open question would hold it up.
     pub timed: bool,
     /// Whether the owner is away, instead of looking: for tests.
@@ -284,8 +323,10 @@ pub struct Auto {
     sent_on: Option<u64>,
     /// It has stopped. Once the owner is away it looks for other work.
     rests: bool,
-    /// It was told to ask what it collected: these questions are shown.
-    asking: bool,
+    /// So often in a row it stopped soon after it was sent on.
+    short_rounds: u8,
+    /// It was told to ask what it collected: in so many turns questions are shown.
+    asking: u8,
     /// So many minutes without news, and it looks after what runs in the background. 0: never.
     pub check: u64,
     /// When, in seconds since 1970, and how often it has looked at these same tasks.
@@ -351,13 +392,14 @@ impl Default for Auto {
             agents: false,
             hold_compact: true,
             hold_run: true,
-            park: false,
+            park: Park::Off,
             timed: false,
             away: None,
             kept_back: false,
             sent_on: None,
             rests: false,
-            asking: false,
+            short_rounds: 0,
+            asking: 0,
             check: CHECK,
             look_at: None,
             looks: 0,
@@ -434,7 +476,7 @@ impl Auto {
             "returned": self.returned,
         });
         // One `json!` can't hold more.
-        let away = json!({"park": self.park, "kept_back": self.kept_back, "sent_on": self.sent_on, "rests": self.rests,
+        let away = json!({"park": self.park.written(), "short_rounds": self.short_rounds, "kept_back": self.kept_back, "sent_on": self.sent_on, "rests": self.rests,
             "asking": self.asking});
         if let (Some(all), Value::Object(away)) = (all.as_object_mut(), away) {
             all.extend(away);
@@ -457,11 +499,12 @@ impl Auto {
             empty_rounds: small("empty_rounds").unwrap_or_default(),
             hold_compact: v["hold_compact"] != false,
             hold_run: v["hold_run"] != false,
-            park: on("park"),
+            park: Park::read(&v["park"]).unwrap_or_default(),
             kept_back: on("kept_back"),
             sent_on: v["sent_on"].as_u64(),
             rests: on("rests"),
-            asking: on("asking"),
+            short_rounds: small("short_rounds").unwrap_or_default(),
+            asking: small("asking").unwrap_or_default(),
             check: v["check"].as_u64().unwrap_or(CHECK),
             look_at: v["look_at"].as_u64(),
             looks: v["looks"].as_u64().unwrap_or_default(),
@@ -500,7 +543,7 @@ impl Auto {
 
     /// What a keeper from before the questions drops from [`Auto::written`]. It hands back untouched what stands beside.
     pub fn beside(&self) -> Value {
-        json!({"told_ask": self.told_ask, "later": self.later})
+        json!({"told_ask": self.told_ask, "later": self.later, "rests": self.rests})
     }
 
     /// As [`Auto::read`], from all that the keeper hands back.
@@ -612,9 +655,16 @@ impl Auto {
         if self.later.is_empty() {
             return None;
         }
-        (self.asking, self.kept_back, self.sent_on) = (true, false, None);
+        (self.asking, self.kept_back, self.sent_on) = (1, false, None);
         let list: Vec<String> = self.later.drain(..).map(|q| format!("- {q}")).collect();
         Some(format!("{TAG} {ASK_NOW}\n{}", list.join("\n")))
+    }
+
+    /// The owner clicked "Ask me now". In the middle of a turn it may reach Claude only in the next one.
+    pub fn ask_me(&mut self, busy: bool) -> Option<String> {
+        let text = self.ask_now()?;
+        self.asking += u8::from(busy);
+        Some(text)
     }
 
     /// Claude was told to ask these. A conversation read from its file collects them all again, also those asked long ago.
@@ -645,18 +695,25 @@ impl Auto {
         }
     }
 
-    /// Questions are not shown now: nobody is there to answer.
-    fn parks(&self) -> bool {
-        let away = || self.away.unwrap_or_else(|| claude_link::clock::untouched() >= AWAY);
-        self.park && self.mode != Mode::Off && away()
+    /// Questions wait for the owner's click, also while they are there.
+    fn always(&self) -> bool {
+        self.park == Park::Always && self.mode.runs()
     }
 
-    /// Keeps a question that holds up the work, so that other work can go on. Asked again in the same words it reaches the owner.
+    /// Questions are not shown now.
+    fn parks(&self) -> bool {
+        let away = || self.away.unwrap_or_else(|| claude_link::clock::untouched() >= AWAY);
+        self.always() || self.park != Park::Off && self.mode != Mode::Off && away()
+    }
+
+    /// Keeps a question that holds up the work, so that other work can go on. Asked again in the same words it reaches the owner,
+    /// unless they want to click for it.
     fn park(&mut self, id: &str, questions: &[String]) -> Option<Step> {
-        if !self.parks() || !self.mode.runs() || !self.told_run || self.asking || self.held || questions.is_empty() {
+        if !self.parks() || !self.mode.runs() || !self.told_run || self.asking > 0 || self.held || questions.is_empty()
+        {
             return None;
         }
-        if questions.iter().all(|q| self.later.contains(q)) {
+        if !self.always() && questions.iter().all(|q| self.later.contains(q)) {
             self.later.retain(|q| !questions.contains(q));
             return None;
         }
@@ -665,15 +722,28 @@ impl Auto {
                 self.later.push(q.clone());
             }
         }
-        (self.kept_back, self.prompted, self.sent_on) = (true, false, Some(seconds()));
-        let note = "You are away: this question waits in the list, and Claude goes on with other work.";
+        (self.kept_back, self.prompted, self.sent_on) = (!self.always(), false, Some(seconds()));
+        let note = if self.always() {
+            "This question waits in the list until you click \"Ask me now\". Claude goes on with other work."
+        } else {
+            "You are away: this question waits in the list, and Claude goes on with other work."
+        };
         let kept: String = questions.iter().map(|q| format!("\n- {q}")).collect();
-        Some(Step::Refuse(id.to_owned(), format!("{TAG} {PARKED} {}{KEPT}{kept}", other_work()), note))
+        Some(Step::Refuse(id.to_owned(), format!("{TAG} {} {PARKED} {}{KEPT}{kept}", self.why(), other_work()), note))
     }
 
-    /// It has stopped, and goes on with other work once the owner is away.
+    fn why(&self) -> &'static str {
+        if self.always() { "The user answers questions when they are ready for them." } else { "The user is away." }
+    }
+
+    /// It has stopped, and goes on with other work once the owner is away, or at once.
     pub fn rests(&self) -> bool {
-        self.rests && self.park && self.mode.runs() && !self.held && !self.reopened && self.resume_at.is_none()
+        self.rests
+            && self.park != Park::Off
+            && self.mode.runs()
+            && !self.held
+            && !self.reopened
+            && self.resume_at.is_none()
     }
 
     /// It had stopped before the owner went away: what to say now.
@@ -682,13 +752,15 @@ impl Auto {
     }
 
     fn send_on(&mut self) -> String {
+        let short = self.sent_on.is_some_and(|at| seconds().saturating_sub(at) < SHORT);
+        self.short_rounds = if short { self.short_rounds + 1 } else { 0 };
         (self.rests, self.sent_on) = (false, Some(seconds()));
-        format!("{TAG} {OTHER_WORK} {}", other_work())
+        format!("{TAG} {} {OTHER_WORK} {}", self.why(), other_work())
     }
 
     /// The owner is back at this conversation. `true`: questions waited for that.
     pub fn owner_is_back(&mut self) -> bool {
-        let waited = std::mem::take(&mut self.kept_back) && !self.later.is_empty();
+        let waited = std::mem::take(&mut self.kept_back) && !self.later.is_empty() && !self.always();
         self.present |= waited;
         waited
     }
@@ -696,7 +768,7 @@ impl Auto {
     /// The owner said something: it may go on by itself again.
     pub fn spoken(&mut self) {
         self.present = true;
-        (self.kept_back, self.sent_on, self.rests) = (false, None, false);
+        (self.kept_back, self.sent_on, self.rests, self.short_rounds) = (false, None, false, 0);
         self.asked_again = false;
         self.held = false;
         self.needs = false;
@@ -884,10 +956,10 @@ impl Auto {
     fn ended(&mut self, text: &str, tasks: &[Task], plan_used_up: bool, looked: bool) -> Option<Step> {
         (self.warned, self.refused) = (false, false);
         self.needs = needs_in_text(text);
-        self.asking = false;
         let worked = std::mem::take(&mut self.worked);
         let asked = std::mem::take(&mut self.compacting);
         let prompted = std::mem::take(&mut self.prompted);
+        self.asking = if prompted { 0 } else { self.asking.saturating_sub(1) };
         if std::mem::take(&mut self.compacted) {
             let then = match self.mode {
                 Mode::Off => return None,
@@ -919,16 +991,21 @@ impl Auto {
             let away = self.parks();
             let parks = away && !self.later.is_empty();
             if away {
-                self.kept_back |= parks;
+                let always = self.always();
+                self.kept_back |= parks && !always;
                 // A server that stays open is nothing to wait for.
                 let stays = looked && last.contains(STAYS);
                 let runs = self.timed || !stays && tasks.iter().any(|t| !self.stays.contains(&t.id));
                 let ends = stops || stays || !alone;
-                let again = |at: u64| worked && !looked && seconds().saturating_sub(at) >= SHORT;
+                let long = |at: u64| seconds().saturating_sub(at) >= SHORT;
+                let again = |at: u64| worked && !looked && (long(at) || always && self.short_rounds < SHORT_ROUNDS);
                 if self.over() {
                     // Compacted first: it goes on from there.
                 } else if alone && ends && !last.contains(NOTHING) && self.sent_on.is_none_or(again) {
                     return Some(Step::Say(self.send_on()));
+                } else if parks && ends && always {
+                    // Nothing is left: the sign on the tab calls the owner, the click is theirs.
+                    self.needs |= !runs;
                 } else if parks && ends && !runs {
                     return self.ask_now().map(Step::Say);
                 }
@@ -1136,8 +1213,9 @@ fn ends() -> String {
 
 fn other_work() -> String {
     format!(
-        "Take other open work now that needs no answer: from what the user asked for, the handoff notes or the project's TODO list. The \
-        project's rules hold as before, also for what needs the user's yes. If there is none, or the user told you to stop or wait, end \
+        "Take other open work now that needs no answer: from what the user asked for, the handoff notes or the project's TODO list. If \
+        other Claudes work on this project too and share a notes file, read it first, take nothing that one of them works on, and \
+        write down there what you take. The project's rules hold as before, also for what needs the user's yes. If there is none, or the user told you to stop or wait, end \
         your reply with the line {DONE}, {NOTHING}, or {WAITING}, {NOTHING} if something waits for the user."
     )
 }

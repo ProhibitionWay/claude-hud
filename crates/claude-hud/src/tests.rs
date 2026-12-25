@@ -7827,3 +7827,114 @@ fn live_timed_messages_go_into_their_conversations() {
     assert!(new.chat.items.iter().any(|i| matches!(i, Item::Text(t) if t.to_lowercase().contains("date"))));
     assert!(w.state().chat.items.is_empty(), "the one on screen is left alone");
 }
+
+/// A call of Claude and its answer, as they come from the process.
+fn timer_call(name: &str, input: serde_json::Value, told: serde_json::Value) -> [String; 2] {
+    let call = json!({"type":"tool_use","id":format!("{name}{input}"),"name":name,"input":input});
+    let answer = json!({"type":"tool_result","tool_use_id":call["id"],"content":"ok"});
+    [
+        json!({"type":"assistant","message":{"id":"m","content":[call]}}).to_string(),
+        json!({"type":"user","message":{"content":[answer]},"tool_use_result":told}).to_string(),
+    ]
+}
+
+#[test]
+fn timers_that_claude_set_are_known_until_they_are_over() {
+    use claude_link::clock::{Local, at};
+    let when = |day, hour, minute| at(Local { year: 2026, month: 12, day, hour, minute, weekday: 0 }).unwrap();
+    let mut chat = Chat::default();
+    let feed = |chat: &mut Chat, name: &str, input, told| {
+        timer_call(name, input, told).iter().for_each(|l| chat.apply(Event::parse(l)));
+    };
+    let ms = |at: u64| at as f64 * 1000.0 + 479.7;
+    let times = |chat: &mut Chat, now| chat.timers.at(now).iter().map(|t| (t.id.clone(), t.at)).collect::<Vec<_>>();
+    // The real one of 2026-12-25: planned for 5:43, ten minutes late each time.
+    let check = json!({"cron":"13,43 * * * *","prompt":"look"});
+    let told = json!({"id":"a","recurring":true,"nextFireAt":ms(when(25, 5, 53))});
+    feed(&mut chat, "CronCreate", check, told);
+    let once = json!({"id":"b","recurring":false,"nextFireAt":ms(when(25, 15, 3))});
+    feed(&mut chat, "CronCreate", json!({"cron":"3 15 25 12 *","prompt":"end"}), once);
+    feed(&mut chat, "ScheduleWakeup", json!({"reason":"r"}), json!({"scheduledFor":ms(when(25, 5, 40))}));
+    let id = |id: &str, at| (id.to_owned(), Some(at));
+    let (a, b) = (|h, m| id("a", when(25, h, m)), id("b", when(25, 15, 3)));
+    assert_eq!(times(&mut chat, when(25, 5, 30)), [id("wakeup", when(25, 5, 40)), a(5, 53), b.clone()]);
+    assert_eq!(times(&mut chat, when(25, 5, 41)), [a(5, 53), b.clone()]);
+    assert_eq!(times(&mut chat, when(25, 5, 54)), [a(6, 23), b.clone()]);
+    // The computer slept.
+    assert_eq!(times(&mut chat, when(25, 9, 0)), [a(9, 23), b]);
+    assert_eq!(times(&mut chat, when(25, 16, 0)), [a(16, 23)], "the other one rang once");
+
+    // Refused, or in a form of a later version: nothing changes.
+    feed(&mut chat, "CronDelete", json!({"id":"other"}), json!({}));
+    feed(&mut chat, "CronCreate", json!({}), json!({"new":1}));
+    feed(&mut chat, "CronList", json!({}), json!([]));
+    assert_eq!(times(&mut chat, when(25, 16, 0)).len(), 1);
+    // The list counts, and a time we can't work out is not made up.
+    let jobs =
+        json!({"jobs":[{"id":"c","cron":"0 9 * * MON","recurring":true,"nextFireAt":ms(when(28, 9, 0)),"prompt":"p"}]});
+    feed(&mut chat, "CronList", json!({}), jobs);
+    assert_eq!(times(&mut chat, when(25, 16, 0)), [id("c", when(28, 9, 0))]);
+    assert_eq!(times(&mut chat, when(28, 9, 1)), [("c".into(), None)]);
+    feed(&mut chat, "CronDelete", json!({"id":"c"}), json!({"id":"c"}));
+    assert!(chat.timers.is_empty());
+
+    for (cron, first, next) in [
+        ("0 9 * * 1-5", when(25, 9, 0), when(28, 9, 0)), // Friday to Monday
+        ("*/20 * * * *", when(25, 9, 45), when(25, 10, 5)),
+        ("30 8 1,27 * *", when(25, 8, 30), 0), // not a time of it at all
+        ("0 0 27 * 7", when(20, 0, 0), when(27, 0, 0)),
+    ] {
+        let told = json!({"id":cron,"recurring":true,"nextFireAt":ms(first)});
+        feed(&mut chat, "CronCreate", json!({"cron":cron,"prompt":""}), told);
+        assert_eq!(times(&mut chat, first), [(cron.to_owned(), (next > 0).then_some(next))], "{cron}");
+        feed(&mut chat, "CronDelete", json!({"id":cron}), json!({}));
+    }
+}
+
+#[test]
+fn a_timer_of_claude_is_shown_and_ends_with_its_process() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { cwd: dir.path().into(), ..no_claude() });
+    let at = (crate::timed::now() + 1790) as f64 * 1000.0;
+    let lines = timer_call(
+        "CronCreate",
+        json!({"cron":"13,43 * * * *","prompt":"Check the windows\nand more"}),
+        json!({"id":"a","recurring":true,"nextFireAt":at}),
+    );
+    lines.iter().for_each(|l| w.state_mut().chat.apply(Event::parse(l)));
+    w.run_steps(12);
+    let line = w.get_by_label_contains("Claude's timer · ").rect();
+    assert!(w.query_by_label_contains(" · in 30m").is_some());
+    let text = w.get_by_label("Check the windows").rect();
+    assert!(line.right() < text.left() && text.bottom() < w.get_by_label("Timer").rect().top());
+
+    // In the file of a conversation that is opened again it is over.
+    let file = dir.path().join("s.jsonl");
+    std::fs::write(&file, lines.join("\n").replace("tool_use_result", "toolUseResult")).unwrap();
+    let saved = crate::history::load(&file).unwrap();
+    assert!(saved.timers.is_empty() && !saved.items.is_empty());
+
+    w.state_mut().chat.apply(Event::Exited { stderr: String::new() });
+    w.run_steps(4);
+    assert!(w.query_by_label_contains("Claude's timer").is_none());
+}
+
+/// Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_claude_tells_when_its_timer_rings() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: dir.path().into(),
+        model: Some("haiku".into()),
+        say: Some("Use ToolSearch to load CronCreate, then set a recurring job with cron \"*/30 * * * *\" and the prompt \"hello\". Do nothing else.".into()),
+        extra_args: ["--setting-sources", "project", "--allowedTools", "CronCreate"].map(str::to_owned).into(),
+        ..Start::default()
+    });
+    wait(&mut w, |a| !a.chat.busy && a.chat.session_id.is_some());
+    let now = crate::timed::now();
+    let all = w.state_mut().chat.timers.at(now).to_vec();
+    println!("{all:?}");
+    assert!(matches!(&all[..], [t] if t.text == "hello" && t.at.is_some_and(|at| at > now && at <= now + 3600)));
+}

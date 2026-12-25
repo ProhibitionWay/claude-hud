@@ -38,6 +38,7 @@ mod terminal;
 mod tests;
 mod theme;
 mod timed;
+mod timers;
 mod vector;
 mod view;
 mod watch;

@@ -4,6 +4,7 @@ use crate::{
     autorun::{self, Auto, Moment, Step},
     jarvis::Mood,
     shell::{self, Output},
+    timers::Timers,
 };
 use claude_link::{Ask, Block, Event, ToolResult, request};
 use serde_json::{Value, json};
@@ -159,6 +160,8 @@ pub struct Chat {
     pub retry: Option<String>,
     /// Commands and agents that still run in the background.
     pub tasks: Vec<Task>,
+    /// Those that Claude set itself, as far as its process still has them.
+    pub timers: Timers,
     /// What the owner may want to say next, as Claude guesses.
     pub suggestion: Option<String>,
     /// Remote Control, as Claude tells: `connected`, or what else it is, and why.
@@ -567,7 +570,8 @@ impl Chat {
                 if raw["isCompactSummary"] == true
                     || raw["isSynthetic"] == true
                         && matches!(self.items.last(), Some(Item::Note { text, .. }) if text == COMPACTED) => {}
-            Event::User { mut blocks, uuid, replay, parent: None, .. } => {
+            Event::User { mut blocks, uuid, replay, parent: None, raw } => {
+                self.timer(&blocks, &raw);
                 if let Some(uuid) = uuid.as_ref().filter(|_| replay) {
                     self.read(uuid);
                 }
@@ -696,6 +700,7 @@ impl Chat {
                 }
                 self.asks.clear();
                 self.tasks.clear();
+                self.timers.clear();
                 self.note(format!("Claude ended. {stderr}"), !stderr.is_empty());
             }
             _ => {}
@@ -795,6 +800,17 @@ impl Chat {
             Item::Tool(t) if t.id == id => Some(t),
             _ => None,
         })
+    }
+
+    /// Claude may have set or stopped a timer.
+    fn timer(&mut self, blocks: &[Block], raw: &Value) {
+        let mut results = blocks.iter().filter_map(|b| if let Block::ToolResult(r) = b { Some(r) } else { None });
+        // The data belongs to one answer.
+        let (Some(r), None) = (results.next(), results.next()) else { return };
+        let told = if raw["tool_use_result"].is_object() { &raw["tool_use_result"] } else { &raw["toolUseResult"] };
+        let Some(t) = self.tool(&r.tool_use_id).filter(|_| !r.is_error && told.is_object()) else { return };
+        let (name, input) = (t.name.clone(), t.input.clone());
+        self.timers.answered(&name, &input, told);
     }
 
     fn result(&mut self, r: ToolResult) {

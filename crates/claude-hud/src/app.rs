@@ -3921,6 +3921,7 @@ impl App {
             self.want_focus = true;
         }
         self.waiting(ui);
+        crate::timers::list(ui, &mut self.chat.timers);
         self.timed_list(ui);
         let chosen = self.timing.as_mut().and_then(|t| timed::choose(ui, t));
         match chosen {
@@ -4398,7 +4399,7 @@ impl App {
             // That of the side panel stays.
             let pictures = !self.pictures.is_empty() || self.loading > 0;
             let empty = self.input.is_empty() && self.voice_problem.is_none();
-            let timers = self.timing.is_some() || !self.timed.is_empty();
+            let timers = self.timing.is_some() || !self.timed.is_empty() || !self.chat.timers.is_empty();
             let plain = empty && !pictures && !timers && self.chat.waiting.is_empty();
             // The line of the side panel goes on in the one above the field, whichever look draws that.
             let start = self.rule_at.unwrap_or(area.min.y + self.raised);

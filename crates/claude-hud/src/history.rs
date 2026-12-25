@@ -144,6 +144,8 @@ pub fn load_until(file: &Path, bytes: u64, leaf: Option<&str>) -> std::io::Resul
             chat.apply_saved(line);
         }
     })?;
+    // They ended with the process that had them.
+    chat.timers.clear();
     Ok(chat)
 }
 

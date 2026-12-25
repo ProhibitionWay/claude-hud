@@ -55,4 +55,3 @@ paths:
 - 2026-12-23: looping a test: take the exe from the `Executable` lines of `cargo test --no-run` (now under `target/debug/build/`) and count the
   `test result` lines; a wrong path looked like 30 passes. `cargo test` stops at the first crate that fails: `--no-fail-fast`.
 - 2026-12-23: a picture at a given window size: start once with `--home`, then change `inner_size_points` in its `app.ron`. The owner's: 1094.86 x 1155.43 at 1.75.
-- 2026-12-25: run the tests of `claude-hud` alone, the other crates and clippy after it: side by side some ran out of time.

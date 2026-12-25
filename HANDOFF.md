@@ -6,7 +6,7 @@ without breaking.
 **Phase:** 1 to 5 and 3e of the plan are built, v0.52.0; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
 
 **The owner works on this app inside this app** (since 2026-12-23): the session you are in may run in it. Never stop a `claude-hud.exe` or
-keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1 -Exe C:\Users\owner\Tools\claude-hud.exe` does it (moved there 2026-12-24), `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).
+keeper we did not start, nor replace the exe it runs from by hand: `tools/update.ps1 -Exe C:\Users\owner\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).
 
 ## Next steps
 1. **What the owner saw** while using the app comes first.

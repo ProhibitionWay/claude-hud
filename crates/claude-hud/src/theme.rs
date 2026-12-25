@@ -314,13 +314,12 @@ pub fn ansi(i: usize) -> Color32 {
     now().ansi[i]
 }
 
-/// What all windows of the app have in common.
+/// What all windows of the app have in common. No icon: eframe would put its own there, and it gives the taskbar one only
+/// once, at the start. `Window::dress` does it.
 pub fn window() -> egui::ViewportBuilder {
-    static ICON: std::sync::LazyLock<Arc<egui::IconData>> =
-        std::sync::LazyLock::new(|| Arc::new(egui::IconData { rgba: crate::icon::rgba(256), width: 256, height: 256 }));
     egui::ViewportBuilder::default()
         .with_app_id("claude-hud")
-        .with_icon(ICON.clone())
+        .with_icon(Arc::new(egui::IconData::default()))
         .with_min_inner_size([480.0, 300.0])
 }
 

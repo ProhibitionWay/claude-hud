@@ -17,7 +17,7 @@ use std::{
     path::PathBuf,
     process::Command,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
@@ -224,19 +224,26 @@ impl Host {
     }
 
     /// Tells the keeper that the app is open, until our process ends or `on` is false, and how to open it again with `args`.
-    /// `clicked`: what the owner chose on the icon by the clock.
+    /// `look`: that of the app; the icon by the clock follows it. `clicked`: what the owner chose on that icon.
     pub fn here(
         &self,
         exe: PathBuf,
         args: Vec<String>,
         on: Arc<AtomicBool>,
+        look: Arc<Mutex<&'static str>>,
         mut clicked: impl FnMut(Click) + Send + 'static,
     ) {
         let host = self.clone();
         thread::spawn(move || {
+            let look = || *look.lock().unwrap_or_else(PoisonError::into_inner);
             while on.load(Ordering::Relaxed) {
+                let mut told = look();
                 let said = host.connect().and_then(|mut to| {
-                    writeln!(to, "{}", json!({"do": "here", "exe": exe, "args": args, "env": our_env()}))?;
+                    writeln!(
+                        to,
+                        "{}",
+                        json!({"do": "here", "exe": exe, "args": args, "env": our_env(), "look": told})
+                    )?;
                     let mut from = BufReader::new(to);
                     answer(&mut from).map(|v| (v, from))
                 });
@@ -248,6 +255,12 @@ impl Host {
                     // It says something about twice a second.
                     for line in from.lines().map_while(Result::ok).take_while(|_| on.load(Ordering::Relaxed)) {
                         let v: Value = serde_json::from_str(&line).unwrap_or_default();
+                        let now = look();
+                        // On its own connection: this one waits for the keeper, and would keep us from writing. One of an
+                        // older version refuses, which is an answer too.
+                        if now != told && host.tell_look(now).is_ok() {
+                            told = now;
+                        }
                         if let Some(folder) = v["show"].as_str() {
                             clicked(Click::Open(Some(folder).filter(|f| !f.is_empty()).map(PathBuf::from)));
                         }
@@ -260,6 +273,12 @@ impl Host {
                 thread::sleep(Duration::from_secs(2));
             }
         });
+    }
+
+    fn tell_look(&self, look: &str) -> io::Result<Value> {
+        let mut to = pipe::connect(&self.pipe)?;
+        writeln!(to, "{}", json!({"do": "look", "look": look}))?;
+        answer(&mut BufReader::new(to))
     }
 
     /// Ends what no window has. The threads end once Claude has.

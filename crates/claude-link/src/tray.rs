@@ -57,6 +57,8 @@ impl Doing {
 pub struct Status {
     /// The app is open.
     pub open: bool,
+    /// The look of the app, as its settings write it: the icon has one for each.
+    pub look: String,
     /// Projects in which something runs.
     pub projects: Vec<(PathBuf, Doing)>,
     /// They run with admin rights.
@@ -123,8 +125,17 @@ impl Status {
     }
 }
 
-/// The picture in this size, RGBA, with the app open or closed.
-pub type Picture = fn(u32, bool) -> Vec<u8>;
+/// The picture in this size, RGBA, with the app open or closed, for its look.
+pub type Picture = fn(u32, bool, &str) -> Vec<u8>;
+
+/// An icon of these RGBA pixels. Whoever asks for it destroys it.
+pub(crate) fn icon_of(size: u32, mut pixels: Vec<u8>) -> HICON {
+    assert_eq!(pixels.len(), (size * size * 4) as usize);
+    pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
+    let mask = vec![0u8; (size as usize).div_ceil(16) * 2 * size as usize];
+    // SAFETY: Windows copies the pixels, and they are as many as the size says.
+    unsafe { CreateIcon(null_mut(), size as i32, size as i32, 1, 32, mask.as_ptr(), pixels.as_ptr()) }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Click {
@@ -145,7 +156,7 @@ struct Inside {
     clicks: Sender<Click>,
     picture: Picture,
     /// What is shown now.
-    now: Option<(String, bool)>,
+    now: Option<(String, bool, String)>,
     icon: HICON,
 }
 
@@ -245,7 +256,7 @@ fn click(click: Click) {
 
 fn refresh(window: HWND) {
     let status = status();
-    let want = status.shown().then(|| (status.tip(), status.open));
+    let want = status.shown().then(|| (status.tip(), status.open, status.look.clone()));
     INSIDE.with(|i| {
         let mut i = i.borrow_mut();
         let Some(i) = i.as_mut().filter(|i| i.now != want) else { return };
@@ -259,17 +270,14 @@ fn refresh(window: HWND) {
         };
         // SAFETY: `data` and the pixels outlive the calls. The taskbar has a copy of the icon, so the old one can go.
         unsafe {
-            let Some((tip, open)) = &want else {
+            let Some((tip, open, look)) = &want else {
                 Shell_NotifyIconW(NIM_DELETE, &raw const data);
                 SetWindowTextW(window, wide("").as_ptr());
                 i.now = None;
                 return;
             };
-            let size = GetSystemMetrics(SM_CXSMICON).clamp(16, 256);
-            let mut pixels = (i.picture)(size as u32, *open);
-            pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
-            let mask = vec![0u8; (size as usize).div_ceil(16) * 2 * size as usize];
-            let icon = CreateIcon(null_mut(), size, size, 1, 32, mask.as_ptr(), pixels.as_ptr());
+            let size = GetSystemMetrics(SM_CXSMICON).clamp(16, 256) as u32;
+            let icon = icon_of(size, (i.picture)(size, *open, look));
             data.hIcon = icon;
             let text = wide(tip);
             data.szTip[..text.len().min(128)].copy_from_slice(&text[..text.len().min(128)]);

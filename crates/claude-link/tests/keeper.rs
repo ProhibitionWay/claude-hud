@@ -267,6 +267,40 @@ fn the_icon_knows_what_runs_and_brings_the_app() {
     keeper.join().unwrap();
 }
 
+#[test]
+fn the_icon_follows_the_look_of_the_app() {
+    use std::sync::{Arc, Mutex, atomic::AtomicBool, mpsc::channel};
+    let pipe = format!(r"\\.\pipe\claude-hud-test-look-{}", std::process::id());
+    let ((_click, clicks), (tx, news)) = (channel(), channel());
+    let there = pipe.clone();
+    let keeper = thread::spawn(move || {
+        let show = move |s| drop(tx.send(s));
+        claude_link::keeper::keep_shown(&there, decide, Duration::from_secs(2), &clicks, show).unwrap();
+    });
+    let host = Host { pipe, exe: "none".into(), admin: false };
+    while !host.runs() {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let until = |open: bool, look: &str| {
+        let end = Instant::now() + LONG;
+        loop {
+            let s: claude_link::tray::Status = news.recv_timeout(LONG).expect(look);
+            if s.open == open && s.look == look {
+                return;
+            }
+            assert!(Instant::now() < end, "{open} {look}: {s:?}");
+        }
+    };
+    let (on, look) = (Arc::new(AtomicBool::new(true)), Arc::new(Mutex::new("night")));
+    host.here("none".into(), Vec::new(), on.clone(), look.clone(), |_| {});
+    until(true, "night");
+    *look.lock().unwrap() = "terminal";
+    until(true, "terminal");
+    on.store(false, std::sync::atomic::Ordering::Relaxed);
+    until(false, "terminal");
+    keeper.join().unwrap();
+}
+
 /// One icon for all: that of the keeper without rights also has the projects of the one with them, which has one only when alone.
 #[test]
 fn one_icon_shows_the_projects_of_both_keepers() {
@@ -423,7 +457,7 @@ fn one_with_admin_rights_never_starts_by_itself_and_is_left_when_not_needed() {
         thread::sleep(Duration::from_millis(5));
     }
     let on = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-    admin.here("none".into(), Vec::new(), on.clone(), |_| {});
+    admin.here("none".into(), Vec::new(), on.clone(), Default::default(), |_| {});
     let (s, _events) = admin.start("one", &options(&dir), &json!({})).unwrap();
     assert!(admin.list().iter().all(|k| k.admin && k.taken) && admin.list().len() == 1);
     s.close(LONG);

@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, Sender, channel},
     },
@@ -176,7 +176,7 @@ pub struct Project {
     /// Conversations that were at work behind it.
     waiting: Vec<String>,
     /// It starts after these: its last Claude is still ending.
-    after: Vec<JoinHandle<()>>,
+    pub after: Vec<JoinHandle<()>>,
     /// Conversations of it that went on without a window.
     kept: Vec<claude_link::Kept>,
     consoles: Vec<claude_link::KeptConsole>,
@@ -388,6 +388,12 @@ pub struct Window {
     settling: u8,
     /// While a project runs as admin its keeper knows that the app is open, and does not end between two conversations.
     admin_here: Option<Arc<AtomicBool>>,
+    /// The look as the keepers hear it, for the icon by the clock.
+    pub worn: Arc<Mutex<&'static str>>,
+    /// The icons made so far. They stay: Windows may still show one.
+    icons: Vec<(theme::Look, place::Icons)>,
+    /// The windows that have the icon of this look.
+    dressed: Vec<(Handle, theme::Look)>,
 }
 
 impl Window {
@@ -441,6 +447,9 @@ impl Window {
             renewing: None,
             touched: Instant::now(),
             admin_here: None,
+            worn: Arc::new(Mutex::new(base.look.written())),
+            icons: Vec::new(),
+            dressed: Vec::new(),
             settling: if base.again.as_ref().is_some_and(|a| !a.front) { 6 } else { 0 },
             base,
         };
@@ -1760,8 +1769,27 @@ impl Window {
             on.store(false, Ordering::Relaxed);
         } else if let (Some(host), Ok(exe)) = (&self.base.admin, std::env::current_exe()) {
             let on = Arc::new(AtomicBool::new(true));
-            host.here(exe, Vec::new(), on.clone(), self.on_click());
+            host.here(exe, Vec::new(), on.clone(), self.worn.clone(), self.on_click());
             self.admin_here = Some(on);
+        }
+    }
+
+    /// Gives the windows, and by the keepers the icon by the clock, the picture of the look.
+    fn dress(&mut self) {
+        let look = self.base.look;
+        *self.worn.lock().unwrap_or_else(PoisonError::into_inner) = look.written();
+        let windows: Vec<Handle> = self.panes().filter_map(|p| p.handle).collect();
+        self.dressed.retain(|d| d.1 == look && windows.contains(&d.0));
+        for window in windows {
+            if self.dressed.iter().any(|d| d.0 == window) {
+                continue;
+            }
+            if !self.icons.iter().any(|i| i.0 == look) {
+                let icons = place::Icons::new(|size| crate::icon::drawn(size, true, look.written()));
+                self.icons.push((look, icons));
+            }
+            self.icons.iter().filter(|i| i.0 == look).for_each(|i| i.1.put_on(window));
+            self.dressed.push((window, look));
         }
     }
 
@@ -2253,6 +2281,7 @@ impl eframe::App for Window {
                 place::hold_keys(window);
             }
         }
+        self.dress();
         self.receive();
         self.wake();
         self.set_title();

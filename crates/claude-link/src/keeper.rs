@@ -100,6 +100,8 @@ struct Keeper {
     apps: Mutex<BTreeMap<u64, Sender<Value>>>,
     /// How to open the app: what the last one said about itself.
     launch: Mutex<Value>,
+    /// The look of the app, also after it has closed.
+    look: Mutex<String>,
     /// We have admin rights, and what we hold gets them: the pipe of the keeper without.
     without: Option<String>,
     /// What the keeper with admin rights holds, as long as it tells us.
@@ -141,6 +143,7 @@ pub fn keep_shown(
         decide,
         apps: Mutex::default(),
         launch: Mutex::default(),
+        look: Mutex::default(),
         without: admin::without(name).map(str::to_owned),
         admins: Mutex::default(),
         quit: AtomicBool::new(false),
@@ -229,6 +232,7 @@ impl Keeper {
     fn status(&self) -> Status {
         Status {
             open: !lock(&self.apps).is_empty(),
+            look: lock(&self.look).clone(),
             projects: self.projects(),
             admin: self.without.is_some(),
             admins: lock(&self.admins).clone(),
@@ -309,9 +313,15 @@ impl Keeper {
         let _ = c.spawn();
     }
 
+    /// One of an older version does not say it.
+    fn wear(&self, said: &Value) {
+        *lock(&self.look) = said["look"].as_str().unwrap_or_default().to_owned();
+    }
+
     /// An app is open for as long as this connection is.
     fn app_here(&self, mut to: File, launch: Value) -> io::Result<()> {
         writeln!(to, "{}", json!({"here": true}))?;
+        self.wear(&launch);
         *lock(&self.launch) = launch;
         let (number, (tx, rx)) = (self.number(), channel());
         lock(&self.apps).insert(number, tx);
@@ -338,6 +348,10 @@ impl Keeper {
         let find = || lock(&self.held).get(&key).cloned();
         match v["do"].as_str() {
             Some("here") => self.app_here(to, v),
+            Some("look") => {
+                self.wear(&v);
+                writeln!(to, "{}", json!({"look": true}))
+            }
             Some("icon") => self.shown_elsewhere(to),
             Some("list") => {
                 let all: Vec<_> = lock(&self.held).iter().map(|(k, h)| (k.clone(), h.clone())).collect();

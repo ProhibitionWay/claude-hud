@@ -45,6 +45,8 @@ The owner of the app (same day): no question at each opening, but a switch per p
 - **The price, which its author chose and the switch tells in its tooltip:** while that keeper runs, any program of the same Windows user can talk to its pipe and so
   get admin rights without a question from Windows. A window of its own with admin rights would not have this gap.
 - `!command` runs in the app and so without the rights; the chat says so. Changes and rewinding are done by the app too.
+- The icon by the clock has the picture of the app's look (owner, 2026-12-24): the app says it with `here` and, after a change, with
+  `"do": "look"`. The keeper keeps it when the app closes. A keeper from before v0.51.0 shows the ring until it ends.
 - One icon by the clock for both (owner, 2026-12-24): the keeper without rights asks the other one twice a second what it holds (`"do": "icon"`,
   `follow_admin`) and shows it as "name (admin)"; the other one hides its icon as long as the pipe of the first is there, also when that keeper
   is from before v0.49.2 and never asks (its icon does not list the admin projects then). Only alone it shows its own, "Projects with admin

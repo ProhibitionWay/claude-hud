@@ -2053,11 +2053,25 @@ fn a_sign_comes_only_when_wanted_and_the_window_is_not_in_use() {
 #[test]
 fn the_icon_is_round_and_bright_in_the_middle() {
     for size in [16, 256] {
-        let i = icon::rgba(size);
+        let i = icon::drawn(size, true, "jarvis");
         let at = |x: u32, y: u32| &i[((y * size + x) * 4) as usize..][..4];
         assert_eq!(at(0, 0)[3], 0, "clear corners");
         let eye = at(size / 2, size / 2);
         assert!(eye[0] > 240 && eye[0] > eye[1] && eye[1] > eye[2], "an orange eye: {eye:?}");
+    }
+}
+
+#[test]
+fn each_look_has_its_own_icon() {
+    let all: Vec<_> = crate::theme::Look::ALL.iter().flat_map(|l| [(l.1, true), (l.1, false)]).collect();
+    for size in [16, 28, 256] {
+        let drawn: Vec<_> = all.iter().map(|(look, open)| icon::drawn(size, *open, look)).collect();
+        for (n, one) in drawn.iter().enumerate() {
+            assert!(one.len() == (size * size * 4) as usize && !drawn[..n].contains(one), "{:?} in {size}", all[n]);
+        }
+        let clawd = drawn[2].as_chunks::<4>().0;
+        let mirrored = clawd.chunks(size as usize).all(|row| row.iter().eq(row.iter().rev()));
+        assert!(mirrored, "Clawd has two equal sides in {size}");
     }
 }
 
@@ -4502,6 +4516,12 @@ fn admin_rights_are_a_switch_of_the_project() {
     assert!(w.state().app().is_none() && w.query_by_label("Admin: two").is_some());
     assert!(store.project(&two).admin && !store.project(&one).admin, "it is remembered");
 
+    // The project starts only once its last Claude has ended, and this keeper would not wait that long for it.
+    while w.state().pane.open.iter().flat_map(|p| &p.after).any(|t| !t.is_finished()) {
+        assert!(Instant::now() < end, "the last Claude does not end");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
     // With them Claude runs in the other keeper.
     let pipe = admin.pipe.clone();
     let idle = Duration::from_secs(3);
@@ -4869,7 +4889,7 @@ fn the_eye_of_the_start_is_that_of_jarvis() {
 
 #[test]
 fn the_icon_by_the_clock_looks_closed_without_the_app() {
-    let (open, closed) = (icon::drawn(32, true), icon::drawn(32, false));
+    let (open, closed) = (icon::drawn(32, true, "jarvis"), icon::drawn(32, false, "jarvis"));
     let at = |i: &[u8], x: usize| [i[(16 * 32 + x) * 4], i[(16 * 32 + x) * 4 + 1], i[(16 * 32 + x) * 4 + 2]];
     assert_eq!(at(&open, 16), at(&closed, 16), "the eye is lit: Claude runs");
     let ([r, _, b], [cr, _, cb]) = (at(&open, 1), at(&closed, 1));

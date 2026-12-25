@@ -204,7 +204,7 @@ fn main() -> eframe::Result {
             let host = host_here.clone();
             let window = Window::new(&cc.egui_ctx, start, restart, last, folders);
             if let (Some(host), Ok(exe)) = (host, std::env::current_exe()) {
-                host.here(exe, to_icon, Arc::new(AtomicBool::new(true)), window.on_click());
+                host.here(exe, to_icon, Arc::new(AtomicBool::new(true)), window.worn.clone(), window.on_click());
             }
             Ok(Box::new(window))
         }),

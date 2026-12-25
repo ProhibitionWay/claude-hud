@@ -1,6 +1,7 @@
 //! Where windows are on the screens, asked from and told to Windows in real pixels. Screens can differ in size and scaling;
 //! in pixels there is nothing to convert.
 
+use crate::tray::icon_of;
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, POINT, RECT},
     Graphics::{
@@ -10,9 +11,10 @@ use windows_sys::Win32::{
     System::Threading::GetCurrentThreadId,
     UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetFocus},
     UI::WindowsAndMessaging::{
-        EnumThreadWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetWindowLongW, GetWindowRect,
-        GetWindowTextW, IsIconic, IsZoomed, LWA_ALPHA, SW_SHOWMINNOACTIVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow, WS_EX_LAYERED,
+        EnumThreadWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetSystemMetrics, GetWindowLongW,
+        GetWindowRect, GetWindowTextW, ICON_BIG, ICON_SMALL, IsIconic, IsZoomed, LWA_ALPHA, SM_CXICON, SM_CXSMICON,
+        SW_SHOWMINNOACTIVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
+        SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow, WM_SETICON, WS_EX_LAYERED,
         WindowFromPoint,
     },
 };
@@ -163,6 +165,32 @@ unsafe fn take_keys(hwnd: HWND) -> bool {
 pub fn put_down(window: Handle) {
     // SAFETY: only changes a window of ours.
     unsafe { ShowWindow(window as HWND, SW_SHOWMINNOACTIVE) };
+}
+
+/// A picture as Windows wants it: large for the taskbar, small for the title. They last until the app ends.
+pub struct Icons {
+    large: isize,
+    small: isize,
+}
+
+impl Icons {
+    /// `picture` draws it in a size, RGBA.
+    pub fn new(picture: impl Fn(u32) -> Vec<u8>) -> Icons {
+        let made = |metric| {
+            // SAFETY: only asks.
+            let size = unsafe { GetSystemMetrics(metric) }.clamp(16, 256) as u32;
+            icon_of(size, picture(size)) as isize
+        };
+        Icons { large: made(SM_CXICON), small: made(SM_CXSMICON) }
+    }
+
+    /// From the thread of the window.
+    pub fn put_on(&self, window: Handle) {
+        for (kind, icon) in [(ICON_BIG, self.large), (ICON_SMALL, self.small)] {
+            // SAFETY: the icons are never destroyed; a window that is gone gives an error.
+            unsafe { SendMessageW(window as HWND, WM_SETICON, kind as usize, icon) };
+        }
+    }
 }
 
 #[cfg(test)]

@@ -20,6 +20,7 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.54.0: your nine commits of 2026-12-25, unchanged. "Park questions" stays off at first; ProhibitionWay wants it as a setting, as it is.
 - v0.53.0: a message can get a time (`timed.rs`, the clock button left of the microphone): the app sends it into its conversation, on screen or not.
 - v0.52.0: a panel at the right with all pictures of the conversation.
 - v0.51.0: each look has its own icon (`icon.rs`), at once in the taskbar (`Window::dress`, `place::Icons`) and by the clock (`"do": "look"`). A new look needs one too: `each_look_has_its_own_icon`.

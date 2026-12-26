@@ -246,10 +246,6 @@ pub fn dim() -> Color32 {
 pub fn warn() -> Color32 {
     now().warn
 }
-/// The hand on a tab with the questions kept for later. Purple in every look, light enough for the black number in it.
-pub fn questions() -> Color32 {
-    rgb(190, 130, 255)
-}
 /// Only for admin rights.
 pub fn admin() -> Color32 {
     now().admin

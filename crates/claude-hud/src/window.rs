@@ -2932,7 +2932,7 @@ fn hand(paint: &egui::Painter, at: Pos2, size: f32, color: egui::Color32) {
 /// So many questions are kept for later: a hand with the number in its palm.
 fn draw_questions(paint: &egui::Painter, at: Pos2, count: usize) {
     const SIZE: f32 = 1.55;
-    hand(paint, at, SIZE, theme::questions());
+    hand(paint, at, SIZE, theme::warn());
     let text = if count > 9 { "9+".to_owned() } else { count.to_string() };
     let font = egui::FontId::proportional(if count > 9 { 8.5 } else { 11.0 });
     paint.text(at + SIZE * vec2(0.55, 2.9), Align2::CENTER_CENTER, text, font, egui::Color32::BLACK);

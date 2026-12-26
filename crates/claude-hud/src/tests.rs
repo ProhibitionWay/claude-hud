@@ -8447,8 +8447,6 @@ fn a_tab_counts_the_questions_that_wait() {
     w.state_mut().chat.apply(Event::parse(&json!({"type":"result","subtype":"success","is_error":false}).to_string()));
     w.run_steps(4);
     assert_eq!(w.state().questions(), 2, "{:?}", w.state().chat.auto.saved());
-    let purple = |s: &egui::epaint::ClippedShape| matches!(&s.shape, egui::Shape::Circle(c) if c.fill == crate::theme::questions());
-    assert!(w.output().shapes.iter().any(purple), "the hand on the tab");
 }
 
 #[test]

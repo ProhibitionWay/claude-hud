@@ -194,6 +194,9 @@ pub enum Raise {
     Failed(String),
 }
 
+/// Auto-Run goes on by itself after a new version only in conversations that were in use so short a time ago.
+const LATELY: Duration = Duration::from_secs(2 * 3600);
+
 pub struct Project {
     /// Used once.
     pub key: u64,
@@ -210,6 +213,8 @@ pub struct Project {
     consoles: Vec<claude_link::KeptConsole>,
     /// Its window was closed just now, and what runs in it went on.
     left: bool,
+    /// The app went over into a new version, and Auto-Run has to go on here though Claude has ended.
+    went_over: bool,
     /// Said to Claude once it runs.
     first: Option<String>,
     /// It came from somebody else and has this number: Claude asks before each change.
@@ -540,7 +545,8 @@ impl Window {
         }
         // They went on without a window, so all of them are at home again at once.
         for at in 0..w.pane.open.len() {
-            if !w.pane.open[at].kept.is_empty() || !w.pane.open[at].consoles.is_empty() {
+            let p = &w.pane.open[at];
+            if !p.kept.is_empty() || !p.consoles.is_empty() || p.went_over {
                 w.start(at);
             }
         }
@@ -930,6 +936,7 @@ impl Window {
             kept,
             consoles,
             left: false,
+            went_over: false,
             first: None,
             asks: None,
             app: None,
@@ -1084,8 +1091,15 @@ impl Window {
             let waiting = behind.iter().filter(|b| conversations && same(&b.0, &cwd)).map(|b| b.1.clone()).collect();
             let session = session.filter(|_| conversations);
             let key = if went_on { self.put(cwd, session) } else { self.add(cwd, session) };
+            let runs = |p: &Project| {
+                let auto = self.base.store.project(&p.cwd).over(&self.base.defaults).auto;
+                let file = p.resume.as_ref().and_then(|id| history::file_of(&p.cwd, id));
+                let used = file.and_then(|f| f.metadata().ok()?.modified().ok()?.elapsed().ok());
+                p.kept.is_empty() && auto == Some(crate::autorun::Mode::Run) && used.is_some_and(|t| t < LATELY)
+            };
             if let Some(p) = self.pane.open.last_mut() {
                 p.waiting = waiting;
+                p.went_over = went_on && runs(p);
             }
             if i == active || wanted.is_none() {
                 wanted = Some(key);
@@ -1200,6 +1214,7 @@ impl Window {
             kept,
             consoles,
             waiting,
+            went_over: std::mem::take(&mut p.went_over),
             ..self.base.project(p.cwd.clone(), p.resume.take())
         };
         let mut app = App::new(&self.ctx, p.key, start);

@@ -247,6 +247,8 @@ pub struct Start {
     pub cwd: PathBuf,
     /// This conversation instead of a new one.
     pub resume: Option<String>,
+    /// The app went over into a new version, and the keeper did not hold this conversation: Auto-Run goes on in it by itself.
+    pub went_over: bool,
     /// From the command line. It counts until a model is chosen in the app.
     pub model: Option<String>,
     /// First message, sent at once.
@@ -2126,7 +2128,7 @@ impl App {
     fn let_go(mut self) -> Vec<JoinHandle<()>> {
         self.tell_keeper();
         if self.start.host.is_some() {
-            let said = |c: &Chat| !c.ended && c.items.iter().any(|i| matches!(i, Item::User { .. }));
+            let said = |c: &Chat| !c.ended && c.begun();
             self.parked.retain(|p| !p.coming_back && !said(&p.chat));
             if self.coming_back || said(&self.chat) {
                 self.session = None;
@@ -2250,6 +2252,12 @@ impl App {
                             self.wants_in(self.chat.task).tune(&mut self.chat.auto);
                             self.chat.auto.reopened = true;
                             self.launch(Some(id));
+                            if std::mem::take(&mut self.start.went_over)
+                                && self.chat.was_at_work()
+                                && let Some(s) = &self.session
+                            {
+                                s.say(&self.chat.auto.went_over());
+                            }
                         }
                         Err(e) => self.chat.note(format!("Could not read the session: {e}"), true),
                     }

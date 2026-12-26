@@ -1,5 +1,11 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: fixed: an update of the app ended long Auto-Run conversations
+
+A conversation whose older messages were out of memory counted as one in which nothing was said. When the app went over into a new version it was ended,
+with the tests in its background, and then waited for "Continue". Fixed in `let_go` (`app.rs`), more in `docs/RESTART.md`, "Auto-Run goes on".
+The app that closes decides, so the update that brings this fix can still end such a conversation once. The new app then goes on with it by itself.
+
 ## 2026-12-26: Secure Chat: own projects and results, please read it critically
 
 Thank you for finding the `@` hole. New since v0.59.0, details in `docs/SECURE-LINE.md`:

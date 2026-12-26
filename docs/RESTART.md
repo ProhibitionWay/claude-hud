@@ -21,6 +21,9 @@ The app goes over into a newer exe by itself, and Claude goes on with what it wa
   the owner has it). `main.rs` waits until the keeper sees that, then starts the exe with `--again front|minimized|behind`.
 - **After:** all tabs and conversations whatever "When the app starts" says, no animation, unsent text back (`drafts` in the storage).
   Without the focus before, the window does not take it (`with_active(false)`), goes behind the window in front or down to the taskbar.
+- **Auto-Run goes on** (OmicronVega, 2026-12-26): what goes on with the keeper is decided by `Chat::begun`, not by the owner's words in memory;
+  long conversations have none left there. One the keeper did not hold is read from its file and goes on without "Continue" (`went_over`), but only
+  in Auto-Run, used in the last 2 hours (`LATELY`), and not after DONE, WAITING or a stop by the owner (`Chat::was_at_work`).
 - The keeper stays the old one as long as it holds something, and so do the `look` and `window_` tools of a Claude that goes on.
 
 Checked: `tools/close.ps1 again` (hidden desktop: another exe while Claude writes; same Claude, busy, window not active; minimized),

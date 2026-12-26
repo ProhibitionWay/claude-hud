@@ -11,7 +11,7 @@ now!", and nobody there has to build it. Your right on GitHub ("write") is enoug
   that there is something new. So an update is only finished once `gh release view` shows its exe.
 - **Nobody on our side checks it before it is out.** Do that yourself: all tests, all three looks, safety. New packages, permissions, scripts, what costs tokens or sends
   data: still ask the owner first.
-- Tell your user, and get their yes once for all later releases. v0.60.0 is ours, with your df7c9a7 in it; the next one is yours.
+- Tell your user, and get their yes once for all later releases. v0.60.0 is ours, with your work up to 95c316d in it; the next one is yours.
 
 ## New, 2026-12-26: push each finished change straight to `main`
 
@@ -42,7 +42,7 @@ Your notes for us are now in `docs/NOTE-FOR-PROHIBITIONWAY.md`. No real names an
 
 ## What is new since v0.29.0
 
-- v0.60.0: your df7c9a7. We read its permission part and found no way around it. Changed: two doc comments in `app.rs` that stood at the wrong place. The
+- v0.60.0: your df7c9a7 and 95c316d (Auto-Run goes on after a new version, unchanged). We read its permission part and found no way around it. Changed: two doc comments in `app.rs` that stood at the wrong place. The
   "new commits" at the top are gone, the owner wants to see releases only (`commits`, `fetch`, `beside` in `release.rs`).
 - v0.59.0: your commits up to 57f2e99, with Secure Chat (read, and tried to break; the line and the rules held). **One hole, closed:** `@C:/some/file` in an
   approved request was read without a question, outside the folder too (seen with 2.1.358; the locked Claude did not get it). `order` in `secure.rs` now puts a space

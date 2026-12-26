@@ -31,7 +31,7 @@ $notes = Join-Path 'target/publish' 'notes.md'
 $($news -join "`n")
 
 **To use it:** download ``claude-hud.exe`` and start it; there is nothing to install. It needs 64-bit Windows and
-[Claude Code](https://code.claude.com/docs/en/setup), installed with its native installer and signed in.
+[Claude Code](https://code.claude.com/docs/en/setup). Is that not there yet, the app helps to install it and to sign in.
 The exe is not signed, so Windows may warn at the first start: "More info", then "Run anyway".
 "@ | Set-Content $notes
 gh release create $tag $exe --verify-tag --title "Claude HUD $tag" --notes-file $notes

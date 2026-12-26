@@ -43,6 +43,25 @@ pub fn permission_modes(exe: &Path) -> Vec<String> {
     out.map(|o| modes_in(&String::from_utf8_lossy(&o.stdout))).unwrap_or_default()
 }
 
+/// Whether somebody is signed in, as Claude says it. Nothing else of the answer is read. `None`: it did not say.
+pub fn signed_in(exe: &Path) -> Option<bool> {
+    let mut ask = Command::new(exe);
+    ask.args(["auth", "status", "--json"]).creation_flags(crate::session::CREATE_NO_WINDOW);
+    said_signed_in(&ask.output().ok()?.stdout)
+}
+
+fn said_signed_in(answer: &[u8]) -> Option<bool> {
+    serde_json::from_slice::<serde_json::Value>(answer).ok()?["loggedIn"].as_bool()
+}
+
+#[test]
+fn reads_whether_somebody_is_signed_in() {
+    assert_eq!(said_signed_in(br#"{"loggedIn": false, "authMethod": "none"}"#), Some(false));
+    assert_eq!(said_signed_in(br#"{"loggedIn": true}"#), Some(true));
+    assert_eq!(said_signed_in(b"error: unknown command"), None);
+    assert_eq!(said_signed_in(b"{}"), None);
+}
+
 pub(crate) fn modes_in(help: &str) -> Vec<String> {
     let choices = help
         .split_once("--permission-mode")

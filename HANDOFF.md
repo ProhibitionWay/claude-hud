@@ -3,14 +3,14 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.54.0; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.55.0; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
 
 **The owner works on this app inside this app**: the session you are in may run in it. Never stop a `claude-hud.exe` or
-keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe C:\Users\owner\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) also closes and opens the app (from v0.31.0 on the app restarts itself into it, Claude goes on).
+keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe C:\Users\owner\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) also restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
-1. **What the owner saw** while using the app comes first.
-2. "Gaps found" in `docs/PARITY.md`, if the owner names one. Move nothing around (owner).
+1. **What the owner saw** in the app comes first.
+2. "Gaps found" in `docs/PARITY.md`, if the owner names one.
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of
@@ -26,7 +26,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe C:\
 - `chat.rs` events to items (no drawing), `Chat::waiting`: sent but not read yet (`App::waiting` draws, `take_back`), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
 - `theme.rs` the looks (`Look`, `Palette`; colours are functions, `wear` switches; icons: `icon.rs`, `Window::dress`); `plain.rs` draws "Claude terminal"; `App::narrow`: side panel collapsed; `App::assets`: pictures at the right.
 - `timed.rs` messages sent at a set time (`App::keep_time`, `Window::wake_timed`; saved in `timed\`). `timers.rs`: Claude's own timers. `turns.rs`: one test at a time (`docs/CHECKS.md`).
-- `overview.rs`, `find.rs` (search), `watch.rs`, `away.rs`. The rest: `docs/archive/2026-12-23.md`.
+- `overview.rs`, `find.rs` (search), `watch.rs`, `away.rs`. `setup.rs`: first start without Claude. The rest: `docs/archive/2026-12-23.md`.
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
   `failed.json`); `window.rs` `watch_versions`; `app.rs` `update`, `move_over`. Fake Claude for tests: `tests/fixtures/fake_claude.rs`.
 - `crates/claude-media`: `look.rs` small image from a picture or video, `video.rs` frames, `server.rs` MCP, `code/` the `code` tool,
@@ -44,13 +44,13 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe C:\
 - Closing the real app (keeper, setting, icon): `pwsh -File tools/close.ps1`; own `--home`.
 
 ## Not checked
-- `code` in real use: compare usage.
+- First start (v0.55.0) on a PC without Claude: real installer and sign-in.
 - The "Admin" switch with a real yes to Windows: `docs/KEEPER.md`, "Real check".
-- Icons, picture panel: `docs/archive/2026-12-24.md`, "Not checked, v0.52.0". Voice: archive 2026-12-25. More: archive, "Handoff, v0.34.0", "Not checked, v0.21.0"; `docs/KEEPER.md`.
+- Icons, picture panel: `docs/archive/2026-12-24.md`, "Not checked, v0.52.0". Voice, `code`: archive 2026-12-25. More: archive, "Handoff, v0.34.0", "Not checked, v0.21.0"; `docs/KEEPER.md`.
 
 ## Known gaps
 - Terminal tests time out on a busy PC (a game): `cargo test -- --test-threads=4`. Leftovers: `docs/archive/2026-12-24.md`.
-- Archive 2026-12-23, "Handoff, v0.19.0", "Handoff, v0.34.0".
+- Archive 2026-12-23, "Handoff, v0.19.0", v0.34.0.
 
 ## Open questions (for the owner)
 - Which screens next: plugins, hooks, memory, export?

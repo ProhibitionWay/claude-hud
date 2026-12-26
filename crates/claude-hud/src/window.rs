@@ -10,6 +10,7 @@ use crate::{
     release::{self, News, Release},
     servers::{Ask, Server},
     settings::{self, Choices, Known, Page},
+    setup::{self, Now, Setup, Ways},
     theme, timed, view,
 };
 use claude_link::{
@@ -71,6 +72,8 @@ enum Msg {
     Released(Option<Release>),
     /// What came of the question for admin rights, for the tab with this key.
     Raised(u64, Result<(), String>),
+    /// Claude is there, but nobody is signed in.
+    SignedOut,
 }
 
 /// Nothing was touched for so long: a good moment to go over into a new version.
@@ -374,6 +377,8 @@ pub struct Window {
     landing_since: Option<Instant>,
     /// The defaults for projects, in the settings.
     page: Page,
+    /// The first start: it stands in place of all else in the main window.
+    pub setup: Option<Setup>,
     looking: bool,
     not_kept: Option<String>,
     frames_until_shot: u32,
@@ -445,6 +450,7 @@ impl Window {
             intro_since: (base.intro && !base.skip_intro).then(Instant::now),
             landing_since: None,
             page: Page::default(),
+            setup: None,
             looking: false,
             not_kept: None,
             frames_until_shot: 60,
@@ -467,6 +473,7 @@ impl Window {
         if let Some(updater) = updater {
             w.watch_versions(updater);
         }
+        w.look_for_claude();
         w.find_projects();
         w.held = w.hosts().flat_map(claude_link::Host::list).collect();
         w.held.retain(|k| !k.taken);
@@ -561,6 +568,47 @@ impl Window {
         });
     }
 
+    /// At the start: is there a Claude, and is somebody signed in? Only a clear no opens the page.
+    fn look_for_claude(&mut self) {
+        let Some(anyway) = self.base.setup else { return };
+        let none = self.base.exe == Path::new(crate::app::NO_CLAUDE);
+        if anyway || none && !setup::on_path() {
+            self.setup = Some(Setup::new((!none).then(|| self.base.exe.clone()), Ways::default()));
+            return;
+        }
+        let (tx, ctx, exe) = (self.tx.clone(), self.ctx.clone(), self.base.exe.clone());
+        thread::spawn(move || {
+            if claude_link::signed_in(&exe) == Some(false) {
+                let _ = tx.send(Msg::SignedOut);
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// The page for it, if there is one. `true`: nothing else is drawn.
+    fn set_up(&mut self, ui: &mut Ui) -> bool {
+        if self.pane.id != ViewportId::ROOT {
+            return false;
+        }
+        // All are asked, so that none opens the page again later.
+        let wants = self.apps_mut().filter_map(|a| std::mem::take(&mut a.wants_claude).then_some(())).count() > 0;
+        if wants && self.setup.is_none() {
+            self.setup = Some(Setup::new(None, Ways::default()));
+        }
+        let Some(setup) = &mut self.setup else { return false };
+        let now = setup.show(ui);
+        if let Some(exe) = setup.exe().filter(|_| self.base.exe == Path::new(crate::app::NO_CLAUDE)) {
+            // Projects that are open find it when they start Claude.
+            self.base.exe.clone_from(exe);
+        }
+        if now == Now::Closed {
+            self.setup = None;
+            self.focus();
+            ui.ctx().request_repaint();
+        }
+        true
+    }
+
     fn watch_exe(&self, exe: PathBuf) {
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         let mut watch = claude_link::renew::Watch::new(exe);
@@ -605,6 +653,9 @@ impl Window {
 
     /// Why the app can't go over into the new version now.
     fn in_the_way(&self) -> Option<&'static str> {
+        if self.setup.as_ref().is_some_and(Setup::works) {
+            return Some("Claude is being set up");
+        }
         if self.panes().any(|p| !p.words.trim().is_empty()) {
             return Some("there are words on a new tab that were not sent");
         }
@@ -1348,6 +1399,9 @@ impl Window {
                 // The icon has asked already.
                 Msg::Tray(claude_link::tray::Click::Quit) => self.close_all(true),
                 Msg::Newer => self.newer = true,
+                Msg::SignedOut => {
+                    self.setup.get_or_insert_with(|| Setup::new(Some(self.base.exe.clone()), Ways::default()));
+                }
                 // Without a network what was known stays.
                 Msg::Released(now) => self.releases.latest = now.or(self.releases.latest.take()),
                 Msg::Raised(key, told) => {
@@ -2226,6 +2280,9 @@ impl Window {
 
     /// Everything in one window.
     fn draw(&mut self, ui: &mut Ui) {
+        if self.set_up(ui) {
+            return self.ask_to_leave(ui);
+        }
         self.shortcuts(ui);
         self.strip(ui);
         self.key_list(ui);

@@ -15,7 +15,7 @@ use crate::{
 };
 use claude_link::{Event, State, Updater};
 use eframe::egui;
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{Harness, kittest::{NodeT, Queryable}};
 use serde_json::json;
 use std::{
     path::{Path, PathBuf},
@@ -5327,6 +5327,68 @@ fn without_claude() {
     assert!(crate::app::no_start(none, dir.path(), &e).contains("install.ps1"));
     assert!(crate::app::no_start(none, &dir.path().join("gone"), &e).contains("is gone"));
     assert!(crate::app::no_start("C:/x/2.1.0".as_ref(), dir.path(), &e).starts_with("Claude did not start"));
+}
+
+fn set_up_with(
+    exe: Option<PathBuf>,
+    say: &str,
+    find: fn() -> Option<PathBuf>,
+    signed_in: fn(&Path) -> Option<bool>,
+) -> Harness<'static, Window> {
+    use crate::setup::{Setup, Ways};
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), None);
+    let args: Vec<String> = ["/c", "echo", say].map(str::to_owned).to_vec();
+    let ways = Ways { installer: ("cmd.exe".into(), args.clone()), sign_in: args, find, signed_in };
+    w.state_mut().setup = Some(Setup::new(exe, ways));
+    w.run_steps(3);
+    w
+}
+
+fn until(w: &mut Harness<'static, Window>, what: &str, done: impl Fn(&Harness<'static, Window>) -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !done(w) {
+        assert!(Instant::now() < end, "{what}");
+        std::thread::sleep(Duration::from_millis(20));
+        w.run_steps(1);
+    }
+}
+
+/// A PC without Claude: install, sign in, and then the app is there.
+#[test]
+fn the_first_start_installs_and_signs_in() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static IN: AtomicBool = AtomicBool::new(false);
+    let mut w = set_up_with(None, "works", || Some("cmd.exe".into()), |_| Some(IN.load(Ordering::Relaxed)));
+    assert!(w.query_by_label("Chat with Claude").is_none(), "nothing else is on screen");
+    assert!(w.get_by_label("Sign in").accesskit_node().is_disabled(), "not before Claude is there");
+    w.get_by_label("Install Claude").click();
+    until(&mut w, "installed", |w| w.query_by_label("✔ done").is_some());
+    until(&mut w, "can sign in", |w| !w.get_by_label("Sign in").accesskit_node().is_disabled());
+    assert!(w.query_by_label_contains("Nobody is signed in").is_none(), "that is only the next step");
+    // The browser was closed: it says so, and can be tried again.
+    w.get_by_label("Sign in").click();
+    until(&mut w, "a try that failed", |w| w.query_by_label_contains("Nobody is signed in").is_some());
+    IN.store(true, Ordering::Relaxed);
+    w.get_by_label("Sign in").click();
+    until(&mut w, "signed in", |w| w.state().setup.is_none());
+    w.run_steps(3);
+    w.get_by_label("Chat with Claude");
+}
+
+#[test]
+fn an_installation_that_fails_says_so_and_nobody_is_locked_out() {
+    let mut w = set_up_with(None, "no network", || None, |_| Some(false));
+    w.get_by_label("Install Claude").click();
+    until(&mut w, "failed", |w| w.query_by_label_contains("Claude was not installed").is_some());
+    assert!(!w.get_by_label("Install Claude").accesskit_node().is_disabled(), "it can be tried again");
+    w.get_by_label("Not now").click();
+    w.run_steps(3);
+    w.get_by_label("Chat with Claude");
+
+    // A Claude that does not know the question.
+    let mut w = set_up_with(Some("cmd.exe".into()), "hi", || None, |_| None);
+    w.get_by_label("Sign in").click();
+    until(&mut w, "goes on", |w| w.state().setup.is_none());
 }
 
 /// Written on a new tab: it becomes the chat, with the words said there, and a second one starts a new conversation.

@@ -32,6 +32,7 @@ mod season;
 mod select;
 mod servers;
 mod settings;
+mod setup;
 mod shell;
 mod table;
 mod terminal;
@@ -111,6 +112,8 @@ fn main() -> eframe::Result {
             "--terminal" => start.terminal = args.next(),
             "--page" => start.page = true,
             "--settings" => start.settings = true,
+            // For a picture of the page.
+            "--setup" => start.setup = Some(true),
             "--commands" => start.commands = true,
             "--demo" => start.demo = true,
             // Its own settings and keeper, for checks beside the owner's app.
@@ -174,6 +177,9 @@ fn main() -> eframe::Result {
             start.updater = claude_link::Updater::of_this_user();
             let good = claude_link::Updater::of_this_user().and_then(|u| u.known().good);
             start.exe = good.or_else(claude_link::newest).map_or_else(|| app::NO_CLAUDE.into(), |c| c.exe);
+            if start.shot.is_none() {
+                start.setup.get_or_insert(false);
+            }
             let text = |key| cc.storage.and_then(|s| s.get_string(key)).unwrap_or_default();
             // Until v0.23 "nothing" was the default and saved without a choice, so it does not count.
             let restart = Some(text("reopen")).filter(|r| !r.is_empty());

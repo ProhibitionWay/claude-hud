@@ -29,4 +29,4 @@ pub use judge::{Judge, SAID, judge_with};
 pub use link::{Host, Kept, KeptConsole, Screen};
 pub use session::{Options, Session, is_remote, leave_parent_session};
 pub use update::{State, Updater, dotted};
-pub use versions::{Installed, installed, newest, parse_version, permission_modes};
+pub use versions::{Installed, installed, newest, parse_version, permission_modes, signed_in};

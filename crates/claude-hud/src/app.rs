@@ -256,6 +256,8 @@ pub struct Start {
     pub page: bool,
     /// Shows the settings of the app at once.
     pub settings: bool,
+    /// Look whether Claude is there and somebody signed in (`setup.rs`). `Some(true)`: show the page anyway.
+    pub setup: Option<bool>,
     /// The command panel is open.
     pub commands: bool,
     /// The conversations of the project are listed in the side panel.
@@ -553,6 +555,8 @@ pub struct App {
     pub wants_hit: Option<(Hit, String)>,
     /// The switch for admin rights was clicked. The window does it, as all of this starts again.
     pub wants_rights: bool,
+    /// There is no Claude to start: the window helps to get one.
+    pub wants_claude: bool,
     /// He is on screen: a low window has no room for him.
     queue: turns::Queue,
     /// When the queue was looked at last, and whether that still goes on.
@@ -740,6 +744,7 @@ impl App {
             find: None,
             wants_hit: None,
             wants_rights: false,
+            wants_claude: false,
             queue: turns::Queue::default(),
             queue_read: None,
             queue_reads: false,
@@ -1683,6 +1688,7 @@ impl App {
             Ok(session) => self.session = Some(session),
             Err(e) => {
                 self.chat.ended = true;
+                self.wants_claude = self.start.exe == Path::new(NO_CLAUDE) && self.start.cwd.is_dir();
                 self.chat.note(no_start(&self.start.exe, &self.start.cwd, &e), true);
             }
         }

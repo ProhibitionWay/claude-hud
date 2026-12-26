@@ -253,7 +253,6 @@ fn main() -> eframe::Result {
             // Not for a picture, and only for an app that can go over into a new exe.
             start.news = start.own.is_some() && start.shot.is_none();
             start.source = start.own.as_deref().filter(|_| start.news).and_then(release::source);
-            start.code = start.own.as_deref().filter(|_| start.news).and_then(release::beside);
             start.self_update = text("self_update") == "true";
             start.news_every = release::every(&text("news_every"));
             start.hidden_release = text("hidden_release");

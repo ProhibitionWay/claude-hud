@@ -45,7 +45,7 @@ too. **For git, this file wins.** What does not apply to you is listed under "Di
 - The scripts in `.claude/hooks/` are not in use since 2026-12-23: nothing in `.claude/settings.json` starts them.
   Don't commit changes to `.claude/settings.json`, and don't run `.claude/setup.ps1`.
 - `backup` and `repo.git` are the owner's local copy. You have only `origin`; skip every rule that names `backup`.
-- "Tag releases", "bump the version" and "update `HANDOFF.md`" in `CLAUDE.md` are for the owner's side only.
+- "Update `HANDOFF.md`" in `CLAUDE.md` is for the owner's side only. Versions, tags and releases are for both: "The release" below.
 
 ## At the start of every session
 
@@ -73,8 +73,8 @@ git diff --stat HEAD...origin/main
 - Ask the owner **before** the push only for: a new package, a change to `.claude/`, `tools/` or `build.rs`, something that costs tokens by itself, sends
   data anywhere, touches the login or permissions, or takes a feature away.
 - What the owner should know or choose: a few lines in `docs/NOTE-FOR-PROHIBITIONWAY.md`, in the same push.
-- Before each release the owner's Claude does a short check of design (all three looks) and safety. What has to change stands in
-  `docs/NOTE-FOR-OMICRONVEGA.md`. The owner's side sets the version, tags and releases.
+- Then release it: "The release" below. Nobody on the owner's side checks it in between, so **look at it yourself first**: design in all three looks
+  (J.A.R.V.I.S., Terminal, Night City), and safety. What the owner's side finds later stands in `docs/NOTE-FOR-OMICRONVEGA.md`.
 - `app.rs`, `chat.rs`, `view.rs` and `tests.rs` are touched by almost every feature: small pushes, and tell the owner before a bigger change.
 
 ## Commits
@@ -86,7 +86,7 @@ git diff --stat HEAD...origin/main
   in, stop before pushing and tell your user. If it is already pushed, tell the owner at once: the secret must be replaced, because
   deleting the commit is not enough.
 - Leave formatting to `cargo fmt`, and don't reformat or change line endings in files you didn't work on. Files are stored with LF.
-- Don't change the version, tags or `HANDOFF.md`: both sides doing so gives a conflict every time.
+- Don't change `HANDOFF.md`: both sides doing so gives a conflict every time. The version only changes in the commit of a release.
 
 ## Before a push
 
@@ -108,6 +108,21 @@ cargo clippy --all-targets
 3. Tell your user what went out, how it was checked, and what was not checked.
 
 Your user's yes to this way of working counts for all later pushes, so don't ask each time. If they want to see each push first, that goes before.
+
+## The release
+
+**With every update that changes the app** (the owner, 2026-12-26): the owner's app gets it with "Get it now!", without building it and without their Claude. Only
+docs or tests changed: no release. A push without a release reaches nobody: the app shows only releases, no commits. What the owner has to be asked before the push ("Straight to main") is not released before their yes either.
+
+1. `git fetch origin --tags`, and bring in `origin/main`. The new version is one above the newest tag: the last number for a fix, the middle one for something new.
+2. Set it in `Cargo.toml` (`[workspace.package]`), run `cargo update --workspace --offline`, then all checks under "Before a push".
+3. Commit. The first line is `vX.Y.Z: <what is new for the user>`: from it `tools/release.ps1` makes the text on the Releases page.
+4. `git tag vX.Y.Z`, then `git push origin HEAD:main vX.Y.Z`. Refused, because somebody was faster: delete the tag **only on your PC** (`git tag -d`), again from 1.
+5. `pwsh -File tools/release.ps1` builds the exe, checks it and publishes it. It needs PowerShell 7 and `gh`, signed in as your user (`gh auth status`).
+6. See that it is there: `gh release view vX.Y.Z` shows `claude-hud.exe`. Tell your user.
+
+Something is wrong with a release: never delete or move a published tag or change its exe. Fix it and release the next version. If it does harm, take it from
+the page with `gh release edit vX.Y.Z --draft`, and write it at once into `docs/NOTE-FOR-PROHIBITIONWAY.md`.
 
 ## Conflicts
 

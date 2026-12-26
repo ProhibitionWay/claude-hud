@@ -18,7 +18,7 @@ use claude_link::{Event, Session};
 use eframe::egui::{self, Align, ComboBox, Layout, RichText, Ui};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     fs, io,
     path::{Path, PathBuf},
     sync::mpsc::Receiver,
@@ -30,6 +30,32 @@ use std::{
 pub const MODE: &str = "auto";
 /// Claude asks before each change.
 pub const ASKS: &str = "default";
+
+/// What changes, runs or sends something, or goes on without the owner. In a conversation for somebody else each use is asked
+/// for: such a rule counts more than one that allows it, and in every mode (seen with 2.1.358).
+const ASKED: [&str; 21] = [
+    "Bash",
+    "PowerShell",
+    "Monitor",
+    "Edit",
+    "Write",
+    "NotebookEdit",
+    "WebFetch",
+    "WebSearch",
+    "mcp__*",
+    "SendMessage",
+    "SendUserFile",
+    "PushNotification",
+    "CronCreate",
+    "ScheduleWakeup",
+    "RemoteTrigger",
+    "EnterWorktree",
+    "ExitWorktree",
+    "SavePlugin",
+    "Workflow",
+    "Artifact",
+    "SendToProject",
+];
 
 /// What was chosen. `None`, or a skill that is not named: not chosen here.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -162,6 +188,19 @@ impl Choices {
             admin: self.admin,
             name: self.name.clone(),
             titled: self.titled,
+        }
+    }
+
+    /// The same for a conversation that does a task of somebody else: whatever the owner allows Claude in this project.
+    pub fn for_another(&self) -> Choices {
+        Choices {
+            mode: Some(ASKS.into()),
+            auto: Some(Mode::Off),
+            agents: Some(false),
+            rules: self.rules.asking(&ASKED),
+            // What is typed there can allow anything, and more folders are not part of the task.
+            options: Options::default(),
+            ..self.clone()
         }
     }
 
@@ -321,6 +360,19 @@ impl Store {
 
     pub fn keep_direct3d(&self, on: bool) -> io::Result<()> {
         Store::write(self.drawing_file(), &json!({"direct3d": on}))
+    }
+
+    /// The conversations that do a task of somebody else, with the number of the task.
+    pub fn for_others(&self) -> HashMap<String, u64> {
+        let all = self.0.as_ref().and_then(|d| Store::read(Some(d.join("for-others.json")))).unwrap_or_default();
+        all.as_object().into_iter().flatten().filter_map(|(id, n)| Some((id.clone(), n.as_u64()?))).collect()
+    }
+
+    pub fn keep_for_another(&self, id: &str, task: u64) -> io::Result<()> {
+        let Some(folder) = &self.0 else { return Ok(()) };
+        let mut all = self.for_others();
+        all.insert(id.to_owned(), task);
+        Store::write(Some(folder.join("for-others.json")), &json!(all))
     }
 
     fn live_file(&self) -> Option<PathBuf> {

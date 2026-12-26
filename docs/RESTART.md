@@ -10,7 +10,7 @@ The app goes over into a newer exe by itself, and Claude goes on with what it wa
   new versions of the app by itself", off at first. Asked every half hour and when the window is used. An exe that was built in its
   source has no button, but the setting counts there too (OmicronVega, 2026-12-25), if the release loses nothing (`holds`): its exe is there, no
   file of the source is changed, and no commit here is missing in it. The source itself is not pulled.
-- **"3 new commits"** at the top (`release.rs`, `commits`): the source around the exe, or in `claude-hud` beside it, is fetched every 2 minutes at first, and the newest release asked for as often (`there`); Settings, "Look for new versions of the app", with "Check now". Only
+- **New versions** (`release.rs`): the newest release is asked for every 2 minutes at first (`there`) and told at the top. Commits are not told any more (owner, 2026-12-26); Settings, "Look for new versions of the app", with "Check now". Only
   told, never pulled. No tokens.
 - **Notice** (`claude-link/src/renew.rs`, `Watch`): every 3 s size and time of our own exe's path. Changed and the same twice: tried
   with `--keep` without a pipe name, which ends at once with 0 in every version since the keeper. Only with a keeper (`Start.own`).

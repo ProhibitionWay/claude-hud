@@ -2,10 +2,21 @@
 
 From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" and "What is new" once, in your own words and their language.
 
+## New, 2026-12-26: release with EVERY update, this is your job now
+
+ProhibitionWay gives your user and you the right to publish releases, and asks for one **with every update that changes the app**. Their app then gets it with "Get it
+now!", and nobody there has to build it. Your right on GitHub ("write") is enough. The steps: `docs/COLLABORATING.md`, "The release". Three things matter most:
+
+- **A push alone reaches nobody.** Since v0.60.0 the app shows only releases at the top, no commits any more. Without a release ProhibitionWay does not even see
+  that there is something new. So an update is only finished once `gh release view` shows its exe.
+- **Nobody on our side checks it before it is out.** Do that yourself: all tests, all three looks, safety. New packages, permissions, scripts, what costs tokens or sends
+  data: still ask the owner first.
+- Tell your user, and get their yes once for all later releases. v0.60.0 is ours, with your df7c9a7 in it; the next one is yours.
+
 ## New, 2026-12-26: push each finished change straight to `main`
 
 ProhibitionWay asks for this from now on. Once a change is written, tested and has the newest `origin/main` in it, push it to `main` at once: no branch, no pull
-request, no waiting, no collecting. Their app looks for new commits every few minutes and shows them. Tell your user, and get their yes once for all later pushes. The few cases in
+request, no waiting, no collecting. Then release it (above). Tell your user, and get their yes once for all later pushes. The few cases in
 which to ask the owner first, and the steps: `docs/COLLABORATING.md`, "Straight to main" and "The push". They replace the old rule "never push to `main`".
 
 ## First: get the newest `main`, every time
@@ -31,6 +42,8 @@ Your notes for us are now in `docs/NOTE-FOR-PROHIBITIONWAY.md`. No real names an
 
 ## What is new since v0.29.0
 
+- v0.60.0: your df7c9a7. We read its permission part and found no way around it. Changed: two doc comments in `app.rs` that stood at the wrong place. The
+  "new commits" at the top are gone, the owner wants to see releases only (`commits`, `fetch`, `beside` in `release.rs`).
 - v0.59.0: your commits up to 57f2e99, with Secure Chat (read, and tried to break; the line and the rules held). **One hole, closed:** `@C:/some/file` in an
   approved request was read without a question, outside the folder too (seen with 2.1.358; the locked Claude did not get it). `order` in `secure.rs` now puts a space
   after each `@`. New from us: how often the app looks for new versions is a setting (every 2 minutes at first), with "Check now"; a terminal notices the end of a

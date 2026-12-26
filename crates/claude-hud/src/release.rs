@@ -1,6 +1,5 @@
 //! Whether a newer version of the app is released, and "Get it now!": the finished exe from the Releases page (`download`), by itself only if
 //! the owner has set that. An app that was built here from its source gets it only by itself, and only if that loses nothing (`holds`).
-//! Beside a source it also tells of commits there that were not pulled (`commits`). It never pulls them.
 
 use crate::app;
 use claude_link::{dotted, parse_version, renew};
@@ -12,15 +11,15 @@ use std::{
     process::{Command, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-/// How often GitHub is asked for a release and for commits, in minutes. 0: only when the app starts.
+/// How often GitHub is asked for a release, in minutes. 0: only when the app starts.
 pub const EVERY: [u64; 6] = [2, 5, 10, 30, 60, 0];
-/// While commits are told, whether they were pulled is looked up so often. That asks nobody but this PC.
+/// So often it is looked whether it is time to ask. That asks nobody.
 pub const LOOK: Duration = Duration::from_secs(60);
 const REPO: &str = "ProhibitionWay/claude-hud";
 const EXE: &str = "claude-hud.exe";
@@ -41,8 +40,6 @@ pub struct News {
     asked: Option<Instant>,
     /// "Check now".
     pub check: Check,
-    /// The thread that asks for commits is to do it now.
-    pub at_once: Arc<AtomicBool>,
     pub latest: Option<Release>,
     /// The owner does not want to see this one, nor those before it.
     pub hidden: Option<Version>,
@@ -115,7 +112,6 @@ impl News {
     pub fn check_now(&mut self) {
         if self.on {
             (self.asked, self.hidden, self.check) = (None, None, Check::Busy);
-            self.at_once.store(true, Ordering::Relaxed);
         }
     }
 
@@ -184,38 +180,6 @@ impl News {
 pub fn source(exe: &Path) -> Option<PathBuf> {
     let here = |d: &&Path| d.join(".git").exists() && d.join("crates").join("claude-hud").is_dir();
     exe.ancestors().find(here).map(Path::to_owned)
-}
-
-/// The source to tell commits of: the one our exe was built in, or one beside the exe, where the owner works on the app.
-pub fn beside(exe: &Path) -> Option<PathBuf> {
-    source(exe).or_else(|| {
-        let near = exe.parent()?.join("claude-hud");
-        (near.join(".git").exists() && near.join("crates").join("claude-hud").is_dir()).then_some(near)
-    })
-}
-
-/// A commit that is on GitHub and not here.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Commit {
-    pub who: String,
-    /// How long ago, as git says it.
-    pub when: String,
-    pub what: String,
-}
-
-/// Asks GitHub. It changes no file of the source, only what git knows of the other side.
-pub fn fetch(source: &Path) {
-    let _ = run(source, "git", &["-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch", "--quiet", "origin"]);
-}
-
-/// Those that were fetched but not pulled, the newest first. `None`: git does not say.
-pub fn commits(source: &Path) -> Option<Vec<Commit>> {
-    let list = run(source, "git", &["log", "--no-merges", "--format=%an%x1f%ar%x1f%s", "HEAD..origin/main"]).ok()?;
-    let one = |l: &str| {
-        let mut parts = l.split('\x1f').map(str::to_owned);
-        Some(Commit { who: parts.next()?, when: parts.next()?, what: parts.next()? })
-    };
-    Some(list.lines().filter_map(one).collect())
 }
 
 /// A release as its page has it, with the exe.
@@ -435,7 +399,7 @@ mod tests {
         let mut news = News { on: true, hidden: Some([999, 0, 0]), ..News::default() };
         assert!(news.due().is_some() && news.due().is_none() && news.found().is_none());
         news.check_now();
-        assert!(news.due().is_some() && news.at_once.load(Ordering::Relaxed));
+        assert!(news.due().is_some());
         assert_eq!(news.found().unwrap(), "Looking…");
         news.told(None);
         assert!(news.found().unwrap().contains("did not answer"));
@@ -496,36 +460,6 @@ mod tests {
         assert_eq!(put(&new, &own, &sum), Ok(()));
         assert_eq!((read(&own), read(&old)), (bytes, b"ours".to_vec()));
         assert!(!new.exists());
-    }
-
-    #[test]
-    fn commits_that_were_not_pulled_are_told_and_nothing_is_changed() {
-        let dir = tempfile::tempdir().unwrap();
-        let git = |folder: &Path, args: &[&str]| {
-            let who = ["-c", "user.name=Omi", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"];
-            let out = Command::new("git").args(who).args(args).current_dir(folder).output().unwrap();
-            assert!(out.status.success(), "{args:?}");
-        };
-        let (theirs, ours) = (dir.path().join("theirs"), dir.path().join("claude-hud"));
-        fs::create_dir_all(theirs.join("crates/claude-hud")).unwrap();
-        fs::write(theirs.join("crates/claude-hud/a"), "a").unwrap();
-        git(&theirs, &["init"]);
-        git(&theirs, &["add", "."]);
-        git(&theirs, &["commit", "-m", "first"]);
-        git(dir.path(), &["clone", "theirs", "claude-hud"]);
-        assert_eq!(beside(&dir.path().join("claude-hud.exe")), Some(ours.clone()), "the exe is beside its source");
-        assert_eq!(source(&dir.path().join("claude-hud.exe")), None, "but was not built in it");
-        for what in ["second", "third: a | b"] {
-            git(&theirs, &["commit", "--allow-empty", "-m", what]);
-        }
-        assert_eq!(commits(&ours), Some(vec![]), "not asked yet");
-        fetch(&ours);
-        let found = commits(&ours).unwrap();
-        assert_eq!(found.iter().map(|c| c.what.as_str()).collect::<Vec<_>>(), ["third: a | b", "second"]);
-        assert_eq!(found[0].who, "Omi");
-        git(&ours, &["merge", "--ff-only", "origin/main"]);
-        assert_eq!(commits(&ours), Some(vec![]), "pulled");
-        assert_eq!(commits(dir.path()), None, "no source");
     }
 
     #[test]

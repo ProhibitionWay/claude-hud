@@ -8,10 +8,10 @@ use crate::{
     intro,
     live::{self, Live},
     overview::{self, Row},
-    release::{self, Commit, Getting, News, Release},
-    secure::{Secure, Task},
+    release::{self, Getting, News, Release},
+    secure::{Place, Secure, Task},
     servers::{Ask, Server},
-    settings::{self, ASKS, Choices, Known, Page},
+    settings::{self, Choices, Known, Page},
     setup::{self, Now, Setup, Ways},
     theme, timed, turns, view,
 };
@@ -93,8 +93,6 @@ enum Msg {
     Released(Option<Release>),
     /// Some time has passed: ask again.
     Again,
-    /// Commits that are on GitHub and not in the source here.
-    Commits(Vec<Commit>),
     /// What came of "Get it now!".
     Got(release::Version, Result<(), String>),
     /// What came of the question for admin rights, for the tab with this key.
@@ -214,8 +212,8 @@ pub struct Project {
     left: bool,
     /// Said to Claude once it runs.
     first: Option<String>,
-    /// It came from somebody else: Claude asks before each change.
-    asks: bool,
+    /// It came from somebody else and has this number: Claude asks before each change.
+    asks: Option<u64>,
     /// `None`: not on screen yet since the start of the app, so nothing runs for it.
     pub app: Option<App>,
     /// Claude and the terminal have admin rights.
@@ -420,10 +418,6 @@ pub struct Window {
     pub newer: bool,
     /// Newer versions of its source.
     pub releases: News,
-    /// The thread that asks GitHub.
-    watching: Option<thread::Thread>,
-    /// On GitHub, and not pulled here.
-    pub commits: Vec<Commit>,
     /// The window had the focus in the last frame.
     focused: bool,
     /// The app closes for it, with the choice of the owner about Claude at the end of the app.
@@ -500,8 +494,6 @@ impl Window {
             frames_until_shot: 60,
             newer: false,
             releases: News::new(&base),
-            watching: None,
-            commits: Vec::new(),
             focused: false,
             renewing: None,
             touched: Instant::now(),
@@ -672,70 +664,29 @@ impl Window {
         });
     }
 
-    /// As often as it is set: the newest release, and commits in the source. It only tells of them.
-    fn watch_github(&mut self) {
-        let (tx, ctx, code) = (self.tx.clone(), self.ctx.clone(), self.base.code.clone());
-        let (every, at_once) = (self.releases.every.clone(), self.releases.at_once.clone());
-        let watching = thread::spawn(move || {
-            let (mut fetched, mut told) = (None::<Instant>, Vec::new());
+    /// Has the newest release asked for as often as it is set. The app only tells of it.
+    fn watch_github(&self) {
+        let (tx, ctx, every) = (self.tx.clone(), self.ctx.clone(), self.releases.every.clone());
+        thread::spawn(move || {
+            // The first time at once.
+            let mut asked = None::<Instant>;
             loop {
-                let wanted = at_once.swap(false, std::sync::atomic::Ordering::Relaxed);
-                let ask = wanted || fetched.is_none_or(|f| release::time_for(f.elapsed(), &every));
-                if ask {
-                    fetched = Some(Instant::now());
-                    code.iter().for_each(|c| release::fetch(c));
-                }
-                let now = if ask || !told.is_empty() { code.as_deref().and_then(release::commits) } else { None };
-                let news = now.filter(|now| *now != told);
-                if let Some(now) = &news {
-                    told.clone_from(now);
-                }
-                let messages = ask.then_some(Msg::Again).into_iter().chain(news.map(Msg::Commits));
-                for m in messages {
-                    if tx.send(m).is_err() {
+                if asked.is_none_or(|a| release::time_for(a.elapsed(), &every)) {
+                    asked = Some(Instant::now());
+                    if tx.send(Msg::Again).is_err() {
                         return;
                     }
                     ctx.request_repaint();
                 }
-                thread::park_timeout(release::LOOK);
+                thread::sleep(release::LOOK);
             }
         });
-        self.watching = Some(watching.thread().clone());
     }
 
-    /// "Check now": the release, and commits in the source.
+    /// "Check now".
     fn check_now(&mut self) {
         self.releases.check_now();
         self.ask_news();
-        if let Some(thread) = &self.watching {
-            thread.unpark();
-        }
-    }
-
-    /// Commits of others in the source of the app, for who works on it.
-    fn tell_commits(&self, ui: &mut Ui) {
-        const MOST: usize = 12;
-        let count = self.commits.len();
-        if count == 0 {
-            return;
-        }
-        let text = if count == 1 { "1 new commit".to_owned() } else { format!("{count} new commits") };
-        let r = ui.menu_button(RichText::new(text).color(theme::accent()), |ui| {
-            ui.set_max_width(520.0);
-            for c in self.commits.iter().take(MOST) {
-                ui.label(&c.what);
-                ui.label(RichText::new(format!("{}, {}", c.who, c.when)).small().color(theme::dim()));
-            }
-            if count > MOST {
-                ui.label(RichText::new(format!("and {} more", count - MOST)).color(theme::dim()));
-            }
-            ui.separator();
-            ui.label(
-                RichText::new("Nothing was pulled. Tell Claude in the claude-hud project when you want them")
-                    .color(theme::dim()),
-            );
-        });
-        r.response.on_hover_text("On GitHub, but not in the source of Claude HUD on this PC");
     }
 
     /// Asks whether a newer version of the app is released: when the app opens, when its window is chosen again, when another
@@ -980,7 +931,7 @@ impl Window {
             consoles,
             left: false,
             first: None,
-            asks: false,
+            asks: None,
             app: None,
             admin,
             raise: None,
@@ -1059,29 +1010,50 @@ impl Window {
         if let Some(p) = panes.flat_map(|p| &mut p.open).find(|p| same(&p.cwd, &cwd)) {
             match &mut p.app {
                 Some(app) => app.begin(words),
-                None => (p.first, p.asks) = (Some(words), false),
+                None => (p.first, p.asks) = (Some(words), None),
             }
         }
     }
 
-    /// Starts what came through Secure Chat and was approved and checked: a new conversation in a folder made for it.
+    /// The open projects a task of somebody else can run in. Not with admin rights.
+    fn places(&self) -> Vec<Place> {
+        let ours = self.base.store.0.as_deref().map(|d| plain(d) + "\\").unwrap_or_default();
+        let fits = |p: &&Project| !p.blank() && !p.admin && (ours.is_empty() || !plain(&p.cwd).starts_with(&ours));
+        let all = self.panes().flat_map(|p| &p.open).filter(fits);
+        all.map(|p| Place { name: p.name(), folder: p.cwd.clone() }).collect()
+    }
+
+    /// Starts what came through Secure Chat and was approved and checked: a new conversation in the project the owner chose, or in
+    /// a folder made for it.
     pub fn start_task(&mut self, task: &Task) -> Result<(), String> {
+        if let Some(folder) = &task.folder {
+            if !self.places().iter().any(|p| same(&p.folder, folder)) {
+                return Err("The project is not open any more, or has admin rights now.".into());
+            }
+            return self.begin_task(task, folder.clone());
+        }
         let cwd = self.base.store.0.as_ref().ok_or("There is no folder for settings")?.join(if task.practice {
             "Secure Chat practice"
         } else {
             "Secure Chat"
         });
         std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
-        let was = self.base.store.project(&cwd);
-        let choices = Choices { mode: Some(ASKS.into()), auto: Some(crate::autorun::Mode::Off), ..was };
-        // Without them it would start with more freedom than the owner was told.
-        self.base.store.keep_project(&cwd, &choices).map_err(|e| e.to_string())?;
+        self.begin_task(task, cwd)
+    }
+
+    fn begin_task(&mut self, task: &Task, cwd: PathBuf) -> Result<(), String> {
         self.open_folder(cwd.clone());
         let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
         let p = panes.flat_map(|p| &mut p.open).find(|p| same(&p.cwd, &cwd)).ok_or("The project did not open")?;
         match &mut p.app {
-            Some(app) => app.begin_asking(task.text.clone()),
-            None => (p.first, p.asks) = (Some(task.text.clone()), true),
+            _ if p.admin => {
+                return Err("This project has admin rights. A task of somebody else does not get them.".into());
+            }
+            Some(app) if app.claude_in_terminal() => {
+                return Err("Claude is open in the terminal of this project. Go back to the chat there first.".into());
+            }
+            Some(app) => app.begin_for_another(task.text.clone(), task.mark),
+            None => (p.first, p.asks) = (Some(task.text.clone()), Some(task.mark)),
         }
         Ok(())
     }
@@ -1234,7 +1206,10 @@ impl Window {
         app.share(&self.shared);
         app.update(self.versions.clone());
         if let Some(text) = p.first.take() {
-            if std::mem::take(&mut p.asks) { app.begin_asking(text) } else { app.begin(text) }
+            match p.asks.take() {
+                Some(task) => app.begin_for_another(text, task),
+                None => app.begin(text),
+            }
         }
         let drafts = self.base.again.as_mut().map(|a| &mut a.drafts);
         if let Some(drafts) = drafts
@@ -1614,7 +1589,6 @@ impl Window {
                     }
                 }
                 Msg::Again => self.ask_news(),
-                Msg::Commits(now) => self.commits = now,
                 Msg::Raised(key, told) => {
                     let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
                     if let Some(p) = panes.flat_map(|p| &mut p.open).find(|p| p.key == key) {
@@ -1787,7 +1761,6 @@ impl Window {
                         self.focus();
                     }
                     self.tell_news(ui);
-                    self.tell_commits(ui);
                     if self.newer {
                         let why = self.in_the_way();
                         let about = "A new version of Claude HUD is ready. The app closes and opens again; Claude goes on meanwhile";
@@ -2565,7 +2538,8 @@ impl Window {
         self.new_project(ui);
         self.rename(ui);
         if self.pane.secure {
-            return self.secure.ui(ui, &self.base.exe);
+            let places = self.places();
+            return self.secure.ui(ui, &self.base.exe, &places);
         }
         let (jarvis, narrow, short) = (self.pane.jarvis, self.pane.narrow, self.pane.short);
         let assets = self.pane.assets;
@@ -2696,16 +2670,19 @@ impl eframe::App for Window {
                 w.set_title();
             });
         }
+        let mut results = Vec::new();
         for pane in std::iter::once(&mut self.pane).chain(&mut self.others) {
             for p in &mut pane.open {
                 if let Some(app) = &mut p.app {
                     app.logic(ctx, pane.id);
+                    results.append(&mut app.results);
                     app.news &= pane.active != Some(p.key) || pane.secure;
                 }
             }
         }
         self.wake_timed();
         self.secure.switch(self.base.secure.is_some());
+        results.into_iter().for_each(|(task, text)| self.secure.result(task, text));
         self.secure.tick();
         if let Some(task) = self.secure.task() {
             let result = self.start_task(&task);

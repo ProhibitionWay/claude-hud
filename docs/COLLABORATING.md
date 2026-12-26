@@ -36,7 +36,10 @@ too. **For git, this file wins.** What does not apply to you is listed under "Di
 - Windows, Visual Studio Build Tools (C++) with a Windows SDK, Rust stable for MSVC (the owner has 1.100), Git, and Claude Code
   installed and signed in.
 - `git clone https://github.com/ProhibitionWay/claude-hud`, then `cargo build`, `cargo test`, `cargo run`.
-- Set your own name and email in git for this repo. Commits show both to everyone with access.
+- Set your account name and its no-reply address in git for this repo (`git config user.name`, `user.email`): it is public. **No real names and no private
+  addresses** anywhere: files, commit messages, notes, folder names. Write "the owner", "ProhibitionWay" or "OmicronVega".
+- Features of your user can go to `main` directly, once all checks pass (the owner, 2026-12-25). Before each release the owner's Claude does a short
+  check of design (all three looks) and safety, and says what has to change.
 
 **Differences on your PC**
 

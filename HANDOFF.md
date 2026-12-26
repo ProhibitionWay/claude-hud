@@ -6,10 +6,10 @@ without breaking.
 **Phase:** 1 to 5 and 3e of the plan are built, v0.57.0; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
 
 **The owner works on this app inside this app**: the session you are in may run in it. Never stop a `claude-hud.exe` or
-keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe C:\Users\owner\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
+keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
-1. The old email: OmicronVega's Claude rewrites the history. Push nothing to `origin` before they say it is done; then archive 2026-12-25, "Open".
+1. Check OmicronVega's fix of "When idle" (archive 2026-12-25, "Open"), then v0.58.0 if they say so.
 2. What the owner saw in the app. "Gaps found" in `docs/PARITY.md`, if the owner names one.
 
 ## Where things are (`crates/claude-hud/src`)

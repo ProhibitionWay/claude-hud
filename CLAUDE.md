@@ -57,7 +57,7 @@ Every turn re-reads the whole context, so cost = turns x context size. Never sav
   (local `repo.git`). Tag releases vX.Y.Z and bump the version. Every version
   also goes on GitHub's Releases page as an exe (owner, 2026-12-23): fetch, `git push origin main vX.Y.Z` (standing yes, for
   releases only; new commits of the collaborator: show them first), then `pwsh -File tools/release.ps1`. Roll back with `git revert` or by checking out a tag.
-  `origin` is on GitHub and public (owner, 2026-12-25; no email address in commits, only the no-reply one): never push there except for a release, or add another online remote, without asking.
+  `origin` is on GitHub and public (owner, 2026-12-25; no real names, no email address but the no-reply one): never push there except for a release, or add another online remote, without asking.
 - Stop only processes we started; check the parent first.
 - Secrets (passwords, tokens): never print them; move them as files.
 

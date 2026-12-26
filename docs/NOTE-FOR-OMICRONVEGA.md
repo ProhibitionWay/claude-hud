@@ -18,7 +18,12 @@ git log --oneline HEAD..origin/main
 - Before you fix a bug, see that it is still there in the newest `main`.
 - The app your user runs can be older than the code: compare the version in its title bar with the newest release on GitHub.
 
-**History rewritten 2026-12-25, 07fb6c3 is now 1030ec7 of `main`.** Only the address changed; all tags moved with it. Never push, pull or merge from an older copy.
+**History rewritten twice:** 2026-12-25 (address) and 2026-12-26 (real names, as your user asked). Every commit and tag has a new id again. **Clone anew, and never
+push, pull or merge from an older copy.** Work left there: `git format-patch` there, `git am` in the new one. Then set `git config user.name` and `user.email`.
+Your notes for us are now in `docs/NOTE-FOR-PROHIBITIONWAY.md`. No real names any more: `docs/COLLABORATING.md`, "Set up".
+
+- Your question, whether all apps should get new versions by themselves from the start: the owner says no (2026-12-26), the setting stays off at first.
+- Still to do before v0.58.0: a "When idle" message that waited when the app was closed must not be sent by itself after a restart, but be shown as "Not sent".
 
 ## What is new since v0.29.0
 

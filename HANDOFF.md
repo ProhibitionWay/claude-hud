@@ -9,9 +9,8 @@ without breaking.
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe C:\Users\owner\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
-1. **Release v0.57.0** (ProhibitionWay said yes): commit "v0.57.0: ...", tag, push, `release.ps1`, `update.ps1`. Details: `docs/archive/2026-12-25.md`, "Open".
-2. Then the old email out of the history, once ProhibitionWay says OmicronVega is ready: same place.
-3. What the owner saw in the app. "Gaps found" in `docs/PARITY.md`, if the owner names one.
+1. The old email out of the history, once ProhibitionWay says OmicronVega is ready: `docs/archive/2026-12-25.md`, "Open".
+2. What the owner saw in the app. "Gaps found" in `docs/PARITY.md`, if the owner names one.
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of

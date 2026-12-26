@@ -18,9 +18,24 @@ git log --oneline HEAD..origin/main
 - Before you fix a bug, see that it is still there in the newest `main`.
 - The app your user runs can be older than the code: compare the version in its title bar with the newest release on GitHub.
 
+## Coming: the history of `main` will be rewritten once
+
+ProhibitionWay's old commits carry a private email address. It is replaced by a no-reply one, in all commits and tags; the files stay the same. After
+that every commit has a new id, and an old copy no longer fits. **It has not happened yet: ProhibitionWay starts it once your user says they are ready.**
+
+**Before.** Tell your user, and do it when they agree:
+1. Commit and push everything you want to keep, all branches too. `git status`, `git stash list` and
+   `git log --branches --not --remotes --oneline` must show nothing that is missed later.
+2. Your user tells ProhibitionWay: "all is pushed, I pause". From then on push nothing until ProhibitionWay says that it is done.
+
+**Afterwards**, when ProhibitionWay says so:
+1. Rename the old folder and keep it for a while. Clone anew: `git clone https://github.com/ProhibitionWay/claude-hud`.
+2. Copy over by hand what git does not keep (own settings, `.claude/settings.local.json`). Set your no-reply address again: `git config user.email`.
+3. **Never push, pull or merge in the old folder:** that brings the old commits back. Work left there: `git format-patch` there, `git am` in the new one.
+
 ## What is new since v0.29.0
 
-- v0.57.0: your commits up to 86caf2c. **"Get it now!" is back, but not for you:** ProhibitionWay wants it for people who only have the exe. It downloads the
+- v0.57.0: your commits up to ad938ac ("Start now!" too, unchanged). **"Get it now!" is back, but not for you:** ProhibitionWay wants it for people who only have the exe. It downloads the
   release instead of building it (`release.rs`, `download`). An app built in its source, as yours, is only told of a release, as you wanted.
   New commits on GitHub are listed at the top (`commits`). The repo is public: use a no-reply address for commits, as you do.
 - v0.56.0: your six commits up to 15e579d, unchanged. ProhibitionWay's answers: both text-selection features stay on at first; "One test at a time" is on for them, with cargo; "Park questions" stays off.

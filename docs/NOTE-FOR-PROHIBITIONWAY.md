@@ -76,6 +76,16 @@ Both asked for by OmicronVega, nothing to choose. The clock button left of the m
 running, no open question, no waiting message and no timer for 10 seconds. A yellow hand with a number on a tab: so many questions wait there for
 "Ask me now" (`docs/AUTORUN.md`, "Parked questions").
 
+Done as you asked (2026-12-26): one that still waited when the app or its project was closed is "Not sent" when that opens again (`timed::missed`,
+`Window::was_closed`), and no project starts for it. A restart into a new version does not count, for Claude goes on meanwhile.
+
+## 2026-12-25: old parts of a conversation leave the memory
+
+Asked for by OmicronVega, on at first for everybody: the app and the keeper hold messages and pictures since the last 2 compactions (Settings, "Keep in
+memory of each conversation", each on its own, "All" is as before). Only the memory: Claude's files are not touched, and a button brings the earlier
+ones back. Measured with six long conversations, only loading them: 507 MB before, 27 MB now. In the keeper it counts from its next start
+(`docs/KEEPER.md`). If ProhibitionWay wants it off at first: `Keep::default` in `claude-link/src/keep.rs`, 0 and 0. A mention is enough.
+
 ## 2026-12-25: please ask ProhibitionWay: new versions by themselves, for everybody?
 
 OmicronVega would like all apps, also those that came as an exe, to get a new version by themselves. The setting "Get new versions of the app by

@@ -6,6 +6,7 @@ use crate::{
 };
 use claude_link::{
     Event,
+    keep::Keep,
     keeper::{Alone, Left, Order},
     request,
 };
@@ -23,10 +24,20 @@ pub fn decide(left: &Left) -> Box<dyn Alone> {
     left.lines.iter().for_each(|l| chat.apply(Event::parse(l)));
     chat.auto = Auto::back(left.about);
     chat.busy = left.busy;
-    Box::new(Lone { chat, about: left.about.clone() })
+    let mut lone = Lone { chat, about: left.about.clone() };
+    lone.trim();
+    Box::new(lone)
 }
 
 impl Lone {
+    /// Nobody looks at it here, but it takes the same memory.
+    fn trim(&mut self) {
+        let keep = Keep::read(&self.about["keep"]);
+        if self.chat.too_long(keep) {
+            self.chat.trim(keep);
+        }
+    }
+
     fn act(&mut self, what: Option<Do>) -> Vec<Order> {
         match what {
             None => Vec::new(),
@@ -45,6 +56,7 @@ impl Alone for Lone {
         let event = Event::parse(line);
         let moment = Moment::of(&event);
         self.chat.apply(event);
+        self.trim();
         let what = self.chat.steer(&moment);
         self.act(what)
     }

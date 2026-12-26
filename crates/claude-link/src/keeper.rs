@@ -6,6 +6,7 @@
 use crate::{
     Host, Options, admin,
     console::{Console, Past, Piece, Program, read_env},
+    keep::{self, Keep},
     pipe,
     session::{CREATE_NO_WINDOW, Process, Raw},
     tray::{Click, Doing, Status},
@@ -69,7 +70,7 @@ struct Held {
     process: Option<Process>,
     /// Counts the processes: what an old one still says is dropped.
     turn: u64,
-    /// What Claude said since it was started, without what is over.
+    /// What Claude said since it was started, without what is over and what the app wants out of memory (`keep.rs`).
     lines: Vec<String>,
     /// Settings the app made after the start, for a process that takes over.
     setup: Vec<Value>,
@@ -663,7 +664,11 @@ impl Held {
         let orders = self.alone.as_mut().map(|a| a.line(Some(&line)));
         // Before a new conversation takes over, which starts with none.
         if lasting(&line) {
+            let compacted = keep::compacted(&line);
             self.lines.push(line);
+            if compacted {
+                keep::trim(&mut self.lines, Keep::read(&self.about["keep"]));
+            }
         }
         self.follow(me, orders.unwrap_or_default());
     }

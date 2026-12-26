@@ -133,6 +133,16 @@ impl Select {
         self.back = Some(ui.interact(ui.clip_rect(), ui.unique_id().with("select"), Sense::DRAG));
     }
 
+    /// The units have other numbers now.
+    pub fn forget(&mut self) {
+        *self = Select { last_id: self.last_id, ..Select::default() };
+    }
+
+    /// Something is selected.
+    pub fn any(&self) -> bool {
+        self.from.is_some()
+    }
+
     /// The mouse is held to select.
     pub fn dragging(&self) -> bool {
         self.dragging

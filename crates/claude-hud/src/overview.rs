@@ -1,10 +1,6 @@
 //! All conversations of all tabs in one list, those that need the owner first. A click leads there.
 
-use crate::{
-    app::Sign,
-    chat::{Chat, Item},
-    theme, window,
-};
+use crate::{app::Sign, chat::Chat, theme, window};
 use claude_link::Ask;
 use eframe::egui::{self, Color32, RichText, Sense, TextStyle, Ui, vec2};
 
@@ -61,11 +57,7 @@ fn question(ask: &Ask) -> String {
 impl Chat {
     /// The first thing the owner said.
     pub fn title(&self) -> String {
-        let said = self.items.iter().find_map(|i| match i {
-            Item::User { text, .. } => text.lines().next().filter(|t| !t.is_empty()),
-            _ => None,
-        });
-        said.unwrap_or("Conversation").chars().take(80).collect()
+        self.said_first().unwrap_or_else(|| "Conversation".into())
     }
 }
 

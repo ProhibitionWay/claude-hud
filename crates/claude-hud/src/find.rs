@@ -61,6 +61,8 @@ pub enum Do {
     Look,
     /// Show or hide the list of chats in the side panel.
     List,
+    /// Load what is not in memory of this conversation.
+    Earlier,
 }
 
 #[derive(Default)]
@@ -131,6 +133,11 @@ impl Find {
         self.made = Some(now);
     }
 
+    /// More of the conversation is there: goes to the newest hit again.
+    pub fn again(&mut self) {
+        self.made = None;
+    }
+
     pub fn step(&mut self, by: i32) {
         if !self.hits.is_empty() {
             self.at = (self.at as i32 + by).rem_euclid(self.hits.len() as i32) as usize;
@@ -195,7 +202,8 @@ impl Find {
     }
 
     /// The row above the conversation. `list`: the side panel lists the chats.
-    pub fn bar(&mut self, ui: &mut Ui, list: bool) -> Option<Do> {
+    /// `earlier`: a part of the conversation is not in memory.
+    pub fn bar(&mut self, ui: &mut Ui, list: bool, earlier: bool) -> Option<Do> {
         let mut what = None;
         // Before the message field, where Escape stops Claude.
         if self.focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -233,6 +241,12 @@ impl Find {
                 let down = ui.add_enabled(any, egui::Button::new("⏷")).on_hover_text("Later (Shift+Enter)");
                 down.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, any, "Later"));
                 ui.label(RichText::new(count).color(theme::dim()));
+                if earlier && !self.text.trim().is_empty() {
+                    let about = "The older part of this conversation is not in memory. A click loads all of it and searches there too";
+                    if ui.button("Earlier messages too").on_hover_text(about).clicked() {
+                        what = Some(Do::Earlier);
+                    }
+                }
                 // Else the next Escape would not close the search but stop Claude.
                 self.want_focus |= up.clicked() || down.clicked();
                 if up.clicked() || on {

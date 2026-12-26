@@ -63,6 +63,9 @@ The owner of the app (same day): no question at each opening, but a switch per p
   Dropping one of the keeper's only lets go of it; `close` ends Claude.
 - **Coming back:** the keeper remembers Claude's lines since the start (without the parts of unfinished text) and how long the saved file was
   then. The app loads the file up to there and replays the lines.
+- **Old lines go** (`keep.rs`, 2026-12-25): at each compaction the keeper drops the messages from before the last few ones and blanks older
+  pictures, as many as `"keep"` in `about` says (`{"text", "pictures"}`, 0 = all; not told = nothing is dropped). Timer calls with their results,
+  open questions and the last `init` stay. A line `{"type":"hud_dropped"}` marks the place: the `Chat` that replays it knows that more is in the file.
 - **One brain at a time:** connected, the app decides (`Chat::steer`) and tells the keeper its `Auto` after each change. Alone, the
   keeper replays the lines into a `Chat` of its own and goes on with that `Auto`.
 - One app at a time has a conversation; a second window sees it as open elsewhere.
@@ -71,7 +74,7 @@ The owner of the app (same day): no question at each opening, but a switch per p
 
 - `Start.host: Option<Host>` (`main.rs`: `Host::of_this_user()`). `None` in most tests and with `--shot`: our own processes as before.
 - `--look-server` in `Start.tools` names the keeper's copy, else a conversation that goes on would lock the app's exe.
-- `about` is what the next window needs: `{"auto", "shown", "id", "bytes", "resume_at"}` for a conversation, `{"kind": "shell", "open"}` or
+- `about` is what the next window needs: `{"auto", "shown", "id", "bytes", "resume_at", "keep", "title"}` for a conversation (the title, because its first message may be dropped), `{"kind": "shell", "open"}` or
   `{"kind": "claude", "session"}` for a terminal. `App::tell_keeper` sends it when it has changed.
 - `App::come_back`: per conversation a thread loads the saved file up to `bytes` and calls `host.attach`. Until `Event::CaughtUp` the lines
   only fill the `Chat`: nothing is decided, no sign, no sound. The one with `shown` goes on screen, the others to `parked`.
@@ -93,6 +96,7 @@ The owner of the app (same day): no question at each opening, but a switch per p
   the pipe's JSON or pieces has to work with a keeper of the version before; add fields, don't change them.
 - Each open conversation keeps its Claude, about 220 to 280 MB, also while the app is closed (measured 2026-12-23).
 - New windows-sys features in `claude-link`: Authorization, FileSystem, IO, Pipes, Registry (a type `ShellExecuteExW` needs). No new crate.
+- Not checked: a real keeper that drops lines at a real compaction (only `keep.rs` by its unit test, and the app's side).
 - Not kept: notes of the app and results of `!command` that were only on screen. A `!command` that runs still ends with the app, so the
   cross asks then.
 - A permission question while the app is closed waits until it is open again: Claude stands still and can't send a notification itself.

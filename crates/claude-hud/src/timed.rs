@@ -63,6 +63,7 @@ pub fn read(store: &Store, project: &Path) -> Vec<Timed> {
             pictures: pictures.collect(),
             to: m["to"].as_str().map(str::to_owned),
             title: m["title"].as_str().unwrap_or_default().to_owned(),
+            problem: m["problem"].as_str().map(str::to_owned),
             ..Timed::default()
         })
     };
@@ -77,14 +78,36 @@ pub fn write(store: &Store, project: &Path, all: &[Timed]) -> io::Result<()> {
             _ => Ok(()),
         };
     }
-    let one = |m: &Timed| json!({"at": m.at, "idle": m.idle, "text": m.text, "pictures": m.pictures, "to": m.to, "title": m.title});
+    let one = |m: &Timed| {
+        // One with a time is judged by that time at the next start.
+        let problem = m.problem.as_ref().filter(|_| m.idle);
+        json!({"at": m.at, "idle": m.idle, "text": m.text, "pictures": m.pictures, "to": m.to, "title": m.title, "problem": problem})
+    };
     let all: Vec<Value> = all.iter().map(one).collect();
     Store::write(file, &json!({"folder": project.to_string_lossy(), "messages": all}))
 }
 
+/// The project was closed: what waited there until Claude is idle may no longer be right, so the owner decides.
+pub fn missed(store: &Store, project: &Path) -> io::Result<()> {
+    let mut all = read(store, project);
+    let waited: Vec<_> = all.iter_mut().filter(|m| m.idle && m.problem.is_none()).collect();
+    if waited.is_empty() {
+        return Ok(());
+    }
+    for m in waited {
+        m.problem = Some("The app or the project was closed before Claude was idle".into());
+    }
+    write(store, project, &all)
+}
+
 /// When the next one of a project that does not run is to be sent. It has to run to know whether its Claude is idle.
 pub fn next(store: &Store, project: &Path, now: u64) -> Option<u64> {
-    read(store, project).iter().map(|m| if m.idle { now } else { m.at }).filter(|at| at + LATE >= now).min()
+    let all = read(store, project);
+    all.iter()
+        .filter(|m| m.problem.is_none())
+        .map(|m| if m.idle { now } else { m.at })
+        .filter(|at| at + LATE >= now)
+        .min()
 }
 
 /// What the owner wrote as a time: `45m`, `1h 30m`, `14:30`, `2:30 pm`, `tomorrow 9:00`, `friday 9am`, `2027-01-31 09:00`.

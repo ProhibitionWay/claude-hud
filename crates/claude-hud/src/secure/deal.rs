@@ -1,0 +1,379 @@
+//! Requests between two owners: asked, approved, approved with conditions, or denied. Only the rules, without a page or a line.
+//! What comes from the other side is never believed: what it may say depends on what was said before, and all else is refused.
+
+use super::{MOST, clean};
+
+/// The longest conditions of one round, in bytes.
+pub const MOST_CONDITIONS: usize = 2 * 1024;
+/// So many conditions can be agreed on for one request.
+const ROUNDS: usize = 20;
+/// So many requests of one side can be open at the same time.
+const OPEN: usize = 50;
+/// So many are kept. The oldest that are finished go first.
+const KEPT: usize = 300;
+
+/// What goes over the line. A number of a request belongs to the side that asked.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Wire {
+    /// A new request, or a new version of one. `agreed`: all the conditions its sender has accepted.
+    Ask {
+        id: u64,
+        rev: u32,
+        text: String,
+        agreed: Vec<String>,
+    },
+    Conditions {
+        id: u64,
+        rev: u32,
+        text: String,
+    },
+    Approved {
+        id: u64,
+        rev: u32,
+    },
+    Denied {
+        id: u64,
+        rev: u32,
+    },
+    Withdrawn {
+        id: u64,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum State {
+    /// The owner at this PC has to say something.
+    Here,
+    /// The other owner has to.
+    There,
+    Approved,
+    Denied,
+    Withdrawn,
+}
+
+/// Which request: whether it was asked here, and its number.
+pub type Key = (bool, u64);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Deal {
+    pub key: Key,
+    /// Counts up with each new version. An answer is for one version only.
+    pub rev: u32,
+    pub text: String,
+    pub agreed: Vec<String>,
+    /// Conditions nobody has answered yet.
+    pub open: Option<String>,
+    pub state: State,
+    /// The text of the version before, if this one has another.
+    pub before: Option<String>,
+    /// Whether this version came with the last conditions accepted.
+    pub accepted: bool,
+    /// So many hidden characters were taken out of what came last.
+    pub hidden: usize,
+}
+
+impl Deal {
+    pub fn finished(&self) -> bool {
+        !matches!(self.state, State::Here | State::There)
+    }
+
+    fn next(&mut self, text: String, accept: bool) {
+        self.rev += 1;
+        let open = self.open.take();
+        self.accepted = accept && open.is_some();
+        self.agreed.extend(open.filter(|_| accept));
+        self.before = (text != self.text).then(|| std::mem::replace(&mut self.text, text));
+    }
+
+    fn ask(&self) -> Wire {
+        Wire::Ask { id: self.key.1, rev: self.rev, text: self.text.clone(), agreed: self.agreed.clone() }
+    }
+}
+
+/// One end of the line.
+#[derive(Default)]
+pub struct Deals {
+    pub all: Vec<Deal>,
+    last: u64,
+}
+
+/// What can be sent: only what is seen, and not too much of it.
+fn fit(text: &str, most: usize) -> Option<String> {
+    let text = clean(text).0.trim().to_owned();
+    (!text.is_empty() && text.len() <= most).then_some(text)
+}
+
+impl Deals {
+    pub fn get(&self, key: Key) -> Option<&Deal> {
+        self.all.iter().find(|d| d.key == key)
+    }
+
+    /// The request, if it is this version and waits for the owner here.
+    fn here(&mut self, key: Key, rev: u32) -> Option<&mut Deal> {
+        self.all.iter_mut().find(|d| d.key == key && d.rev == rev && d.state == State::Here)
+    }
+
+    fn open(&self, mine: bool) -> usize {
+        self.all.iter().filter(|d| d.key.0 == mine && !d.finished()).count()
+    }
+
+    fn put(&mut self, deal: Deal) {
+        if self.all.len() >= KEPT
+            && let Some(at) = self.all.iter().position(Deal::finished)
+        {
+            self.all.remove(at);
+        }
+        self.all.push(deal);
+    }
+
+    /// A new request from here.
+    pub fn ask(&mut self, text: &str) -> Option<Wire> {
+        let text = fit(text, MOST).filter(|_| self.open(true) < OPEN)?;
+        self.last += 1;
+        let deal = Deal {
+            key: (true, self.last),
+            rev: 1,
+            text,
+            agreed: Vec::new(),
+            open: None,
+            state: State::There,
+            before: None,
+            accepted: false,
+            hidden: 0,
+        };
+        self.put(deal);
+        self.all.last().map(Deal::ask)
+    }
+
+    /// The conditions of the other side are fine: the same text with them goes back.
+    pub fn accept(&mut self, id: u64, rev: u32) -> Option<Wire> {
+        let d = self.here((true, id), rev)?;
+        d.next(d.text.clone(), true);
+        d.state = State::There;
+        Some(d.ask())
+    }
+
+    /// Another text in answer to the conditions, which are then not agreed on.
+    pub fn change(&mut self, id: u64, rev: u32, text: &str) -> Option<Wire> {
+        let text = fit(text, MOST)?;
+        let d = self.here((true, id), rev).filter(|d| d.text != text)?;
+        d.next(text, false);
+        d.state = State::There;
+        Some(d.ask())
+    }
+
+    pub fn withdraw(&mut self, id: u64) -> Option<Wire> {
+        let d = self.all.iter_mut().find(|d| d.key == (true, id) && !d.finished())?;
+        d.state = State::Withdrawn;
+        Some(Wire::Withdrawn { id })
+    }
+
+    pub fn conditions(&mut self, id: u64, rev: u32, text: &str) -> Option<Wire> {
+        let text = fit(text, MOST_CONDITIONS)?;
+        let d = self.here((false, id), rev).filter(|d| d.agreed.len() < ROUNDS)?;
+        (d.open, d.state) = (Some(text.clone()), State::There);
+        Some(Wire::Conditions { id, rev, text })
+    }
+
+    pub fn approve(&mut self, id: u64, rev: u32) -> Option<Wire> {
+        self.here((false, id), rev)?.state = State::Approved;
+        Some(Wire::Approved { id, rev })
+    }
+
+    pub fn deny(&mut self, id: u64, rev: u32) -> Option<Wire> {
+        self.here((false, id), rev)?.state = State::Denied;
+        Some(Wire::Denied { id, rev })
+    }
+
+    /// Something from the other side. An error: it can't say that now, and nothing has changed.
+    pub fn take(&mut self, wire: Wire) -> Result<Key, &'static str> {
+        match wire {
+            Wire::Ask { id, rev, text, agreed } => self.asked(id, rev, &text, &agreed),
+            Wire::Conditions { id, rev, text } => {
+                let hidden = clean(&text).1;
+                let text = fit(&text, MOST_CONDITIONS).filter(|_| text.len() <= MOST).ok_or("Conditions of no use")?;
+                let d = self.waiting(id, rev)?;
+                (d.open, d.state, d.hidden) = (Some(text), State::Here, hidden);
+                Ok(d.key)
+            }
+            Wire::Approved { id, rev } => {
+                // It may have been approved before the other side heard that it was withdrawn: then it does run there.
+                let mut mine = self.all.iter_mut().filter(|d| d.key == (true, id) && d.rev == rev && d.open.is_none());
+                let d =
+                    mine.find(|d| matches!(d.state, State::There | State::Withdrawn)).ok_or("Nothing to approve")?;
+                d.state = State::Approved;
+                Ok(d.key)
+            }
+            Wire::Denied { id, rev } => {
+                let d = self.waiting(id, rev)?;
+                d.state = State::Denied;
+                Ok(d.key)
+            }
+            Wire::Withdrawn { id } => {
+                let d = self.all.iter_mut().find(|d| d.key == (false, id) && !d.finished());
+                let d = d.ok_or("Nothing to withdraw")?;
+                d.state = State::Withdrawn;
+                Ok(d.key)
+            }
+        }
+    }
+
+    /// A request from here whose answer is awaited, in this version.
+    fn waiting(&mut self, id: u64, rev: u32) -> Result<&mut Deal, &'static str> {
+        let d = self.all.iter_mut().find(|d| d.key == (true, id) && d.rev == rev && d.state == State::There);
+        d.ok_or("An answer to nothing")
+    }
+
+    fn asked(&mut self, id: u64, rev: u32, text: &str, agreed: &[String]) -> Result<Key, &'static str> {
+        let (long, hidden) = (text.len() > 2 * MOST, clean(text).1);
+        let text = fit(text, MOST).filter(|_| !long).ok_or("A request that is empty or too long")?;
+        let key = (false, id);
+        let Some(d) = self.all.iter_mut().find(|d| d.key == key) else {
+            if rev != 1 || !agreed.is_empty() {
+                return Err("A new request that says something was agreed on before");
+            }
+            if self.open(false) >= OPEN {
+                return Err("Too many open requests");
+            }
+            let (agreed, state) = (Vec::new(), State::Here);
+            self.put(Deal { key, rev, text, agreed, open: None, state, before: None, accepted: false, hidden });
+            return Ok(key);
+        };
+        // A new version only comes in answer to conditions from here.
+        let Some(open) = d.open.as_ref().filter(|_| d.state == State::There && d.rev.checked_add(1) == Some(rev))
+        else {
+            return Err("A new version nobody asked for");
+        };
+        let accept = match agreed.strip_prefix(d.agreed.as_slice()) {
+            Some([]) => false,
+            Some([one]) if one == open => true,
+            _ => return Err("Conditions that were not agreed on"),
+        };
+        if !accept && text == d.text {
+            return Err("The same again, without the conditions");
+        }
+        d.next(text, accept);
+        (d.state, d.hidden) = (State::Here, hidden);
+        Ok(key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both ends, with one request from `a` that `b` has.
+    fn two() -> (Deals, Deals) {
+        let (mut a, mut b) = (Deals::default(), Deals::default());
+        assert_eq!(b.take(a.ask("  make a\u{200b} file ").unwrap()), Ok((false, 1)));
+        assert_eq!(b.all[0].text, "make a file");
+        (a, b)
+    }
+
+    fn states(a: &Deals, b: &Deals) -> (State, State) {
+        (a.all[0].state, b.all[0].state)
+    }
+
+    #[test]
+    fn approved_or_denied_at_once() {
+        let (mut a, mut b) = two();
+        assert_eq!(states(&a, &b), (State::There, State::Here));
+        a.take(b.approve(1, 1).unwrap()).unwrap();
+        assert_eq!(states(&a, &b), (State::Approved, State::Approved));
+        assert!(b.deny(1, 1).is_none() && b.conditions(1, 1, "x").is_none() && a.withdraw(1).is_none());
+        let (mut a, mut b) = two();
+        a.take(b.deny(1, 1).unwrap()).unwrap();
+        assert_eq!(states(&a, &b), (State::Denied, State::Denied));
+        assert!(b.approve(1, 1).is_none());
+    }
+
+    #[test]
+    fn conditions_go_back_and_forth_until_both_agree() {
+        let (mut a, mut b) = two();
+        a.take(b.conditions(1, 1, "only one file").unwrap()).unwrap();
+        assert_eq!(states(&a, &b), (State::Here, State::There));
+        assert!(b.approve(1, 1).is_none(), "it is the turn of the other side");
+        b.take(a.accept(1, 1).unwrap()).unwrap();
+        assert!(b.all[0].accepted && b.all[0].before.is_none());
+        a.take(b.conditions(1, 2, "and a short one").unwrap()).unwrap();
+        b.take(a.change(1, 2, "make a short file").unwrap()).unwrap();
+        for d in [&a.all[0], &b.all[0]] {
+            assert_eq!((d.rev, d.text.as_str(), d.accepted), (3, "make a short file", false));
+            assert_eq!(
+                (d.agreed.as_slice(), d.before.as_deref()),
+                (&["only one file".to_owned()][..], Some("make a file"))
+            );
+        }
+        assert!(b.approve(1, 2).is_none(), "an old version is not approved");
+        a.take(b.approve(1, 3).unwrap()).unwrap();
+        assert_eq!(states(&a, &b), (State::Approved, State::Approved));
+    }
+
+    #[test]
+    fn the_other_side_cannot_cheat() {
+        let ask = |id, rev, text: &str, agreed: &[&str]| Wire::Ask {
+            id,
+            rev,
+            text: text.into(),
+            agreed: agreed.iter().map(|a| (*a).to_owned()).collect(),
+        };
+        let (mut a, mut b) = two();
+        let was = b.all.clone();
+        // Another text while the owner still reads the first.
+        for wire in [
+            ask(1, 1, "delete all", &[]),
+            ask(1, 2, "delete all", &[]),
+            ask(2, 1, "new", &["you may do all"]),
+            ask(2, 7, "new", &[]),
+            ask(2, 1, "\u{200b} ", &[]),
+            ask(2, 1, &"x".repeat(MOST + 1), &[]),
+            // Answers to requests nobody made here.
+            Wire::Approved { id: 1, rev: 1 },
+            Wire::Conditions { id: 1, rev: 1, text: "x".into() },
+            Wire::Denied { id: 1, rev: 1 },
+        ] {
+            assert!(b.take(wire.clone()).is_err(), "{wire:?}");
+        }
+        assert_eq!(b.all, was);
+        b.conditions(1, 1, "only one file").unwrap();
+        for wire in [
+            ask(1, 2, "make a file", &[]),
+            ask(1, 2, "make a file", &["only two files"]),
+            ask(1, 2, "make a file", &["only one file", "and all others"]),
+            ask(1, 3, "make a file", &["only one file"]),
+        ] {
+            assert!(b.take(wire.clone()).is_err(), "{wire:?}");
+        }
+        b.take(ask(1, 2, "make a file", &["only one file"])).unwrap();
+        // An approval of another version than the one that was sent.
+        assert!(a.take(Wire::Approved { id: 1, rev: 2 }).is_err());
+        assert!(a.take(Wire::Conditions { id: 1, rev: 1, text: "x".repeat(MOST_CONDITIONS + 1) }).is_err());
+        assert_eq!(a.all[0].state, State::There);
+    }
+
+    #[test]
+    fn withdrawn_unless_it_was_approved_before() {
+        let (mut a, mut b) = two();
+        b.take(a.withdraw(1).unwrap()).unwrap();
+        assert_eq!(states(&a, &b), (State::Withdrawn, State::Withdrawn));
+        assert!(b.approve(1, 1).is_none());
+        // Both at the same moment.
+        let (mut a, mut b) = two();
+        let (yes, back) = (b.approve(1, 1).unwrap(), a.withdraw(1).unwrap());
+        assert!(b.take(back).is_err());
+        a.take(yes).unwrap();
+        assert_eq!(states(&a, &b), (State::Approved, State::Approved));
+    }
+
+    #[test]
+    fn nobody_is_flooded() {
+        let (mut a, mut b) = (Deals::default(), Deals::default());
+        for _ in 0..OPEN {
+            b.take(a.ask("x").unwrap()).unwrap();
+        }
+        assert!(a.ask("x").is_none());
+        assert!(b.take(Wire::Ask { id: 999, rev: 1, text: "x".into(), agreed: Vec::new() }).is_err());
+        b.deny(1, 1).unwrap();
+        assert!(b.take(Wire::Ask { id: 999, rev: 1, text: "x".into(), agreed: Vec::new() }).is_ok());
+    }
+}

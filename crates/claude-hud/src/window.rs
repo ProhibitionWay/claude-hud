@@ -9,9 +9,9 @@ use crate::{
     live::{self, Live},
     overview::{self, Row},
     release::{self, Commit, Getting, News, Release},
-    secure::Secure,
+    secure::{Secure, Task},
     servers::{Ask, Server},
-    settings::{self, Choices, Known, Page},
+    settings::{self, ASKS, Choices, Known, Page},
     setup::{self, Now, Setup, Ways},
     theme, timed, turns, view,
 };
@@ -214,6 +214,8 @@ pub struct Project {
     left: bool,
     /// Said to Claude once it runs.
     first: Option<String>,
+    /// It came from somebody else: Claude asks before each change.
+    asks: bool,
     /// `None`: not on screen yet since the start of the app, so nothing runs for it.
     pub app: Option<App>,
     /// Claude and the terminal have admin rights.
@@ -963,6 +965,7 @@ impl Window {
             consoles,
             left: false,
             first: None,
+            asks: false,
             app: None,
             admin,
             raise: None,
@@ -1041,9 +1044,27 @@ impl Window {
         if let Some(p) = panes.flat_map(|p| &mut p.open).find(|p| same(&p.cwd, &cwd)) {
             match &mut p.app {
                 Some(app) => app.begin(words),
-                None => p.first = Some(words),
+                None => (p.first, p.asks) = (Some(words), false),
             }
         }
+    }
+
+    /// Starts what came through Secure Chat and was approved and checked: a new conversation in a folder made for it.
+    pub fn start_task(&mut self, task: &Task) -> Result<(), String> {
+        let cwd = self.base.store.0.as_ref().ok_or("There is no folder for settings")?.join("Secure Chat practice");
+        std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
+        let was = self.base.store.project(&cwd);
+        let choices = Choices { mode: Some(ASKS.into()), auto: Some(crate::autorun::Mode::Off), ..was };
+        // Without them it would start with more freedom than the owner was told.
+        self.base.store.keep_project(&cwd, &choices).map_err(|e| e.to_string())?;
+        self.open_folder(cwd.clone());
+        let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
+        let p = panes.flat_map(|p| &mut p.open).find(|p| same(&p.cwd, &cwd)).ok_or("The project did not open")?;
+        match &mut p.app {
+            Some(app) => app.begin_asking(task.text.clone()),
+            None => (p.first, p.asks) = (Some(task.text.clone()), true),
+        }
+        Ok(())
     }
 
     /// Has Windows ask for admin rights for this tab, which then starts. Only after a click of the owner.
@@ -1194,7 +1215,7 @@ impl Window {
         app.share(&self.shared);
         app.update(self.versions.clone());
         if let Some(text) = p.first.take() {
-            app.begin(text);
+            if std::mem::take(&mut p.asks) { app.begin_asking(text) } else { app.begin(text) }
         }
         let drafts = self.base.again.as_mut().map(|a| &mut a.drafts);
         if let Some(drafts) = drafts
@@ -1742,7 +1763,7 @@ impl Window {
                     if r.on_hover_text(about).clicked() {
                         self.pane.overview = !self.pane.overview;
                     }
-                    if self.base.secure.is_some() && secure_tab(ui, self.pane.secure, self.secure.unread()).clicked() {
+                    if self.base.secure.is_some() && secure_tab(ui, self.pane.secure, self.secure.waiting()).clicked() {
                         self.pane.secure = !self.pane.secure;
                         self.focus();
                     }
@@ -2261,8 +2282,8 @@ impl Window {
                     self.base.secure = secure.then_some(false);
                     self.pane.secure &= secure;
                 }
-                let text = "Messages with one person you know and their Claude. You read each one first, and only a Claude without tools, \
-                            files or internet gets it. So far only with a practice partner.";
+                let text = "Requests between you and one person you know. You approve, set conditions or deny, and a Claude without tools, \
+                            files or internet checks each one. So far only with a practice partner.";
                 ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
                 ui.checkbox(&mut self.base.self_update, "Get new versions of the app by itself");
@@ -2659,6 +2680,10 @@ impl eframe::App for Window {
         }
         self.wake_timed();
         self.secure.tick();
+        if let Some(task) = self.secure.task() {
+            let result = self.start_task(&task);
+            self.secure.started(&task, result);
+        }
         self.sync();
         self.tell_admin();
         if ctx.input(|i| !i.events.is_empty()) {
@@ -2810,9 +2835,9 @@ fn ghost(ui: &mut Ui, name: &str, width: f32) {
 }
 
 /// The tab of "Secure Chat", with a lock that is closed.
-fn secure_tab(ui: &mut Ui, on: bool, unread: usize) -> egui::Response {
-    let name = if unread > 0 { format!("Secure Chat ({unread})") } else { "Secure Chat".to_owned() };
-    let color = if unread > 0 { theme::warn() } else { ui.visuals().text_color() };
+fn secure_tab(ui: &mut Ui, on: bool, waiting: usize) -> egui::Response {
+    let name = if waiting > 0 { format!("Secure Chat ({waiting})") } else { "Secure Chat".to_owned() };
+    let color = if waiting > 0 { theme::warn() } else { ui.visuals().text_color() };
     let text = egui::WidgetText::from(RichText::new(&name).color(color));
     let text = text.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Button);
     let (rect, r) = ui.allocate_exact_size(vec2(text.size().x + 38.0, TAB.y), Sense::click());
@@ -2828,7 +2853,7 @@ fn secure_tab(ui: &mut Ui, on: bool, unread: usize) -> egui::Response {
     let bow = [(-3.0, -1.0), (-3.0, -4.0), (-1.6, -5.8), (1.6, -5.8), (3.0, -4.0), (3.0, -1.0)];
     paint.line(bow.iter().map(|b| at + vec2(b.0, b.1)).collect(), line);
     paint.galley(egui::pos2(rect.left() + 28.0, rect.center().y - text.size().y / 2.0), text, color);
-    r.on_hover_text("Messages with one person you know and their Claude")
+    r.on_hover_text("Requests between you and one person you know")
 }
 
 fn hand(paint: &egui::Painter, at: Pos2, size: f32, color: egui::Color32) {

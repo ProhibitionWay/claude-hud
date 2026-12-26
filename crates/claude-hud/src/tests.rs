@@ -7055,6 +7055,87 @@ fn saved_questions_are_counted_and_asked_at_a_click() {
 }
 
 #[test]
+fn saved_questions_are_asked_once_claude_is_idle_if_the_owner_wants_that() {
+    let later = |q: &str| json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":format!("ASK LATER: {q}")}]}});
+    let asks = |chat: &mut Chat| match chat.idle_asks() {
+        Some(Do::Send(text)) => Some(text),
+        _ => None,
+    };
+    let mut chat = left_alone();
+    (chat.auto.park, chat.auto.away) = (Park::Always, Some(false));
+    happens(&mut chat, &later("Red?"));
+    chat.busy = false;
+    chat.auto.idle_before(60);
+    assert_eq!(asks(&mut chat), None, "not without the click");
+    chat.auto.ask_when_idle(true);
+    // It counts from the moment nothing goes on.
+    chat.busy = true;
+    assert_eq!(asks(&mut chat), None);
+    chat.auto.idle_before(60);
+    assert_eq!(asks(&mut chat), None, "at work");
+    chat.busy = false;
+    assert_eq!(asks(&mut chat), None, "just stopped");
+    // One that comes after the click is asked with the others. All of it survives a restart, beside an older keeper too.
+    happens(&mut chat, &later("Wide?"));
+    let mut old = chat.auto.written();
+    assert!(Auto::read(&old).asks_when_idle());
+    old.as_object_mut().unwrap().remove("when_idle");
+    chat.auto = Auto::back(&json!({"auto": old, "questions": chat.auto.beside()}));
+    chat.busy = false;
+    chat.auto.idle_before(11);
+    let text = asks(&mut chat).unwrap();
+    assert!(text.ends_with("- Red?\n- Wide?") && chat.busy, "{text}");
+    // Once only.
+    happens(&mut chat, &later("Which port?"));
+    chat.busy = false;
+    chat.auto.idle_before(60);
+    assert!(!chat.auto.asks_when_idle() && asks(&mut chat).is_none());
+
+    // Else the end of a turn asks, also while something still runs.
+    for wanted in [false, true] {
+        let mut chat = auto(Mode::Compact);
+        happens(&mut chat, &later("Red?"));
+        chat.auto.ask_when_idle(wanted);
+        let sent = happens(&mut chat, &json!({"type":"result","terminal_reason":"completed","result":"Done."}));
+        assert_eq!(sent.is_some_and(|t| t.contains("- Red?")), !wanted);
+        assert_eq!(chat.auto.saved().len(), usize::from(wanted));
+    }
+}
+
+#[test]
+fn ask_me_when_idle_stays_pressed_until_claude_is_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: answering(dir.path()), cwd: dir.path().into(), ..Start::default() });
+    w.state_mut().say("Hello".into());
+    wait(&mut w, |a| !a.chat.busy && !texts(&a.chat).is_empty());
+    let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"ASK LATER: Red?"}]}});
+    w.state_mut().chat.apply(Event::parse(&later.to_string()));
+    w.state_mut().chat.busy = true;
+    w.run_steps(12);
+    for on in [true, false, true] {
+        w.get_by_label("Ask me when idle").click();
+        w.run_steps(12);
+        assert_eq!(w.state().chat.auto.asks_when_idle(), on);
+    }
+    assert!(!w.state().chat.auto.saved().is_empty());
+    w.state_mut().chat.busy = false;
+    w.run_steps(3);
+    assert!(!w.state().chat.auto.saved().is_empty(), "it may be a gap between two steps");
+    w.state_mut().chat.auto.idle_before(11);
+    wait(&mut w, |a| {
+        a.chat.auto.saved().is_empty() && !a.chat.busy && answers(&a.chat).contains(&"answer 2".to_owned())
+    });
+    // Idle already: at once.
+    w.state_mut().chat.apply(Event::parse(&later.to_string().replace("Red", "Wide")));
+    w.run_steps(12);
+    w.get_by_label("Ask me when idle").click();
+    w.run_steps(2);
+    assert!(w.state().chat.auto.saved().is_empty());
+    wait(&mut w, |a| !a.chat.busy);
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(5));
+}
+
+#[test]
 fn a_saved_conversation_is_searched_for_what_was_said() {
     let dir = tempfile::tempdir().unwrap();
     let (cwd, file) = (dir.path().join("one"), dir.path().join("abc.jsonl"));

@@ -351,6 +351,10 @@ pub struct Auto {
     told_ask: bool,
     /// Questions that could wait, until Claude is told to ask them.
     later: Vec<String>,
+    /// The owner clicked "Ask me when idle": they are asked once nothing goes on.
+    when_idle: bool,
+    /// Since when nothing goes on, while they wait for that.
+    idle_since: Option<Instant>,
     /// The owner said something since it last went on by itself: a good time to ask.
     present: bool,
     /// Claude asked with the tool in this turn.
@@ -419,6 +423,8 @@ impl Default for Auto {
             told_agents: false,
             told_ask: false,
             later: Vec::new(),
+            when_idle: false,
+            idle_since: None,
             present: false,
             prompted: false,
             asked_again: false,
@@ -485,7 +491,7 @@ impl Auto {
         });
         // One `json!` can't hold more.
         let away = json!({"park": self.park.written(), "short_rounds": self.short_rounds, "kept_back": self.kept_back, "sent_on": self.sent_on, "meanwhile": self.meanwhile, "rests": self.rests,
-            "asking": self.asking});
+            "asking": self.asking, "when_idle": self.when_idle});
         if let (Some(all), Value::Object(away)) = (all.as_object_mut(), away) {
             all.extend(away);
         }
@@ -514,6 +520,7 @@ impl Auto {
             rests: on("rests"),
             short_rounds: small("short_rounds").unwrap_or_default(),
             asking: small("asking").unwrap_or_default(),
+            when_idle: on("when_idle"),
             check: v["check"].as_u64().unwrap_or(CHECK),
             look_at: v["look_at"].as_u64(),
             looks: v["looks"].as_u64().unwrap_or_default(),
@@ -552,7 +559,7 @@ impl Auto {
 
     /// What a keeper from before the questions drops from [`Auto::written`]. It hands back untouched what stands beside.
     pub fn beside(&self) -> Value {
-        json!({"told_ask": self.told_ask, "later": self.later, "rests": self.rests})
+        json!({"told_ask": self.told_ask, "later": self.later, "rests": self.rests, "when_idle": self.when_idle})
     }
 
     /// As [`Auto::read`], from all that the keeper hands back.
@@ -665,6 +672,7 @@ impl Auto {
             return None;
         }
         (self.asking, self.kept_back, self.sent_on) = (1, false, None);
+        (self.when_idle, self.idle_since) = (false, None);
         let list: Vec<String> = self.later.drain(..).map(|q| format!("- {q}")).collect();
         Some(format!("{TAG} {ASK_NOW}\n{}", list.join("\n")))
     }
@@ -676,10 +684,41 @@ impl Auto {
         Some(text)
     }
 
+    /// They wait until nothing goes on.
+    pub fn asks_when_idle(&self) -> bool {
+        self.when_idle && !self.later.is_empty()
+    }
+
+    /// The owner clicked "Ask me when idle", or took it back.
+    pub fn ask_when_idle(&mut self, on: bool) {
+        (self.when_idle, self.idle_since) = (on, None);
+    }
+
+    /// How long until they are asked, if nothing goes on now. Long enough, so that it is no gap between two steps.
+    pub fn idle_left(&mut self, rests: bool) -> Option<Duration> {
+        const REST: Duration = Duration::from_secs(10);
+        if !rests || !self.asks_when_idle() {
+            self.idle_since = None;
+            return None;
+        }
+        Some(REST.saturating_sub(self.idle_since.get_or_insert_with(Instant::now).elapsed()))
+    }
+
+    /// A server that stays open is nothing to wait for.
+    pub fn only_stays(&self, tasks: &[Task]) -> bool {
+        tasks.iter().all(|t| self.stays.contains(&t.id))
+    }
+
+    #[cfg(test)]
+    pub fn idle_before(&mut self, seconds: u64) {
+        self.idle_since = Instant::now().checked_sub(Duration::from_secs(seconds));
+    }
+
     /// Claude was told to ask these. A conversation read from its file collects them all again, also those asked long ago.
     pub fn told(&mut self, text: &str) {
         if let Some((_, list)) = text.split_once(ASK_NOW) {
             self.later.retain(|q| !list.lines().any(|l| l.strip_prefix("- ") == Some(q)));
+            self.when_idle &= !self.later.is_empty();
         } else if text.contains(PARKED)
             && let Some((_, list)) = text.split_once(KEPT)
         {
@@ -724,6 +763,7 @@ impl Auto {
         }
         if !self.always() && questions.iter().all(|q| self.later.contains(q)) {
             self.later.retain(|q| !questions.contains(q));
+            self.when_idle &= !self.later.is_empty();
             return None;
         }
         for q in questions {
@@ -1053,7 +1093,10 @@ impl Auto {
             if time {
                 self.returned = None;
             }
-            if time && let Some(text) = self.ask_now() {
+            if time
+                && !self.when_idle
+                && let Some(text) = self.ask_now()
+            {
                 return Some(Step::Say(text));
             }
         }

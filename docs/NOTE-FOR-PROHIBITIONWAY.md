@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: "Ask me when idle"
+
+Beside "Ask me now", asked for by OmicronVega, nothing to choose: the questions for later come by themselves once Claude has nothing left running for
+10 seconds. A second click takes it back (`docs/AUTORUN.md`, "Parked questions").
+
 ## 2026-12-26: Secure Chat: Enter sends, the tab blinks, the page comes back
 
 Small things OmicronVega wished for: Enter sends (Shift+Enter makes a new line), the tab blinks until its owner has looked at something new, and the page and an

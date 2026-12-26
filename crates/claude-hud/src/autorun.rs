@@ -29,6 +29,9 @@ const RESET: &str = "The usage limit stopped you and has now reset. Go on exactl
 const REOPENED: &str = "The user clicked Continue: Auto-Run goes on in this conversation. The app may have been closed in the meantime, \
     so first check what is half done and what no longer runs, then go on with the next step.";
 
+const WENT_OVER: &str = "The app went over into a new version and had to start you again: what you ran in the background may have ended \
+    with that. Auto-Run goes on: first check what is half done and what no longer runs, then go on with the next step.";
+
 const WARN: &str = "The context limit of this conversation is reached. Bring the current step to a safe point (finish or revert \
     a half-done edit), start nothing new, and end your turn. The app then compacts the conversation and you go on here.";
 
@@ -867,6 +870,12 @@ impl Auto {
         self.with_news(REOPENED)
     }
 
+    /// The app itself was the reason that it stands.
+    pub fn went_over(&mut self) -> String {
+        self.spoken();
+        self.with_news(WENT_OVER)
+    }
+
     fn with_news(&mut self, text: &str) -> String {
         format!("{TAG} {text}{}", self.news().map(|n| format!("\n\n{n}")).unwrap_or_default())
     }
@@ -1085,6 +1094,11 @@ impl Auto {
         }
         say(&format!("{GO_ON} {}", ends()))
     }
+}
+
+/// The last line says that the work is done or waits for the owner.
+pub fn has_stopped(text: &str) -> bool {
+    text.trim_end().lines().last().is_some_and(|l| l.contains(DONE) || l.contains(WAITING))
 }
 
 fn say(text: &str) -> Option<Step> {

@@ -406,6 +406,22 @@ impl Chat {
         self.stopped() && self.asks.is_empty() && self.waiting.is_empty() && !timer
     }
 
+    /// Something was said here or still runs, so Claude is not ended with the window. After long work by itself nothing the
+    /// owner said may be in memory any more.
+    pub fn begun(&self) -> bool {
+        self.earlier || self.busy || !self.tasks.is_empty() || self.items.iter().any(|i| matches!(i, Item::User { .. }))
+    }
+
+    /// Read from its file after the app went over into a new version: Auto-Run was at work here, and neither done nor stopped.
+    pub fn was_at_work(&self) -> bool {
+        let said = |i: &&Item| matches!(i, Item::Text(_) | Item::User { .. });
+        match self.items.iter().rfind(said) {
+            Some(Item::Text(text)) => self.auto.mode.runs() && !autorun::has_stopped(text),
+            Some(Item::User { text, .. }) => self.auto.mode.runs() && !text.starts_with("[Request interrupted"),
+            _ => false,
+        }
+    }
+
     /// Nothing would be lost if this Claude process ended now and another one went on.
     pub fn idle(&self) -> bool {
         // Its timers live in the process.

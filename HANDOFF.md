@@ -6,7 +6,7 @@ without breaking.
 **Phase:** 1 to 5 and 3e of the plan are built, v0.55.0; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
 
 **The owner works on this app inside this app**: the session you are in may run in it. Never stop a `claude-hud.exe` or
-keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe C:\Users\owner\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) also restarts the app (else it does so itself, Claude goes on).
+keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe C:\Users\owner\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
 1. **What the owner saw** in the app comes first.
@@ -50,7 +50,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe C:\
 
 ## Known gaps
 - Terminal tests time out on a busy PC (a game): `cargo test -- --test-threads=4`. Leftovers: `docs/archive/2026-12-24.md`.
-- Archive 2026-12-23, "Handoff, v0.19.0", v0.34.0.
+- Archive 2026-12-23, "Handoff, v0.19.0", v0.34.
 
 ## Open questions (for the owner)
 - Which screens next: plugins, hooks, memory, export?

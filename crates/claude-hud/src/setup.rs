@@ -167,7 +167,9 @@ impl Setup {
                 ui.label(match (&self.exe, &self.asked) {
                     (None, _) => "Claude is being installed. The installer can be silent for some minutes.",
                     (_, Some(_)) => "Looking whether you are signed in",
-                    _ => "Go on in your browser. If it shows a code, copy it and paste it here with Ctrl+V, then Enter.",
+                    _ => {
+                        "Go on in your browser. If it shows a code, copy it and paste it here with Ctrl+V, then Enter."
+                    }
                 });
             });
         }
@@ -177,7 +179,8 @@ impl Setup {
             if stop && ui.button(RichText::new("Stop").color(theme::bad())).clicked() {
                 (self.screen, self.asked) = (None, None);
             }
-            if ui.button("Not now").on_hover_text("Opens the app. This page comes back when Claude is needed").clicked() {
+            if ui.button("Not now").on_hover_text("Opens the app. This page comes back when Claude is needed").clicked()
+            {
                 now = Now::Closed;
             }
         });

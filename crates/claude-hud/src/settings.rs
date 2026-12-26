@@ -8,6 +8,7 @@ use crate::{
     autorun::{self, Auto, Mode, Park},
     chat::Detail,
     checks::{self, Checks},
+    live::Live,
     options::Options,
     rules::{self, Rules},
     servers::{self, Server},
@@ -318,6 +319,19 @@ impl Store {
 
     pub fn keep_direct3d(&self, on: bool) -> io::Result<()> {
         Store::write(self.drawing_file(), &json!({"direct3d": on}))
+    }
+
+    fn live_file(&self) -> Option<PathBuf> {
+        Some(self.0.as_ref()?.join("queue.json"))
+    }
+
+    /// What was chosen for the queue of tests and builds.
+    pub fn live(&self) -> Live {
+        Store::read(self.live_file()).map(|v| Live::read(&v)).unwrap_or_default()
+    }
+
+    pub fn keep_live(&self, live: &Live) -> io::Result<()> {
+        Store::write(self.live_file(), &live.written())
     }
 
     /// Projects with settings, which can be some that Claude was never used in.
@@ -771,7 +785,13 @@ pub fn on_off(on: bool) -> &'static str {
 }
 
 /// A long part of the page: closed until it is wanted.
-fn section<R>(ui: &mut Ui, id: &str, title: String, open: Option<bool>, body: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+pub fn section<R>(
+    ui: &mut Ui,
+    id: &str,
+    title: String,
+    open: Option<bool>,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> Option<R> {
     let title = RichText::new(title).color(theme::accent());
     egui::CollapsingHeader::new(title).id_salt(id).open(open).show_unindented(ui, body).body_returned
 }

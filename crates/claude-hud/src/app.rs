@@ -3215,7 +3215,19 @@ impl App {
         let here = crate::window::plain(&self.start.cwd);
         let Some(height) = queue::height(&self.queue, ui.available_height() - 165.0) else { return };
         let panel = Panel::bottom("queue").resizable(false).frame(egui::Frame::NONE).exact_size(height);
-        panel.show(ui, |ui| queue::show(ui, &self.queue, &here));
+        let Some(act) = panel.show(ui, |ui| queue::show(ui, &self.queue, &here)).inner else { return };
+        queue::apply(&mut self.queue, &act);
+        let live = queue::ranked(&self.queue.live, &act);
+        self.queue_reads = true;
+        let store = self.start.store.clone();
+        self.background(move || {
+            if let queue::Act::Put(project, before) = &act {
+                turns::put(&store, project, before.as_deref());
+            }
+            // If it can't be kept, the list shows the old order again.
+            live.iter().for_each(|live| drop(turns::choose(&store, live)));
+            Msg::Queue(turns::look(&store))
+        });
     }
 
     /// What Claude does right now, as a picture.
@@ -3314,6 +3326,11 @@ impl App {
         let text = RichText::new(format!("Claude {}", self.version())).small().color(theme::dim());
         let line = egui::UiBuilder::new().max_rect(version).layout(Layout::left_to_right(Align::Center));
         ui.scope_builder(line, |ui| ui.add(egui::Label::new(text).truncate()).on_hover_text(about));
+    }
+
+    #[cfg(test)]
+    pub fn queue_names(&self) -> Vec<&str> {
+        self.queue.waiting.iter().map(|r| r.name.as_str()).collect()
     }
 
     /// This queue, and no look at the real one.

@@ -3,7 +3,10 @@
 use claude_link::{children, is_running};
 use claude_media::Desk;
 use serde_json::json;
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 #[test]
 fn nothing_is_left_behind() {
@@ -19,7 +22,11 @@ fn nothing_is_left_behind() {
     // The helper, the program and what the program started.
     assert!(all.len() >= 3, "{all:?}");
     drop(desk);
-    std::thread::sleep(Duration::from_millis(300));
-    all.retain(|p| is_running(*p));
+    // Told to end, a program can take a moment to go on a busy PC. One that was forgotten never goes.
+    let end = Instant::now() + Duration::from_secs(10);
+    while !all.is_empty() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(50));
+        all.retain(|p| is_running(*p));
+    }
     assert_eq!(all, [0u32; 0]);
 }

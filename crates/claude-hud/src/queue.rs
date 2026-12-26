@@ -1,10 +1,12 @@
 //! The small list above the mascot: which project tests or builds, and who waits for it (`turns.rs`).
 
 use crate::{
+    live::{Live, RANKS, Times},
     theme,
     turns::{Queue, Row},
 };
-use eframe::egui::{self, Align, Layout, RichText, Ui};
+use claude_link::clock as time_of_day;
+use eframe::egui::{self, Align, Layout, RichText, Sense, Ui};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// So often the queue is looked at.
@@ -12,11 +14,19 @@ pub const EVERY: Duration = Duration::from_secs(5);
 const LINE: f32 = 17.0;
 const MARGIN: f32 = 6.0;
 
+/// What the owner does with it.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    /// This project goes before that one, or behind all.
+    Put(String, Option<String>),
+    Rank(String, i64),
+}
+
 /// The height it needs. `None`: nobody is there, or there is no room for it.
 pub fn height(queue: &Queue, room: f32) -> Option<f32> {
     let rows = queue.at_work.len() + queue.waiting.len();
-    let height = (rows + 1) as f32 * LINE + 2.0 * MARGIN;
-    (rows > 0 && height <= room).then_some(height)
+    let height = (rows.max(1) + 1) as f32 * LINE + 2.0 * MARGIN;
+    (!queue.live.hidden && (rows > 0 || queue.live.empty) && height <= room).then_some(height)
 }
 
 /// A running clock.
@@ -45,8 +55,35 @@ fn place(n: usize) -> String {
     format!("{n}{end}")
 }
 
+/// The time of one that is at work or waits.
+fn time(r: &Row, at_work: bool, times: Times, now: u64) -> String {
+    let so_far = r.since.map(|s| now.saturating_sub(s));
+    let so_far_text = so_far.map(clock).unwrap_or_default();
+    let day = |at: u64| time_of_day::local(at).map(time_of_day::shown).unwrap_or_default();
+    // At least so long, if something before it has no estimate.
+    let least = |s: u64, more: bool| if more { format!("{}+", about(s)) } else { about(s) };
+    match (times, at_work, r.usual) {
+        (Times::Off, false, _) => String::new(),
+        (Times::Task, true, Some(usual)) => format!("{so_far_text} of {}", about(usual)),
+        (Times::Task, false, usual) => usual.map_or_else(|| "no data".into(), about),
+        (Times::Finish, true, Some(_)) if !r.more => about(r.left),
+        (Times::Start, true, _) => r.since.map(day).unwrap_or_default(),
+        (_, true, _) | (Times::Waited, ..) => so_far_text,
+        (Times::Wait | Times::Finish, false, _) if r.next => "now".into(),
+        (Times::Start, false, _) if r.next => "now".into(),
+        (Times::Wait, false, _) => least(r.left, r.more),
+        (Times::Finish, false, usual) => least(r.left + usual.unwrap_or(0), r.more || usual.is_none()),
+        (Times::Start, false, _) => format!("{}{}", day(now + r.left), if r.more { "+" } else { "" }),
+    }
+}
+
+/// Before which one it goes, if it is let go there. `at`: the pointer, in lines from the first that can be moved.
+fn target(rows: &[&Row], at: f32) -> Option<String> {
+    rows.get(at.round().max(0.0) as usize).map(|r| r.project.clone())
+}
+
 /// `here`: this project, as `window::plain` writes it.
-pub fn show(ui: &mut Ui, queue: &Queue, here: &str) {
+pub fn show(ui: &mut Ui, queue: &Queue, here: &str) -> Option<Act> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     if !queue.at_work.is_empty() {
         ui.ctx().request_repaint_after(Duration::from_secs(1));
@@ -60,53 +97,159 @@ pub fn show(ui: &mut Ui, queue: &Queue, here: &str) {
         None if queue.at_work.iter().any(|r| r.project == here) => " · at work".into(),
         None => String::new(),
     };
-    let title = RichText::new(format!("Live Queue{mine}")).small().strong().color(theme::accent());
-    let time = RichText::new("Est. time").small().color(theme::accent());
-    let hint = "One project at a time tests or builds on this PC, and this is the place of this project.\n\
-                 Est. time: what each task usually takes, from its earlier runs. At work: the time so far, of that";
-    line(ui, title, time, hint);
+    let times = queue.live.times;
+    let (_, _, title, meant) = times.told();
+    let hint = format!(
+        "One project at a time tests or builds on this PC, and this is the place of this project.\n{meant}. \
+         Another choice: Settings, LIVE QUEUE"
+    );
+    let rect = ui.allocate_exact_size(egui::vec2(ui.available_width(), LINE), Sense::hover());
+    let name = RichText::new(format!("Live Queue{mine}")).small().strong().color(theme::accent());
+    line(ui, rect.0, name, RichText::new(title).small().color(theme::accent()), |_| ());
+    rect.1.on_hover_text(hint);
+    if queue.at_work.is_empty() && queue.waiting.is_empty() {
+        ui.label(RichText::new("Nothing running").small().color(theme::dim()));
+    }
     for r in &queue.at_work {
-        let time = r.since.map(|s| clock(now.saturating_sub(s))).unwrap_or_default();
-        let time = match r.usual {
-            Some(usual) => format!("{time} of {}", about(usual)),
-            None => time,
-        };
-        let more = match r.usual {
-            Some(_) => "At work for so long, and what it usually takes",
-            None => "At work for so long. What it usually takes is known after its first run",
-        };
-        row(ui, "▶", r, &time, more, theme::good(), r.project == here);
+        let rect = ui.allocate_exact_size(egui::vec2(ui.available_width(), LINE), Sense::hover());
+        let time = RichText::new(time(r, true, times, now)).small().color(theme::good());
+        line(ui, rect.0, name_of(r, "▶", theme::good(), r.project == here), time, |_| ());
+        rect.1.on_hover_text(more(r, now, true));
     }
+    let movable: Vec<&Row> = queue.waiting.iter().filter(|r| !r.next).collect();
+    let mut act = None;
+    let mut first = None;
     for (i, r) in queue.waiting.iter().enumerate() {
-        let time = r.usual.map_or_else(|| "no estimate yet".into(), about);
-        let mut more = match r.usual {
-            Some(_) => "What it usually takes, from its earlier runs".to_owned(),
-            None => "What it usually takes is known after its first run".to_owned(),
+        let size = egui::vec2(ui.available_width(), LINE);
+        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+        let time = RichText::new(time(r, false, times, now)).small().color(theme::dim());
+        let name = name_of(r, &format!("{}.", i + 1), theme::dim(), r.project == here);
+        let Some(at) = movable.iter().position(|m| m.project == r.project) else {
+            line(ui, rect, name, time, |_| ());
+            ui.interact(rect, ui.scope_id().with(("next", &r.project)), Sense::hover())
+                .on_hover_text(more(r, now, false));
+            continue;
         };
-        if r.next {
-            more = format!("Its turn: it may start now. {more}");
-        } else if let Some(since) = r.since {
-            more = format!("Waits for {}. {more}", clock(now.saturating_sub(since)));
+        let top = *first.get_or_insert(rect.top());
+        let before = |to: usize| Some(Act::Put(r.project.clone(), movable.get(to).map(|m| m.project.clone())));
+        let row = ui.interact(rect, ui.scope_id().with(("waits", &r.project)), Sense::click_and_drag());
+        let last = movable.len() - 1;
+        line(ui, rect, name, time, |ui| {
+            // From the right.
+            for (sign, about, can, to) in [("▼", "down", at < last, at + 2), ("▲", "up", at > 0, at.saturating_sub(1))]
+            {
+                let button = egui::Button::new(RichText::new(sign).small().color(theme::accent())).frame(false);
+                let r2 = ui.add_enabled(can, button.min_size(egui::vec2(12.0, LINE)));
+                let label = format!("Move {} {about}", r.name);
+                r2.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, can, &label));
+                if r2.on_hover_text(label).clicked() {
+                    act = before(to);
+                }
+            }
+        });
+        let pointer = row.interact_pointer_pos().map(|p| (p.y - top) / LINE);
+        if let Some(p) = pointer.filter(|_| row.dragged()) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            let y = top + p.round().clamp(0.0, movable.len() as f32) * LINE;
+            ui.painter().hline(rect.x_range(), y, egui::Stroke::new(2.0, theme::warn()));
         }
-        row(ui, &format!("{}.", i + 1), r, &time, &more, theme::dim(), r.project == here);
+        if let Some(p) = pointer.filter(|_| row.drag_stopped()) {
+            act = Some(Act::Put(r.project.clone(), target(&movable, p)));
+        }
+        row.context_menu(|ui| {
+            for (name, can, to) in [
+                ("Move to the front", at > 0, 0),
+                ("Move up", at > 0, at.saturating_sub(1)),
+                ("Move down", at < last, at + 2),
+                ("Move to the end", at < last, movable.len()),
+            ] {
+                if ui.add_enabled(can, egui::Button::new(name)).clicked() {
+                    act = before(to);
+                    ui.close();
+                }
+            }
+            ui.separator();
+            let rank = queue.live.ranks.get(&r.project).copied().unwrap_or(0);
+            for (n, name) in RANKS {
+                if ui.radio(rank == n, format!("{name} priority")).clicked() {
+                    act = Some(Act::Rank(r.project.clone(), n));
+                    ui.close();
+                }
+            }
+        });
+        if !row.dragged() {
+            row.on_hover_text(more(r, now, false));
+        }
     }
+    // One that goes before itself or before the one behind it stays.
+    act.filter(|a| match a {
+        Act::Put(p, to) => {
+            let at = movable.iter().position(|m| m.project == *p);
+            to.as_ref() != Some(p) && at.is_some_and(|at| movable.get(at + 1).map(|m| &m.project) != to.as_ref())
+        }
+        Act::Rank(..) => true,
+    })
 }
 
-fn row(ui: &mut Ui, sign: &str, r: &Row, time: &str, more: &str, color: egui::Color32, here: bool) {
-    let what = if r.what.is_empty() { "a test or build" } else { r.what.as_str() };
-    let mut name = RichText::new(format!("{sign} {}", r.name)).small();
-    name = if here { name.strong().color(theme::accent()) } else { name.color(color) };
-    let time = RichText::new(time).small().color(color);
-    line(ui, name, time, &format!("{}: {what}\n{more}", r.name));
+/// The same at once on the screen, before the file is written and read again.
+pub fn apply(queue: &mut Queue, act: &Act) {
+    let Act::Put(project, before) = act else { return };
+    let Some(at) = queue.waiting.iter().position(|r| r.project == *project) else { return };
+    let row = queue.waiting.remove(at);
+    let to = before.as_ref().and_then(|b| queue.waiting.iter().position(|r| r.project == *b));
+    queue.waiting.insert(to.unwrap_or(queue.waiting.len()), row);
 }
 
-fn line(ui: &mut Ui, left: RichText, right: RichText, about: &str) {
-    let size = egui::vec2(ui.available_width(), LINE);
-    let r = ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
-        ui.label(right);
-        ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(left).truncate()));
+/// With the new rank of the project, if there is one.
+pub fn ranked(live: &Live, act: &Act) -> Option<Live> {
+    let Act::Rank(project, rank) = act else { return None };
+    let mut live = live.clone();
+    live.give(project, *rank);
+    Some(live)
+}
+
+fn name_of(r: &Row, sign: &str, color: egui::Color32, here: bool) -> RichText {
+    let kind = r.kind.map(|k| format!("  {}", k.name())).unwrap_or_default();
+    let name = RichText::new(format!("{sign} {}{kind}", r.name)).small();
+    if here { name.strong().color(theme::accent()) } else { name.color(color) }
+}
+
+/// All that is known of it, for the mouse.
+fn more(r: &Row, now: u64, at_work: bool) -> String {
+    let mut lines = vec![match r.kind {
+        Some(kind) => format!("{}: {}", r.name, kind.name()),
+        None => r.name.clone(),
+    }];
+    let time = r.since.map(|s| clock(now.saturating_sub(s)));
+    match time {
+        _ if r.next => lines.push("Its turn: it may start now".into()),
+        Some(time) if at_work => lines.push(format!("At work for {time}")),
+        Some(time) => lines.push(format!("In the queue for {time}")),
+        None => {}
+    }
+    lines.push(match r.usual {
+        Some(usual) => format!("Usually takes {}, from earlier runs", about(usual)),
+        None => "What it usually takes is known after its first run".into(),
     });
-    r.response.on_hover_text(about);
+    if !at_work && !r.next {
+        lines.push("Drag it, use the arrows, or right-click to change the order".into());
+    }
+    lines.join("\n")
+}
+
+/// `middle`: what is left of the right text, from the right.
+fn line(ui: &mut Ui, rect: egui::Rect, left: RichText, right: RichText, middle: impl FnOnce(&mut Ui)) {
+    let layout = Layout::right_to_left(Align::Center);
+    let mut own = ui.new_child(egui::UiBuilder::new().id_salt(rect.top() as i32).max_rect(rect).layout(layout));
+    own.spacing_mut().item_spacing.x = 4.0;
+    // Nothing in it is higher than the line, or the texts would not be in line.
+    own.spacing_mut().interact_size.y = 0.0;
+    own.spacing_mut().button_padding = egui::Vec2::ZERO;
+    // The mouse is for the whole line.
+    own.style_mut().interaction.selectable_labels = false;
+    own.label(right);
+    middle(&mut own);
+    own.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(left).truncate()));
 }
 
 #[cfg(test)]
@@ -127,5 +270,27 @@ mod tests {
         queue.waiting = vec![Row::default(); 4];
         assert!(height(&queue, 500.0).is_some_and(|h| h < 110.0));
         assert_eq!(height(&queue, 60.0), None);
+        queue.live.hidden = true;
+        assert_eq!(height(&queue, 500.0), None);
+        let empty = Queue { live: Live { empty: true, ..Live::default() }, ..Queue::default() };
+        assert!(height(&empty, 500.0).is_some());
+    }
+
+    #[test]
+    fn the_times_say_what_was_chosen() {
+        let now = 1_000_000;
+        let run = Row { since: Some(now - 125), usual: Some(720), left: 595, ..Row::default() };
+        let wait = Row { since: Some(now - 60), usual: Some(180), left: 640, ..Row::default() };
+        let blind = Row { usual: None, more: true, ..wait.clone() };
+        let next = Row { next: true, ..wait.clone() };
+        let all = |t| [time(&run, true, t, now), time(&wait, false, t, now), time(&blind, false, t, now)];
+        assert_eq!(all(Times::Task), ["2:05 of ~12 min", "~3 min", "no data"]);
+        assert_eq!(all(Times::Wait), ["2:05", "~11 min", "~11 min+"]);
+        assert_eq!(all(Times::Finish), ["~10 min", "~14 min", "~11 min+"]);
+        assert_eq!(all(Times::Waited), ["2:05", "1:00", "1:00"]);
+        assert_eq!(all(Times::Off), ["2:05", "", ""]);
+        let at = |s| time_of_day::shown(time_of_day::local(s).unwrap());
+        assert_eq!(all(Times::Start), [at(now - 125), at(now + 640), format!("{}+", at(now + 640))]);
+        assert_eq!(time(&next, false, Times::Wait, now), "now");
     }
 }

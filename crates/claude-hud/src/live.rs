@@ -1,0 +1,190 @@
+//! What the owner chose for the Live Queue: what is shown, and who comes first. In `queue.json`, for all projects: `docs/CHECKS.md`.
+
+use crate::settings;
+use eframe::egui::{self, RichText, TextEdit, Ui};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+/// What the column with the times says.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Times {
+    #[default]
+    Task,
+    Wait,
+    Finish,
+    Start,
+    Waited,
+    Off,
+}
+
+impl Times {
+    pub const ALL: [Times; 6] = [Times::Task, Times::Wait, Times::Finish, Times::Start, Times::Waited, Times::Off];
+
+    /// Its key, what the settings call it, the title of the column, and what it means.
+    pub fn told(self) -> (&'static str, &'static str, &'static str, &'static str) {
+        match self {
+            Times::Task => {
+                ("task", "Time of the task", "Est. time", "What the task usually takes, from its earlier runs")
+            }
+            Times::Wait => {
+                ("wait", "Wait until its turn", "Est. wait", "How long until it is its turn: all that is before it")
+            }
+            Times::Finish => ("finish", "Time until it is done", "Est. done in", "Its wait and its task together"),
+            Times::Start => ("start", "Time of day it starts", "Est. start", "When it is likely to be its turn"),
+            Times::Waited => ("waited", "Waited so far", "Waited", "How long it has been in the queue. No estimate"),
+            Times::Off => ("off", "None", "", "Only the order, and how long what runs has been running"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Live {
+    pub hidden: bool,
+    /// Shown also when nobody is there.
+    pub empty: bool,
+    pub times: Times,
+    pub play_first: bool,
+    /// More names of Play-Tests, as in "Tests and builds".
+    pub plays: String,
+    /// In minutes. 0: no limit.
+    pub longest: u64,
+    /// 1 comes before the others, -1 after them. By `window::plain`.
+    pub ranks: BTreeMap<String, i64>,
+}
+
+/// The names of the ranks.
+pub const RANKS: [(i64, &str); 3] = [(1, "High"), (0, "Normal"), (-1, "Low")];
+
+impl Live {
+    pub fn read(v: &Value) -> Live {
+        let ranks = v["ranks"].as_object().into_iter().flatten();
+        Live {
+            hidden: v["hidden"] == true,
+            empty: v["empty"] == true,
+            times: Times::ALL.into_iter().find(|t| v["times"] == t.told().0).unwrap_or_default(),
+            play_first: v["play_first"] == true,
+            plays: v["plays"].as_str().unwrap_or_default().to_owned(),
+            longest: v["longest"].as_u64().unwrap_or(0),
+            ranks: ranks.filter_map(|(p, r)| Some((p.clone(), r.as_i64()?))).collect(),
+        }
+    }
+
+    pub fn written(&self) -> Value {
+        json!({"hidden": self.hidden, "empty": self.empty, "times": self.times.told().0, "play_first": self.play_first,
+            "plays": self.plays, "longest": self.longest, "ranks": self.ranks})
+    }
+
+    pub fn give(&mut self, project: &str, rank: i64) {
+        self.ranks.remove(project);
+        if rank != 0 {
+            self.ranks.insert(project.to_owned(), rank);
+        }
+    }
+
+    /// Whether the order may be another one with these.
+    pub fn orders_as(&self, other: &Live) -> bool {
+        (self.play_first, &self.plays, &self.ranks) == (other.play_first, &other.plays, &other.ranks)
+    }
+}
+
+/// The part of the settings page. `projects`: those that ever took a turn, with their names.
+pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
+    let text = "Who tests or builds, and who waits, above the figure at the lower left. In the list itself, move a waiting project \
+                with its arrows, by dragging it, or with a right click.";
+    ui.label(RichText::new(text).small().color(crate::theme::dim()));
+    egui::Grid::new("live queue").num_columns(2).min_col_width(115.0).spacing([24.0, 8.0]).show(ui, |ui| {
+        let mut switch = |name: &str, about: &str, on: &mut bool| {
+            let both = [true, false].map(|on| (on.to_string(), settings::on_off(on).to_owned(), String::new()));
+            choose(ui, name, about, on, &both, |on| on.to_string());
+        };
+        let mut shown = !live.hidden;
+        switch("Show Live Queue", "Hidden, the projects take turns all the same", &mut shown);
+        live.hidden = !shown;
+        switch("Show when empty", "The area stays when nothing runs or waits, so nothing moves", &mut live.empty);
+        let about = "A game opened for you to try goes ahead of waiting Auto-Tests and Compiles";
+        switch("Play-Tests go first", about, &mut live.play_first);
+        let all = Times::ALL.map(|t| (t.told().0.to_owned(), t.told().1.to_owned(), t.told().3.to_owned()));
+        choose(ui, "Times", "What the times beside the projects say", &mut live.times, &all, |t| t.told().0.to_owned());
+        let name = |n: u64| if n == 0 { "No limit".to_owned() } else { format!("{n} min") };
+        let steps = [0, 10, 20, 30, 45, 60, 90, 120].map(|n| (n.to_string(), name(n), String::new()));
+        let about = "After so long a project can't start its next task while others wait. What runs is never stopped";
+        choose(ui, "Longest turn", about, &mut live.longest, &steps, |n| n.to_string());
+        let label = ui.label("Also Play-Tests");
+        let field = TextEdit::singleline(&mut live.plays).hint_text("Known by their names").desired_width(260.0);
+        let about = "Scripts that open a game for you to try, with commas between, such as Start-Demo.ps1, Show*. \
+                     Names with \"manual\", \"playtest\", or that begin with \"watch\" or \"play\", are known";
+        ui.add(field).labelled_by(label.id).on_hover_text(about);
+        ui.end_row();
+        let ranks = RANKS.map(|(n, name)| (n.to_string(), name.to_owned(), String::new()));
+        for (project, name) in projects {
+            let mut rank = live.ranks.get(project).copied().unwrap_or(0);
+            let about = format!("{project}\nHigh goes ahead of the others that wait. It never stops what runs");
+            choose(ui, &format!("Priority of {name}"), &about, &mut rank, &ranks, |r| r.to_string());
+            live.give(project, rank);
+        }
+    });
+}
+
+/// One line with a dropdown, for what always has a value.
+fn choose<T: Known>(
+    ui: &mut Ui,
+    name: &str,
+    about: &str,
+    value: &mut T,
+    all: &[(String, String, String)],
+    key: impl Fn(&T) -> String,
+) {
+    let now = key(value);
+    let shown = all.iter().find(|o| o.0 == now).map_or(now.as_str(), |o| &o.1).to_owned();
+    ui.label(name).on_hover_text(about);
+    let mut chosen = now.clone();
+    let r = egui::ComboBox::from_id_salt(name).width(260.0).selected_text(shown).show_ui(ui, |ui| {
+        for (key, shown, about) in all {
+            let r = ui.selectable_value(&mut chosen, key.clone(), shown);
+            if !about.is_empty() {
+                r.on_hover_text(about);
+            }
+        }
+    });
+    r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name));
+    ui.end_row();
+    if chosen != now
+        && let Some(new) = T::of(&chosen)
+    {
+        *value = new;
+    }
+}
+
+trait Known: Sized {
+    fn of(key: &str) -> Option<Self>;
+}
+
+macro_rules! known {
+    ($($t:ty),*) => { $(impl Known for $t { fn of(key: &str) -> Option<Self> { key.parse().ok() } })* };
+}
+known!(bool, u64, i64);
+
+impl Known for Times {
+    fn of(key: &str) -> Option<Times> {
+        Times::ALL.into_iter().find(|t| t.told().0 == key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_chosen_is_kept() {
+        assert_eq!(Live::read(&json!(null)), Live::default());
+        for times in Times::ALL {
+            let mut live = Live { hidden: true, empty: true, times, play_first: true, longest: 30, ..Live::default() };
+            live.plays = "Show*".into();
+            live.give("a", 1);
+            live.give("b", -1);
+            live.give("b", 0);
+            assert_eq!(Live::read(&live.written()), live);
+            assert_eq!(live.ranks.len(), 1);
+        }
+    }
+}

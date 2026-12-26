@@ -55,5 +55,4 @@ paths:
 - 2026-12-23: looping a test: take the exe from the `Executable` lines of `cargo test --no-run` (now under `target/debug/build/`) and count the
   `test result` lines; a wrong path looked like 30 passes. `cargo test` stops at the first crate that fails: `--no-fail-fast`.
 - 2026-12-23: a picture at a given window size: start once with `--home`, then change `inner_size_points` in its `app.ron`. The owner's: 1094.86 x 1155.43 at 1.75.
-- 2026-12-25: tests side by side: `claude-hud` and `claude-link` together, then `claude-media` alone. Its `nothing_is_left_behind` gives
-  programs 300 ms to end and failed beside the others.
+- 2026-12-25: a program told to end can stay in the list for a moment: a test waits until it is gone, with a limit, not a fixed 300 ms.

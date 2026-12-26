@@ -792,7 +792,9 @@ impl Auto {
         self.next_look().filter(Duration::is_zero)?;
         self.look_at = None;
         let now = seconds();
-        let list = tasks.iter().filter(|t| !self.stays.contains(&t.id)).map(|t| {
+        // That one ends by itself.
+        let waits = |t: &&Task| t.about.starts_with(crate::turns::WAITING);
+        let list = tasks.iter().filter(|t| !self.stays.contains(&t.id) && !waits(t)).map(|t| {
             let since =
                 t.started.map(|s| format!(" (runs for {})", time(Duration::from_secs(now.saturating_sub(s / 1000)))));
             format!("- {}{}", t.about, since.unwrap_or_default())

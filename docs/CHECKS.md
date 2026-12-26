@@ -1,6 +1,6 @@
 # Checks of Claude's work
 
-On in every project. Each can be switched off for one project (Project settings, CHECKS) or for all (Settings, defaults for projects).
+On in every project, except "One test at a time", which is off until it is switched on. Each can be switched off for one project (Project settings, CHECKS) or for all (Settings, defaults for projects).
 A switch counts at once, also in a conversation at work.
 
 | Check | What it does |
@@ -10,6 +10,24 @@ A switch counts at once, also in a conversation at work.
 | Mistake rules | An error that comes up in 3 conversations of a project: Claude writes a rule against it. The app tries it on the calls of the last conversations, then lets it only watch for 5 more. No false alarm: it refuses such calls from then on and says what to do instead. One false alarm: it is off for good. The rules are on the settings page and can be removed there. |
 | Large note files | Says in the chat when a file that is in every conversation (`CLAUDE.md`, rules without `paths:`) is over 10 KB. Once, then again after a week or when it has grown by a tenth. |
 | Close test programs | Claude is told once in each conversation, and again after a compaction, to close a game, editor or server that it opened for a test once it no longer needs it. One that waits for the owner's own test stays open. Only told: the app ends no program itself, since it can't know whether one is still needed or whose it is. |
+| One test at a time | **Off at first.** Only one project at a time runs a test, a game opened for the owner to try, or a big build. A command that starts one while another project is at it is refused, and Claude lets the app wait in the background until it is its turn. |
+
+## One test at a time
+
+Asked for by OmicronVega (2026-12-25): five projects tested and built at once, with 3.3 of 63 GB of memory left. `turns.rs`.
+
+- **Known by itself:** Unreal Engine: tests and games (`-game`, `-server`, `Automation RunTests`), builds (`UnrealBuildTool`, `Build.bat`,
+  `RunUAT`), cooking, compiling all Blueprints. Also inside scripts, which are read up to three deep. Project files are free.
+- **Other tools** are named in the settings, "Tests and builds": scripts, programs or the beginning of a command (`cargo build`,
+  `run-tests.ps1`, `MyGame*`). With a minus before it: never counts. A program named in a project's own settings is that project's.
+- **Whose program it is:** by the folder in its command, then by who names it, then by who started something in the 10 minutes before.
+  If nobody fits, all projects wait for it.
+- **The turn:** first come, first served. A project keeps it while something of it runs. 45 seconds without a test end it (tests have gaps); then it
+  is kept 5 minutes for the next one. A game that has been open for 4 hours, with nobody at the PC for one, no longer counts.
+- Claude waits with `claude-hud --wait-turn`, a background command, so no tokens. The look after quiet background jobs leaves it out.
+- **Not covered:** play inside an open Unreal editor, programs that Windows does not let us read, a Claude outside this app. A project
+  with the check off does not wait, but the others wait for its programs.
+- The queue is in `%APPDATA%\claude-hud\checks\turns.json`, each decision in `log.txt` there (`TURN`, `TURN waits`).
 
 ## How it works
 

@@ -6,7 +6,7 @@
 use crate::{
     attach, autorun,
     settings::{self, Store},
-    theme,
+    theme, turns,
 };
 use eframe::egui::{self, RichText, TextEdit, Ui};
 use regex::Regex;
@@ -28,6 +28,10 @@ pub struct Checks {
     pub mistakes: Option<bool>,
     pub sizes: Option<bool>,
     pub close: Option<bool>,
+    /// One test or big build at a time on this PC. The only one that is off at first.
+    pub turns: Option<bool>,
+    /// Scripts and programs that count as a test besides the known ones, with commas between.
+    pub turns_also: String,
     /// Folders or files with the design documents, with commas between. Empty: found by their names.
     pub docs: String,
     /// A note file larger than this is told, in KB.
@@ -45,6 +49,8 @@ impl Checks {
             mistakes: on("mistakes"),
             sizes: on("sizes"),
             close: on("close"),
+            turns: on("turns"),
+            turns_also: v["turns_also"].as_str().unwrap_or_default().to_owned(),
             docs: v["docs"].as_str().unwrap_or_default().to_owned(),
             largest: v["largest"].as_u64().filter(|n| *n > 0),
         }
@@ -52,7 +58,7 @@ impl Checks {
 
     pub fn written(&self) -> Value {
         json!({"design": self.design, "cause": self.cause, "mistakes": self.mistakes, "sizes": self.sizes, "close": self.close,
-            "docs": self.docs, "largest": self.largest})
+            "turns": self.turns, "turns_also": self.turns_also, "docs": self.docs, "largest": self.largest})
     }
 
     pub fn over(&self, defaults: &Checks) -> Checks {
@@ -62,6 +68,9 @@ impl Checks {
             mistakes: self.mistakes.or(defaults.mistakes),
             sizes: self.sizes.or(defaults.sizes),
             close: self.close.or(defaults.close),
+            turns: self.turns.or(defaults.turns),
+            // Each belongs to its place: what a project names is a program of that project.
+            turns_also: self.turns_also.clone(),
             docs: if self.docs.trim().is_empty() { defaults.docs.clone() } else { self.docs.clone() },
             largest: self.largest.or(defaults.largest),
         }
@@ -100,6 +109,10 @@ const CLOSE_RULE: &str = "[Close test programs] When you opened a program to tes
     the user was asked for a manual test in it and has not finished; then say that it is open and why. Save first what is not saved. Close \
     only what you started yourself, by its process id, never a program of the user or of another Claude. Not sure whose it is: leave it \
     and ask.";
+const TURNS_RULE: &str = "[Taking turns] On this PC only one project at a time runs a test, a game opened for the user to try, or a big build. \
+    The app holds back a command of yours that starts one while another project is at it, and says how to wait. It can't recognise \
+    each one: before you start another kind, run this in the background, with the description \"Waiting for the turn\", and start it once \
+    that has ended: ";
 const DESIGN_FORM: &str = "## Design check
 Covers: <the files or folders you are going to change, with commas between>
 User's view: <what the user of the result sees or does differently>
@@ -658,6 +671,7 @@ impl Judge {
                 let mut s = self.session(session);
                 s["told"] = false.into();
                 s["told_close"] = false.into();
+                s["told_turns"] = false.into();
                 self.keep(session, &s);
                 None
             }
@@ -781,6 +795,10 @@ impl Judge {
             s["told_close"] = true.into();
             news.push(CLOSE_RULE.to_owned());
         }
+        if checks.turns == Some(true) && s["told_turns"] != true && self.files.has_code() {
+            s["told_turns"] = true.into();
+            news.push(format!("{TURNS_RULE}{}", turns::command(&self.store, &self.project, "Bash")));
+        }
         if s != before {
             self.keep(session, &s);
         }
@@ -849,6 +867,9 @@ impl Judge {
                 }
             }
         }
+        if checks.turns == Some(true) && ["Bash", "PowerShell"].contains(&tool) {
+            return self.takes_turn(input, tool, session, checks);
+        }
         if let Some(inside) = inside.as_ref().filter(|_| ["Edit", "Write", "MultiEdit"].contains(&tool)) {
             self.files.changes(inside);
         }
@@ -905,6 +926,27 @@ impl Judge {
             "[Design check] No design check covers {inside} yet. Read what the design documents say about it, write {} into your \
              temporary folder (Write, not in the project), then change the code.{form}",
             named(DESIGN_FILE, session)
+        ))
+    }
+
+    /// A command that starts a test or a build, while another project is at one, has to wait.
+    fn takes_turn(&self, input: &Value, tool: &str, session: &str, checks: &Checks) -> Option<Value> {
+        let command = input["tool_input"]["command"].as_str()?;
+        let folder = input["cwd"].as_str().map_or_else(|| self.project.clone(), PathBuf::from);
+        let all = self.store.defaults().unwrap_or_default().checks.turns_also;
+        let start = turns::before(&self.store, &self.project, command, &folder, (&checks.turns_also, &all))?;
+        let Some(why) = start.wait else {
+            self.log("TURN", session, &start.what);
+            return None;
+        };
+        self.log("TURN waits", session, &format!("{}: {why}", start.what));
+        deny(&format!(
+            "[Taking turns] One test or big build at a time on this PC, the user wants that: {why}. This project is in the queue now. Run \
+             this in the background, with the description \"{}\" and a timeout of 7200000: {}\nIt ends when it is your turn, and you are \
+             woken: then start it within 5 minutes. Until then do work that needs neither. Don't start it another way, and never close \
+             programs of another project.",
+            turns::WAITING,
+            turns::command(&self.store, &self.project, tool)
         ))
     }
 
@@ -1064,6 +1106,9 @@ pub fn title(looked: Option<&Looked>, now: &Checks) -> String {
         0 => "CHECKS  ·  off".to_owned(),
         n => format!("CHECKS  ·  {n} of 5 on"),
     };
+    if now.turns == Some(true) {
+        text += "  ·  takes turns";
+    }
     let Some(l) = looked else { return text };
     let most = now.largest.unwrap_or(LARGEST) * 1024;
     let large = l.notes.iter().filter(|n| now.sizes != Some(false) && n.1 > most).count();
@@ -1081,30 +1126,43 @@ pub fn show(ui: &mut Ui, looked: Option<&mut Looked>, checks: &mut Checks, defau
     let both = [true, false].map(|on| (on.to_string(), settings::on_off(on).to_owned(), String::new()));
     let mut looked = looked;
     egui::Grid::new("checks").num_columns(2).min_col_width(115.0).spacing([24.0, 8.0]).show(ui, |ui| {
-        let mut switch = |name: &str, about: &str, chosen: &mut Option<bool>, default: Option<bool>| {
+        let mut switch = |name: &str, about: &str, chosen: &mut Option<bool>, default: Option<bool>, first: bool| {
             let mut on = chosen.map(|on| on.to_string());
-            settings::pick(ui, name, about, &mut on, &both, &none(settings::on_off(default.unwrap_or(true))));
+            settings::pick(ui, name, about, &mut on, &both, &none(settings::on_off(default.unwrap_or(first))));
             *chosen = on.and_then(|on| on.parse().ok());
         };
         let of = |f: fn(&Checks) -> Option<bool>| defaults.and_then(f);
         let about = "Before Claude first changes code in an area, it has to show what your design documents say about it. \
                      Does nothing in a project without design documents";
-        switch("Design check", about, &mut checks.design, of(|d| d.design));
+        switch("Design check", about, &mut checks.design, of(|d| d.design), true);
         let about = "When Claude tells you why something happens, it has to show the line of code that proves it";
-        switch("Cause check", about, &mut checks.cause, of(|d| d.cause));
+        switch("Cause check", about, &mut checks.cause, of(|d| d.cause), true);
         let about = "A mistake that Claude makes in several conversations becomes a rule that stops it. \
                      A new rule only watches at first";
-        switch("Mistake rules", about, &mut checks.mistakes, of(|d| d.mistakes));
+        switch("Mistake rules", about, &mut checks.mistakes, of(|d| d.mistakes), true);
         let about = "Claude closes a game, editor or server that it opened for a test once it no longer needs it. \
                      One that waits for your own test stays open";
-        switch("Close test programs", about, &mut checks.close, of(|d| d.close));
+        switch("Close test programs", about, &mut checks.close, of(|d| d.close), true);
+        let about = "Only one project at a time runs a test, a game opened for you to try, or a big build. The others do other work, \
+                     and Claude is woken when it is their turn. Knows Unreal Engine by itself. Good if several projects at once \
+                     are too much for this PC";
+        switch("One test at a time", about, &mut checks.turns, of(|d| d.turns), false);
         let about = "Tells you when a file that Claude reads in every conversation, such as CLAUDE.md, gets too large";
-        switch("Large note files", about, &mut checks.sizes, of(|d| d.sizes));
+        switch("Large note files", about, &mut checks.sizes, of(|d| d.sizes), true);
         let sizes = [5_u64, 10, 15, 20, 30, 50].map(|n| (n.to_string(), format!("{n} KB"), String::new()));
         let mut most = checks.largest.map(|n| n.to_string());
         let default = defaults.and_then(|d| d.largest).unwrap_or(LARGEST);
         settings::pick(ui, "Too large from", "", &mut most, &sizes, &none(&format!("{default} KB")));
         checks.largest = most.and_then(|n| n.parse().ok());
+        if checks.turns.or(defaults.and_then(|d| d.turns)) == Some(true) {
+            let label = ui.label("Tests and builds");
+            let field = TextEdit::singleline(&mut checks.turns_also).hint_text("Known by themselves").desired_width(260.0);
+            let about = "What counts besides Unreal Engine, with commas between: scripts, programs or the beginning of a command, such \
+                         as cargo build, run-tests.ps1, MyGame*. With a minus before it: never counts. Programs named in a project's \
+                         own settings belong to that project";
+            ui.add(field).labelled_by(label.id).on_hover_text(about);
+            ui.end_row();
+        }
         if let Some(l) = &mut looked {
             let label = ui.label("Design documents");
             let text = l.docs.get_or_insert_with(|| checks.docs.clone());

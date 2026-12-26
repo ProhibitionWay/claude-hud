@@ -7,7 +7,8 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{io, mem::size_of, os::windows::io::AsRawHandle, ptr::null};
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
+use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, UNICODE_STRING};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -18,6 +19,9 @@ use windows_sys::Win32::System::JobObjects::{
 use windows_sys::Win32::System::Threading::{
     GetProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
 };
+
+/// From 1601, where Windows counts from, to 1970, in seconds.
+const EPOCH: u64 = 11_644_473_600;
 
 pub struct Job(HANDLE);
 
@@ -96,6 +100,10 @@ fn created(process: HANDLE) -> Option<u64> {
 
 /// (pid, parent pid) of every process.
 fn all_processes() -> Vec<(u32, u32)> {
+    entries().iter().map(|e| (e.th32ProcessID, e.th32ParentProcessID)).collect()
+}
+
+fn entries() -> Vec<PROCESSENTRY32W> {
     let mut found = Vec::new();
     // SAFETY: `entry` has its size set as the API asks; the snapshot handle is closed at the end.
     unsafe {
@@ -106,12 +114,74 @@ fn all_processes() -> Vec<(u32, u32)> {
         let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(snapshot, &mut entry);
         while more != 0 {
-            found.push((entry.th32ProcessID, entry.th32ParentProcessID));
+            found.push(entry);
             more = Process32NextW(snapshot, &mut entry);
         }
         CloseHandle(snapshot);
     }
     found
+}
+
+/// A program that runs now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Program {
+    /// Of its file: `cargo.exe`.
+    pub name: String,
+    /// The whole command, empty if Windows does not tell it.
+    pub line: String,
+    /// When it was started, in seconds since 1970.
+    pub born: u64,
+}
+
+/// The programs with a name that is wanted.
+pub fn programs(wanted: impl Fn(&str) -> bool) -> Vec<Program> {
+    let all = entries().into_iter().filter_map(|e| {
+        let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+        let name = String::from_utf16_lossy(&e.szExeFile[..len]);
+        if !wanted(&name) {
+            return None;
+        }
+        let process = Process::look(e.th32ProcessID);
+        let born = process.as_ref().and_then(|p| created(p.0)).unwrap_or_default();
+        let line = process.and_then(|p| command_line(p.0)).unwrap_or_default();
+        Some(Program { name, line, born: (born / 10_000_000).saturating_sub(EPOCH) })
+    });
+    all.collect()
+}
+
+fn command_line(process: HANDLE) -> Option<String> {
+    // The text stands behind a `UNICODE_STRING` in the same buffer. In steps of 8 bytes, as that needs it.
+    let mut buffer = vec![0_u64; 1024];
+    for _ in 0..3 {
+        let size = (buffer.len() * 8) as u32;
+        let mut needed = 0;
+        // SAFETY: the buffer is as long as we say. Too short, it only says how much it needs.
+        let status = unsafe {
+            NtQueryInformationProcess(
+                process,
+                ProcessCommandLineInformation,
+                buffer.as_mut_ptr().cast(),
+                size,
+                &mut needed,
+            )
+        };
+        if status >= 0 {
+            // SAFETY: Windows has filled it in, and the text it points to is in our buffer, which is still there.
+            let text = unsafe {
+                let text = &*buffer.as_ptr().cast::<UNICODE_STRING>();
+                if text.Buffer.is_null() {
+                    return None;
+                }
+                std::slice::from_raw_parts(text.Buffer, usize::from(text.Length) / 2)
+            };
+            return Some(String::from_utf16_lossy(text));
+        }
+        if needed <= size {
+            return None;
+        }
+        buffer = vec![0; needed as usize / 8 + 64];
+    }
+    None
 }
 
 pub fn is_running(pid: u32) -> bool {
@@ -158,12 +228,10 @@ pub fn children(pid: u32) -> Vec<u32> {
 
 /// How long ago `root` or something below it started a process, the last one that still runs.
 pub(crate) fn youngest(root: &impl AsRawHandle) -> Option<Duration> {
-    /// From 1601, where Windows counts from, to 1970.
-    const EPOCH: Duration = Duration::from_secs(11_644_473_600);
     let mut family = Family::default();
     family.update(root);
     let born = family.0.iter().map(|m| m.1).max()?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()? + EPOCH;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()? + Duration::from_secs(EPOCH);
     // Counted in steps of 100 ns.
     Some(now.saturating_sub(Duration::from_nanos(born % 10_000_000 * 100) + Duration::from_secs(born / 10_000_000)))
 }

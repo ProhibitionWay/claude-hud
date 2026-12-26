@@ -6396,6 +6396,31 @@ fn parking_questions_is_chosen_in_the_settings() {
 }
 
 #[test]
+fn one_test_at_a_time_is_switched_on_in_the_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = window(Start { store: store.clone(), ..no_claude() });
+    w.run_steps(3);
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    w.get_by_label("CHECKS  ·  all on").scroll_to_me();
+    w.run_steps(12);
+    w.get_by_label("CHECKS  ·  all on").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("Tests and builds").is_none());
+    let (role, label) = (egui::accesskit::Role::ComboBox, "One test at a time");
+    w.get_by_role_and_label(role, label).scroll_to_me();
+    w.run_steps(12);
+    w.get_by_role_and_label(role, label).click();
+    w.run_steps(12);
+    w.get_all_by_label("On").last().unwrap().click();
+    w.run_steps(12);
+    assert_eq!(store.defaults().unwrap().checks.turns, Some(true));
+    assert!(w.query_by_label("CHECKS  ·  all on  ·  takes turns").is_some());
+    assert!(w.query_all_by_label("Tests and builds").count() > 0, "the field comes with it");
+}
+
+#[test]
 fn questions_always_wait_for_the_click_if_the_owner_wants_that() {
     let sends_on =
         |sent: Option<String>| sent.is_some_and(|t| t.contains("Take other open work") && t.contains("notes file"));
@@ -7712,6 +7737,7 @@ fn the_checks_are_on_the_settings_page_and_follow_the_defaults() {
             "Cause check",
             "Mistake rules",
             "Close test programs",
+            "One test at a time",
             "Large note files",
             "Too large from",
             "Design documents",

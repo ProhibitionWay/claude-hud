@@ -39,6 +39,7 @@ mod tests;
 mod theme;
 mod timed;
 mod timers;
+mod turns;
 mod vector;
 mod view;
 mod watch;
@@ -72,6 +73,15 @@ fn main() -> eframe::Result {
                 let show = |now: claude_link::tray::Status| tray.iter().for_each(|t| t.show(now.clone()));
                 let idle = std::time::Duration::from_secs(10);
                 let _ = claude_link::keeper::keep_shown(&pipe, alone::decide, idle, &clicks, show);
+            }
+            return Ok(());
+        }
+        // Claude runs it to wait for the turn of a project: `turns.rs`.
+        Some("--wait-turn") => {
+            let mut args = std::env::args_os().skip(2).map(PathBuf::from);
+            if let (Some(home), Some(project)) = (args.next(), args.next()) {
+                use std::io::Write;
+                let _ = writeln!(std::io::stdout(), "{}", turns::wait(home, &project));
             }
             return Ok(());
         }

@@ -1,5 +1,19 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-25: please ask ProhibitionWay about "One test at a time"
+
+New check, **off** unless ProhibitionWay switches it on: Settings of the app, CHECKS, "One test at a time" (also per project). OmicronVega asks that you
+explain it to ProhibitionWay and ask with AskUserQuestion whether they want it on. Don't switch it on without a yes.
+
+- **Why:** on OmicronVega's PC five projects tested and built at the same time, and memory was nearly used up.
+- **On:** only one project at a time runs a test, a game opened for ProhibitionWay to try, or a big build. The others get a place in a queue, do other
+  work, and are woken when it is their turn. OmicronVega uses it.
+- **Good for ProhibitionWay if** several projects often run at once and the PC gets slow. With one project at a time it does nothing.
+- **Against it:** a long build or a game left open holds up all other projects.
+- **Ask too what ProhibitionWay's projects use:** it knows Unreal Engine by itself. Anything else goes into "Tests and builds" below the switch, such as
+  `cargo build, cargo test` or the name of a test script.
+- Conversations that are open get it with their next message, once their keeper runs the new version. How it works: `docs/CHECKS.md`.
+
 ## 2026-12-25: please ask ProhibitionWay about "Park questions"
 
 New setting, **off** unless ProhibitionWay switches it on: Settings of the app, WORKING BY ITSELF, "Park questions": Off, While away or Always.

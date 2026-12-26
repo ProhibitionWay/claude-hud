@@ -315,3 +315,34 @@ fn what_is_not_chosen_follows_the_defaults_and_all_is_kept() {
     assert_eq!(Checks::read(&all.written()), all);
     assert_eq!(Checks::read(&json!(null)), Checks::default());
 }
+
+#[test]
+fn one_test_at_a_time_is_off_until_it_is_chosen_and_then_projects_wait() {
+    let place = Place::new();
+    let other = place.project.parent().unwrap().join("other");
+    create_dir_all(&other).unwrap();
+    let mut first = judge(&about(&place.store, &other));
+    let mut ask = place.judge();
+    let mut run = uses("Bash", json!({"command": "run-tests-of-mine --all"}));
+    run["session_id"] = "s2".into();
+    let on = Checks { turns: Some(true), turns_also: "run-tests-of-mine".into(), ..Default::default() };
+    for (turns, waits) in [(None, false), (Some(true), true), (Some(false), false)] {
+        let mine = Checks { turns, ..on.clone() };
+        place.choose(mine.clone());
+        place.store.keep_project(&other, &crate::settings::Choices { checks: mine, ..Default::default() }).unwrap();
+        assert_eq!(first(&run), json!({}), "nobody else is at it");
+        let answer = ask(run.clone());
+        assert_eq!(refused(&answer).is_some(), waits, "{turns:?}: {answer}");
+        if let Some(why) = refused(&answer) {
+            assert!(
+                why.contains("other is at work") && why.contains("--wait-turn") && why.contains(turns::WAITING),
+                "{why}"
+            );
+            assert_eq!(refused(&ask(uses("Bash", json!({"command": "git status"})))), None);
+            let told = ask(says("hello"))["hookSpecificOutput"]["additionalContext"].to_string();
+            assert!(told.contains("[Taking turns]"), "{told}");
+        }
+    }
+    let log = std::fs::read_to_string(place.store.0.as_ref().unwrap().join("checks/log.txt")).unwrap();
+    assert!(log.contains("| TURN |") && log.contains("| TURN waits |"), "{log}");
+}

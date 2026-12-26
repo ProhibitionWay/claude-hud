@@ -9,7 +9,7 @@ without breaking.
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe C:\Users\owner\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
-1. The old email out of the history, once ProhibitionWay says OmicronVega is ready: `docs/archive/2026-12-25.md`, "Open".
+1. The old email: OmicronVega's Claude rewrites the history. Push nothing to `origin` before they say it is done; then archive 2026-12-25, "Open".
 2. What the owner saw in the app. "Gaps found" in `docs/PARITY.md`, if the owner names one.
 
 ## Where things are (`crates/claude-hud/src`)

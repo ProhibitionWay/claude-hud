@@ -8,7 +8,7 @@ use crate::{
     intro,
     live::{self, Live},
     overview::{self, Row},
-    release::{self, News, Release},
+    release::{self, Getting, News, Release},
     servers::{Ask, Server},
     settings::{self, Choices, Known, Page},
     setup::{self, Now, Setup, Ways},
@@ -90,6 +90,8 @@ enum Msg {
     Newer,
     /// The newest version of the app that is released.
     Released(Option<Release>),
+    /// What came of "Get it now!".
+    Got(release::Version, Result<(), String>),
     /// What came of the question for admin rights, for the tab with this key.
     Raised(u64, Result<(), String>),
     /// Claude is there, but nobody is signed in.
@@ -654,11 +656,32 @@ impl Window {
         });
     }
 
-    /// Only tells it. To bring it in is work for Claude, when the owner wants it.
+    /// Tells it, and brings it in when the owner wants that.
     fn tell_news(&mut self, ui: &mut Ui) {
         let Some(new) = self.releases.shown().cloned() else { return };
         let version = format!("v{}", claude_link::dotted(new.version));
-        let r = ui.menu_button(RichText::new(format!("{version} is out")).color(theme::good()), |ui| {
+        let (text, color, about) = match &self.releases.getting {
+            Getting::Failed(which, why) if *which == new.version => {
+                (format!("{version} did not work"), theme::bad(), format!("The app is as it was. {why}"))
+            }
+            Getting::No | Getting::Failed(..) => {
+                let about = "A newer Claude HUD is released. Nothing changes by itself: click here to get it";
+                (format!("{version} is out"), theme::good(), about.to_owned())
+            }
+            Getting::Busy => {
+                let about = "It is fetched and built, which can take some minutes. Go on meanwhile: the app restarts by itself after it";
+                ui.label(RichText::new(format!("Getting {version} …")).color(theme::good())).on_hover_text(about);
+                return;
+            }
+            // From here on it is as with every new exe: "Restart" beside this, or by itself.
+            Getting::Done => return,
+        };
+        let mut get = false;
+        let r = ui.menu_button(RichText::new(text).color(color), |ui| {
+            let button = ui.button("Get it now!");
+            get = button
+                .on_hover_text("Fetches and builds it, then the app restarts. Claude goes on meanwhile")
+                .clicked();
             if let Some(page) = &new.page
                 && ui.button("What is new (GitHub)").clicked()
             {
@@ -668,9 +691,14 @@ impl Window {
                 self.releases.hidden = Some(new.version);
             }
         });
-        let about =
-            "A newer Claude HUD is released. Nothing changes by itself: tell Claude \"get latest\" when you want it";
         r.response.on_hover_text(about);
+        if let Some(work) = get.then(|| self.releases.get(new.version)).flatten() {
+            let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+            thread::spawn(move || {
+                let _ = tx.send(Msg::Got(new.version, work()));
+                ctx.request_repaint();
+            });
+        }
     }
 
     /// Why the app can't go over into the new version now.
@@ -686,7 +714,9 @@ impl Window {
 
     /// Goes over into the new version if that disturbs nobody and nothing is lost.
     fn renew_by_itself(&mut self) {
-        if !self.newer || self.renewing.is_some() || !self.base.renew {
+        // Who asked for it wants the restart too.
+        let wanted = self.base.renew || self.releases.getting == Getting::Done;
+        if !self.newer || self.renewing.is_some() || !wanted {
             return;
         }
         let quiet = self.touched.elapsed();
@@ -1425,6 +1455,9 @@ impl Window {
                     self.setup.get_or_insert_with(|| Setup::new(Some(self.base.exe.clone()), Ways::default()));
                 }
                 // Without a network what was known stays.
+                Msg::Got(version, done) => {
+                    self.releases.getting = done.map_or_else(|e| Getting::Failed(version, e), |()| Getting::Done);
+                }
                 Msg::Released(now) => self.releases.latest = now.or(self.releases.latest.take()),
                 Msg::Raised(key, told) => {
                     let panes = std::iter::once(&mut self.pane).chain(&mut self.others);

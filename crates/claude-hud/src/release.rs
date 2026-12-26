@@ -1,12 +1,12 @@
 //! Whether a newer version of the app is released. Only for an app that was built here from its source: then `git` knows where
-//! that comes from and may read it. It only asks and tells; nothing is fetched, merged or built.
+//! that comes from and may read it. By itself it only asks and tells; it is fetched and built when the owner clicks "Get it now!".
 
 use crate::app;
 use claude_link::{dotted, parse_version};
 use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -19,11 +19,26 @@ pub type Version = [u32; 3];
 #[derive(Default)]
 pub struct News {
     /// The folder of the source. `None`: nobody asks.
-    source: Option<PathBuf>,
+    pub source: Option<PathBuf>,
+    /// Our exe, where the new one goes.
+    own: Option<PathBuf>,
+    pub getting: Getting,
     asked: Option<Instant>,
     pub latest: Option<Release>,
     /// The owner does not want to see this one, nor those before it.
     pub hidden: Option<Version>,
+}
+
+/// "Get it now!"
+#[derive(Debug, Default, PartialEq)]
+pub enum Getting {
+    #[default]
+    No,
+    Busy,
+    /// It is in its place: the app goes over into it.
+    Done,
+    /// That one could not be had, and why, in words for the owner.
+    Failed(Version, String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -35,7 +50,12 @@ pub struct Release {
 
 impl News {
     pub fn new(start: &app::Start) -> News {
-        News { source: start.source.clone(), hidden: parse_version(&start.hidden_release), ..News::default() }
+        News {
+            source: start.source.clone(),
+            own: start.own.clone(),
+            hidden: parse_version(&start.hidden_release),
+            ..News::default()
+        }
     }
 
     /// The folder to ask in, if it is time to.
@@ -46,6 +66,14 @@ impl News {
         let source = self.source.clone()?;
         self.asked = Some(Instant::now());
         Some(source)
+    }
+
+    /// The work of "Get it now!", for a thread of its own.
+    pub fn get(&mut self, version: Version) -> Option<impl FnOnce() -> Result<(), String> + Send + 'static> {
+        let source = self.source.clone().filter(|_| !matches!(self.getting, Getting::Busy | Getting::Done))?;
+        let own = self.own.clone();
+        self.getting = Getting::Busy;
+        Some(move || get(&source, own.as_deref(), version))
     }
 
     /// What there is to tell.
@@ -65,16 +93,43 @@ pub fn source(exe: &Path) -> Option<PathBuf> {
     exe.ancestors().find(here).map(Path::to_owned)
 }
 
+/// What it said, or why it failed.
+fn run(source: &Path, program: &str, args: &[&str]) -> Result<String, String> {
+    let mut c = Command::new(program);
+    c.args(args).current_dir(source).creation_flags(CREATE_NO_WINDOW);
+    // It must never ask for a password by itself.
+    c.env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never").stdin(Stdio::null());
+    let out = c.output().map_err(|e| format!("{program} did not start: {e}"))?;
+    let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    if out.status.success() {
+        return Ok(text(&out.stdout));
+    }
+    let all = text(&out.stderr) + &text(&out.stdout);
+    let lines: Vec<&str> = all.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    Err(lines[lines.len().saturating_sub(6)..].join("\n"))
+}
+
+/// Brings the source to that release and builds it into the place of our exe (`tools/update.ps1`). The app then notices the new exe
+/// as always. Nothing of the owner's is lost: with changes or commits of its own in the source it only says so.
+fn get(source: &Path, own: Option<&Path>, version: Version) -> Result<(), String> {
+    let git = |args: &[&str]| run(source, "git", args);
+    if !git(&["status", "--porcelain", "--untracked-files=no"])?.trim().is_empty() {
+        return Err(format!("There are changes in {} that are not committed.", source.display()));
+    }
+    let tag = format!("refs/tags/v{}", dotted(version));
+    git(&["fetch", "origin", &format!("{tag}:{tag}")]).map_err(|e| format!("It could not be fetched:\n{e}"))?;
+    git(&["merge", "--ff-only", &tag]).map_err(|e| format!("It does not fit onto the source here:\n{e}"))?;
+    let mut args = vec!["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "tools/update.ps1"];
+    let own = own.map(|o| o.to_string_lossy());
+    if let Some(own) = &own {
+        args.extend(["-Exe", own]);
+    }
+    run(source, "pwsh", &args).map(drop).map_err(|e| format!("It could not be built:\n{e}"))
+}
+
 /// `None`: no network, or no right to read it.
 pub fn latest(source: &Path) -> Option<Release> {
-    let git = |args: &[&str]| {
-        let mut c = Command::new("git");
-        c.args(args).current_dir(source).creation_flags(CREATE_NO_WINDOW);
-        // It must never ask for a password by itself.
-        c.env("GIT_TERMINAL_PROMPT", "0").env("GCM_INTERACTIVE", "never");
-        let out = c.output().ok().filter(|o| o.status.success())?;
-        Some(String::from_utf8_lossy(&out.stdout).into_owned())
-    };
+    let git = |args: &[&str]| run(source, "git", args).ok();
     let version = newest(&git(&["ls-remote", "--tags", "--refs", "origin"])?)?;
     let page = git(&["remote", "get-url", "origin"]).and_then(|url| page(url.trim(), version));
     Some(Release { version, page })
@@ -137,6 +192,50 @@ mod tests {
         let mut news = News { source: Some(ours.clone()), ..News::default() };
         assert_eq!((news.due(), news.due()), (Some(ours), None));
         assert_eq!(News::default().due(), None);
+    }
+
+    #[test]
+    fn a_release_is_brought_in_and_built_but_never_over_own_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |folder: &Path, args: &[&str]| {
+            let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            let out = Command::new("git").args(who).args(args).current_dir(folder).output().unwrap();
+            assert!(out.status.success(), "{args:?}");
+        };
+        let (theirs, ours, exe) = (dir.path().join("theirs"), dir.path().join("ours"), dir.path().join("my app.exe"));
+        let write = |text: &str| {
+            std::fs::create_dir_all(theirs.join("tools")).unwrap();
+            std::fs::write(theirs.join("tools/update.ps1"), text).unwrap();
+            git(&theirs, &["add", "."]);
+            git(&theirs, &["commit", "-m", "x"]);
+        };
+        std::fs::create_dir_all(&theirs).unwrap();
+        git(&theirs, &["init"]);
+        write("throw 'old'");
+        git(dir.path(), &["clone", "theirs", "ours"]);
+        write("param([string]$Exe)\nSet-Content $Exe 'new'");
+        git(&theirs, &["tag", "v7.1.0"]);
+        write("throw 'not released yet'");
+
+        let script = ours.join("tools/update.ps1");
+        std::fs::write(&script, "mine").unwrap();
+        assert!(get(&ours, Some(&exe), [7, 1, 0]).unwrap_err().contains("not committed"));
+        assert_eq!(std::fs::read_to_string(&script).unwrap(), "mine");
+        git(&ours, &["checkout", "."]);
+        assert!(get(&ours, Some(&exe), [7, 2, 0]).unwrap_err().contains("could not be fetched"));
+        assert!(!exe.exists());
+        assert_eq!(get(&ours, Some(&exe), [7, 1, 0]), Ok(()));
+        assert_eq!(std::fs::read_to_string(&exe).unwrap().trim(), "new");
+
+        git(&theirs, &["tag", "v7.2.0"]);
+        assert!(get(&ours, Some(&exe), [7, 2, 0]).unwrap_err().contains("not released yet"), "why the build failed");
+        write("later");
+        git(&theirs, &["tag", "v7.3.0"]);
+        std::fs::write(ours.join("own"), "own").unwrap();
+        git(&ours, &["add", "."]);
+        git(&ours, &["commit", "-m", "own"]);
+        assert!(get(&ours, Some(&exe), [7, 3, 0]).unwrap_err().contains("does not fit"));
+        assert!(ours.join("own").exists());
     }
 
     #[test]

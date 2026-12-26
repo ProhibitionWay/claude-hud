@@ -220,6 +220,12 @@ fn more(r: &Row, now: u64, at_work: bool) -> String {
         Some(kind) => format!("{}: {}", r.name, kind.name()),
         None => r.name.clone(),
     }];
+    if r.guess {
+        lines.push(match r.kind {
+            Some(_) => "It did not say what it waits for: this is what it ran last".into(),
+            None => "It did not say what it waits for".into(),
+        });
+    }
     let time = r.since.map(|s| clock(now.saturating_sub(s)));
     match time {
         _ if r.next => lines.push("Its turn: it may start now".into()),

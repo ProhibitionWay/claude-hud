@@ -154,6 +154,21 @@ fn the_wait_is_all_that_comes_before() {
 }
 
 #[test]
+fn one_that_does_not_say_what_it_waits_for_shows_its_last_task() {
+    let t = 1_000_000;
+    let s = &mut json!({"took": [[A, "x.ps1", 600], [A, "Start-ManualTest.ps1", 90, "Play-Test"], [B, "x.ps1", 5]]});
+    for p in [A, C] {
+        turn(s, p, t, at_work(&[B]));
+    }
+    let q = queue(s, at_work(&[B]), t + 1);
+    let shown: Vec<_> = q.waiting.iter().map(|r| (r.kind, r.usual, r.guess)).collect();
+    assert_eq!(shown, [(Some(Kind::Play), Some(90), true), (None, None, true)]);
+    asks(s, A, "x.ps1", t + 2, at_work(&[B]));
+    let q = queue(s, at_work(&[B]), t + 3);
+    assert_eq!((q.waiting[0].kind, q.waiting[0].guess), (Some(Kind::Auto), false), "now it said so");
+}
+
+#[test]
 fn a_task_is_a_test_a_game_or_a_build() {
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();

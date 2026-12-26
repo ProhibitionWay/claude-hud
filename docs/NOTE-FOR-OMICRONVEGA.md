@@ -20,6 +20,7 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.56.0: your six commits up to 15e579d, unchanged. ProhibitionWay's answers: both text-selection features stay on at first; "One test at a time" is on for them, with cargo; "Park questions" stays off.
 - v0.55.0: a page for the first start without Claude or without a login (`setup.rs`): Anthropic's installer and `claude auth login` in a terminal on it. Only a clear `"loggedIn": false` opens it. `--setup` shows it for a picture.
 - v0.55.0 has your Live Queue commits up to 4f7f557, unchanged.
 - v0.54.0: your nine commits of 2026-12-25, unchanged. "Park questions" stays off at first; ProhibitionWay wants it as a setting, as it is.

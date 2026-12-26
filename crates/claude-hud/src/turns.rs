@@ -3,13 +3,17 @@
 //! the project gets a place in the queue, and Claude lets the app wait in the background (`--wait-turn`), which ends when it is its turn.
 //! Whatever goes wrong here lets Claude go on.
 
-use crate::{settings::Store, window};
+use crate::{
+    app::name_of,
+    settings::{Store, full_name},
+    window,
+};
 use claude_link::{Program, clock};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs, io,
+    fmt, fs, io,
     path::{Path, PathBuf},
     sync::LazyLock,
     thread,
@@ -29,6 +33,9 @@ const LONGEST: u64 = 4 * 3600;
 const AWAY: u64 = 3600;
 /// A program without a path of a project belongs to the project that started something so shortly before.
 const SOON: u64 = 600;
+/// Not seen for so long, a run is over. Nobody looked for so long: its end is not known.
+const OVER: u64 = 30;
+const UNSEEN: u64 = 120;
 /// Claude Code ends a command in the background after 2 hours at the latest.
 const WAIT: Duration = Duration::from_secs(110 * 60);
 /// What the waiting command is called in the list of background jobs.
@@ -307,8 +314,24 @@ fn starts(command: &str, folder: &Path, also: &Also) -> Option<String> {
     None
 }
 
+/// What is at work, and since when. 0: not seen yet, only started.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Work {
+    what: String,
+    since: u64,
+}
+
+impl fmt::Display for Work {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match clock::local(self.since).filter(|_| self.since > 0).map(clock::shown) {
+            Some(since) => write!(f, "{}, since {since}", self.what),
+            None => f.write_str(&self.what),
+        }
+    }
+}
+
 /// Who is at work, and with what.
-type Busy = BTreeMap<String, String>;
+type Busy = BTreeMap<String, Work>;
 
 fn seconds() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
@@ -381,8 +404,7 @@ fn busy(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Busy {
             near.max_by_key(|h| h[1].as_u64()).and_then(|h| h[0].as_str().map(str::to_owned))
         };
         let whose = whose.or(folder).or_else(only).or_else(before).unwrap_or_else(|| OTHER.into());
-        let since = clock::local(p.born).map(clock::shown).unwrap_or_default();
-        found.entry(whose).or_insert_with(|| format!("{what}, since {since}"));
+        found.entry(whose).or_insert(Work { what, since: p.born });
     }
     found
 }
@@ -392,15 +414,71 @@ fn running(state: &Value) -> Busy {
     let projects = state["projects"].as_object().into_iter().flatten();
     let also = projects.map(|p| &p.1["also"]).chain([&state["also"]]);
     let also: Vec<Also> = also.map(|a| Also::read(a.as_str().unwrap_or_default())).collect();
-    let programs = claude_link::programs(|name| {
+    let counts = |name: &str| {
         ENGINE.is_match(name)
             || BUILDER.is_match(name)
             || SHELL.is_match(name)
             || PACKAGED.is_match(name)
             || name.eq_ignore_ascii_case("dotnet.exe")
             || also.iter().any(|a| a.names(name))
-    });
+    };
+    // The tests must not depend on what this PC does right now.
+    let programs = if cfg!(test) { Vec::new() } else { claude_link::programs(counts) };
     busy(state, &programs, seconds(), clock::untouched().as_secs())
+}
+
+/// Keeps how long the runs take. A run is what a project started last, or a program nobody told of; it ends when nothing of it is seen.
+fn measure(state: &mut Value, busy: &Busy, now: u64) {
+    let mut runs = state["runs"].as_object().cloned().unwrap_or_default();
+    let mut took = state["took"].as_array().cloned().unwrap_or_default();
+    // Only with somebody looking all the time its end is known.
+    let mut end = |project: &str, run: &Value| {
+        let (began, seen) = (run["began"].as_u64().unwrap_or(0), run["seen"].as_u64().unwrap_or(0));
+        if run["over"] != true && seen > began && now < seen + UNSEEN {
+            took.push(json!([project, run["what"], seen - began]));
+        }
+    };
+    let begun = |what: &str, began: u64| json!({"what": what, "began": began, "seen": 0});
+    for (project, v) in state["started"].as_object().into_iter().flatten() {
+        let (at, what) = (v["at"].as_u64().unwrap_or(0), v["what"].as_str().unwrap_or_default());
+        if !what.is_empty()
+            && runs.get(project).is_none_or(|r| r["began"].as_u64().unwrap_or(0) < at)
+            && let Some(old) = runs.insert(project.clone(), begun(what, at))
+        {
+            end(project, &old);
+        }
+    }
+    for (project, work) in busy.iter().filter(|b| b.1.since > 0) {
+        let run = runs.entry(project.clone()).or_insert_with(|| begun(&work.what, work.since));
+        if run["over"] == true {
+            *run = begun(&work.what, work.since);
+        }
+        run["seen"] = now.into();
+    }
+    runs.retain(|project, run| {
+        let seen = run["seen"].as_u64().unwrap_or(0).max(run["began"].as_u64().unwrap_or(0));
+        let wait = if run["seen"] == 0 { START } else { OVER };
+        if run["over"] != true && now >= seen + wait {
+            end(project, run);
+            run["over"] = true.into();
+        }
+        // As long as its start is remembered, or it would begin once more.
+        run["over"] != true || state["started"][project].is_object()
+    });
+    let over = took.len().saturating_sub(600);
+    took.drain(..over);
+    (state["runs"], state["took"]) = (runs.into(), took.into());
+}
+
+/// How long this usually takes: the middle one of the last runs, of this project or else of any.
+fn usual(state: &Value, project: &str, what: &str) -> Option<u64> {
+    let all = || state["took"].as_array().into_iter().flatten().rev().filter(|t| t[1] == what && !what.is_empty());
+    let middle = |mut times: Vec<u64>| {
+        times.sort_unstable();
+        times.get(times.len() / 2).copied()
+    };
+    let own = middle(all().filter(|t| t[0] == project).take(15).filter_map(|t| t[2].as_u64()).collect());
+    own.or_else(|| middle(all().take(15).filter_map(|t| t[2].as_u64()).collect()))
 }
 
 /// Forgets what is over, and counts what has just been started.
@@ -415,11 +493,12 @@ fn tidy(state: &mut Value, busy: &mut Busy, now: u64) {
             state[key] = json!([]);
         }
     }
+    measure(state, busy, now);
     if let Some(started) = state["started"].as_object_mut() {
         started.retain(|project, v| {
             let fresh = now < v["at"].as_u64().unwrap_or(0) + START;
             if fresh {
-                busy.entry(project.clone()).or_insert_with(|| "just started".into());
+                busy.entry(project.clone()).or_insert_with(|| Work { what: "just started".into(), since: 0 });
             }
             fresh || busy.contains_key(project)
         });
@@ -458,8 +537,10 @@ fn ask(state: &mut Value, project: &str, what: &str, now: u64, mut busy: Busy) -
         }
         return None;
     }
-    if !queue.iter().any(|q| q["project"] == project) {
-        queue.push(json!({"project": project, "seen": now, "waits": false}));
+    match queue.iter_mut().find(|q| q["project"] == project) {
+        Some(q) if !what.is_empty() => q["what"] = what.into(),
+        Some(_) => {}
+        None => queue.push(json!({"project": project, "what": what, "asked": now, "seen": now, "waits": false})),
     }
     if others.is_empty() {
         let next = kept.or(ahead).unwrap_or_default();
@@ -474,7 +555,7 @@ fn turn(state: &mut Value, project: &str, now: u64, mut busy: Busy) -> bool {
     tidy(state, &mut busy, now);
     let Some(queue) = state["queue"].as_array_mut() else { return false };
     let at = queue.iter().position(|q| q["project"] == project).unwrap_or_else(|| {
-        queue.push(json!({"project": project}));
+        queue.push(json!({"project": project, "asked": now}));
         queue.len() - 1
     });
     (queue[at]["seen"], queue[at]["waits"]) = (now.into(), true.into());
@@ -487,10 +568,8 @@ fn turn(state: &mut Value, project: &str, now: u64, mut busy: Busy) -> bool {
     if at > 0 || now < quiet + QUIET {
         return false;
     }
-    if let Some(queue) = state["queue"].as_array_mut() {
-        queue.remove(0);
-    }
-    state["kept"] = json!({"project": project, "until": now + KEPT});
+    let what = state["queue"].as_array_mut().map(|q| q.remove(0)["what"].take());
+    state["kept"] = json!({"project": project, "until": now + KEPT, "what": what});
     state["quiet"] = Value::Null;
     true
 }
@@ -514,8 +593,11 @@ fn with<R>(store: &Store, act: impl FnOnce(&mut Value) -> R) -> io::Result<R> {
     let file = dir.join("turns.json");
     let read = fs::read(&file).ok().and_then(|t| serde_json::from_slice::<Value>(&t).ok());
     let mut state = read.filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let was = state.clone();
     let r = act(&mut state);
-    Store::write(Some(file), &state)?;
+    if state != was {
+        Store::write(Some(file), &state)?;
+    }
     Ok(r)
 }
 
@@ -528,6 +610,77 @@ fn knows(state: &mut Value, project: &Path, also: (&str, &str)) -> String {
     state["projects"][&key] = json!({"shown": project.to_string_lossy().replace('/', "\\"), "also": also.0});
     state["also"] = also.1.into();
     key
+}
+
+/// A project in the queue, or at work.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Row {
+    /// Its folder, as `window::plain` writes it.
+    pub project: String,
+    pub name: String,
+    pub what: String,
+    /// At work or waiting since then, in seconds since 1970.
+    pub since: Option<u64>,
+    /// What it usually takes, in seconds.
+    pub usual: Option<u64>,
+    /// Nobody is at work, and it was told to start.
+    pub next: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Queue {
+    pub at_work: Vec<Row>,
+    pub waiting: Vec<Row>,
+}
+
+fn queue(state: &mut Value, mut busy: Busy, now: u64) -> Queue {
+    tidy(state, &mut busy, now);
+    let row = |project: &str, what: &str, since: Option<u64>| Row {
+        project: project.to_owned(),
+        what: what.to_owned(),
+        since,
+        usual: usual(state, project, what),
+        ..Row::default()
+    };
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let at_work = busy.iter().map(|(project, work)| {
+        let run = &state["runs"][project];
+        let known = run.is_object() && run["over"] != true;
+        let what = if known { text(&run["what"]) } else { work.what.clone() };
+        let since = if known { run["began"].as_u64() } else { Some(work.since).filter(|s| *s > 0) };
+        row(project, &what, since)
+    });
+    let kept = Some(&state["kept"]).filter(|k| k.is_object());
+    let kept = kept.map(|k| Row { next: true, ..row(&text(&k["project"]), &text(&k["what"]), None) });
+    let queue = state["queue"].as_array().into_iter().flatten().filter(|q| q["project"] != state["kept"]["project"]);
+    let queue = queue.map(|q| row(&text(&q["project"]), &text(&q["what"]), q["asked"].as_u64()));
+    // One that asks for its next test while its last one still runs does not wait for anybody.
+    let waiting = kept.into_iter().chain(queue).filter(|r| !busy.contains_key(&r.project)).collect();
+    Queue { at_work: at_work.collect(), waiting }
+}
+
+/// Who is at work and who waits, for the screen. Takes a moment: not while drawing.
+pub fn look(store: &Store) -> Queue {
+    let found = with(store, |state| {
+        let busy = running(state);
+        let mut found = queue(state, busy, seconds());
+        let folder = |r: &Row| PathBuf::from(shown(state, &r.project));
+        let all = || found.at_work.iter().chain(&found.waiting);
+        let all_names: Vec<String> = all().map(|r| name_of(&folder(r))).collect();
+        let names = all().zip(&all_names).map(|(r, short)| {
+            let (choices, folder) = (store.project(&folder(r)), folder(r));
+            // Several copies of a project have the same name: the folder above tells them apart.
+            let twice = choices.name.is_none() && all_names.iter().filter(|n| *n == short).count() > 1;
+            let above = folder.parent().filter(|p| twice && p.file_name().is_some());
+            full_name(choices.name.as_deref(), choices.titled, above.map_or_else(|| short.clone(), name_of))
+        });
+        let names: Vec<String> = names.collect();
+        for (row, name) in found.at_work.iter_mut().chain(&mut found.waiting).zip(names) {
+            row.name = name;
+        }
+        found
+    });
+    found.unwrap_or_default()
 }
 
 /// What a command starts and, if it has to wait, why.

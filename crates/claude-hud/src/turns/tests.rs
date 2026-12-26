@@ -5,7 +5,7 @@ const B: &str = "c:\\two\\game";
 const C: &str = "c:\\three";
 
 fn at_work(projects: &[&str]) -> Busy {
-    projects.iter().map(|p| ((*p).to_owned(), "run".to_owned())).collect()
+    projects.iter().map(|p| ((*p).to_owned(), Work { what: "run".into(), since: 0 })).collect()
 }
 
 #[test]
@@ -37,6 +37,69 @@ fn projects_take_turns_and_the_one_that_waited_longer_comes_first() {
     assert_eq!(ask(s, A, "x", t, none()), None);
     assert!(ask(s, B, "y", t + 1, none()).is_some(), "just started counts");
     assert_eq!(ask(s, C, "y", t + 1 + KEPT, none()), None);
+}
+
+#[test]
+fn the_queue_knows_how_long_things_take() {
+    let s = &mut json!({"projects": {A: {"shown": "C:\\One\\Game"}}});
+    let t = 1_000_000;
+    let seen = |p: &str, since: u64| Busy::from([(p.to_owned(), Work { what: "Engine".into(), since })]);
+    let waits = |q: &Queue| q.waiting.iter().map(|r| (r.project.clone(), r.usual)).collect::<Vec<_>>();
+    assert_eq!(ask(s, A, "test.ps1", t, Busy::new()), None);
+    let q = queue(s, Busy::new(), t + 5);
+    assert_eq!((q.at_work[0].what.as_str(), q.at_work[0].since, q.at_work[0].usual), ("test.ps1", Some(t), None));
+    assert!(ask(s, B, "test.ps1", t + 10, seen(A, t + 3)).is_some());
+    assert!(ask(s, C, "other.ps1", t + 11, seen(A, t + 3)).is_some());
+    for at in (20..=600).step_by(20) {
+        turn(s, B, t + at, seen(A, t + 3));
+        turn(s, C, t + at, seen(A, t + 3));
+    }
+    let q = queue(s, seen(A, t + 3), t + 600);
+    assert_eq!((q.at_work.len(), q.at_work[0].since), (1, Some(t)), "since its start, not since its last program");
+    assert_eq!(waits(&q), [(B.to_owned(), None), (C.to_owned(), None)]);
+    // It ends: 600 seconds, also for the same test of another project.
+    for at in [610, 620, 630, 640, 650, 655, 660] {
+        turn(s, C, t + at, Busy::new());
+        turn(s, B, t + at, Busy::new());
+    }
+    assert_eq!(s["took"], json!([[A, "test.ps1", 600]]));
+    let q = queue(s, Busy::new(), t + 661);
+    assert_eq!(waits(&q), [(B.to_owned(), Some(600)), (C.to_owned(), None)]);
+    assert!(q.at_work.is_empty() && q.waiting[0].next && !q.waiting[1].next);
+    // Its next start ends a run too. Without anybody looking the end is not known.
+    assert_eq!(ask(s, B, "test.ps1", t + 700, Busy::new()), None);
+    queue(s, seen(B, t + 701), t + 740);
+    assert_eq!(ask(s, B, "x.ps1", t + 745, seen(B, t + 701)), None);
+    queue(s, seen(B, t + 746), t + 750);
+    assert_eq!(s["took"][1], json!([B, "test.ps1", 45]));
+    queue(s, Busy::new(), t + 5000);
+    queue(s, Busy::new(), t + 5005);
+    assert_eq!(s["took"].as_array().unwrap().len(), 2);
+    assert_eq!(s["runs"], json!({}));
+    // A program that Claude did not start, such as one the owner opened.
+    let q = queue(s, seen(C, t + 5000), t + 5100);
+    assert_eq!((q.at_work[0].what.as_str(), q.at_work[0].since), ("Engine", Some(t + 5000)));
+    let list = |times: &[u64]| json!({"took": times.iter().map(|n| json!([A, "x", n])).collect::<Vec<_>>()});
+    assert_eq!(usual(&list(&[10, 900, 30]), A, "x"), Some(30), "the middle one");
+    assert_eq!(usual(&list(&[10]), A, ""), None);
+}
+
+#[test]
+fn projects_in_the_queue_have_their_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().to_owned()));
+    let folders = ["C:\\One\\Game", "C:\\Two\\Game", "C:\\Three\\Game", "C:\\Else"].map(Path::new);
+    let named = crate::settings::Choices { name: Some("Mine".into()), ..Default::default() };
+    store.keep_project(folders[2], &named).unwrap();
+    with(&store, |state| {
+        for f in folders {
+            let key = knows(state, f, ("", ""));
+            turn(state, &key, seconds(), at_work(&["x"]));
+        }
+    })
+    .unwrap();
+    let names: Vec<String> = look(&store).waiting.into_iter().map(|r| r.name).collect();
+    assert_eq!(names, ["One", "Two", "Mine", "Else"]);
 }
 
 #[test]

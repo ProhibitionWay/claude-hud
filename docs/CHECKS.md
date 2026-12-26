@@ -27,6 +27,10 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - Claude waits with `claude-hud --wait-turn`, a background command, so no tokens. The look after quiet background jobs leaves it out.
 - **Not covered:** play inside an open Unreal editor, programs that Windows does not let us read, a Claude outside this app. A project
   with the check off does not wait, but the others wait for its programs.
+- **On screen** (`queue.rs`): above the mascot, while something runs or waits and there is room for the conversations: who is at work and for
+  how long, who waits in which order, the place of this project, and what each task usually takes. That is the middle one of its last 15 runs
+  (`took` in `turns.json`), of this project or else of any; without one it says so. A run counts from its start until none of its programs
+  has been seen for 30 seconds, and only if somebody looked all the time: the window every 5 seconds while it is drawn, a waiting project every 10.
 - The queue is in `%APPDATA%\claude-hud\checks\turns.json`, each decision in `log.txt` there (`TURN`, `TURN waits`).
 
 ## How it works

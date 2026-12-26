@@ -24,6 +24,7 @@ mod options;
 mod overview;
 mod parked;
 mod plain;
+mod queue;
 mod release;
 mod rewind;
 mod rules;

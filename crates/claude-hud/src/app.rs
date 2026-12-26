@@ -16,7 +16,7 @@ use crate::{
     options,
     overview::Row,
     parked::{self, Base, Parked},
-    plain,
+    plain, queue,
     rewind::{self, Choice, Files, Rewind},
     rules::{Kind, Rules},
     select,
@@ -26,7 +26,7 @@ use crate::{
     terminal::Terminal,
     theme,
     timed::{self, Choosing, Timed},
-    view,
+    turns, view,
     watch::{self, Watch},
 };
 use claude_link::{
@@ -136,14 +136,15 @@ impl Buttons {
         new
     }
 
-    /// Whether they are in one line under the message field in this width, with ample room.
-    fn fit(ui: &Ui, room: f32) -> bool {
+    /// How wide they are in one line with ample room, if that much is there.
+    fn fit(ui: &Ui, room: f32) -> Option<f32> {
         let new = Buttons::new(ui, egui::Pos2::ZERO, room, true, "Continue");
         let small = egui::TextStyle::Small.resolve(ui.style());
         let text = ui.painter().layout_no_wrap("Off".into(), small.clone(), theme::text()).size().x;
-        new.font.size == small.size
-            && new.places[STOP].top() == new.places[0].top()
-            && new.places[0].width() >= text + 18.0
+        let spare = new.places[0].width() - text - 18.0;
+        let fits = new.font.size == small.size && new.places[STOP].top() == new.places[0].top() && spare >= 0.0;
+        // Each of them has as much to spare.
+        fits.then(|| (room - spare * new.places.len() as f32).ceil())
     }
 
     fn lines(&self, ui: &mut Ui) {
@@ -219,6 +220,8 @@ enum Msg {
     Heard(u64, Heard),
     /// A `!command` has ended.
     Shell(u64, shell::Output),
+    /// Who tests or builds, and who waits for it.
+    Queue(turns::Queue),
 }
 
 /// The list of files for `@` is read again after this.
@@ -551,6 +554,10 @@ pub struct App {
     /// The switch for admin rights was clicked. The window does it, as all of this starts again.
     pub wants_rights: bool,
     /// He is on screen: a low window has no room for him.
+    queue: turns::Queue,
+    /// When the queue was looked at last, and whether that still goes on.
+    queue_read: Option<Instant>,
+    queue_reads: bool,
     jarvis_shown: bool,
     /// Where his orb was drawn, if it was.
     pub jarvis_at: Option<egui::Rect>,
@@ -733,6 +740,9 @@ impl App {
             find: None,
             wants_hit: None,
             wants_rights: false,
+            queue: turns::Queue::default(),
+            queue_read: None,
+            queue_reads: false,
             jarvis_shown: false,
             jarvis_at: None,
             jarvis_light: 1.0,
@@ -2101,6 +2111,7 @@ impl App {
                 Msg::Everywhere(list) => self.everywhere = list,
                 Msg::Sessions(..) => {}
                 Msg::Modes(modes) => self.modes = modes,
+                Msg::Queue(queue) => (self.queue, self.queue_reads) = (queue, false),
                 Msg::Files(cwd, list) if cwd == self.start.cwd => {
                     self.files = list;
                     self.found = None;
@@ -3046,6 +3057,7 @@ impl App {
             let jarvis = Panel::bottom("jarvis").resizable(false).frame(egui::Frame::NONE);
             jarvis.exact_size(jarvis::HEIGHT).show(ui, |ui| self.jarvis(ui));
         }
+        self.queue(ui);
         ui.add_space(6.0);
         let name = RichText::new(name_of(&self.start.cwd)).heading().strong().color(theme::accent());
         ui.add(egui::Label::new(name).truncate());
@@ -3182,6 +3194,24 @@ impl App {
         self.pictures.extend(pictures);
     }
 
+    /// Above that: who tests or builds, and who waits for it. Only while there is somebody, and room for the conversations.
+    fn queue(&mut self, ui: &mut Ui) {
+        if self.wants().checks.turns != Some(true) {
+            self.queue = turns::Queue::default();
+            return;
+        }
+        if !self.queue_reads && self.queue_read.is_none_or(|at| at.elapsed() >= queue::EVERY) {
+            (self.queue_read, self.queue_reads) = (Some(Instant::now()), true);
+            let store = self.start.store.clone();
+            self.background(move || Msg::Queue(turns::look(&store)));
+        }
+        ui.ctx().request_repaint_after(queue::EVERY);
+        let here = crate::window::plain(&self.start.cwd);
+        let Some(height) = queue::height(&self.queue, ui.available_height() - 165.0) else { return };
+        let panel = Panel::bottom("queue").resizable(false).frame(egui::Frame::NONE).exact_size(height);
+        panel.show(ui, |ui| queue::show(ui, &self.queue, &here));
+    }
+
     /// What Claude does right now, as a picture.
     fn jarvis(&mut self, ui: &mut Ui) {
         let show = if theme::terminal() { clawd::show } else { jarvis::show };
@@ -3278,6 +3308,12 @@ impl App {
         let text = RichText::new(format!("Claude {}", self.version())).small().color(theme::dim());
         let line = egui::UiBuilder::new().max_rect(version).layout(Layout::left_to_right(Align::Center));
         ui.scope_builder(line, |ui| ui.add(egui::Label::new(text).truncate()).on_hover_text(about));
+    }
+
+    /// This queue, and no look at the real one.
+    #[cfg(test)]
+    pub fn show_queue(&mut self, queue: turns::Queue) {
+        (self.queue, self.queue_reads) = (queue, true);
     }
 
     #[cfg(test)]
@@ -3418,12 +3454,12 @@ impl App {
     }
 
     /// The buttons under the message field, in one line if there is any way: right under the field, or from `from`,
-    /// under what is left of the field too. `true`: send.
+    /// under what is left of the field too. No wider than half the conversation, if they fit in that. `true`: send.
     fn buttons(&mut self, ui: &mut Ui, from: f32) -> bool {
         let (top, right) = (ui.cursor().top(), ui.max_rect().right());
         let all = right - from;
         let field = all - GAP - card(all);
-        let left = if Buttons::fit(ui, field) { right - field } else { from };
+        let left = Buttons::fit(ui, field).map_or(from, |least| right - (all / 2.0).max(least).min(field));
         // In a very low window the conversation needs the place of more lines.
         let many = ui.ctx().content_rect().height() >= LOW;
         let goes_on = !self.chat.busy && self.session.is_some() && self.chat.auto.stands();

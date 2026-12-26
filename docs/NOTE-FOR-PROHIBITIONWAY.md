@@ -8,6 +8,7 @@ explain it to ProhibitionWay and ask with AskUserQuestion whether they want it o
 - **Why:** on OmicronVega's PC five projects tested and built at the same time, and memory was nearly used up.
 - **On:** only one project at a time runs a test, a game opened for ProhibitionWay to try, or a big build. The others get a place in a queue, do other
   work, and are woken when it is their turn. OmicronVega uses it.
+- **On screen:** a small list above the mascot shows who is at work and for how long, who waits, and what each task usually takes.
 - **Good for ProhibitionWay if** several projects often run at once and the PC gets slow. With one project at a time it does nothing.
 - **Against it:** a long build or a game left open holds up all other projects.
 - **Ask too what ProhibitionWay's projects use:** it knows Unreal Engine by itself. Anything else goes into "Tests and builds" below the switch, such as
@@ -36,6 +37,11 @@ OmicronVega asks that you explain it to ProhibitionWay and ask with AskUserQuest
 On OmicronVega's PC (AMD) the window was white over Chrome Remote Desktop: with no monitor connected, the graphics driver doesn't show
 what OpenGL draws. The new setting helps there. It brings a new dependency, `wgpu` with only `dx12` (26 more packages in `Cargo.lock`
 from crates.io). Nothing changes while it is off, but the exe is larger.
+
+## 2026-12-25: the buttons under the message field are narrower
+
+They take half the conversation at most, as long as their texts fit into that on one line (about 750 points). Asked for by OmicronVega. No
+setting: `App::buttons`.
 
 ---
 

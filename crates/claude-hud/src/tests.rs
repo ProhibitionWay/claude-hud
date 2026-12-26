@@ -8306,3 +8306,64 @@ fn live_claude_tells_when_its_timer_rings() {
     println!("{all:?}");
     assert!(matches!(&all[..], [t] if t.text == "hello" && t.at.is_some_and(|at| at > now && at <= now + 3600)));
 }
+
+#[test]
+fn the_buttons_take_half_the_conversation_at_most() {
+    for look in crate::theme::Look::ALL.map(|l| l.0) {
+        let mut w = window(Start { look, ..no_claude() });
+        for width in [1500.0, 1900.0, 2560.0] {
+            w.set_size(egui::vec2(width, 900.0));
+            w.run_steps(12);
+            let off = w.get_by_role_and_label(egui::Role::RadioButton, "Off").rect();
+            let send = w.get_by_label("Send").rect();
+            let (wide, all) = (send.right() - off.left(), send.right() - w.get_by_label("Terminal").rect().left());
+            assert!((send.right() - (width - 50.0)).abs() < 1.0, "Send stays at the edge: {send}");
+            // In a narrower window they take what their texts need.
+            assert!(wide < if width > 1800.0 { all / 2.0 } else { 780.0 }, "{look:?} {width}: {wide} of {all}");
+        }
+    }
+}
+
+#[test]
+fn the_queue_is_above_the_mascot() {
+    use crate::turns::{Queue, Row};
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let row = |project: &str, name: &str, what: &str, usual| Row {
+        project: project.into(),
+        name: name.into(),
+        what: what.into(),
+        since: Some(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() - 125),
+        usual,
+        next: false,
+    };
+    for look in crate::theme::Look::ALL.map(|l| l.0) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store(Some(dir.path().join("kept")));
+        let mut w = window(Start { store: store.clone(), look, ..no_claude() });
+        let here = crate::window::plain(&w.state().start.cwd);
+        let queue = Queue {
+            at_work: vec![row("a", "One", "tour.ps1", Some(720))],
+            waiting: vec![row("b", "Two", "Build.ps1", Some(180)), row(&here, "A project with a long name", "x", None)],
+        };
+        w.run_steps(3);
+        w.state_mut().pane.jarvis = true;
+        w.state_mut().show_queue(queue.clone());
+        w.run_steps(3);
+        assert!(w.query_by_label("TESTS AND BUILDS").is_none(), "only with the check on");
+        let mut mine = Choices::default();
+        mine.checks.turns = Some(true);
+        w.state_mut().choose(mine);
+        w.state_mut().show_queue(queue);
+        w.run_steps(3);
+        assert!(w.query_by_label("2nd in line").is_some(), "{look:?}");
+        assert!(w.query_by_label_contains(" of ~12 min").is_some());
+        assert!(w.query_by_label("~3 min").is_some() && w.query_by_label("no estimate yet").is_some());
+        let (title, low) = (w.get_by_label("TESTS AND BUILDS").rect(), w.get_by_label("no estimate yet").rect());
+        let mascot = w.state().jarvis_at.expect("the mascot is there");
+        assert!(title.top() < low.top() && low.bottom() <= mascot.top() + 1.0, "{title} {low} {mascot}");
+        assert!(w.get_by_label_contains("2. A project with").rect().right() <= low.left(), "it is cut off");
+        w.set_size(egui::vec2(1200.0, 330.0));
+        w.run_steps(3);
+        assert!(w.query_by_label("TESTS AND BUILDS").is_none(), "the conversations need the place");
+    }
+}

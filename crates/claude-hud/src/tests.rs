@@ -2294,7 +2294,14 @@ fn an_answered_question_is_there_once_with_its_answer() {
     let options = json!([{"label":"Red","description":"like fire"},{"label":"Blue","description":"like the sky"}]);
     let ask = |text: &str, many: bool| json!({"question":text,"header":"H","multiSelect":many,"options":options});
     let (one, two) = ("It is \"ready\".\n\nWhich color?", "Which of these, too?");
+    // Nothing of it may be missing on screen, or the owner can't tell whether Claude got all of it.
+    let long = format!("Green, {}\nand\nmore\nlines,\nto the end", "with a long note, ".repeat(40));
     let cases = [
+        (
+            vec![ask(one, false)],
+            format!("The user answered: \"{one}\"=\"{long}\". Read the answers carefully — they may request changes."),
+            vec![long.as_str()],
+        ),
         (
             vec![ask(one, false)],
             format!(

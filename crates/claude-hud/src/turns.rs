@@ -26,7 +26,10 @@ const START: u64 = 180;
 /// So long a free turn is kept for the one who waited, and a refused one has to be waiting.
 const KEPT: u64 = 300;
 /// Without a test for so long, the next one gets the turn: there are gaps between tests.
-const QUIET: u64 = 45;
+/// Of 90 pauses between two tests 27% were shorter than this, 37% shorter than 45 seconds: longer holds up the others for little.
+const QUIET: u64 = 15;
+/// So often a waiting one looks.
+const LOOKS: Duration = Duration::from_secs(5);
 /// A waiting one that is not heard of for so long is gone.
 const GONE: u64 = 30;
 /// Open for longer, with nobody at the PC for `AWAY`: forgotten, and nobody waits for it.
@@ -584,10 +587,15 @@ fn tidy(state: &mut Value, busy: &mut Busy, now: u64) {
         }
     }
     measure(state, busy, now);
+    let runs = state["runs"].clone();
     if let Some(started) = state["started"].as_object_mut() {
         started.retain(|project, v| {
-            let fresh = now < v["at"].as_u64().unwrap_or(0) + START;
-            if fresh {
+            let at = v["at"].as_u64().unwrap_or(0);
+            let fresh = now < at + START;
+            // A short one may be over by now: it was seen, and is not there any more.
+            let run = &runs[project];
+            let seen = run["seen"].as_u64().is_some_and(|s| s > 0) && run["began"].as_u64().is_some_and(|b| b >= at);
+            if fresh && !seen {
                 busy.entry(project.clone()).or_insert_with(|| Work { what: "just started".into(), ..Work::default() });
             }
             fresh || busy.contains_key(project)
@@ -687,7 +695,10 @@ fn turn(state: &mut Value, project: &str, now: u64, mut busy: Busy) -> bool {
     }
     let quiet = state["quiet"].as_u64().unwrap_or(now);
     state["quiet"] = quiet.into();
-    if at > 0 || now < quiet + QUIET {
+    // The one that had the turn waits itself: it starts nothing more.
+    let last = &state["turn"]["project"];
+    let done = state["queue"].as_array().into_iter().flatten().any(|q| q["project"] == *last && q["waits"] == true);
+    if at > 0 || !done && now < quiet + QUIET {
         return false;
     }
     let first = state["queue"].as_array_mut().map(|q| q.remove(0)).unwrap_or_default();
@@ -1054,7 +1065,7 @@ pub fn wait(home: PathBuf, project: &Path) -> String {
         return go;
     }
     while Instant::now() < end {
-        thread::sleep(Duration::from_secs(10));
+        thread::sleep(LOOKS);
         let mine = with(&store, |state| {
             let key = knows(state, project, also);
             // It may have been chosen since.

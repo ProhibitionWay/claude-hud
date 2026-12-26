@@ -22,7 +22,8 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
   `run-tests.ps1`, `MyGame*`). With a minus before it: never counts. A program named in a project's own settings is that project's.
 - **Whose program it is:** by the folder in its command, then by who names it, then by who started something in the 10 minutes before.
   If nobody fits, all projects wait for it.
-- **The turn:** first come, first served. A project keeps it while something of it runs. 45 seconds without a test end it (tests have gaps); then it
+- **The turn:** first come, first served. A project keeps it while something of it runs. 15 seconds without a test end it (tests have gaps), or none if
+  the project itself is waiting again; then it
   is kept 5 minutes for the next one. A game that has been open for 4 hours, with nobody at the PC for one, no longer counts.
 - Claude waits with `claude-hud --wait-turn`, a background command, so no tokens. The look after quiet background jobs leaves it out.
 - **Not covered:** play inside an open Unreal editor, programs that Windows does not let us read, a Claude outside this app without the hook below. A project
@@ -30,7 +31,7 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - **On screen** (`queue.rs`): above the mascot, while something runs or waits and there is room for the conversations: who is at work and for
   how long, who waits in which order, the place of this project, and what each task usually takes. That is the middle one of its last 15 runs
   (`took` in `turns.json`), of this project or else of any; without one it says so. A run counts from its start until none of its programs
-  has been seen for 30 seconds, and only if somebody looked all the time: the window every 5 seconds while it is drawn, a waiting project every 10.
+  has been seen for 30 seconds, and only if somebody looked all the time: the window every 5 seconds while it is drawn, a waiting project every 5.
 - **Kinds:** each line says Auto-Test, Play-Test (a game opened for the owner to try) or Compile. By the name of the script, else by what is in
   it: one that builds and then tests is a test. More Play-Tests are named in the settings. Without runs of the same task, the estimate is that of
   the project's other tasks of its kind. A project that waits without having said for what shows its last task; the text under the mouse says so.

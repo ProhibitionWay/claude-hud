@@ -26,12 +26,12 @@ fn projects_take_turns_and_the_one_that_waited_longer_comes_first() {
     assert_eq!(asks(s, A, "z", t + 25, a()), None);
     s["started"] = json!({});
     assert!(!turn(s, B, t + 30, a()));
-    for more in [40, 50, 60, 70] {
+    for more in [40, 45, 50] {
         assert!(!turn(s, C, t + more, none()) && !turn(s, B, t + more, none()));
     }
-    assert!(asks(s, A, "z", t + 81, none()).unwrap().contains("it is the turn of"), "who waited longer comes first");
-    assert!(!turn(s, C, t + 90, none()), "second in line");
-    assert!(turn(s, B, t + 91, none()));
+    assert!(asks(s, A, "z", t + 52, none()).unwrap().contains("it is the turn of"), "who waited longer comes first");
+    assert!(!turn(s, C, t + 53, none()), "second in line");
+    assert!(turn(s, B, t + 56, none()));
     assert!(!turn(s, C, t + 95, none()), "kept for the first");
     assert!(asks(s, C, "r", t + 96, none()).is_some());
     assert_eq!(asks(s, B, "y", t + 100, none()), None);
@@ -41,6 +41,26 @@ fn projects_take_turns_and_the_one_that_waited_longer_comes_first() {
     assert_eq!(asks(s, A, "x", t, none()), None);
     assert!(asks(s, B, "y", t + 1, none()).is_some(), "just started counts");
     assert_eq!(asks(s, C, "y", t + 1 + KEPT, none()), None);
+}
+
+#[test]
+fn nobody_waits_for_one_that_is_done() {
+    let t = 1_000_000;
+    let runs = || Busy::from([(A.to_owned(), Work { what: "run".into(), since: t + 1, ..Work::default() })]);
+    // A short test: seen, then gone.
+    let s = &mut json!({});
+    assert_eq!(asks(s, A, "x.ps1", t, Busy::new()), None);
+    assert!(asks(s, B, "y.ps1", t + 1, Busy::new()).is_some());
+    assert!(!turn(s, B, t + 2, Busy::new()), "only just started");
+    assert!(!turn(s, B, t + 5, runs()));
+    assert!(!turn(s, B, t + 20, Busy::new()) && !turn(s, B, t + 30, Busy::new()), "a gap");
+    assert!(turn(s, B, t + 35, Busy::new()));
+    // The one that had the turn waits for its next one: no gap to keep.
+    let s = &mut json!({});
+    assert_eq!(asks(s, A, "x.ps1", t, Busy::new()), None);
+    assert!(asks(s, B, "y.ps1", t + 1, runs()).is_some());
+    assert!(!turn(s, B, t + 5, runs()) && !turn(s, A, t + 6, runs()));
+    assert!(turn(s, B, t + 10, Busy::new()));
 }
 
 #[test]
@@ -63,10 +83,11 @@ fn the_queue_knows_how_long_things_take() {
     assert_eq!((q.at_work.len(), q.at_work[0].since), (1, Some(t)), "since its start, not since its last program");
     assert_eq!(waits(&q), [(B.to_owned(), None), (C.to_owned(), None)]);
     // It ends: 600 seconds, also for the same test of another project.
-    for at in [610, 620, 630, 640, 650, 655, 660] {
+    for (at, its_turn) in [(610, false), (620, false), (625, true)] {
         turn(s, C, t + at, Busy::new());
-        turn(s, B, t + at, Busy::new());
+        assert_eq!(turn(s, B, t + at, Busy::new()), its_turn);
     }
+    turn(s, C, t + 640, Busy::new());
     assert_eq!(s["took"], json!([[A, "test.ps1", 600, "Auto-Test"]]));
     let q = queue(s, Busy::new(), t + 661);
     assert_eq!(waits(&q), [(B.to_owned(), Some(600)), (C.to_owned(), None)]);
@@ -150,7 +171,7 @@ fn the_wait_is_all_that_comes_before() {
     let q = queue(s, at_work(&[A]), t + 100);
     assert_eq!((q.at_work[0].left, q.at_work[0].more), (500, false));
     let left: Vec<_> = q.waiting.iter().map(|r| (r.left, r.more)).collect();
-    assert_eq!(left, [(545, false), (690, false), (735, true)]);
+    assert_eq!(left, [(515, false), (630, false), (645, true)]);
 }
 
 #[test]

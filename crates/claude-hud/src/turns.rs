@@ -77,6 +77,10 @@ patterns! {
     RUNS = r#"^\s*(\$?\w+\s*=\s*)?[({]*\s*(&|\.\s|pwsh|powershell|cmd|start\b|bash|sh\b|\./|\.\\|python|py\b|Start-Process|nohup|timeout|env\b|["']?[A-Za-z]:|["']?/[a-z]/|["']?\$\w+[\\/])"#;
     DIRECT = r#"&|Start-Process|^\s*["']?(/[a-z]/|[A-Z]:)"#;
     CALLED = r#"(&|Start-Process)\s+(-FilePath\s+)?["']?\$(\w+)"#;
+    // `pwsh -File $f`, `& $f`: what is run stands in a variable. Not `python - $f`, that only reads it.
+    HELD = r#"(?:-File(?:Path)?|&|^\s*\.|\b(?:pwsh|powershell|bash|sh|python|py|cmd|start)(?:\.exe)?)(?:\s+[-/]\w+(?:\s+(?:Bypass|Unrestricted|RemoteSigned|Hidden))?)*\s*["']?\$\{?(\w+)\}?["']?(?:[\s)]|$)"#;
+    JOINED = r#"\$?(\w+)\s*=\s*\(?\s*Join-Path\s+["']?([^"'\s]+)["']?\s+["']?([^"'\n;)]+)"#;
+    FROM_SYSTEM = r"\$\{?env:(\w+)\}?";
     SCRIPT = r#"[^\s"'`;|&<>()]+\.(ps1|bat|cmd|sh|py|exe)\b"#;
     QUOTED = r#"["']([^"'\n]+\.(ps1|bat|cmd|sh|py|exe))["']"#;
     PARTS = r"\n|;|&&|\|\|?|[{}]";
@@ -244,6 +248,9 @@ fn without_texts(command: &str) -> String {
 
 fn variables(text: &str) -> HashMap<String, String> {
     let mut found = HashMap::new();
+    for m in JOINED.captures_iter(text) {
+        found.entry(m[1].to_lowercase()).or_insert_with(|| format!("{}/{}", &m[2], m[3].trim()));
+    }
     for m in SET.captures_iter(text) {
         found.entry(m[1].to_lowercase()).or_insert_with(|| m[2].trim().to_owned());
     }
@@ -256,7 +263,8 @@ fn fill(path: &str, known: &HashMap<String, String>) -> String {
         let value = |m: &regex::Captures| known.get(&m[1].to_lowercase()).cloned().unwrap_or_else(|| m[0].to_owned());
         path = USED.replace_all(&path, value).into_owned();
     }
-    path
+    let system = |m: &regex::Captures| std::env::var(&m[1]).unwrap_or_else(|_| m[0].to_owned());
+    FROM_SYSTEM.replace_all(&path, system).into_owned()
 }
 
 /// `/c/x` as Git Bash writes it, and what is below `folder`.
@@ -373,13 +381,16 @@ fn starts(command: &str, folder: &Path, also: &Also) -> Option<(String, Kind)> {
         // In quotes a path can have spaces, but a whole command stands there too: `pwsh -Command '& ./build.ps1'`.
         let quoted = quoted.filter(|q| found.is_none_or(|f| q.start() <= f.start()));
         let quoted = quoted.filter(|q| full(&fill(q.as_str(), &known), &folder).is_file());
-        if let Some(first) = quoted.or(found) {
-            let path = fill(first.as_str(), &known);
-            if let Some(kind) = script_starts(&near(&path, &folder), also, 0, &mut HashSet::new()) {
-                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
-                let kind = if PLAY_NAME.is_match(stem(&name)) { Kind::Play } else { kind };
-                return Some((name, kind));
-            }
+        let first = quoted.or(found);
+        let held = HELD.captures(part).and_then(|c| c.get(1)).filter(|h| first.is_none_or(|f| h.start() < f.start()));
+        let held = held.and_then(|h| known.get(&h.as_str().to_lowercase())).map(|v| fill(v, &known));
+        let held = held.filter(|v| SCRIPT.find_iter(v).last().is_some_and(|m| m.end() == v.len()));
+        if let Some(path) = held.or_else(|| first.map(|f| fill(f.as_str(), &known)))
+            && let Some(kind) = script_starts(&near(&path, &folder), also, 0, &mut HashSet::new())
+        {
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
+            let kind = if PLAY_NAME.is_match(stem(&name)) { Kind::Play } else { kind };
+            return Some((name, kind));
         }
         if (holds(&ENGINE, &called) || ENGINE.is_match(part) && direct) && PLAYS.is_match(&command) {
             let kind = if AUTOMATIC.is_match(&command) { Kind::Auto } else { Kind::Play };

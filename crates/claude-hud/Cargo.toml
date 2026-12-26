@@ -18,6 +18,9 @@ png = "0.18"
 similar = "3"
 alacritty_terminal = "0.26"
 regex = "1"
+snow = { version = "0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-curve25519", "use-getrandom", "use-sha2"] }
+sha2 = "0.11"
+getrandom = "0.4"
 
 [build-dependencies]
 png = "0.18"

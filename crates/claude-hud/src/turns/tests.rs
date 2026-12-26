@@ -234,6 +234,10 @@ fn a_command_that_starts_a_test_or_a_build_is_known() {
         "pwsh -File C:/x/RunMine.ps1",
         "cd app; cargo build --release",
         "Start-Process C:\\games\\ServerTwo.exe",
+        "A=1 B='x y' cargo build",
+        "$b = cargo build",
+        "grep -c 'a|b' x.txt; cargo build",
+        "bash -c \"sed -i 's/a/b/' x\"\ncargo build \"y\"",
     ] {
         assert!(known(yes), "{yes}");
     }
@@ -252,6 +256,11 @@ fn a_command_that_starts_a_test_or_a_build_is_known() {
         "$t = @'\n& ./Build.ps1\n'@",
         "cargo fmt",
         "echo cargo build",
+        "R=C:/work/ServerTwo; tail -n 5 $R/a.txt",
+        "R=C:/work/ServerTwo grep x a.txt",
+        "S=./Build.ps1; cat $S",
+        "tasklist | grep -iE \"a|ServerTwo|b\"",
+        "$r = \"C:/work/ServerTwo\"; Get-Date",
         "",
     ] {
         assert!(!known(no), "{no}");

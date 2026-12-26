@@ -20,6 +20,7 @@ mod icon;
 mod intro;
 mod jarvis;
 mod live;
+mod marks;
 mod notify;
 mod options;
 mod overview;
@@ -232,6 +233,7 @@ fn main() -> eframe::Result {
             start.no_away = cc.storage.and_then(|s| s.get_string("away")).as_deref() == Some("false");
             start.no_hold = text("hold_still") == "false";
             start.no_copy = text("copy_selected") == "false";
+            start.no_marks = text("marks") == "false";
             start.narrow |= text("narrow") == "true";
             start.assets |= text("assets") == "true";
             start.short |= text("short") == "true";

@@ -449,6 +449,7 @@ impl Window {
                 no_away: base.no_away,
                 no_hold: base.no_hold,
                 no_copy: base.no_copy,
+                no_marks: base.no_marks,
                 ..Shared::default()
             },
             versions: updater.as_ref().map(Updater::known).unwrap_or_default(),
@@ -2133,6 +2134,13 @@ impl Window {
                             what you selected is in the clipboard, as in a terminal. Ctrl+C works either way.";
                 ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
+                let mut marks = !self.shared.no_marks;
+                ui.checkbox(&mut marks, "Show marks for your messages beside the conversation");
+                self.shared.no_marks = !marks;
+                let text = "A slim strip at the right edge, one mark for each message of yours. The mouse over a mark shows the message, a click \
+                            goes there.";
+                ui.label(RichText::new(text).color(theme::dim()));
+                ui.separator();
                 ui.checkbox(&mut self.base.renew, "Restart by itself when a new version of the app is there");
                 let text = if self.base.renew {
                     "At a quiet moment, never over a full-screen program. Claude goes on meanwhile, and your tabs and text come back."
@@ -2561,6 +2569,7 @@ impl eframe::App for Window {
         storage.set_string("away", (!self.shared.no_away).to_string());
         storage.set_string("hold_still", (!self.shared.no_hold).to_string());
         storage.set_string("copy_selected", (!self.shared.no_copy).to_string());
+        storage.set_string("marks", (!self.shared.no_marks).to_string());
         storage.set_string("renew", self.base.renew.to_string());
         storage.set_string("hidden_release", self.releases.written());
         let drafts = if self.renewing.is_some() { self.drafts() } else { Vec::new() };

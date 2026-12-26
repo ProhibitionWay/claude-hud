@@ -22,6 +22,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | PDF | Native | - | mention it with `@` |
 | `!command` | Native | T L | runs in PowerShell; Claude gets the result with the next message, not at once |
 | Messages while Claude works | Native | T L | above the field, grey until Claude reads them; Up or Edit takes one back (`cancel_async_message`), Enter or Send now stops the step (`interrupt` with `send_now`) |
+| Marks for the own messages beside the conversation | Native | T | on at first: "Show marks for your messages beside the conversation". A click brings that message to the top (`marks.rs`) |
 | Copy by selecting, as in a terminal | Native | T | on at first: "Copy selected text by itself". Meanwhile the conversation stands still: "Hold the conversation still while you select text" (`select.rs`, `App::held`) |
 | Messages at a set time | Native | T L | ours, not in the terminal: the clock button left of the microphone. The app waits, so no tokens; it has to be open with the project (`timed.rs`) |
 | White window without a monitor (remote desktop) | Native | T L | ours, off at first: "Draw with Direct3D 12" in the settings (`drawing.json`). Measured 2026-12-25 on an RX 7900 XTX with no monitor connected: OpenGL 100% white, Direct3D 12 and Vulkan right; about 90 MB more memory |

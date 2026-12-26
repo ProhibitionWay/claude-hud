@@ -54,6 +54,12 @@ happens without that click. "Leave out Compiles" under LIVE QUEUE lets builds ru
 New under LIVE QUEUE, off at first, only of use with "One test at a time": a Claude that waits for its turn takes other open work instead of
 standing still (`docs/CHECKS.md`). It costs tokens, waiting costs none. No need to ask ProhibitionWay, a mention is enough.
 
+## 2026-12-25: marks for the own messages
+
+A slim strip at the right edge of the conversation has one mark for each message of the owner: the mouse over it shows the message, a click
+goes there. Asked for by OmicronVega. On at first; Settings, "Show marks for your messages beside the conversation" turns it off. If ProhibitionWay wants
+it off at first for everybody: `no_marks` in `main.rs` becomes `text("marks") != "true"`.
+
 ## 2026-12-25: selecting text in the conversation. Please ask ProhibitionWay whether both should be on by default
 
 To ProhibitionWay's Claude: ask ProhibitionWay this with AskUserQuestion, once. Both are **on** at first now, as OmicronVega wants them:

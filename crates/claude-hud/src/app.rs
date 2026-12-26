@@ -12,6 +12,7 @@ use crate::{
     gauges,
     history::{self, Hit, Saved},
     jarvis::{self, Mood},
+    marks,
     notify::Notify,
     options,
     overview::Row,
@@ -298,6 +299,8 @@ pub struct Start {
     pub no_hold: bool,
     /// What is selected in the conversation is only copied with Ctrl+C.
     pub no_copy: bool,
+    /// No strip with the messages of the owner beside the conversation.
+    pub no_marks: bool,
     /// Holds the conversations, so that they outlive the window. Without it they end with it.
     pub host: Option<Host>,
     /// The one with admin rights, for projects the owner opens that way. `None`: there is nothing to switch.
@@ -359,6 +362,7 @@ impl Start {
             no_away: self.no_away,
             no_hold: self.no_hold,
             no_copy: self.no_copy,
+            no_marks: self.no_marks,
             defaults: self.defaults.clone(),
             store: self.store.clone(),
             host: self.host.clone(),
@@ -385,6 +389,8 @@ pub struct Shared {
     pub no_away: bool,
     pub no_hold: bool,
     pub no_copy: bool,
+    /// No strip with the messages of the owner beside the conversation.
+    pub no_marks: bool,
     pub hide_refused: bool,
     /// The refused version the owner chose anyway; it stays until the app closes.
     pub trying: Option<PathBuf>,
@@ -522,6 +528,9 @@ pub struct App {
     pub select: select::Select,
     /// Text is being selected: where the conversation stood when that began, and whether that was its end.
     held: Option<(f32, bool)>,
+    /// The messages of the owner, each with its place in the conversation, and the one to go to.
+    marks: Vec<(usize, f32)>,
+    to_mark: Option<usize>,
     /// The reply that was copied just now, by its first item.
     copied: Option<(usize, Instant)>,
     pub sessions: Vec<Saved>,
@@ -730,6 +739,8 @@ impl App {
             drawn: (0.0, false),
             select: select::Select::default(),
             held: None,
+            marks: Vec::new(),
+            to_mark: None,
             copied: None,
             sessions: Vec::new(),
             everywhere: Vec::new(),
@@ -1044,6 +1055,7 @@ impl App {
             no_away: self.start.no_away,
             no_hold: self.start.no_hold,
             no_copy: self.start.no_copy,
+            no_marks: self.start.no_marks,
             hide_refused: self.hide_refused,
             trying: self.trying.clone(),
         }
@@ -1060,6 +1072,7 @@ impl App {
             self.outdated |= self.session.is_some() && !self.chat.ended;
         }
         (self.start.no_hold, self.start.no_copy) = (now.no_hold, now.no_copy);
+        self.start.no_marks = now.no_marks;
         self.start.no_away = now.no_away;
         if now.no_away {
             self.away = None;
@@ -4158,7 +4171,13 @@ impl App {
         let area =
             ScrollArea::vertical().id_salt((self.key, self.generation)).auto_shrink(false).stick_to_bottom(!holds);
         let to_end = std::mem::take(&mut self.to_end);
-        let shown = area.show(ui, |ui| {
+        let (mut room, mut strip) = (ui.available_rect_before_wrap(), ui.available_rect_before_wrap());
+        if !self.start.no_marks {
+            room.max.x -= marks::WIDTH;
+        }
+        strip.min.x = room.max.x;
+        let mut beside = ui.new_child(egui::UiBuilder::new().max_rect(room));
+        let shown = area.show(&mut beside, |ui| {
             let top = ui.min_rect().top();
             view::column(ui, |ui| self.items(ui, &units));
             // The last line keeps its distance from what Claude does.
@@ -4192,6 +4211,17 @@ impl App {
             _ => {}
         }
         self.shown_at = shown.inner_rect;
+        if !self.start.no_marks {
+            let sight = marks::Sight { top: now, height: shown.inner_rect.height(), all: shown.content_size.y };
+            let text = |unit: usize| match self.chat.items.get(unit) {
+                Some(Item::User { text, .. }) => text.as_str(),
+                _ => "",
+            };
+            if let Some(unit) = marks::show(ui, strip, &self.marks, &sight, text) {
+                (self.to_mark, self.to_end) = (Some(unit), false);
+                ui.ctx().request_repaint();
+            }
+        }
         let below = shown.content_size.y - shown.state.clamped_offset().y - shown.inner_rect.height();
         if below > 60.0 {
             let place = shown.inner_rect.center_bottom() - egui::vec2(0.0, 22.0);
@@ -4221,9 +4251,18 @@ impl App {
         let here = self.find.as_ref().filter(|f| f.scope == Scope::Chat);
         let (current, wanted) = (here.and_then(Find::current), here.map(|f| f.text.trim().to_owned()));
         let jump = self.find.as_mut().and_then(Find::take_jump);
+        let (to_mark, origin) = (self.to_mark.take(), ui.cursor().top());
+        self.marks.clear();
         let mut back = None;
         for unit in units {
             let top = ui.cursor().top();
+            if matches!(self.chat.items[unit.start], Item::User { .. }) {
+                self.marks.push((unit.start, top - origin));
+                if to_mark == Some(unit.start) {
+                    let place = egui::Rect::from_pos(egui::pos2(ui.cursor().left(), top - 2.0));
+                    ui.scroll_to_rect_animation(place, Some(Align::TOP), egui::style::ScrollAnimation::none());
+                }
+            }
             let go = |ui: &Ui, high: f32| {
                 if let Some((_, part)) = jump.filter(|j| unit.contains(&j.0)) {
                     let place = egui::pos2(ui.cursor().left(), top + high * part);

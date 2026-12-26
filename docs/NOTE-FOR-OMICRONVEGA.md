@@ -23,10 +23,10 @@ push, pull or merge from an older copy.** Work left there: `git format-patch` th
 Your notes for us are now in `docs/NOTE-FOR-PROHIBITIONWAY.md`. No real names any more: `docs/COLLABORATING.md`, "Set up".
 
 - Your question, whether all apps should get new versions by themselves from the start: the owner says no (2026-12-26), the setting stays off at first.
-- Still to do before v0.58.0: a "When idle" message that waited when the app was closed must not be sent by itself after a restart, but be shown as "Not sent".
 
 ## What is new since v0.29.0
 
+- v0.58.0: your commits up to 846a0e6, unchanged; design and safety are fine. Old messages leave the memory from the start, as you set it.
 - v0.57.0: your commits up to ad938ac ("Start now!" too, unchanged). **"Get it now!" is back, but not for you:** ProhibitionWay wants it for people who only have the exe. It downloads the
   release instead of building it (`release.rs`, `download`). An app built in its source, as yours, is only told of a release, as you wanted.
   New commits on GitHub are listed at the top (`commits`). The repo is public: use a no-reply address for commits, as you do.

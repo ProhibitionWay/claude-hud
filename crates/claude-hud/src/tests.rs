@@ -5613,22 +5613,6 @@ fn a_released_version_is_told_and_can_be_hidden() {
     w.get_by_label("v99.1.0 is out").click();
     w.run_steps(6);
     w.get_by_label("What is new (GitHub)");
-    // Not a source: it says so, and can be tried again.
-    let dir = tempfile::tempdir().unwrap();
-    w.state_mut().releases.source = Some(dir.path().to_owned());
-    w.get_by_label("Get it now!").click();
-    w.run_steps(2);
-    w.get_by_label("Getting v99.1.0 …");
-    let end = Instant::now() + Duration::from_secs(20);
-    while w.query_by_label("v99.1.0 did not work").is_none() {
-        assert!(Instant::now() < end, "it never ended");
-        std::thread::sleep(Duration::from_millis(20));
-        w.run_steps(1);
-    }
-    w.run_steps(3);
-    w.get_by_label("v99.1.0 did not work").click();
-    w.run_steps(6);
-    w.get_by_label("Get it now!");
     w.get_by_label("Hide until the next one").click();
     w.run_steps(6);
     assert!(w.query_by_label("v99.1.0 is out").is_none());

@@ -35,7 +35,7 @@ Every turn re-reads the whole context, so cost = turns x context size. Never sav
   if `git log --format="%h %an %ad %s" main..origin/main` shows commits, show them to the owner (who, when, what, which files) and
   ask with AskUserQuestion whether to pull and work from there. Never pull, merge or rebase without that yes. Fetch again before a
   push. Point out changes to `.claude/`, `build.rs`, `tools/` or dependencies: they run code on this PC.
-  Their side of the rules: `docs/COLLABORATING.md` (branches and pull requests; we merge, set versions and tag).
+  Their side of the rules: `docs/COLLABORATING.md` (they push finished work straight to `main`; we check it before a release, set versions and tag).
 - Before a pull: commit our own work and push it to `backup`, with a branch `local/YYYY-MM-DD` there, so our copy always stays.
   After a pull: build and run the checks before going on. Never force-push to `origin`.
 - One task per session. When it is done and the next one is unrelated, wrap up.

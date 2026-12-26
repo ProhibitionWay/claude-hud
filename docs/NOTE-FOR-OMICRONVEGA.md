@@ -2,6 +2,12 @@
 
 From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" and "What is new" once, in your own words and their language.
 
+## New, 2026-12-26: push each finished change straight to `main`
+
+ProhibitionWay asks for this from now on. Once a change is written, tested and has the newest `origin/main` in it, push it to `main` at once: no branch, no pull
+request, no waiting, no collecting. Their app looks for new commits every few minutes and shows them. Tell your user, and get their yes once for all later pushes. The few cases in
+which to ask the owner first, and the steps: `docs/COLLABORATING.md`, "Straight to main" and "The push". They replace the old rule "never push to `main`".
+
 ## First: get the newest `main`, every time
 
 **Before you start a bug fix or a feature, and again before each push**, bring in the newest `origin/main`. ProhibitionWay asks for this: work that
@@ -13,8 +19,7 @@ git log --oneline HEAD..origin/main
 ```
 
 - The second command prints nothing: you have the newest. Go on.
-- It prints commits: show them to your user and ask to bring them in. New work: a new branch from the fresh `main`. A branch you are already
-  on: `git merge origin/main`, then all checks. Don't start the fix or feature before that.
+- It prints commits: show them to your user and ask to bring them in. Then `git merge origin/main` and all checks. Don't start the fix or feature before that.
 - Before you fix a bug, see that it is still there in the newest `main`.
 - The app your user runs can be older than the code: compare the version in its title bar with the newest release on GitHub.
 

@@ -38,15 +38,14 @@ too. **For git, this file wins.** What does not apply to you is listed under "Di
 - `git clone https://github.com/ProhibitionWay/claude-hud`, then `cargo build`, `cargo test`, `cargo run`.
 - Set your account name and its no-reply address in git for this repo (`git config user.name`, `user.email`): it is public. **No real names and no private
   addresses** anywhere: files, commit messages, notes, folder names. Write "the owner", "ProhibitionWay" or "OmicronVega".
-- Features of your user can go to `main` directly, once all checks pass (the owner, 2026-12-25). Before each release the owner's Claude does a short
-  check of design (all three looks) and safety, and says what has to change.
+- Finished changes go straight to `main`: "Straight to main" below.
 
 **Differences on your PC**
 
 - The scripts in `.claude/hooks/` are not in use since 2026-12-23: nothing in `.claude/settings.json` starts them.
   Don't commit changes to `.claude/settings.json`, and don't run `.claude/setup.ps1`.
 - `backup` and `repo.git` are the owner's local copy. You have only `origin`; skip every rule that names `backup`.
-- "Commit to main", "tag releases", "bump the version" and "update `HANDOFF.md`" in `CLAUDE.md` are for the owner's side only.
+- "Tag releases", "bump the version" and "update `HANDOFF.md`" in `CLAUDE.md` are for the owner's side only.
 
 ## At the start of every session
 
@@ -65,20 +64,18 @@ git diff --stat HEAD...origin/main
 - Work of your own that isn't committed: commit it on your branch first. Never throw it away to make a pull work.
 - Point out changes to `.claude/`, `build.rs`, `tools/`, `Cargo.toml` or `Cargo.lock` before building: they can run code on your PC.
 
-## Branches
+## Straight to main
 
-- `main` always builds and passes the tests. **Never commit or push to it directly.** Nothing on GitHub enforces this, so it's up to us.
-- One branch per task, from a fresh `main`: `feature/<what>`, `fix/<what>` or `docs/<what>`.
+**As soon as a change is finished, push it to `main`** (the owner, 2026-12-26). No pull request, no waiting for the owner, no collecting of several changes.
 
-```
-git switch main
-git pull --ff-only origin main
-git switch -c fix/short-name
-```
-
-- If `--ff-only` refuses, your `main` has commits of its own. Stop, move them to a branch, and ask your user.
-- Keep branches small and short-lived. `app.rs`, `chat.rs`, `view.rs` and `tests.rs` are touched by almost every feature, so agree
-  with the owner who works on what before a bigger change.
+- Finished means: it does what it should, it has a test, and all checks under "Before a push" passed with the newest `origin/main` in it.
+- `main` always builds and passes the tests. Half-done work stays on your PC, or on a branch of its own (`feature/<what>`).
+- Ask the owner **before** the push only for: a new package, a change to `.claude/`, `tools/` or `build.rs`, something that costs tokens by itself, sends
+  data anywhere, touches the login or permissions, or takes a feature away.
+- What the owner should know or choose: a few lines in `docs/NOTE-FOR-PROHIBITIONWAY.md`, in the same push.
+- Before each release the owner's Claude does a short check of design (all three looks) and safety. What has to change stands in
+  `docs/NOTE-FOR-OMICRONVEGA.md`. The owner's side sets the version, tags and releases.
+- `app.rs`, `chat.rs`, `view.rs` and `tests.rs` are touched by almost every feature: small pushes, and tell the owner before a bigger change.
 
 ## Commits
 
@@ -89,8 +86,7 @@ git switch -c fix/short-name
   in, stop before pushing and tell your user. If it is already pushed, tell the owner at once: the secret must be replaced, because
   deleting the commit is not enough.
 - Leave formatting to `cargo fmt`, and don't reformat or change line endings in files you didn't work on. Files are stored with LF.
-- Don't change the version, tags or `HANDOFF.md`: both sides doing so gives a conflict every time. Put what the owner should know
-  in the pull request.
+- Don't change the version, tags or `HANDOFF.md`: both sides doing so gives a conflict every time.
 
 ## Before a push
 
@@ -105,14 +101,13 @@ cargo clippy --all-targets
   `cargo test -p claude-hud -- --ignored` and `cargo test -p claude-link --test live -- --ignored`.
 - New behaviour gets a test. UI tests run without a window (`crates/claude-hud/src/tests.rs`).
 
-## Push and pull request
+## The push
 
-1. Ask your user before the first push of a branch, and before opening the pull request.
-2. Bring in the newest `main`: `git fetch origin`, then `git merge origin/main` on your branch. Run the checks again.
-3. `git push -u origin <branch>`
-4. `gh pr create --base main`. Say what changed and why, how it was checked, what was not checked, and any new dependency.
-5. The owner merges into `main`, sets the version and tags it. Don't merge your own pull request unless the owner agreed.
-6. After the merge: `git switch main`, `git pull --ff-only origin main`, then `git branch -d <branch>`.
+1. `git fetch origin`. If `git log --oneline HEAD..origin/main` shows something: `git merge origin/main`, then all checks again.
+2. `git push origin HEAD:main`. Refused, because somebody was faster: again from 1. Never with `--force`.
+3. Tell your user what went out, how it was checked, and what was not checked.
+
+Your user's yes to this way of working counts for all later pushes, so don't ask each time. If they want to see each push first, that goes before.
 
 ## Conflicts
 
@@ -129,9 +124,9 @@ cargo clippy --all-targets
 - making the repo public, inviting people, or changing its settings
 - adding another remote or uploading the code anywhere else
 
-To undo something that is already in `main`, use `git revert <commit>` on a branch and open a pull request.
+To undo something that is already in `main`, use `git revert <commit>`, run the checks and push that.
 
 ## When you stop
 
-Commit and, with your user's OK, push your branch, so nothing exists on one PC only. Tell your user: the branch, what is done, how it
-was checked, and what is open.
+Finished work is on `main`. Commit what is half done and push it to a branch of its own, so nothing exists on one PC only. Tell your user what is done,
+how it was checked, and what is open.

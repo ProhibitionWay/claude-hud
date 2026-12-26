@@ -25,7 +25,7 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - **The turn:** first come, first served. A project keeps it while something of it runs. 15 seconds without a test end it (tests have gaps), or none if
   the project itself is waiting again; then it
   is kept 5 minutes for the next one. A game that has been open for 4 hours, with nobody at the PC for one, no longer counts.
-- Claude waits with `claude-hud --wait-turn`, a background command, so no tokens. The look after quiet background jobs leaves it out.
+- Claude waits with `claude-hud --wait-turn <settings folder> <project> play|test|compile` (the word decides the order, `Kind::word`), a background command, so no tokens. The look after quiet background jobs leaves it out.
 - **Not covered:** play inside an open Unreal editor, programs that Windows does not let us read, a Claude outside this app without the hook below. A project
   with the check off does not wait, but the others wait for its programs.
 - **On screen** (`queue.rs`): above the mascot, while something runs or waits and there is room for the conversations: who is at work and for

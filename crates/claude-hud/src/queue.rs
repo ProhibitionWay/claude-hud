@@ -209,7 +209,7 @@ pub fn ranked(live: &Live, act: &Act) -> Option<Live> {
 }
 
 fn name_of(r: &Row, sign: &str, color: egui::Color32, here: bool) -> RichText {
-    let kind = r.kind.map(|k| format!("  {}", k.name())).unwrap_or_default();
+    let kind = r.kind.map(|k| format!("  {}{}", k.name(), if r.guess { "?" } else { "" })).unwrap_or_default();
     let name = RichText::new(format!("{sign} {}{kind}", r.name)).small();
     if here { name.strong().color(theme::accent()) } else { name.color(color) }
 }

@@ -82,6 +82,10 @@ patterns! {
     AUTOMATIC = r"Automation|RunTests|-ExecCmds|-unattended|-nullrhi";
     PLAY_NAME = r"manual|play-?test|^watch|^play([^e]|$)";
     COMPILE_NAME = r"build|compile|package|cook|publish";
+    // `R=C:/Game` before a command, and `$r = "C:/Game"`: only a text.
+    SETS = r#"^\s*(\w+=("[^"]*"|'[^']*'|[^\s"'&(]*)(\s+|$))+|^\s*\$\w+\s*=\s*("[^"]*"|'[^']*')\s*$"#;
+    // What is looked for is not run: `grep "a|Game"`.
+    SEARCH = r#"\b(e?grep|rg|findstr|sed|awk)\b([^\n;|"']*("[^"\n]*"|'[^'\n]*'))+"#;
     LEAD = r"^\s*(\$?\w+\s*=\s*)?[&.({\s]*";
 }
 
@@ -310,7 +314,7 @@ fn script_holds(file: &Path, name: &str, also: &Also, depth: u8, seen: &mut Hash
 
 /// The script or program that makes this command a test or a build.
 fn starts(command: &str, folder: &Path, also: &Also) -> Option<(String, Kind)> {
-    let command = without_texts(command);
+    let command = SEARCH.replace_all(&without_texts(command), "$1").into_owned();
     let known = variables(&command);
     let holds = |pattern: &Regex, name: &str| known.get(name).is_some_and(|v| pattern.is_match(v));
     let mut folder = folder.to_owned();
@@ -322,6 +326,7 @@ fn starts(command: &str, folder: &Path, also: &Also) -> Option<(String, Kind)> {
         if ONLY_LISTS.is_match(part) || ASKS.is_match(part) {
             continue;
         }
+        let part = &*SETS.replace(part, "");
         let bare = LEAD.replace(part, "");
         let (name, rest) = bare.trim().split_once(char::is_whitespace).unwrap_or((bare.trim(), ""));
         let name = name.trim_matches(['"', '\'']);

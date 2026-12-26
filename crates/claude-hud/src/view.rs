@@ -701,10 +701,15 @@ pub fn title(t: &Tool) -> (String, String) {
     (t.name.clone(), about)
 }
 
-/// The first lines, and how many more there are.
+/// The first lines, and how many more there are. What is cut off a long line is marked too.
 pub fn few(text: &str) -> String {
+    const LONG: usize = 300;
+    let start = |l: &&str| match l.char_indices().nth(LONG) {
+        Some((end, _)) => format!("{}…", &l[..end]),
+        None => (*l).to_owned(),
+    };
     let lines: Vec<&str> = text.trim_end().lines().collect();
-    let mut shown = lines.iter().take(FEW).map(|l| l.chars().take(300).collect()).collect::<Vec<String>>();
+    let mut shown = lines.iter().take(FEW).map(start).collect::<Vec<String>>();
     if lines.len() > FEW {
         shown.push(format!("… +{} lines", lines.len() - FEW));
     }
@@ -724,7 +729,8 @@ pub fn gist(ui: &mut Ui, t: &Tool) {
     for (q, answer) in questions(t) {
         ui.label(quiet(few(q["question"].as_str().unwrap_or_default()), theme::dim()));
         if !answer.is_empty() {
-            ui.label(quiet(few(&format!("You: {answer}")), theme::accent()));
+            // The owner's own words, all of them: else they can't tell whether Claude got them.
+            ui.label(quiet(format!("You: {answer}"), theme::accent()));
         }
     }
     inner(ui, t);

@@ -321,5 +321,7 @@ mod tests {
         assert_eq!((bar(-1.0, 20).len(), bar(2.0, 20).len()), (22, 22));
         assert_eq!(span(Duration::from_secs(829)), "13m 49s");
         assert_eq!(view::few("a\nb\nc\nd\ne"), "a\nb\nc\n… +2 lines");
+        assert_eq!(view::few(&"ä".repeat(300)), "ä".repeat(300));
+        assert_eq!(view::few(&"ä".repeat(301)), "ä".repeat(300) + "…");
     }
 }

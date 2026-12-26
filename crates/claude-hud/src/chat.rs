@@ -190,6 +190,8 @@ pub struct Chat {
     pub opened: usize,
     /// After so many compactions it was looked through last, and for what.
     pub trimmed: Option<(usize, Keep)>,
+    /// It does this task of somebody else, so Claude has to ask here: `Choices::for_another`.
+    pub task: Option<u64>,
 }
 
 /// Since when Claude is at what it does now: each action has its own time, not that of the whole turn.

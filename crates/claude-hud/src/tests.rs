@@ -9183,26 +9183,239 @@ fn secure_chat_is_a_tab_at_the_top_that_the_owner_switches_on() {
     }
 }
 
-/// Whatever was chosen in its folder before.
+/// `answering`, which also tells its session and notes how it was started.
+fn telling(dir: &Path) -> PathBuf {
+    let exe = answering(dir);
+    let script = std::fs::read_to_string(dir.join("fake.ps1")).unwrap();
+    let init = r#"
+$n = 0
+$id = if ($env:FAKE_ARGS -match '--resume (\S+)') { $Matches[1].Trim('"') } else { "s-$PID" }
+Set-Content "$PSScriptRoot\started-$id" ($id + ' ' + $env:FAKE_ARGS)
+[Console]::Out.WriteLine('{"type":"system","subtype":"init","session_id":"' + $id + '"}')
+"#;
+    std::fs::write(dir.join("fake.ps1"), script.replacen("\n$n = 0\n", init, 1)).unwrap();
+    let run = "@set FAKE_ARGS=%*\r\n@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0fake.ps1\"\r\n";
+    std::fs::write(&exe, run).unwrap();
+    exe
+}
+
+/// Whatever is chosen for the project it runs in, and that stays as it is.
 #[test]
 fn a_task_from_secure_chat_starts_a_conversation_that_asks_first() {
-    use crate::{autorun::Mode, secure::Task, settings::ASKS};
-    let dir = tempfile::tempdir().unwrap();
+    use crate::{autorun::Mode, secure::Task};
+    let (dir, [one, two]) = folders(["one", "two"]);
     let store = Store(Some(dir.path().join("kept")));
-    let mut w = window(Start { exe: answering(dir.path()), store: store.clone(), ..Start::default() });
-    let folder = dir.path().join("kept").join("Secure Chat practice");
-    let said = |a: &App, words: &str| texts(&a.chat).iter().filter(|t| *t == words).count();
-    for (n, words) in ["first task", "second task"].into_iter().enumerate() {
-        w.state_mut().start_task(&Task::of(words)).unwrap();
-        wait(&mut w, |a| !a.chat.busy && said(a, words) == 1 && answers(&a.chat) == ["answer 1"]);
-        assert_eq!(on_screen(&w), folder);
-        assert_eq!(said(w.state(), "first task"), usize::from(n == 0), "a conversation of its own");
-        let kept = store.project(&folder);
-        assert_eq!((kept.mode.as_deref(), kept.auto), (Some(ASKS), Some(Mode::Off)));
-        assert_eq!(w.state().wants().mode.as_deref(), Some(ASKS));
-        // The owner gives it more freedom; the next task does not get that.
-        let free = Choices { mode: Some("auto".into()), auto: Some(Mode::Run), ..w.state().wants() };
-        w.state_mut().choose(free);
-        w.state_mut().chat.mode = Some("auto".into());
+    let exe = telling(dir.path());
+    let free = Choices {
+        mode: Some("bypassPermissions".into()),
+        auto: Some(Mode::Run),
+        agents: Some(true),
+        rules: Rules::read(&json!({"allow": ["Write", "Bash"], "deny": ["WebFetch"]})),
+        ..Choices::default()
+    };
+    store.keep_project(&one, &free).unwrap();
+    let start = |cwd: &Path| Start { exe: exe.clone(), cwd: cwd.into(), store: store.clone(), ..Start::default() };
+    let started = |id: &str| {
+        let line = std::fs::read_to_string(dir.path().join(format!("started-{id}"))).expect(id);
+        line.replace(['"', '\\'], "")
+    };
+    let asks = |line: &str| {
+        let ask = line.split("ask:[").nth(1).and_then(|l| l.split(']').next()).unwrap_or_default().to_owned();
+        line.contains("--permission-mode default")
+            && ["Bash", "Write", "Edit", "mcp__*"].iter().all(|t| ask.split(',').any(|a| a == *t))
+            && line.contains("deny:[WebFetch]")
+            && !line.contains("allow:[Write")
+    };
+    let mut w = window(start(&one));
+    w.state_mut().say("mine".into());
+    wait(&mut w, |a| a.chat.session_id.is_some() && !answers(&a.chat).is_empty());
+    let mine = w.state().chat.session_id.clone().unwrap();
+    assert!(!asks(&started(&mine)) && started(&mine).contains("bypassPermissions"), "{}", started(&mine));
+
+    let task = |text: &str, folder: Option<&Path>| {
+        let mut t = Task::of(text);
+        t.folder = folder.map(Path::to_owned);
+        t
+    };
+    let mut ids = vec![mine];
+    // The second one while the first is still at work, so that goes on behind it.
+    for (text, folder) in [("slowly", Some(&*one)), ("second", Some(&*one)), ("third", None)] {
+        let t = task(text, folder);
+        w.state_mut().start_task(&t).unwrap();
+        wait(&mut w, |a| a.chat.task == Some(t.mark) && a.chat.session_id.is_some() && texts(&a.chat).len() > 1);
+        if text == "slowly" {
+            continue;
+        }
+        wait(&mut w, |a| !a.chat.busy);
+        assert_eq!(texts(&w.state().chat), [text, "answer 1"], "a conversation of its own");
+        let id = w.state().chat.session_id.clone().unwrap();
+        assert!(!ids.contains(&id));
+        let line = started(&id);
+        assert!(line.contains("--permission-mode default") && line.contains("mcp__*"), "{line}");
+        assert!(folder.is_none() || asks(&line), "{line}");
+        assert_eq!((w.state().chat.auto.mode, w.state().chat.auto.agents), (Mode::Off, false));
+        ids.push(id);
+    }
+    assert_eq!(on_screen(&w), dir.path().join("kept").join("Secure Chat practice"));
+    assert_eq!(store.project(&one), free, "the project stays as the owner has it");
+    assert_eq!(store.for_others().len(), 3, "the one behind as well");
+
+    // After a restart: by its number, and only that one.
+    let known = ids[1].clone();
+    drop(w);
+    for (id, strict) in [(known, true), (ids[0].clone(), false)] {
+        let file = dir.path().join(format!("{id}.jsonl"));
+        let line = json!({"type":"user","uuid":"a","parentUuid":null,"message":{"role":"user","content":"before"}});
+        std::fs::write(&file, format!("{line}\n")).unwrap();
+        let mut w = window(start(&one));
+        w.state_mut().resume(id.clone(), file);
+        wait(&mut w, |a| a.chat.session_id.as_ref() == Some(&id) && started(&id).contains("--resume"));
+        w.run_steps(4);
+        assert_eq!((w.state().chat.task.is_some(), asks(&started(&id))), (strict, strict), "{}", started(&id));
+        assert_eq!(w.state().chat.auto.mode, if strict { Mode::Off } else { Mode::Run });
+        if strict {
+            // More freedom for the project does not reach it.
+            let more = Choices { effort: Some("low".into()), rules: Rules::default(), ..free.clone() };
+            w.state_mut().choose(more);
+            assert_eq!(w.state().chat.auto.mode, Mode::Off);
+            w.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Tab);
+            w.run_steps(4);
+            assert!(notes(&w.state().chat).iter().any(|n| n.contains("came through Secure Chat")));
+            w.state_mut().choose(free.clone());
+        }
+    }
+
+    // Not where Claude has admin rights, and not in a project that is not open.
+    let mut w = window(start(&one));
+    w.run_steps(4);
+    assert!(w.state_mut().start_task(&task("x", Some(&two))).is_err());
+    w.state_mut().pane.open[0].admin = true;
+    assert!(w.state_mut().start_task(&task("x", Some(&one))).is_err());
+}
+
+/// The real Claude in a project where it may do everything. Uses a little Haiku.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_a_task_from_secure_chat_asks_and_writes_a_result() {
+    use crate::secure::{Task, result_in};
+    let (dir, [one]) = folders(["one"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let blue: Vec<u8> = [20, 40, 230].repeat(1600 * 900);
+    let mut png = png::Encoder::new(std::fs::File::create(one.join("p.png")).unwrap(), 1600, 900);
+    png.set_color(png::ColorType::Rgb);
+    png.write_header().unwrap().write_image_data(&blue).unwrap();
+    let free = Choices {
+        mode: Some("bypassPermissions".into()),
+        rules: Rules::read(&json!({"allow": ["Write", "Bash", "mcp__hud__look"]})),
+        ..Choices::default()
+    };
+    store.keep_project(&one, &free).unwrap();
+    let start = || Start {
+        exe: claude_link::newest().unwrap().exe,
+        cwd: one.clone(),
+        store: store.clone(),
+        model: Some("haiku".into()),
+        tools: Some(look_tool()),
+        extra_args: ["--setting-sources", "project", "--disallowedTools", "Read"].map(str::to_owned).into(),
+        ..Start::default()
+    };
+    // Says yes to each question, and which tools asked.
+    let done = |w: &mut Harness<'static, Window>| {
+        let mut asked = Vec::new();
+        loop {
+            wait(w, |a| !a.chat.asks.is_empty() || !a.chat.busy);
+            let Some(ask) = w.state().chat.asks.first() else { return asked };
+            if ask.tool == "Write" {
+                assert!(!one.join(ask.input["file_path"].as_str().unwrap()).exists());
+            }
+            asked.push(ask.tool.clone());
+            w.run_steps(12);
+            w.get_by_label("Allow").click();
+            w.run_steps(3);
+        }
+    };
+    let mut w = window(start());
+    let words = "Look at p.png with the tool mcp__hud__look, then use the Write tool to create a.txt with the name of its colour.";
+    let mut task = Task::of(&crate::secure::order(words));
+    task.folder = Some(one.clone());
+    w.state_mut().start_task(&task).unwrap();
+    wait(&mut w, |a| a.chat.task == Some(task.mark) && a.chat.busy);
+    let asked = done(&mut w);
+    println!("{asked:?} {:?}", texts(&w.state().chat));
+    assert!(["mcp__hud__look", "Write"].iter().all(|t| asked.iter().any(|a| a == t)), "{asked:?}");
+    assert!(one.join("a.txt").exists());
+    assert!(result_in(texts(&w.state().chat).last().unwrap()).is_some());
+    let id = w.state().chat.session_id.clone().unwrap();
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+    drop(w);
+
+    // Opened again it is as strict.
+    let file = history::file_of(&one, &id).unwrap();
+    let mut w = window(start());
+    w.state_mut().resume(id.clone(), file);
+    wait(&mut w, |a| a.session.is_some() && a.chat.items.len() > 2);
+    w.state_mut().say("Use the Write tool to create b.txt with the word hi. Then say done.".into());
+    let asked = done(&mut w);
+    assert!(asked.iter().any(|a| a == "Write") && one.join("b.txt").exists(), "{asked:?}");
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// The owner picks one of the open projects, and later reads what comes out of it before it leaves.
+#[test]
+fn a_task_runs_where_the_owner_says_and_its_result_leaves_only_by_a_click() {
+    use crate::secure::deal::Wire;
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = window(Start { exe: answering(dir.path()), cwd: one, store, secure: Some(true), ..Start::default() });
+    w.run_steps(8);
+    w.state_mut().open_folder(two.clone());
+    w.state_mut().pane.secure = true;
+    w.state_mut().secure.connected();
+    let click = |w: &mut Harness<'static, Window>, what: &str| {
+        w.get_by_label(what).click();
+        w.run_steps(4);
+    };
+    // As if the locked Claude had said yes.
+    let check = |w: &mut Harness<'static, Window>, what: &str| {
+        w.get_by_label(what).click();
+        for _ in 0..10 {
+            w.step();
+            if w.state_mut().secure.fine() {
+                return;
+            }
+        }
+        panic!("no check after {what}");
+    };
+    for (id, sent) in [(1, true), (2, false)] {
+        let ask = Wire::Ask { id, rev: 1, text: format!("task {id}"), agreed: Vec::new() };
+        w.state_mut().secure.deals.take(ask).unwrap();
+        w.run_steps(4);
+        click(&mut w, "Approve");
+        w.get_by_label("In a folder of its own, \"Secure Chat\"");
+        w.get_by_label("In one");
+        click(&mut w, "In two");
+        let before = w.state().chat.task;
+        check(&mut w, "Check and start");
+        wait(&mut w, |a| a.chat.task != before && answers(&a.chat).len() == 1 && !a.chat.busy);
+        assert_eq!(on_screen(&w), two);
+        assert_eq!(w.state().secure.waiting(), 0);
+        let end = json!({"type":"result","subtype":"success","is_error":false,"result":"Done.\n\nRESULT FOR THE SENDER\nIt works."});
+        w.state_mut().event(Event::parse(&end.to_string()));
+        w.run_steps(4);
+        assert_eq!(w.state().secure.waiting(), 1);
+        w.state_mut().pane.secure = true;
+        w.run_steps(4);
+        w.get_by_label("The result, not sent yet");
+        assert!(w.state().secure.deals.get((false, id)).unwrap().result.is_none(), "not by itself");
+        if sent {
+            check(&mut w, "Check and send the result");
+        } else {
+            click(&mut w, "Don't send");
+        }
+        w.run_steps(4);
+        let result = w.state().secure.deals.get((false, id)).unwrap().result.clone();
+        assert_eq!(result.as_deref(), sent.then_some("It works."));
+        assert!(w.query_by_label("The result, not sent yet").is_none());
+        assert_eq!(w.state().secure.waiting(), 0);
     }
 }

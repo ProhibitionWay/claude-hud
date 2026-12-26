@@ -9,9 +9,9 @@ use crate::{
     live::{self, Live},
     overview::{self, Row},
     release::{self, Commit, Getting, News, Release},
-    secure::{Secure, Task},
+    secure::{Place, Secure, Task},
     servers::{Ask, Server},
-    settings::{self, ASKS, Choices, Known, Page},
+    settings::{self, Choices, Known, Page},
     setup::{self, Now, Setup, Ways},
     theme, timed, turns, view,
 };
@@ -214,8 +214,8 @@ pub struct Project {
     left: bool,
     /// Said to Claude once it runs.
     first: Option<String>,
-    /// It came from somebody else: Claude asks before each change.
-    asks: bool,
+    /// It came from somebody else and has this number: Claude asks before each change.
+    asks: Option<u64>,
     /// `None`: not on screen yet since the start of the app, so nothing runs for it.
     pub app: Option<App>,
     /// Claude and the terminal have admin rights.
@@ -980,7 +980,7 @@ impl Window {
             consoles,
             left: false,
             first: None,
-            asks: false,
+            asks: None,
             app: None,
             admin,
             raise: None,
@@ -1059,29 +1059,50 @@ impl Window {
         if let Some(p) = panes.flat_map(|p| &mut p.open).find(|p| same(&p.cwd, &cwd)) {
             match &mut p.app {
                 Some(app) => app.begin(words),
-                None => (p.first, p.asks) = (Some(words), false),
+                None => (p.first, p.asks) = (Some(words), None),
             }
         }
     }
 
-    /// Starts what came through Secure Chat and was approved and checked: a new conversation in a folder made for it.
+    /// The open projects a task of somebody else can run in. Not with admin rights.
+    fn places(&self) -> Vec<Place> {
+        let ours = self.base.store.0.as_deref().map(|d| plain(d) + "\\").unwrap_or_default();
+        let fits = |p: &&Project| !p.blank() && !p.admin && (ours.is_empty() || !plain(&p.cwd).starts_with(&ours));
+        let all = self.panes().flat_map(|p| &p.open).filter(fits);
+        all.map(|p| Place { name: p.name(), folder: p.cwd.clone() }).collect()
+    }
+
+    /// Starts what came through Secure Chat and was approved and checked: a new conversation in the project the owner chose, or in
+    /// a folder made for it.
     pub fn start_task(&mut self, task: &Task) -> Result<(), String> {
+        if let Some(folder) = &task.folder {
+            if !self.places().iter().any(|p| same(&p.folder, folder)) {
+                return Err("The project is not open any more, or has admin rights now.".into());
+            }
+            return self.begin_task(task, folder.clone());
+        }
         let cwd = self.base.store.0.as_ref().ok_or("There is no folder for settings")?.join(if task.practice {
             "Secure Chat practice"
         } else {
             "Secure Chat"
         });
         std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
-        let was = self.base.store.project(&cwd);
-        let choices = Choices { mode: Some(ASKS.into()), auto: Some(crate::autorun::Mode::Off), ..was };
-        // Without them it would start with more freedom than the owner was told.
-        self.base.store.keep_project(&cwd, &choices).map_err(|e| e.to_string())?;
+        self.begin_task(task, cwd)
+    }
+
+    fn begin_task(&mut self, task: &Task, cwd: PathBuf) -> Result<(), String> {
         self.open_folder(cwd.clone());
         let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
         let p = panes.flat_map(|p| &mut p.open).find(|p| same(&p.cwd, &cwd)).ok_or("The project did not open")?;
         match &mut p.app {
-            Some(app) => app.begin_asking(task.text.clone()),
-            None => (p.first, p.asks) = (Some(task.text.clone()), true),
+            _ if p.admin => {
+                return Err("This project has admin rights. A task of somebody else does not get them.".into());
+            }
+            Some(app) if app.claude_in_terminal() => {
+                return Err("Claude is open in the terminal of this project. Go back to the chat there first.".into());
+            }
+            Some(app) => app.begin_for_another(task.text.clone(), task.mark),
+            None => (p.first, p.asks) = (Some(task.text.clone()), Some(task.mark)),
         }
         Ok(())
     }
@@ -1234,7 +1255,10 @@ impl Window {
         app.share(&self.shared);
         app.update(self.versions.clone());
         if let Some(text) = p.first.take() {
-            if std::mem::take(&mut p.asks) { app.begin_asking(text) } else { app.begin(text) }
+            match p.asks.take() {
+                Some(task) => app.begin_for_another(text, task),
+                None => app.begin(text),
+            }
         }
         let drafts = self.base.again.as_mut().map(|a| &mut a.drafts);
         if let Some(drafts) = drafts
@@ -2565,7 +2589,8 @@ impl Window {
         self.new_project(ui);
         self.rename(ui);
         if self.pane.secure {
-            return self.secure.ui(ui, &self.base.exe);
+            let places = self.places();
+            return self.secure.ui(ui, &self.base.exe, &places);
         }
         let (jarvis, narrow, short) = (self.pane.jarvis, self.pane.narrow, self.pane.short);
         let assets = self.pane.assets;
@@ -2696,16 +2721,19 @@ impl eframe::App for Window {
                 w.set_title();
             });
         }
+        let mut results = Vec::new();
         for pane in std::iter::once(&mut self.pane).chain(&mut self.others) {
             for p in &mut pane.open {
                 if let Some(app) = &mut p.app {
                     app.logic(ctx, pane.id);
+                    results.append(&mut app.results);
                     app.news &= pane.active != Some(p.key) || pane.secure;
                 }
             }
         }
         self.wake_timed();
         self.secure.switch(self.base.secure.is_some());
+        results.into_iter().for_each(|(task, text)| self.secure.result(task, text));
         self.secure.tick();
         if let Some(task) = self.secure.task() {
             let result = self.start_task(&task);

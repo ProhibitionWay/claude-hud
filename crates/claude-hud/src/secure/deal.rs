@@ -12,6 +12,8 @@ const ROUNDS: usize = 20;
 const OPEN: usize = 50;
 /// So many are kept. The oldest that are finished go first.
 const KEPT: usize = 300;
+/// So many of those are still there after a restart of the app.
+const SAVED: usize = 50;
 
 /// What goes over the line. A number of a request belongs to the side that asked.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,6 +41,12 @@ pub enum Wire {
     Withdrawn {
         id: u64,
     },
+    /// What came out of an approved request.
+    Result {
+        id: u64,
+        rev: u32,
+        text: String,
+    },
 }
 
 impl Wire {
@@ -51,6 +59,7 @@ impl Wire {
             Wire::Approved { id, rev } => json!({"is": "approved", "id": id, "rev": rev}),
             Wire::Denied { id, rev } => json!({"is": "denied", "id": id, "rev": rev}),
             Wire::Withdrawn { id } => json!({"is": "withdrawn", "id": id}),
+            Wire::Result { id, rev, text } => json!({"is": "result", "id": id, "rev": rev, "text": text}),
         }
     }
 
@@ -68,6 +77,7 @@ impl Wire {
             "approved" => Wire::Approved { id, rev: rev()? },
             "denied" => Wire::Denied { id, rev: rev()? },
             "withdrawn" => Wire::Withdrawn { id },
+            "result" => Wire::Result { id, rev: rev()?, text: text()? },
             _ => return None,
         })
     }
@@ -105,11 +115,50 @@ pub struct Deal {
     pub accepted: bool,
     /// So many hidden characters were taken out of what came last.
     pub hidden: usize,
+    /// What came out of it: from the side that did it, once.
+    pub result: Option<String>,
 }
 
 impl Deal {
     pub fn finished(&self) -> bool {
         !matches!(self.state, State::Here | State::There)
+    }
+
+    fn written(&self) -> Value {
+        let state = match self.state {
+            State::Here => "here",
+            State::There => "there",
+            State::Approved => "approved",
+            State::Denied => "denied",
+            State::Withdrawn => "withdrawn",
+            State::Over => "over",
+        };
+        json!({"mine": self.key.0, "id": self.key.1, "rev": self.rev, "text": self.text, "agreed": self.agreed, "open": self.open,
+            "state": state, "before": self.before, "accepted": self.accepted, "hidden": self.hidden, "result": self.result})
+    }
+
+    fn read(v: &Value) -> Option<Deal> {
+        let text = |name: &str| v[name].as_str().map(str::to_owned);
+        Some(Deal {
+            key: (v["mine"].as_bool()?, v["id"].as_u64()?),
+            rev: u32::try_from(v["rev"].as_u64()?).ok()?,
+            text: text("text")?,
+            agreed: v["agreed"].as_array()?.iter().map(|a| a.as_str().map(str::to_owned)).collect::<Option<_>>()?,
+            open: text("open"),
+            state: match v["state"].as_str()? {
+                "here" => State::Here,
+                "there" => State::There,
+                "approved" => State::Approved,
+                "denied" => State::Denied,
+                "withdrawn" => State::Withdrawn,
+                "over" => State::Over,
+                _ => return None,
+            },
+            before: text("before"),
+            accepted: v["accepted"].as_bool()?,
+            hidden: usize::try_from(v["hidden"].as_u64()?).ok()?,
+            result: text("result"),
+        })
     }
 
     fn next(&mut self, text: String, accept: bool) {
@@ -142,6 +191,22 @@ impl Deals {
     /// Its numbers go on from here, so that those of an app that was started again are new ones.
     pub fn from(last: u64) -> Deals {
         Deals { all: Vec::new(), last }
+    }
+
+    /// For the next start of the app: all that is open, and the last ones that are finished.
+    pub fn written(&self) -> Value {
+        let old = self.all.iter().filter(|d| d.finished()).count().saturating_sub(SAVED);
+        let mut finished = 0;
+        let kept = self.all.iter().filter(|d| {
+            finished += usize::from(d.finished());
+            !d.finished() || finished > old
+        });
+        json!({"last": self.last, "all": kept.map(Deal::written).collect::<Vec<_>>()})
+    }
+
+    pub fn read(v: &Value) -> Option<Deals> {
+        let all = v["all"].as_array()?.iter().map(Deal::read).collect::<Option<_>>()?;
+        Some(Deals { all, last: v["last"].as_u64()? })
     }
 
     /// Nothing that is open can go on.
@@ -185,6 +250,7 @@ impl Deals {
             before: None,
             accepted: false,
             hidden: 0,
+            result: None,
         };
         self.put(deal);
         self.all.last().map(Deal::ask)
@@ -230,6 +296,19 @@ impl Deals {
         Some(Wire::Denied { id, rev })
     }
 
+    /// What came out of a request of the other side. Once, and only if it was approved here.
+    pub fn result(&mut self, id: u64, rev: u32, text: &str) -> Option<Wire> {
+        let text = fit(text, MOST)?;
+        let d = self.done((false, id), rev)?;
+        d.result = Some(text.clone());
+        Some(Wire::Result { id, rev, text })
+    }
+
+    fn done(&mut self, key: Key, rev: u32) -> Option<&mut Deal> {
+        let mut all = self.all.iter_mut();
+        all.find(|d| d.key == key && d.rev == rev && d.state == State::Approved && d.result.is_none())
+    }
+
     /// Something from the other side. An error: it can't say that now, and nothing has changed.
     pub fn take(&mut self, wire: Wire) -> Result<Key, &'static str> {
         match wire {
@@ -252,6 +331,13 @@ impl Deals {
             Wire::Denied { id, rev } => {
                 let d = self.waiting(id, rev)?;
                 d.state = State::Denied;
+                Ok(d.key)
+            }
+            Wire::Result { id, rev, text } => {
+                let hidden = clean(&text).1;
+                let text = fit(&text, MOST).filter(|_| text.len() <= 2 * MOST).ok_or("A result of no use")?;
+                let d = self.done((true, id), rev).ok_or("A result of nothing")?;
+                (d.result, d.hidden) = (Some(text), hidden);
                 Ok(d.key)
             }
             Wire::Withdrawn { id } => {
@@ -281,7 +367,18 @@ impl Deals {
                 return Err("Too many open requests");
             }
             let (agreed, state) = (Vec::new(), State::Here);
-            self.put(Deal { key, rev, text, agreed, open: None, state, before: None, accepted: false, hidden });
+            self.put(Deal {
+                key,
+                rev,
+                text,
+                agreed,
+                open: None,
+                state,
+                before: None,
+                accepted: false,
+                hidden,
+                result: None,
+            });
             return Ok(key);
         };
         // A new version only comes in answer to conditions from here.
@@ -355,6 +452,41 @@ mod tests {
     }
 
     #[test]
+    fn a_result_comes_once_and_only_from_the_side_that_did_it() {
+        let (mut a, mut b) = two();
+        assert!(b.result(1, 1, "done").is_none(), "not approved yet");
+        assert!(a.take(Wire::Result { id: 1, rev: 1, text: "done".into() }).is_err());
+        a.take(b.approve(1, 1).unwrap()).unwrap();
+        assert!(a.result(1, 1, "done").is_none(), "it was asked here");
+        assert!(b.take(Wire::Result { id: 1, rev: 1, text: "done".into() }).is_err());
+        assert!(a.take(Wire::Result { id: 1, rev: 1, text: "x".repeat(MOST + 1) }).is_err());
+        // Both apps are started again meanwhile.
+        let again = |d: &Deals| Deals::read(&serde_json::from_str(&d.written().to_string()).unwrap()).unwrap();
+        let (mut a, mut b) = (again(&a), again(&b));
+        let wire = b.result(1, 1, " do\u{200b}ne ").unwrap();
+        a.take(wire.clone()).unwrap();
+        assert!(a.take(wire).is_err() && b.result(1, 1, "again").is_none());
+        for d in [&a, &b] {
+            assert_eq!((d.all[0].state, d.all[0].result.as_deref()), (State::Approved, Some("done")));
+            assert_eq!(again(d).all, d.all);
+        }
+        // The next one gets a new number.
+        assert_eq!(again(&a).ask("more"), Some(Wire::Ask { id: 2, rev: 1, text: "more".into(), agreed: Vec::new() }));
+    }
+
+    #[test]
+    fn open_requests_are_always_kept_and_old_ones_are_not() {
+        let (mut a, mut b) = two();
+        for _ in 0..SAVED + 5 {
+            let Some(Wire::Ask { id, .. }) = a.ask("x") else { panic!() };
+            a.withdraw(id).unwrap();
+        }
+        let kept = Deals::read(&a.written()).unwrap();
+        assert_eq!((kept.all.len(), kept.all[0].key), (SAVED + 1, (true, 1)));
+        b.take(a.withdraw(1).unwrap()).unwrap();
+    }
+
+    #[test]
     fn the_other_side_cannot_cheat() {
         let ask = |id, rev, text: &str, agreed: &[&str]| Wire::Ask {
             id,
@@ -404,6 +536,7 @@ mod tests {
             Wire::Approved { id: 1, rev: 1 },
             Wire::Denied { id: 1, rev: 1 },
             Wire::Withdrawn { id: 1 },
+            Wire::Result { id: 1, rev: 1, text: "x".into() },
         ] {
             assert_eq!(Wire::read(&serde_json::from_str(&wire.written().to_string()).unwrap()), Some(wire));
         }

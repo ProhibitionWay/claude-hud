@@ -22,7 +22,7 @@ use crate::{
     rules::{Kind, Rules},
     select,
     servers::{self, Ask, Server},
-    settings::{self, ASKS, Advice, Choices, Known, MODE, Page, Skill, Store},
+    settings::{self, Advice, Choices, Known, MODE, Page, Skill, Store},
     shell,
     terminal::Terminal,
     theme,
@@ -458,7 +458,6 @@ pub struct App {
     /// Written on a new tab: starts a conversation as soon as nothing is on its way back.
     first: Option<String>,
     /// What begins next gets a conversation of its own in any case.
-    fresh: bool,
     base: Base,
     /// Bring conversations back from the keeper.
     fetching: Vec<JoinHandle<()>>,
@@ -648,7 +647,16 @@ pub struct App {
     shells: u64,
     /// Claude goes on from this line of the saved file. It counts until something new is said: only that makes the new branch.
     resume_at: Option<String>,
+    /// Saved conversations that do a task of somebody else, with its number.
+    for_others: HashMap<String, u64>,
+    /// The next conversation does this one.
+    task: Option<u64>,
+    /// What Claude says came out of such tasks.
+    pub results: Vec<(u64, String)>,
 }
+
+const FOR_ANOTHER: &str = "This conversation does a task that came through Secure Chat. So Claude asks here before each change and does \
+    not go on by itself, whatever is chosen for the project.";
 
 fn end_attached(msg: Msg) {
     if let Msg::Attached(_, a) = msg
@@ -656,6 +664,12 @@ fn end_attached(msg: Msg) {
     {
         a.session.close(Duration::from_secs(5));
     }
+}
+
+/// What Claude has for the other person, if this ends a task of theirs.
+fn result_of(chat: &Chat, event: &Event) -> Option<(u64, String)> {
+    let Event::TurnEnd(t) = event else { return None };
+    Some((chat.task?, crate::secure::result_in(t.text.as_ref().filter(|_| !t.is_error)?)?))
 }
 
 /// What was in the conversation before its process started.
@@ -803,7 +817,6 @@ impl App {
             assets: false,
             short: false,
             first: None,
-            fresh: false,
             draft_options: options::Draft::default(),
             wants_folder: None,
             seen: None,
@@ -836,6 +849,9 @@ impl App {
             shell: None,
             shells: 0,
             resume_at: None,
+            for_others: start.store.for_others(),
+            task: None,
+            results: Vec::new(),
             start,
         };
         app.start.detail = app.wants().detail.unwrap_or_default();
@@ -1232,6 +1248,11 @@ impl App {
     }
 
     /// A terminal has the focus and gets every key.
+    /// The real `claude` is in the place of the chat.
+    pub fn claude_in_terminal(&self) -> bool {
+        !matches!(self.tab, Tab::Closed)
+    }
+
     pub fn in_terminal(&self) -> bool {
         !matches!(self.tab, Tab::Closed) || self.terminal_open && self.terminal.as_ref().is_some_and(|t| t.focused)
     }
@@ -1568,12 +1589,10 @@ impl App {
         self.begin_now();
     }
 
-    /// The same for a task from somebody else: whatever was chosen here before, Claude asks before each change and does not go on
-    /// by itself.
-    pub fn begin_asking(&mut self, text: String) {
-        self.choose(Choices { mode: Some(ASKS.into()), auto: Some(autorun::Mode::Off), ..self.mine.clone() });
-        // One that is here may have been given more freedom, even if nothing was said in it yet.
-        self.fresh = true;
+    /// The same for a task from somebody else, always in a conversation of its own: whatever is chosen for this project, Claude
+    /// asks there before each change and does not go on by itself. Also after a restart.
+    pub fn begin_for_another(&mut self, text: String, task: u64) {
+        self.task = Some(task);
         self.begin(text);
     }
 
@@ -1583,7 +1602,11 @@ impl App {
         }
         let Some(text) = self.first.take() else { return };
         let empty = self.chat.items.is_empty() && self.loading == 0 && matches!(self.tab, Tab::Closed);
-        if std::mem::take(&mut self.fresh) || !empty && !(self.chat.ended && self.session.is_none()) {
+        if let Some(task) = self.task.take() {
+            self.show(Chat { task: Some(task), ..Chat::default() });
+            self.launch(None);
+            self.list_sessions();
+        } else if !empty && !(self.chat.ended && self.session.is_none()) {
             self.new_chat();
         }
         self.say(text);
@@ -1665,7 +1688,7 @@ impl App {
         self.resume_at = None;
         self.keep_commands();
         self.chat = chat;
-        self.wants().tune(&mut self.chat.auto);
+        self.wants_in(self.chat.task).tune(&mut self.chat.auto);
         self.renumbered();
         (self.older, self.pictures_at, self.at_end) = (None, None, true);
         self.context = None;
@@ -1715,9 +1738,9 @@ impl App {
         let saved = self.saved();
         let exe = self.tab_exe.take().unwrap_or_else(|| self.start.exe.clone());
         self.outdated = false;
-        let wants = self.wants();
+        let wants = self.wants_in(self.chat.task);
         let skills = wants.all_settings().map(|s| s.to_string());
-        let mode = self.chat.mode.clone().or(wants.mode);
+        let mode = self.chat.mode.clone().filter(|_| self.chat.task.is_none()).or(wants.mode);
         let mut args = Vec::new();
         for (flag, value) in [
             // First: it takes every word up to the next option, so also the command at the end.
@@ -1852,11 +1875,15 @@ impl App {
             self.read_modes();
         }
         self.session_exe.clone_from(&self.start.exe);
+        if let Some(task) = self.task_of(resume.as_deref()).filter(|_| self.chat.task.is_none()) {
+            self.chat.task = Some(task);
+            self.wants_in(Some(task)).tune(&mut self.chat.auto);
+        }
         self.chat.tasks.clear();
         self.chat.remote = None;
         let resume_at = self.resume_at.clone().filter(|_| resume.is_some());
         self.base = self.base_of(resume.clone(), resume_at.clone());
-        match self.start_claude(self.generation, resume, resume_at, self.chat.mode.clone()) {
+        match self.start_claude(self.generation, resume, resume_at, self.chat.mode.clone(), self.chat.task) {
             Ok(session) => self.session = Some(session),
             Err(e) => {
                 self.chat.ended = true;
@@ -1879,10 +1906,14 @@ impl App {
         resume: Option<String>,
         resume_at: Option<String>,
         mode: Option<String>,
+        task: Option<u64>,
     ) -> std::io::Result<Session> {
-        let wants = self.wants();
+        let wants = self.wants_in(task);
+        let mode = mode.filter(|_| task.is_none());
         let tools = self.start.tools.iter().flat_map(|t| ["--mcp-config".to_owned(), t.clone()]);
-        let skills = wants.start_settings().into_iter().flat_map(|s| ["--settings".to_owned(), s.to_string()]);
+        // The rules for a task of somebody else have to count from the first step on, and for good.
+        let settings = if task.is_some() { wants.all_settings() } else { wants.start_settings() };
+        let skills = settings.into_iter().flat_map(|s| ["--settings".to_owned(), s.to_string()]);
         let options = Options {
             exe: self.start.exe.clone(),
             cwd: self.start.cwd.clone(),
@@ -2191,6 +2222,9 @@ impl App {
                 Msg::Claude(g, event) if self.parked.iter().any(|p| p.generation == g) => {
                     let (wanted, turn_end) = (self.start.notify.wants(&event), matches!(*event, Event::TurnEnd(_)));
                     let parked = self.parked.iter_mut().find(|p| p.generation == g);
+                    if let Some(p) = &parked {
+                        self.results.extend(result_of(&p.chat, &event));
+                    }
                     let (what, stopped) = parked.map_or((None, true), |p| (p.apply(*event), p.chat.stopped()));
                     let goes_on = what.is_some();
                     if let Some(what) = what {
@@ -2216,7 +2250,7 @@ impl App {
                     match chat {
                         Ok(chat) => {
                             self.chat = Chat { busy: false, session_id: Some(id.clone()), ..*chat };
-                            self.wants().tune(&mut self.chat.auto);
+                            self.wants_in(self.chat.task).tune(&mut self.chat.auto);
                             self.chat.auto.reopened = true;
                             self.launch(Some(id));
                         }
@@ -2239,7 +2273,8 @@ impl App {
                         }
                     };
                     let mut chat = Chat { busy: false, session_id: Some(id), ..*chat };
-                    self.wants().tune(&mut chat.auto);
+                    chat.task = self.task_of(chat.session_id.as_deref());
+                    self.wants_in(chat.task).tune(&mut chat.auto);
                     chat.auto.reopened = true;
                     let exe = self.start.exe.clone();
                     self.parked.push(Parked { generation, exe, chat, ..Parked::default() });
@@ -2373,6 +2408,7 @@ impl App {
             self.context = None;
         }
         let moment = Moment::of(&event);
+        self.results.extend(result_of(&self.chat, &event));
         self.chat.apply(event);
         // Only with a process there is somebody to tell.
         let what = self.session.is_some().then(|| self.chat.steer(&moment)).flatten();
@@ -2399,7 +2435,7 @@ impl App {
             Event::CaughtUp { busy } => {
                 self.coming_back = false;
                 caught_up(&mut self.chat, busy, &self.base);
-                self.wants().tune(&mut self.chat.auto);
+                self.wants_in(self.chat.task).tune(&mut self.chat.auto);
                 self.context_id = self.session.as_ref().map(|s| s.control("get_context_usage", json!({})));
                 self.list_sessions();
             }
@@ -2436,6 +2472,38 @@ impl App {
         all
     }
 
+    /// The same in one conversation: `task` is that of somebody else which it does.
+    fn wants_in(&self, task: Option<u64>) -> Choices {
+        if task.is_some() { self.wants().for_another() } else { self.wants() }
+    }
+
+    fn task_of(&self, id: Option<&str>) -> Option<u64> {
+        self.for_others.get(id?).copied()
+    }
+
+    /// Conversations that do a task of somebody else are known by their number once Claude has told it, and those that come
+    /// back by the list of them.
+    fn keep_tasks(&mut self) {
+        let mut new = Vec::new();
+        for chat in std::iter::once(&mut self.chat).chain(self.parked.iter_mut().map(|p| &mut p.chat)) {
+            let Some(id) = &chat.session_id else { continue };
+            match (chat.task, self.for_others.get(id)) {
+                (Some(task), None) => new.push((id.clone(), task)),
+                (None, Some(task)) => chat.task = Some(*task),
+                _ => {}
+            }
+        }
+        for (id, task) in new {
+            if let Err(e) = self.start.store.keep_for_another(&id, task) {
+                let text = format!(
+                    "After a restart Claude may ask less in this conversation, which came through Secure Chat: {e}"
+                );
+                self.chat.note(text, true);
+            }
+            self.for_others.insert(id, task);
+        }
+    }
+
     /// What the tab and the phone call it.
     pub fn name(&self) -> String {
         settings::full_name(self.mine.name.as_deref(), self.mine.titled, name_of(&self.start.cwd))
@@ -2456,7 +2524,7 @@ impl App {
 
     /// A rule that Claude does not take protects nothing, so that is said aloud.
     fn rules_answer(&mut self, settings: &Value) {
-        let Some(gone) = self.wants().rules.dropped(settings) else {
+        let Some(gone) = self.wants_in(self.chat.task).rules.dropped(settings) else {
             return self.chat.note("Claude does not say which permission rules it took. They may not count.", true);
         };
         if !gone.is_empty() && gone != self.refused_rules {
@@ -2470,14 +2538,15 @@ impl App {
     fn apply(&mut self, was: &Choices) {
         let now = self.wants();
         let skills = now.skill_changes(was, &self.skills);
-        for s in self.session.iter().chain(self.parked.iter().filter_map(|p| p.session.as_ref())) {
+        let here = self.session.iter().map(|s| (s, self.chat.task));
+        for (s, task) in here.chain(self.parked.iter().filter_map(|p| Some((p.session.as_ref()?, p.chat.task)))) {
             if now.model != was.model {
                 s.set_model(now.model.as_deref().unwrap_or("default"));
             }
             if now.effort != was.effort {
                 s.control("apply_flag_settings", json!({"settings": {"effortLevel": now.effort}}));
             }
-            if now.mode != was.mode {
+            if now.mode != was.mode && task.is_none() {
                 s.set_permission_mode(now.mode.as_deref().unwrap_or(MODE));
             }
             if now.remote != was.remote {
@@ -2499,10 +2568,11 @@ impl App {
             s.remote(Some(&self.name()));
         }
         if now.rules != was.rules {
-            for s in self.parked.iter().filter_map(|p| p.session.as_ref()) {
-                give_rules(s, &now.rules);
+            for p in &self.parked {
+                p.session.iter().for_each(|s| drop(give_rules(s, &self.wants_in(p.chat.task).rules)));
             }
-            self.rules_id = self.session.as_ref().map(|s| (self.generation, give_rules(s, &now.rules)));
+            let rules = self.wants_in(self.chat.task).rules;
+            self.rules_id = self.session.as_ref().map(|s| (self.generation, give_rules(s, &rules)));
         }
         if now.options != was.options || now.off() != was.off() {
             // Claude takes them only when it starts. One that has ended does so with the next message.
@@ -2510,11 +2580,13 @@ impl App {
             // As if they ran in another version: they start again once they are on screen.
             self.parked.iter_mut().for_each(|p| p.exe = PathBuf::new());
         }
-        if self.session.is_none() && now.mode != was.mode {
+        if self.session.is_none() && now.mode != was.mode && self.chat.task.is_none() {
             self.chat.mode.clone_from(&now.mode);
         }
-        now.tune(&mut self.chat.auto);
-        self.parked.iter_mut().for_each(|p| now.tune(&mut p.chat.auto));
+        let strict = now.for_another();
+        let of = |task: Option<u64>| if task.is_some() { &strict } else { &now };
+        of(self.chat.task).tune(&mut self.chat.auto);
+        self.parked.iter_mut().for_each(|p| of(p.chat.task).tune(&mut p.chat.auto));
         if now.detail != was.detail {
             self.show_detail(now.detail.unwrap_or_default());
         }
@@ -2994,9 +3066,10 @@ impl App {
         }
         if p.session.is_none() || p.chat.ended {
             let (generation, id, mode) = (p.generation, p.chat.session_id.clone(), p.chat.mode.clone());
+            let task = p.chat.task.or(self.task_of(id.as_deref()));
             let resume_at = p.resume_at.clone().filter(|_| id.is_some());
             let base = self.base_of(id.clone(), resume_at.clone());
-            let session = match self.start_claude(generation, id, resume_at, mode) {
+            let session = match self.start_claude(generation, id, resume_at, mode, task) {
                 Ok(session) => session,
                 Err(e) => {
                     if self.parked[at].chat.items.is_empty() {
@@ -3683,9 +3756,17 @@ impl App {
         ui.advance_cursor_after_rect(place);
     }
 
+    /// Whether Claude may be given more freedom here. If not, that is said.
+    fn may_change(&mut self) -> bool {
+        if self.chat.task.is_some() {
+            self.chat.note(FOR_ANOTHER, false);
+        }
+        self.chat.task.is_none()
+    }
+
     /// How Claude works by itself in this project: the modes and "Get it done". Only their defaults are in the settings.
     fn by_itself(&mut self, ui: &mut Ui, look: &Buttons) {
-        let now = self.wants();
+        let now = self.wants_in(self.chat.task);
         let (was, helpers) = (now.auto.unwrap_or_default(), now.agents.unwrap_or_default());
         let (mut mode, mut agents) = (was, helpers);
         for n in 0..STOP {
@@ -3693,7 +3774,7 @@ impl App {
                 let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
                 let r = look.show(ui, n, HELPERS, None, helpers);
                 r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, helpers, HELPERS));
-                if r.on_hover_text(about).clicked() {
+                if r.on_hover_text(about).clicked() && self.may_change() {
                     // Off at once; on only after a question.
                     agents = false;
                     self.sure = !helpers;
@@ -3703,7 +3784,7 @@ impl App {
             let on = one == was;
             let r = look.show(ui, n, one.name(), None, on);
             r.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, on, one.name()));
-            if r.on_hover_text(one.about()).clicked() {
+            if r.on_hover_text(one.about()).clicked() && self.may_change() {
                 mode = one;
             }
         }
@@ -4720,6 +4801,9 @@ impl App {
 
     /// The next of the everyday permission modes, as Shift+Tab does in the terminal. Never one that checks nothing.
     fn next_mode(&mut self) {
+        if self.chat.task.is_some() {
+            return self.chat.note(FOR_ANOTHER, false);
+        }
         let same = |a: &str, b: &str| a == b || [a, b].iter().all(|m| ["manual", "default"].contains(m));
         let safe = |m: &&String| ["manual", "default", "acceptEdits", "plan", MODE].contains(&m.as_str());
         let modes: Vec<&String> = self.modes.iter().filter(safe).collect();
@@ -4739,6 +4823,7 @@ impl App {
         self.time();
         self.move_over();
         self.look_at_tab();
+        self.keep_tasks();
         self.after_reset();
         self.keep_time();
         self.keep_short();

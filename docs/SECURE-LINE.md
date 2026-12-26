@@ -73,10 +73,17 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   said yes. Then a new secret is kept with DPAPI (`secure.bin`), and the invitation is worth nothing.
 - A locked Claude checks each text before it leaves, and the whole request again before it starts. Only `VERDICT: OK` as the first line lets it through; what was
   stopped is not asked again. It can be wrong, so it is not the only protection.
-- An approved request starts a new conversation in the folder "Secure Chat", which asks before each change, with Auto-Run off.
-
+- An approved request starts a new conversation, in the folder "Secure Chat" or in an open project the owner picks (none with admin rights). It asks before each
+  change with Auto-Run off, whatever that project allows: mode `default`, no allow rules, and ask rules for every tool that changes or sends something
+  (`settings::ASKED`, `Choices::for_another`). The project's own settings stay. The conversation is remembered by its session id (`for-others.json`), so it
+  is as strict after a restart. Reading files of the project is not asked for.
+- Results: Claude ends its reply with `RESULT FOR THE SENDER`. What is below it waits on the page until the owner has read it and clicks "Check and send the
+  result"; the locked Claude checks it too. Once for each request, and only to an app that says it can take one (`hello`, `"can": ["result"]`).
+- Open requests and the last 50 finished ones are kept encrypted in `secure.bin`, so a restart or an update is like a broken line.
 - Every `@` in an approved request gets a space after it: right before a path it would hand Claude that file without a question (found and closed by ProhibitionWay's side).
 
 **Seen:** two copies of the app on one PC, from the invitation to "Allow Write?". Tests: broken line, restarted app, wrong invitation, one in between.
-**Not seen yet:** two homes. **Not built:** a task in one of the own projects, results that go back by themselves, a process of its own for the network.
+The real Claude (2.1.358, Haiku) in a project with `bypassPermissions` and allow rules asked before `Write` and before an MCP tool, and again before `Write`
+after the conversation was resumed.
+**Not seen yet:** two homes. **Not built:** a process of its own for the network. Results never go back by themselves, on purpose.
 **It does not help** if a PC is already taken over, or if the owners skip the comparison by voice.

@@ -66,6 +66,12 @@ impl Rules {
         all
     }
 
+    /// The same without anything that is allowed beforehand, and with these to ask for.
+    pub fn asking(&self, tools: &[&str]) -> Rules {
+        let ask = Rules([Vec::new(), tools.iter().map(|t| (*t).to_owned()).collect(), Vec::new()]);
+        Rules([Vec::new(), self.0[1].clone(), self.0[2].clone()]).and(&ask)
+    }
+
     /// A rule is only once in here: a second choice moves it.
     pub fn set(&mut self, rule: &str, kind: Option<Kind>) {
         self.0.iter_mut().for_each(|list| list.retain(|r| r != rule));

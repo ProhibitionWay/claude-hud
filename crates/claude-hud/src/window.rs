@@ -1025,16 +1025,16 @@ impl Window {
     /// The open projects a task of somebody else can run in. Not with admin rights.
     fn places(&self) -> Vec<Place> {
         let ours = self.base.store.0.as_deref().map(|d| plain(d) + "\\").unwrap_or_default();
-        let fits = |p: &&Project| !p.blank() && !p.admin && (ours.is_empty() || !plain(&p.cwd).starts_with(&ours));
+        let fits = |p: &&Project| !p.blank() && (ours.is_empty() || !plain(&p.cwd).starts_with(&ours));
         let all = self.panes().flat_map(|p| &p.open).filter(fits);
-        all.map(|p| Place { name: p.name(), folder: p.cwd.clone() }).collect()
+        all.map(|p| Place { name: p.name(), folder: p.cwd.clone(), admin: p.admin }).collect()
     }
 
     /// Starts what came through Secure Chat and was approved and checked: a new conversation in the project the owner chose, or in
     /// a folder made for it.
     pub fn start_task(&mut self, task: &Task) -> Result<(), String> {
         if let Some(folder) = &task.folder {
-            if !self.places().iter().any(|p| same(&p.folder, folder)) {
+            if !self.places().iter().any(|p| !p.admin && same(&p.folder, folder)) {
                 return Err("The project is not open any more, or has admin rights now.".into());
             }
             return self.begin_task(task, folder.clone());
@@ -1771,8 +1771,12 @@ impl Window {
                     if r.on_hover_text(about).clicked() {
                         self.pane.overview = !self.pane.overview;
                     }
-                    if self.base.secure.is_some() && secure_tab(ui, self.pane.secure, self.secure.waiting()).clicked() {
+                    let (waiting, new) = (self.secure.waiting(), self.secure.unseen);
+                    if self.base.secure.is_some() && secure_tab(ui, self.pane.secure, waiting, new).clicked() {
                         self.pane.secure = !self.pane.secure;
+                        self.secure.want_focus = self.pane.secure;
+                        // The field of the chat had it.
+                        ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
                         self.focus();
                     }
                     self.tell_news(ui);
@@ -2699,6 +2703,9 @@ impl eframe::App for Window {
         self.secure.switch(self.base.secure.is_some());
         results.into_iter().for_each(|(task, text)| self.secure.result(task, text));
         self.secure.tick();
+        if std::mem::take(&mut self.secure.sign) {
+            self.shared.notify.give(ctx, ViewportId::ROOT);
+        }
         if let Some(task) = self.secure.task() {
             let result = self.start_task(&task);
             self.secure.started(&task, result);
@@ -2769,7 +2776,11 @@ impl eframe::App for Window {
         storage.set_string("keep_text", self.shared.keep.text.to_string());
         storage.set_string("keep_pictures", self.shared.keep.pictures.to_string());
         storage.set_string("secure_chat", self.base.secure.is_some().to_string());
+        storage.set_string("secure_open", self.pane.secure.to_string());
         storage.set_string("never_send", self.secure.never.clone());
+        if self.base.shot.is_none() {
+            self.secure.save();
+        }
         storage.set_string("renew", self.base.renew.to_string());
         let every = self.releases.every.load(std::sync::atomic::Ordering::Relaxed);
         storage.set_string("news_every", every.to_string());
@@ -2883,26 +2894,39 @@ fn ghost(ui: &mut Ui, name: &str, width: f32) {
     ui.painter().galley(rect.center() - text.size() / 2.0, text, theme::accent());
 }
 
-/// The tab of "Secure Chat", with a lock that is closed.
-fn secure_tab(ui: &mut Ui, on: bool, waiting: usize) -> egui::Response {
+/// The tab of "Secure Chat", with a lock that is closed. It blinks while something new was not looked at.
+fn secure_tab(ui: &mut Ui, on: bool, waiting: usize, new: bool) -> egui::Response {
+    const HALF: f64 = 0.6;
+    let time = ui.input(|i| i.time);
+    let lit = new && ((time / HALF) as u64).is_multiple_of(2);
+    if new {
+        ui.ctx().request_repaint_after(Duration::from_secs_f64((HALF - time % HALF).max(0.01)));
+    }
     let name = if waiting > 0 { format!("Secure Chat ({waiting})") } else { "Secure Chat".to_owned() };
-    let color = if waiting > 0 { theme::warn() } else { ui.visuals().text_color() };
+    let color = match () {
+        () if lit => theme::deep(),
+        () if waiting > 0 || new => theme::warn(),
+        () => ui.visuals().text_color(),
+    };
     let text = egui::WidgetText::from(RichText::new(&name).color(color));
     let text = text.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Button);
     let (rect, r) = ui.allocate_exact_size(vec2(text.size().x + 38.0, TAB.y), Sense::click());
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, "Secure Chat"));
     let style = if r.hovered() { ui.visuals().widgets.hovered } else { ui.visuals().widgets.inactive };
     let paint = ui.painter();
-    paint.rect(rect, style.corner_radius, style.bg_fill, style.bg_stroke, egui::StrokeKind::Inside);
+    let fill = if lit { theme::warn() } else { style.bg_fill };
+    paint.rect(rect, style.corner_radius, fill, style.bg_stroke, egui::StrokeKind::Inside);
     if on {
         paint.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(2.0, theme::accent()));
     }
-    let (at, line) = (rect.left_center() + vec2(16.0, 0.0), Stroke::new(1.5, theme::good()));
-    paint.rect_filled(Rect::from_center_size(at + vec2(0.0, 2.5), vec2(10.0, 7.5)), 1.0, theme::good());
+    let lock = if lit { theme::deep() } else { theme::good() };
+    let (at, line) = (rect.left_center() + vec2(16.0, 0.0), Stroke::new(1.5, lock));
+    paint.rect_filled(Rect::from_center_size(at + vec2(0.0, 2.5), vec2(10.0, 7.5)), 1.0, lock);
     let bow = [(-3.0, -1.0), (-3.0, -4.0), (-1.6, -5.8), (1.6, -5.8), (3.0, -4.0), (3.0, -1.0)];
     paint.line(bow.iter().map(|b| at + vec2(b.0, b.1)).collect(), line);
     paint.galley(egui::pos2(rect.left() + 28.0, rect.center().y - text.size().y / 2.0), text, color);
-    r.on_hover_text("Requests between you and one person you know")
+    let about = if new { "Something new has come" } else { "Requests between you and one person you know" };
+    r.on_hover_text(about)
 }
 
 fn hand(paint: &egui::Painter, at: Pos2, size: f32, color: egui::Color32) {

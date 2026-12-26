@@ -246,7 +246,8 @@ fn main() -> eframe::Result {
             start.assets |= text("assets") == "true";
             start.short |= text("short") == "true";
             if start.secure.is_none() && text("secure_chat") == "true" {
-                start.secure = Some(false);
+                // As it was left, also after a restart.
+                start.secure = Some(text("secure_open") == "true");
             }
             start.never_send = text("never_send");
             season::watch();

@@ -1546,7 +1546,7 @@ fn jarvis_stays_in_place_in_the_look_of_the_terminal_too() {
 fn jarvis_is_switched_for_each_window() {
     let (_dir, [one, two]) = folders(["one", "two"]);
     let mut w = windows(Start { jarvis: true, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one));
-    w.state_mut().open_folder(two);
+    w.state_mut().open_folder(two.clone());
     w.run_steps(12);
     w.get_by_label("Not running"); // there is no Claude in this test
     w.get_by_label("J.A.R.V.I.S").click();
@@ -1620,7 +1620,7 @@ fn the_bars_shorten_to_one_line_and_back() {
 fn the_side_panel_collapses_to_a_high_button() {
     let (_dir, [one, two]) = folders(["one", "two"]);
     let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
-    w.state_mut().open_folder(two);
+    w.state_mut().open_folder(two.clone());
     w.run_steps(12);
     let (orb, button) = (w.get_by_label("J.A.R.V.I.S").rect(), w.get_by_label("Collapse").rect());
     assert!(button.top() >= orb.bottom() && (button.center().x - orb.center().x).abs() < 2.0, "{orb} {button}");
@@ -1749,7 +1749,7 @@ fn the_panel_at_the_right_lists_all_pictures_the_newest_at_the_bottom() {
 fn the_panel_with_the_pictures_collapses_to_a_high_button() {
     let (_dir, [one, two]) = folders(["one", "two"]);
     let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
-    w.state_mut().open_folder(two);
+    w.state_mut().open_folder(two.clone());
     w.run_steps(12);
     let kept = |w: &mut Harness<'static, Window>| {
         let mut kept = Saved::default();
@@ -2848,7 +2848,7 @@ fn a_tab_behind_tells_at_once_that_claude_is_done_and_a_command_still_runs() {
     w.run_steps(12);
     w.state_mut().chat = Chat::default();
     w.state_mut().chat.busy = true;
-    w.state_mut().open_folder(two);
+    w.state_mut().open_folder(two.clone());
     let tell = |w: &mut Harness<'static, Window>, line: &str| {
         w.state_mut().pane.open[0].app.as_mut().unwrap().event(Event::parse(line));
         w.run_steps(3);
@@ -2901,7 +2901,7 @@ fn the_time_of_a_turn_ends_with_it_also_out_of_sight() {
     w.run_steps(12);
     w.state_mut().chat = Chat { busy: true, ..Chat::default() };
     w.run_steps(3);
-    w.state_mut().open_folder(two);
+    w.state_mut().open_folder(two.clone());
     w.run_steps(12);
     let at = w.state().pane.open.iter().position(|p| p.cwd == one).unwrap();
     w.state_mut().pane.open[at].app.as_mut().unwrap().event(Event::parse(r#"{"type":"result"}"#));
@@ -3013,7 +3013,7 @@ fn a_tab_gets_another_name() {
     // After a start, also while its app does not run yet.
     drop(w);
     let mut w = windows(start(), Restart::Nothing, Kept::default(), Some(one.clone()));
-    w.state_mut().open_folder(two);
+    w.state_mut().open_folder(two.clone());
     w.run_steps(12);
     w.get_by_label("Main game").click();
     w.run_steps(12);
@@ -3629,7 +3629,7 @@ fn live_skills_are_listed_and_turned_off_for_one_project() {
     wait(&mut w, |a| !a.command_names().is_empty());
     let has = |w: &Harness<'static, Window>, name: &str| w.state().command_names().contains(&name.to_owned());
     assert!(!has(&w, "loop") && !has(&w, "debug") && has(&w, "run"));
-    w.state_mut().open_folder(two);
+    w.state_mut().open_folder(two.clone());
     wait(&mut w, |a| !a.command_names().is_empty());
     assert!(has(&w, "loop") && has(&w, "debug"), "the other project keeps them");
     // At once in a conversation that is open.
@@ -4173,7 +4173,7 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     assert_eq!(now(&w), (Mode::Run, 150_000, true), "also in the open conversation");
     w.state_mut().choose(Choices::default());
     assert_eq!(now(&w), (Mode::Compact, 300_000, false));
-    w.state_mut().open_folder(two);
+    w.state_mut().open_folder(two.clone());
     w.run_steps(12);
     assert_eq!(now(&w), (Mode::Off, 200_000, true), "the other project has its own");
     // Tall enough for all of the settings.
@@ -7208,7 +7208,7 @@ fn the_chat_list_is_hidden_until_the_search_shows_it() {
     w.run_steps(4);
     fill(&mut w);
     assert!(w.state().find.is_none() && w.query_by_label("Chat b").is_some());
-    w.state_mut().open_folder(two);
+    w.state_mut().open_folder(two.clone());
     w.run_steps(12);
     assert!(w.state().start.chat_list);
     let mut storage = Saved::default();
@@ -9505,4 +9505,83 @@ fn a_task_runs_where_the_owner_says_and_its_result_leaves_only_by_a_click() {
         assert!(w.query_by_label("The result, not sent yet").is_none());
         assert_eq!(w.state().secure.waiting(), 0);
     }
+}
+
+/// Enter sends, as in the chats with Claude, and what comes is seen without the page.
+#[test]
+fn secure_chat_sends_with_enter_and_its_tab_blinks_until_it_is_looked_at() {
+    use crate::secure::deal::{State, Wire};
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = window(Start { exe: answering(dir.path()), cwd: one, store, secure: Some(false), ..Start::default() });
+    w.run_steps(8);
+    w.state_mut().secure.connected();
+    let key = |w: &mut Harness<'static, Window>, modifiers: egui::Modifiers, held: bool| {
+        let enter =
+            |pressed| egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers };
+        // egui itself sees that a key was not let go before.
+        if !held {
+            w.event(enter(false));
+        }
+        w.event(egui::Event::ModifiersChanged(modifiers));
+        w.event(enter(true));
+        w.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        // As if the locked Claude had said yes, if it was asked: here it answers nonsense very soon.
+        (0..4).any(|_| {
+            w.step();
+            w.state_mut().secure.fine()
+        })
+    };
+    let (none, shift) = (egui::Modifiers::NONE, egui::Modifiers::SHIFT);
+
+    // The page opens with the keyboard in the field.
+    w.get_by_label("Secure Chat").click();
+    w.run_steps(4);
+    assert!(!key(&mut w, none, false), "nothing is written yet");
+    for text in ["make a file", "and another"] {
+        w.event(egui::Event::Text(text.into()));
+        w.run_steps(2);
+        assert!(!key(&mut w, shift, false));
+        w.event(egui::Event::Text("please".into()));
+        w.run_steps(2);
+        assert!(!key(&mut w, none, true), "a key that is held");
+        assert_eq!(w.state().secure.draft, format!("{text}\nplease"));
+        assert!(key(&mut w, none, false), "the locked Claude checks it first");
+        w.run_steps(4);
+        let last = w.state().secure.deals.all.last().unwrap().clone();
+        assert_eq!((last.text, last.state), (format!("{text}\nplease"), State::There));
+        assert!(w.state().secure.draft.is_empty());
+    }
+
+    // What comes while it is open and in use needs no sign, and with the page closed it stays until a look.
+    let id = w.state().secure.deals.all[0].key.1;
+    w.state_mut().secure.hears(Wire::Approved { id, rev: 1 });
+    w.run_steps(3);
+    assert!(!w.state().secure.unseen);
+    w.get_by_label("Secure Chat").click();
+    w.run_steps(3);
+    w.state_mut().secure.hears(Wire::Denied { id: id + 1, rev: 1 });
+    w.run_steps(30);
+    assert!(w.state().secure.unseen);
+    let mut storage = Saved::default();
+    eframe::App::save(w.state_mut(), &mut storage);
+    assert_eq!(storage.0["secure_open"], "false");
+    w.get_by_label("Secure Chat").click();
+    w.run_steps(4);
+    assert!(!w.state().secure.unseen);
+    eframe::App::save(w.state_mut(), &mut storage);
+    assert_eq!(storage.0["secure_open"], "true", "it is open again after a restart");
+
+    // A project with admin rights is named, and can't be chosen.
+    w.state_mut().open_folder(two.clone());
+    w.state_mut().pane.secure = true;
+    let at = w.state().pane.open.iter().position(|p| p.cwd == two).unwrap();
+    w.state_mut().pane.open[at].admin = true;
+    w.state_mut().secure.hears(Wire::Ask { id: 1, rev: 1, text: "task".into(), agreed: Vec::new() });
+    w.run_steps(4);
+    w.get_by_label("Approve").click();
+    w.run_steps(4);
+    w.get_by_label("In one");
+    assert!(w.query_by_label("In two").is_none());
+    w.get_by_label_contains("Not possible in two");
 }

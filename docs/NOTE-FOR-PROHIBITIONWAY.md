@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: Secure Chat: Enter sends, the tab blinks, the page comes back
+
+Small things OmicronVega wished for: Enter sends (Shift+Enter makes a new line), the tab blinks until its owner has looked at something new, and the page and an
+unsent text survive a restart. Nothing changes in the line itself, the checks or the permissions, so both apps need not be on the same version.
+
 ## 2026-12-26: fixed: an update of the app ended long Auto-Run conversations
 
 A conversation whose older messages were out of memory counted as one in which nothing was said. When the app went over into a new version it was ended,

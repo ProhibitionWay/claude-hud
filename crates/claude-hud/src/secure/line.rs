@@ -345,6 +345,9 @@ impl Line {
                             serve(&shared, stream, &access, met, false);
                             ""
                         }
+                        None if again => {
+                            "The other app does not answer. If the other person has ended this chat, disconnect here too."
+                        }
                         None => "No answer. The invitation is wrong, too old, or was used already.",
                     },
                 };

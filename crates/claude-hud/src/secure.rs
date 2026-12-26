@@ -317,6 +317,8 @@ pub struct Task {
 pub struct Place {
     pub name: String,
     pub folder: PathBuf,
+    /// It has admin rights, and a task of somebody else does not get them.
+    pub admin: bool,
 }
 
 /// An approved request, by the number of its conversation. The result waits here until the owner sends it.
@@ -446,6 +448,12 @@ pub struct Secure {
     runs: Vec<Run>,
     /// So many results have come that the owner has not seen yet.
     fresh: usize,
+    /// Something new came, and the owner has not looked at the page since. Its tab blinks.
+    pub unseen: bool,
+    /// The same, for one sign in the taskbar.
+    pub sign: bool,
+    /// The field for a new request gets the keyboard.
+    pub want_focus: bool,
     /// Their app knows results. One from before that would take them for nonsense, and hang up.
     takes_results: bool,
     /// Where the key of the other person is kept.
@@ -512,7 +520,7 @@ impl Secure {
             deals,
             desks: Vec::new(),
             partner: Partner::default(),
-            draft: String::new(),
+            draft: if peer.is_some() { text("draft") } else { String::new() },
             note: None,
             never,
             list_open: false,
@@ -523,6 +531,9 @@ impl Secure {
             task: None,
             runs,
             fresh: 0,
+            unseen: peer.is_some() && kept["unseen"] == true,
+            sign: false,
+            want_focus: false,
             takes_results: false,
             file,
             on: false,
@@ -581,7 +592,8 @@ impl Secure {
                 "outbox": self.outbox.iter().map(|(n, w)| json!([n, w.written()])).collect::<Vec<_>>(),
                 "deals": self.deals.written(), "runs": self.runs.iter().map(Run::written).collect::<Vec<_>>()})
         });
-        let all = json!({"talk": talk, "peer": self.peer.as_ref().map(Peer::written), "who": self.who, "address": self.address, "port": self.port});
+        let all = json!({"talk": talk, "peer": self.peer.as_ref().map(Peer::written), "who": self.who, "address": self.address, "port": self.port,
+            "draft": self.draft, "unseen": self.unseen});
         let hidden = claude_link::secret::hide(all.to_string().as_bytes());
         let kept = hidden.ok_or_else(|| "Windows could not encrypt it".to_owned()).and_then(|b| {
             if let Some(folder) = self.file.parent() {
@@ -595,6 +607,18 @@ impl Secure {
             self.trouble =
                 Some(format!("The connection could not be saved, so it lasts only until the app closes: {why}"));
         }
+    }
+
+    /// The app is closed, or may be soon: what is written stays too.
+    pub fn save(&mut self) {
+        if self.side == Side::Person {
+            self.keep();
+        }
+    }
+
+    /// Something came from the other side that the owner has not seen.
+    fn is_new(&mut self) {
+        (self.unseen, self.sign) = (true, true);
     }
 
     fn wake(&self) -> impl Fn() + Send + Sync + 'static {
@@ -727,6 +751,7 @@ impl Secure {
                 self.forget(Some(
                     "The other person has ended the connection. For a new one you need a new invitation.".into(),
                 ));
+                self.is_new();
             }
             ("hello", Side::Person) => {
                 let run = v["run"].as_u64()?;
@@ -824,6 +849,7 @@ impl Secure {
         let result = matches!(wire, Wire::Result { .. });
         if let Ok(key) = self.deals.take(wire) {
             self.fresh += usize::from(result);
+            self.is_new();
             // A check of what is over now is of no use.
             if self.deals.get(key).is_some_and(Deal::finished) {
                 self.stop(Some(key));
@@ -1039,7 +1065,7 @@ impl Secure {
         (self.deals, self.task, self.note) = (Deals::default(), None, None);
         self.desks.clear();
         self.runs.clear();
-        (self.fresh, self.takes_results) = (0, false);
+        (self.fresh, self.takes_results, self.unseen) = (0, false, false);
         self.stopped.clear();
         self.draft.clear();
     }
@@ -1048,6 +1074,11 @@ impl Secure {
     #[cfg(test)]
     pub fn connected(&mut self) {
         (self.side, self.there, self.takes_results) = (Side::Person, true, true);
+    }
+
+    #[cfg(test)]
+    pub fn hears(&mut self, wire: Wire) {
+        self.hear(wire);
     }
 
     /// As if the locked Claude had allowed what it reads now, if it reads something.
@@ -1068,6 +1099,10 @@ impl Secure {
     /// The whole page.
     pub fn ui(&mut self, ui: &mut Ui, exe: &Path, places: &[Place]) {
         self.fresh = 0;
+        if self.unseen && ui.input(|i| i.focused) {
+            self.unseen = false;
+            self.save();
+        }
         if !self.talks() {
             egui::CentralPanel::default().show(ui, |ui| {
                 ScrollArea::vertical().show(ui, |ui| view::centred(ui, |ui| self.start(ui)));
@@ -1644,7 +1679,7 @@ impl Secure {
                 Writing::Change => ("The changed request", MOST, "Check and send the change"),
             };
             let mut draft = std::mem::take(&mut desk.draft);
-            ui.add(TextEdit::multiline(&mut draft).hint_text(hint).desired_rows(2).desired_width(f32::INFINITY));
+            let enter = message(ui, ui.scope_id().with("answer"), &mut draft, hint, true);
             let problem = self.problem(&draft, most).or_else(|| {
                 (writing == Writing::Change && clean(&draft).0.trim() == d.text)
                     .then(|| "Nothing is changed yet".into())
@@ -1652,7 +1687,8 @@ impl Secure {
             let mut back = false;
             ui.horizontal(|ui| {
                 let button = egui::Button::new(RichText::new(send).color(theme::accent()));
-                if ui.add_enabled(problem.is_none(), button).clicked() {
+                let r = ui.add_enabled(problem.is_none(), button).on_hover_text(ENTER);
+                if r.clicked() || enter && problem.is_none() {
                     let text = draft.clone();
                     *clicked = Some(Click::Give(What::Send(match writing {
                         Writing::Conditions => Out::Conditions(key, rev, text),
@@ -1678,9 +1714,13 @@ impl Secure {
                 ui.label("In the folder \"Secure Chat practice\". With a real person you can also choose one of your projects.");
             } else {
                 ui.radio_value(&mut desk.folder, None, "In a folder of its own, \"Secure Chat\"");
-                for p in places {
+                for p in places.iter().filter(|p| !p.admin) {
                     let r = ui.radio_value(&mut desk.folder, Some(p.folder.clone()), format!("In {}", p.name));
                     r.on_hover_text(p.folder.to_string_lossy());
+                }
+                let admin: Vec<_> = places.iter().filter(|p| p.admin).map(|p| p.name.as_str()).collect();
+                if !admin.is_empty() {
+                    ui.label(small(format!("Not possible in {}: admin rights are on there.", admin.join(", "))));
                 }
                 if desk.folder.is_some() {
                     ui.label(small(
@@ -1742,10 +1782,19 @@ impl Secure {
         ui.add_space(6.0);
         note(ui, self.note.as_ref());
         let at_work = self.jobs.iter().any(|j| j.what.of().is_none());
-        let field = TextEdit::multiline(&mut self.draft).hint_text("Write a request for the other side.");
-        ScrollArea::vertical().id_salt("secure draft").max_height(150.0).show(ui, |ui| {
-            ui.add_enabled(!at_work, field.desired_rows(2).desired_width(f32::INFINITY));
-        });
+        let id = egui::Id::unique("secure draft");
+        let area = ScrollArea::vertical().id_salt("secure draft").max_height(150.0);
+        let hint = "Write a request for the other side.";
+        let enter = area.show(ui, |ui| message(ui, id, &mut self.draft, hint, !at_work)).inner;
+        if self.want_focus && !at_work {
+            // Until the field has it: in the first frame of the page it does not keep it. Not if the owner writes elsewhere.
+            let has = ui.memory(|m| m.focused());
+            self.want_focus = has.is_none();
+            if self.want_focus {
+                ui.memory_mut(|m| m.request_focus(id));
+                ui.ctx().request_repaint();
+            }
+        }
         if at_work {
             busy(ui, "Your locked Claude checks it before it leaves", None, clicked);
             ui.add_space(6.0);
@@ -1759,7 +1808,9 @@ impl Secure {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let send = egui::Button::new(RichText::new("Check and send").color(theme::accent()));
                 let r = ui.add_enabled(problem.is_none(), send);
-                if r.on_disabled_hover_text(problem.clone().unwrap_or_default()).clicked() {
+                let r = r.on_hover_text(ENTER).on_disabled_hover_text(problem.clone().unwrap_or_default());
+                if r.clicked() || enter && problem.is_none() {
+                    self.want_focus = true;
                     *clicked = Some(Click::Give(What::Send(Out::Ask(self.draft.clone()))));
                 }
                 take_out(ui, &mut self.draft, &self.never);
@@ -1842,6 +1893,26 @@ impl Run {
             ready: v["ready"].as_bool()?,
         })
     }
+}
+
+const ENTER: &str = "Enter does the same. Shift+Enter makes a new line";
+
+/// A field for a text to the other side. Whether Enter was pressed in it, which sends as in the chats with Claude.
+fn message(ui: &mut Ui, id: egui::Id, text: &mut String, hint: &str, on: bool) -> bool {
+    // Windows repeats a key that is held: that must not send what is written next.
+    let fresh =
+        |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, .. });
+    let none = egui::Modifiers::NONE;
+    let enter = on
+        && ui.memory(|m| m.has_focus(id))
+        && ui.input_mut(|i| {
+            let fresh = i.modifiers.is_none() && i.events.iter().any(fresh);
+            i.modifiers.is_none() && i.consume_key(none, egui::Key::Enter) && fresh
+        });
+    let field = TextEdit::multiline(text).id(id).hint_text(hint).desired_rows(2).desired_width(f32::INFINITY);
+    let field = field.return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter));
+    ui.add_enabled(on, field);
+    enter
 }
 
 /// A text of one of the two, set apart. Never as Markdown.
@@ -2157,11 +2228,15 @@ mod tests {
         until(&mut a, &mut b, |a, _| a.deals.all[0].result.as_deref() == Some("It is there."));
         assert_eq!(a.waiting(), 1, "to be read");
 
-        // What is open is still there after a restart of one of them.
+        // What is open is still there after a restart of one of them, with what was written and that something is new.
+        b.unseen = false;
         said(&mut a, What::Send(Out::Ask("in between".into())), "VERDICT: OK");
         until(&mut a, &mut b, |_, b| b.waiting() == 1);
+        b.draft = "half a thought".into();
+        b.save();
         drop(b);
         let mut b = at_home(two.path());
+        assert_eq!((b.unseen, b.draft.as_str()), (true, "half a thought"));
         assert_eq!((b.waiting(), b.deals.all.len()), (1, 2));
         until(&mut a, &mut b, |a, b| a.there && b.there);
         let id = b.deals.all[1].key.1;

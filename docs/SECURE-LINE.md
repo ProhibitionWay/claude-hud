@@ -80,6 +80,9 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
 - Results: Claude ends its reply with `RESULT FOR THE SENDER`. What is below it waits on the page until the owner has read it and clicks "Check and send the
   result"; the locked Claude checks it too. Once for each request, and only to an app that says it can take one (`hello`, `"can": ["result"]`).
 - Open requests and the last 50 finished ones are kept encrypted in `secure.bin`, so a restart or an update is like a broken line.
+- The chat stays until one of the owners disconnects: after a restart or a broken line the apps find each other again by themselves. The page opens again if it
+  was open, and what was written but not sent is kept in `secure.bin` too.
+- Something new makes the tab blink until its owner looks at the page. If the app is not in front, it also gives the sign chosen in the settings (taskbar, sound).
 - Every `@` in an approved request gets a space after it: right before a path it would hand Claude that file without a question (found and closed by ProhibitionWay's side).
 
 **Seen:** two copies of the app on one PC, from the invitation to "Allow Write?". Tests: broken line, restarted app, wrong invitation, one in between.

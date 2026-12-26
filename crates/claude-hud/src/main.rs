@@ -31,6 +31,7 @@ mod release;
 mod rewind;
 mod rules;
 mod season;
+mod secure;
 mod select;
 mod servers;
 mod settings;
@@ -147,6 +148,8 @@ fn main() -> eframe::Result {
             "--narrow" => start.narrow = true,
             "--assets" => start.assets = true,
             "--short" => start.short = true,
+            // Shows its button and opens it.
+            "--secure-chat" => start.secure = Some(true),
             // For pictures: the start on its way into the place of Jarvis, 0 to 1.
             "--landing" => start.landing = args.next().and_then(|t| t.parse().ok()),
             "--shot" => start.shot = args.next().map(PathBuf::from),
@@ -242,6 +245,10 @@ fn main() -> eframe::Result {
             start.narrow |= text("narrow") == "true";
             start.assets |= text("assets") == "true";
             start.short |= text("short") == "true";
+            if start.secure.is_none() && text("secure_chat") == "true" {
+                start.secure = Some(false);
+            }
+            start.never_send = text("never_send");
             season::watch();
             // Not for a picture, and only for an app that can go over into a new exe.
             start.news = start.own.is_some() && start.shot.is_none();

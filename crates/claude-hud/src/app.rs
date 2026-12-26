@@ -22,7 +22,7 @@ use crate::{
     rules::{Kind, Rules},
     select,
     servers::{self, Ask, Server},
-    settings::{self, Advice, Choices, Known, MODE, Page, Skill, Store},
+    settings::{self, ASKS, Advice, Choices, Known, MODE, Page, Skill, Store},
     shell,
     terminal::Terminal,
     theme,
@@ -284,6 +284,10 @@ pub struct Start {
     pub assets: bool,
     /// Context, limits and pace are one line.
     pub short: bool,
+    /// "Secure Chat" is at the top, and whether it is open. `None`: it is not there.
+    pub secure: Option<bool>,
+    /// What the owner never sends there.
+    pub never_send: String,
     pub look: crate::theme::Look,
     /// The animation at the start.
     pub intro: bool,
@@ -453,6 +457,8 @@ pub struct App {
     coming_back: bool,
     /// Written on a new tab: starts a conversation as soon as nothing is on its way back.
     first: Option<String>,
+    /// What begins next gets a conversation of its own in any case.
+    fresh: bool,
     base: Base,
     /// Bring conversations back from the keeper.
     fetching: Vec<JoinHandle<()>>,
@@ -797,6 +803,7 @@ impl App {
             assets: false,
             short: false,
             first: None,
+            fresh: false,
             draft_options: options::Draft::default(),
             wants_folder: None,
             seen: None,
@@ -1561,13 +1568,22 @@ impl App {
         self.begin_now();
     }
 
+    /// The same for a task from somebody else: whatever was chosen here before, Claude asks before each change and does not go on
+    /// by itself.
+    pub fn begin_asking(&mut self, text: String) {
+        self.choose(Choices { mode: Some(ASKS.into()), auto: Some(autorun::Mode::Off), ..self.mine.clone() });
+        // One that is here may have been given more freedom, even if nothing was said in it yet.
+        self.fresh = true;
+        self.begin(text);
+    }
+
     fn begin_now(&mut self) {
         if self.coming_back {
             return;
         }
         let Some(text) = self.first.take() else { return };
         let empty = self.chat.items.is_empty() && self.loading == 0 && matches!(self.tab, Tab::Closed);
-        if !empty && !(self.chat.ended && self.session.is_none()) {
+        if std::mem::take(&mut self.fresh) || !empty && !(self.chat.ended && self.session.is_none()) {
             self.new_chat();
         }
         self.say(text);

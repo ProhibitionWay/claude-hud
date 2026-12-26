@@ -3,13 +3,13 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.58.0; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.59.0; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
 
 **The owner works on this app inside this app**: the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
-1. Next release: leave the owner's exe, they try "Get it now!". `docs/SECURE-LINE.md`: only a proposal.
+1. v0.59.0: the owner tries "Get it now!" in their exe; then see that it worked. `docs/SECURE-LINE.md`.
 2. What the owner saw in the app. "Gaps found" in `docs/PARITY.md`, if the owner names one.
 
 ## Where things are (`crates/claude-hud/src`)

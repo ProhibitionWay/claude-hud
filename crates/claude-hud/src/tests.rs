@@ -9110,3 +9110,99 @@ fn how_much_stays_in_memory_is_a_setting() {
     let keep = w.state().start.keep;
     assert_eq!((keep.text, keep.pictures), (5, 0));
 }
+
+#[test]
+fn secure_chat_is_a_tab_at_the_top_that_the_owner_switches_on() {
+    use crate::secure::deal::{State, Wire};
+    let mut w = window(no_claude());
+    w.run_steps(12);
+    assert!(w.query_by_label("Secure Chat").is_none(), "off at first");
+    for look in crate::theme::Look::ALL.map(|l| l.0) {
+        let mut w = window(Start { look, secure: Some(false), ..no_claude() });
+        w.run_steps(12);
+        let click = |w: &mut Harness<'static, Window>, what: &str| {
+            w.get_by_label(what).click();
+            w.run_steps(4);
+        };
+        for what in ["Secure Chat", "Practice inviting", "The practice partner enters it", "They are different"] {
+            click(&mut w, what);
+        }
+        // The other way round: only the right code gets an answer.
+        click(&mut w, "Practice with an invitation");
+        let field = |w: &mut Harness<'static, Window>, text: &str| {
+            let field = w.get_by_role_and_label(egui::accesskit::Role::TextInput, "Invitation code:");
+            field.focus();
+            field.type_text(text);
+            w.run_steps(4);
+        };
+        field(&mut w, "ABCD-");
+        click(&mut w, "Connect");
+        w.get_by_label("No answer: this is not the right code. Nothing is connected.");
+        click(&mut w, "Cancel");
+        click(&mut w, "Practice with an invitation");
+        let code = w.state().secure.invited().to_lowercase().replace('-', " ");
+        field(&mut w, &code);
+        click(&mut w, "Connect");
+        click(&mut w, "The numbers are the same");
+        let ask = |id, text: &str| Wire::Ask { id, rev: 1, text: text.into(), agreed: Vec::new() };
+        w.state_mut().secure.deals.take(ask(71, "see [this](https://example.com)")).unwrap();
+        w.run_steps(4);
+        // Plain text, no link.
+        w.get_by_label("see [this](https://example.com)");
+        click(&mut w, "Approve with conditions");
+        w.get_by_label("Check and send conditions");
+        click(&mut w, "Back");
+        click(&mut w, "Approve");
+        w.get_by_label("Where should it run?");
+        // Without a Claude that can check it nothing starts.
+        click(&mut w, "Check and start");
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(20));
+            w.run_steps(2);
+            if w.query_by_label("THE CHECK DID NOT WORK, SO NOTHING HAPPENED").is_some() {
+                break;
+            }
+        }
+        w.get_by_label("THE CHECK DID NOT WORK, SO NOTHING HAPPENED");
+        assert_eq!(w.state().secure.deals.all[0].state, State::Here);
+        click(&mut w, "Deny");
+        assert_eq!(w.state().secure.deals.all[0].state, State::Denied);
+        w.state_mut().secure.draft = "I am at 10.1.2.3".into();
+        w.run_steps(4);
+        w.get_by_label("Not sent yet. There is an IP address in it.");
+        click(&mut w, "Take it out");
+        assert_eq!(w.state().secure.draft, "I am at [removed]");
+        // Back to the project; what comes meanwhile is counted.
+        w.key_press(egui::Key::Escape);
+        w.run_steps(4);
+        assert!(!w.state().pane.secure);
+        let before = w.state().secure.waiting();
+        w.state_mut().secure.deals.take(ask(72, "one more")).unwrap();
+        w.run_steps(4);
+        assert_eq!(w.state().secure.waiting(), before + 1);
+    }
+}
+
+/// Whatever was chosen in its folder before.
+#[test]
+fn a_task_from_secure_chat_starts_a_conversation_that_asks_first() {
+    use crate::{autorun::Mode, secure::Task, settings::ASKS};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = window(Start { exe: answering(dir.path()), store: store.clone(), ..Start::default() });
+    let folder = dir.path().join("kept").join("Secure Chat practice");
+    let said = |a: &App, words: &str| texts(&a.chat).iter().filter(|t| *t == words).count();
+    for (n, words) in ["first task", "second task"].into_iter().enumerate() {
+        w.state_mut().start_task(&Task::of(words)).unwrap();
+        wait(&mut w, |a| !a.chat.busy && said(a, words) == 1 && answers(&a.chat) == ["answer 1"]);
+        assert_eq!(on_screen(&w), folder);
+        assert_eq!(said(w.state(), "first task"), usize::from(n == 0), "a conversation of its own");
+        let kept = store.project(&folder);
+        assert_eq!((kept.mode.as_deref(), kept.auto), (Some(ASKS), Some(Mode::Off)));
+        assert_eq!(w.state().wants().mode.as_deref(), Some(ASKS));
+        // The owner gives it more freedom; the next task does not get that.
+        let free = Choices { mode: Some("auto".into()), auto: Some(Mode::Run), ..w.state().wants() };
+        w.state_mut().choose(free);
+        w.state_mut().chat.mode = Some("auto".into());
+    }
+}

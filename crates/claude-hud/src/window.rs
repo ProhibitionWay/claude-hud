@@ -9,8 +9,9 @@ use crate::{
     live::{self, Live},
     overview::{self, Row},
     release::{self, Commit, Getting, News, Release},
+    secure::{Secure, Task},
     servers::{Ask, Server},
-    settings::{self, Choices, Known, Page},
+    settings::{self, ASKS, Choices, Known, Page},
     setup::{self, Now, Setup, Ways},
     theme, timed, turns, view,
 };
@@ -213,6 +214,8 @@ pub struct Project {
     left: bool,
     /// Said to Claude once it runs.
     first: Option<String>,
+    /// It came from somebody else: Claude asks before each change.
+    asks: bool,
     /// `None`: not on screen yet since the start of the app, so nothing runs for it.
     pub app: Option<App>,
     /// Claude and the terminal have admin rights.
@@ -279,6 +282,8 @@ pub struct Pane {
     pub assets: bool,
     /// Context, limits and pace are one line in this window.
     pub short: bool,
+    /// "Secure Chat" is on screen in place of the project.
+    pub secure: bool,
     /// The owner is asked whether to close this one although it is at work.
     pub asked: Option<u64>,
     /// The owner is asked whether to close the window although something is at work.
@@ -314,6 +319,7 @@ impl Pane {
             narrow: false,
             assets: false,
             short: false,
+            secure: false,
             asked: None,
             leaving: false,
             creating: None,
@@ -408,6 +414,7 @@ pub struct Window {
     looking: bool,
     not_kept: Option<String>,
     live: Option<LiveChoice>,
+    pub secure: Secure,
     frames_until_shot: u32,
     /// A new version of the app is ready to go over into.
     pub newer: bool,
@@ -489,6 +496,7 @@ impl Window {
             looking: false,
             not_kept: None,
             live: None,
+            secure: Secure::new(ctx, base.store.0.as_deref(), base.never_send.clone()),
             frames_until_shot: 60,
             newer: false,
             releases: News::new(&base),
@@ -544,6 +552,8 @@ impl Window {
                 w.start(at);
             }
         }
+        // Opening the projects has closed it.
+        w.pane.secure = w.base.secure == Some(true);
         w
     }
 
@@ -970,6 +980,7 @@ impl Window {
             consoles,
             left: false,
             first: None,
+            asks: false,
             app: None,
             admin,
             raise: None,
@@ -1048,9 +1059,31 @@ impl Window {
         if let Some(p) = panes.flat_map(|p| &mut p.open).find(|p| same(&p.cwd, &cwd)) {
             match &mut p.app {
                 Some(app) => app.begin(words),
-                None => p.first = Some(words),
+                None => (p.first, p.asks) = (Some(words), false),
             }
         }
+    }
+
+    /// Starts what came through Secure Chat and was approved and checked: a new conversation in a folder made for it.
+    pub fn start_task(&mut self, task: &Task) -> Result<(), String> {
+        let cwd = self.base.store.0.as_ref().ok_or("There is no folder for settings")?.join(if task.practice {
+            "Secure Chat practice"
+        } else {
+            "Secure Chat"
+        });
+        std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
+        let was = self.base.store.project(&cwd);
+        let choices = Choices { mode: Some(ASKS.into()), auto: Some(crate::autorun::Mode::Off), ..was };
+        // Without them it would start with more freedom than the owner was told.
+        self.base.store.keep_project(&cwd, &choices).map_err(|e| e.to_string())?;
+        self.open_folder(cwd.clone());
+        let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
+        let p = panes.flat_map(|p| &mut p.open).find(|p| same(&p.cwd, &cwd)).ok_or("The project did not open")?;
+        match &mut p.app {
+            Some(app) => app.begin_asking(task.text.clone()),
+            None => (p.first, p.asks) = (Some(task.text.clone()), true),
+        }
+        Ok(())
     }
 
     /// Has Windows ask for admin rights for this tab, which then starts. Only after a click of the owner.
@@ -1100,6 +1133,7 @@ impl Window {
             self.find_projects();
         }
         self.ask_news();
+        self.pane.secure = false;
         self.pane.active = Some(key);
         self.pane.pick = 0;
         self.pane.want_focus = true;
@@ -1200,7 +1234,7 @@ impl Window {
         app.share(&self.shared);
         app.update(self.versions.clone());
         if let Some(text) = p.first.take() {
-            app.begin(text);
+            if std::mem::take(&mut p.asks) { app.begin_asking(text) } else { app.begin(text) }
         }
         let drafts = self.base.again.as_mut().map(|a| &mut a.drafts);
         if let Some(drafts) = drafts
@@ -1672,7 +1706,7 @@ impl Window {
             };
             self.go(self.pane.open[at].key);
         }
-        if self.app().is_some_and(App::in_terminal) {
+        if !self.pane.secure && self.app().is_some_and(App::in_terminal) {
             return;
         }
         if key(ctrl, Key::Slash) || self.pane.keys && key(Modifiers::NONE, Key::Escape) {
@@ -1685,6 +1719,10 @@ impl Window {
         }
         if self.pane.settings && !self.page.sure && key(Modifiers::NONE, Key::Escape) {
             self.pane.settings = false;
+            self.focus();
+        }
+        if self.pane.secure && key(Modifiers::NONE, Key::Escape) {
+            self.pane.secure = false;
             self.focus();
         }
         if key(both, Key::T) {
@@ -1744,6 +1782,10 @@ impl Window {
                     if r.on_hover_text(about).clicked() {
                         self.pane.overview = !self.pane.overview;
                     }
+                    if self.base.secure.is_some() && secure_tab(ui, self.pane.secure, self.secure.waiting()).clicked() {
+                        self.pane.secure = !self.pane.secure;
+                        self.focus();
+                    }
                     self.tell_news(ui);
                     self.tell_commits(ui);
                     if self.newer {
@@ -1793,7 +1835,7 @@ impl Window {
                     if let Some((_, name)) = coming.as_ref().filter(|c| c.0 == i) {
                         ghost(ui, name, width);
                     }
-                    let on = self.pane.active == Some(p.key);
+                    let on = self.pane.active == Some(p.key) && !self.pane.secure;
                     let (r, x) = tab(ui, p, name, on, width);
                     if on && std::mem::take(&mut self.pane.reveal) {
                         r.scroll_to_me(None);
@@ -2255,6 +2297,15 @@ impl Window {
                             what you selected is in the clipboard, as in a terminal. Ctrl+C works either way.";
                 ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
+                let mut secure = self.base.secure.is_some();
+                if ui.checkbox(&mut secure, "Show Secure Chat at the top").changed() {
+                    self.base.secure = secure.then_some(false);
+                    self.pane.secure &= secure;
+                }
+                let text = "Requests between you and one person you know. You approve, set conditions or deny, and a Claude without tools, \
+                            files or internet checks each one. While it is on and you are connected with somebody, this PC waits for their call or calls them.";
+                ui.label(RichText::new(text).color(theme::dim()));
+                ui.separator();
                 check |= look_for_news(ui, &self.releases);
                 let text = "The app asks GitHub itself, so that costs no tokens. What it finds is shown at the top.";
                 ui.label(RichText::new(text).color(theme::dim()));
@@ -2513,6 +2564,9 @@ impl Window {
         self.ask_to_switch(ui);
         self.new_project(ui);
         self.rename(ui);
+        if self.pane.secure {
+            return self.secure.ui(ui, &self.base.exe);
+        }
         let (jarvis, narrow, short) = (self.pane.jarvis, self.pane.narrow, self.pane.short);
         let assets = self.pane.assets;
         // Only the main window has a start.
@@ -2646,11 +2700,17 @@ impl eframe::App for Window {
             for p in &mut pane.open {
                 if let Some(app) = &mut p.app {
                     app.logic(ctx, pane.id);
-                    app.news &= pane.active != Some(p.key);
+                    app.news &= pane.active != Some(p.key) || pane.secure;
                 }
             }
         }
         self.wake_timed();
+        self.secure.switch(self.base.secure.is_some());
+        self.secure.tick();
+        if let Some(task) = self.secure.task() {
+            let result = self.start_task(&task);
+            self.secure.started(&task, result);
+        }
         self.sync();
         self.tell_admin();
         if ctx.input(|i| !i.events.is_empty()) {
@@ -2716,6 +2776,8 @@ impl eframe::App for Window {
         storage.set_string("marks", (!self.shared.no_marks).to_string());
         storage.set_string("keep_text", self.shared.keep.text.to_string());
         storage.set_string("keep_pictures", self.shared.keep.pictures.to_string());
+        storage.set_string("secure_chat", self.base.secure.is_some().to_string());
+        storage.set_string("never_send", self.secure.never.clone());
         storage.set_string("renew", self.base.renew.to_string());
         let every = self.releases.every.load(std::sync::atomic::Ordering::Relaxed);
         storage.set_string("news_every", every.to_string());
@@ -2827,6 +2889,28 @@ fn ghost(ui: &mut Ui, name: &str, width: f32) {
     let text = egui::WidgetText::from(RichText::new(name).color(theme::accent().gamma_multiply(0.7)));
     let text = text.into_galley(ui, Some(egui::TextWrapMode::Truncate), width - 24.0, TextStyle::Button);
     ui.painter().galley(rect.center() - text.size() / 2.0, text, theme::accent());
+}
+
+/// The tab of "Secure Chat", with a lock that is closed.
+fn secure_tab(ui: &mut Ui, on: bool, waiting: usize) -> egui::Response {
+    let name = if waiting > 0 { format!("Secure Chat ({waiting})") } else { "Secure Chat".to_owned() };
+    let color = if waiting > 0 { theme::warn() } else { ui.visuals().text_color() };
+    let text = egui::WidgetText::from(RichText::new(&name).color(color));
+    let text = text.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Button);
+    let (rect, r) = ui.allocate_exact_size(vec2(text.size().x + 38.0, TAB.y), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, "Secure Chat"));
+    let style = if r.hovered() { ui.visuals().widgets.hovered } else { ui.visuals().widgets.inactive };
+    let paint = ui.painter();
+    paint.rect(rect, style.corner_radius, style.bg_fill, style.bg_stroke, egui::StrokeKind::Inside);
+    if on {
+        paint.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(2.0, theme::accent()));
+    }
+    let (at, line) = (rect.left_center() + vec2(16.0, 0.0), Stroke::new(1.5, theme::good()));
+    paint.rect_filled(Rect::from_center_size(at + vec2(0.0, 2.5), vec2(10.0, 7.5)), 1.0, theme::good());
+    let bow = [(-3.0, -1.0), (-3.0, -4.0), (-1.6, -5.8), (1.6, -5.8), (3.0, -4.0), (3.0, -1.0)];
+    paint.line(bow.iter().map(|b| at + vec2(b.0, b.1)).collect(), line);
+    paint.galley(egui::pos2(rect.left() + 28.0, rect.center().y - text.size().y / 2.0), text, color);
+    r.on_hover_text("Requests between you and one person you know")
 }
 
 fn hand(paint: &egui::Painter, at: Pos2, size: f32, color: egui::Color32) {

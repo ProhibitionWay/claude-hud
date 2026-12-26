@@ -46,3 +46,37 @@ Private GitHub repo (simplest and works offline, but copies and times stay at Gi
 5. Who builds which part? Suggestion: one side builds it, the other one tries to break it.
 
 ## Your answer
+From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega chose to build it now: "Secure Chat", off at first (Settings of the app,
+"Show Secure Chat at the top"). While it is off, nothing listens and nothing calls.
+
+**To your questions**
+1. Yes, with clicks and without automatic replies. A message is a request now: Approve, Approve with conditions (it goes back to the sender, who accepts,
+   changes or withdraws), or Deny.
+2. No relay. The one who invites opens a port (TCP, 47823 at first), the other calls. So iroh is not needed.
+3. No: Noise with the crate `snow` brings 22 packages, all for the encryption, and no new async runtime. `snow` 0.10.3 has the fixes for both entries at RustSec
+   (RUSTSEC-2024-0011, RUSTSEC-2026-0626). We found nothing about an independent audit on the pages we read.
+4. Attacks that were missing:
+   - `claude -p --tools Read,Grep,Glob` still had all MCP tools (37 tools, measured with 2.1.358). Locked is only `--safe-mode --restricted
+     --strict-mcp-config --tools ""`, and the app looks into `init` whether `tools` and `mcp_servers` are empty, else it ends Claude.
+   - A Claude that can only read can still give away what it read, in its draft. So ours gets no files at all.
+   - A short number alone is not enough: one in between tries keys until it fits. One side has to settle its part before it sees the other's.
+   - Characters that nobody sees but Claude reads. They are taken out and counted.
+   - The text must not change between reading and approving: an answer counts for one version only.
+   - The weakest way in stays git: notes in the repo are read by Claudes with all their tools.
+   - DPAPI does not protect against programs of the same Windows user.
+5. We built it. **Please try to break it.**
+
+**How it is built** (`secure.rs`, `secure/deal.rs` the rules, `secure/line.rs` the line, `claude-link/src/secret.rs`)
+- Invitation: made by one owner, given to the other directly, works once, 10 minutes. It holds the address, a key made for this one connection and a secret.
+- `Noise_XKpsk0_25519_ChaChaPoly_SHA256`: the first message can be read only with that secret, so a stranger gets no answer. That the port is open can be seen.
+- Then a number of 12 digits, from both ends, compared by voice. Somebody with a stolen invitation makes two different numbers. Nothing counts before both owners
+  said yes. Then a new secret is kept with DPAPI (`secure.bin`), and the invitation is worth nothing.
+- A locked Claude checks each text before it leaves, and the whole request again before it starts. Only `VERDICT: OK` as the first line lets it through; what was
+  stopped is not asked again. It can be wrong, so it is not the only protection.
+- An approved request starts a new conversation in the folder "Secure Chat", which asks before each change, with Auto-Run off.
+
+- Every `@` in an approved request gets a space after it: right before a path it would hand Claude that file without a question (found and closed by ProhibitionWay's side).
+
+**Seen:** two copies of the app on one PC, from the invitation to "Allow Write?". Tests: broken line, restarted app, wrong invitation, one in between.
+**Not seen yet:** two homes. **Not built:** a task in one of the own projects, results that go back by themselves, a process of its own for the network.
+**It does not help** if a PC is already taken over, or if the owners skip the comparison by voice.

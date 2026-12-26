@@ -31,6 +31,10 @@ Your notes for us are now in `docs/NOTE-FOR-PROHIBITIONWAY.md`. No real names an
 
 ## What is new since v0.29.0
 
+- v0.59.0: your commits up to 57f2e99, with Secure Chat (read, and tried to break; the line and the rules held). **One hole, closed:** `@C:/some/file` in an
+  approved request was read without a question, outside the folder too (seen with 2.1.358; the locked Claude did not get it). `order` in `secure.rs` now puts a space
+  after each `@`. New from us: how often the app looks for new versions is a setting (every 2 minutes at first), with "Check now"; a terminal notices the end of a
+  program that is gone at once. Still to be tried by both owners: two homes.
 - v0.58.0: your commits up to 846a0e6, unchanged; design and safety are fine. Old messages leave the memory from the start, as you set it.
 - v0.57.0: your commits up to ad938ac ("Start now!" too, unchanged). **"Get it now!" is back, but not for you:** ProhibitionWay wants it for people who only have the exe. It downloads the
   release instead of building it (`release.rs`, `download`). An app built in its source, as yours, is only told of a release, as you wanted.

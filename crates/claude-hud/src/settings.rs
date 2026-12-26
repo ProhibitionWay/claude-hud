@@ -28,6 +28,8 @@ use std::{
 /// The permission mode if none is chosen, as in the terminal. Claude itself takes "default" when an app starts it, and
 /// that asks about nearly every step.
 pub const MODE: &str = "auto";
+/// Claude asks before each change.
+pub const ASKS: &str = "default";
 
 /// What was chosen. `None`, or a skill that is not named: not chosen here.
 #[derive(Debug, Clone, Default, PartialEq)]

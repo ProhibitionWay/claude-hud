@@ -17,6 +17,7 @@ pub mod pipe;
 pub mod place;
 pub mod renew;
 pub mod request;
+pub mod secret;
 mod session;
 pub mod tray;
 mod update;

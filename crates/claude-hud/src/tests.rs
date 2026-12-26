@@ -9110,3 +9110,47 @@ fn how_much_stays_in_memory_is_a_setting() {
     let keep = w.state().start.keep;
     assert_eq!((keep.text, keep.pictures), (5, 0));
 }
+
+#[test]
+fn secure_chat_is_a_tab_at_the_top_that_the_owner_switches_on() {
+    let mut w = window(no_claude());
+    w.run_steps(12);
+    assert!(w.query_by_label("Secure Chat").is_none(), "off at first");
+    for look in crate::theme::Look::ALL.map(|l| l.0) {
+        let mut w = window(Start { look, secure: Some(false), ..no_claude() });
+        w.run_steps(12);
+        w.get_by_label("Secure Chat").click();
+        w.run_steps(4);
+        w.get_by_label("Try it with a practice partner").click();
+        w.run_steps(4);
+        w.get_by_label("They are different").click();
+        w.run_steps(4);
+        w.get_by_label("Try it with a practice partner").click();
+        w.run_steps(4);
+        w.get_by_label("The numbers are the same").click();
+        w.run_steps(4);
+        w.state_mut().secure.arrive("hello from [outside](https://example.com)");
+        w.run_steps(4);
+        // Plain text, no link.
+        w.get_by_label("hello from [outside](https://example.com)");
+        w.state_mut().secure.draft = "I am at 10.1.2.3".into();
+        w.run_steps(4);
+        w.get_by_label("Not sent yet. There is an IP address in it.");
+        w.get_by_label("Send").click();
+        w.run_steps(4);
+        assert!(w.state().secure.messages.iter().all(|m| m.text != "I am at 10.1.2.3"));
+        w.get_by_label("Take it out").click();
+        w.run_steps(4);
+        w.get_by_label("Send").click();
+        w.run_steps(4);
+        assert!(w.state().secure.messages.iter().any(|m| m.text == "I am at [removed]"));
+        // Back to the project; what comes meanwhile is counted.
+        w.key_press(egui::Key::Escape);
+        w.run_steps(4);
+        assert!(!w.state().pane.secure);
+        assert_eq!(w.state().secure.unread(), 0);
+        w.state_mut().secure.arrive("one more");
+        w.run_steps(4);
+        assert_eq!(w.state().secure.unread(), 1);
+    }
+}

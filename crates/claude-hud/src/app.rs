@@ -284,6 +284,10 @@ pub struct Start {
     pub assets: bool,
     /// Context, limits and pace are one line.
     pub short: bool,
+    /// "Secure Chat" is at the top, and whether it is open. `None`: it is not there.
+    pub secure: Option<bool>,
+    /// What the owner never sends there.
+    pub never_send: String,
     pub look: crate::theme::Look,
     /// The animation at the start.
     pub intro: bool,

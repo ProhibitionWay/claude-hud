@@ -8638,6 +8638,41 @@ fn the_queue_is_above_the_mascot() {
 }
 
 #[test]
+fn one_that_waits_is_started_now_with_a_right_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().join("kept")));
+    let mut defaults = Choices::default();
+    defaults.checks.turns = Some(true);
+    store.keep_defaults(&defaults).unwrap();
+    let file = dir.path().join("kept/checks/turns.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let entry = |p: &str, waits: bool| json!({"project": p, "what": "x.ps1", "kind": "Auto-Test", "asked": now, "seen": now + 600, "waits": waits});
+    let projects = json!({"c:\\a": {"shown": "C:\\A"}, "c:\\b": {"shown": "C:\\B"}, "c:\\c": {"shown": "C:\\C"}});
+    let started = json!({"c:\\a": {"at": now, "what": "tour.ps1", "kind": "Auto-Test"}});
+    let all = json!({"projects": projects, "started": started, "queue": [entry("c:\\b", false), entry("c:\\c", true)]});
+    std::fs::write(&file, all.to_string()).unwrap();
+    let mut w = window(Start { store, defaults, ..no_claude() });
+    wait(&mut w, |a| a.queue_names() == ["B", "C"]);
+    w.run_steps(3);
+    // The Claude of B would not notice.
+    w.get_by_label("1. B  Auto-Test").click_secondary();
+    w.run_steps(12);
+    w.get_by_label("Start now!").click();
+    w.run_steps(12);
+    w.key_press(egui::Key::Escape);
+    w.run_steps(12);
+    w.get_by_label("2. C  Auto-Test").click_secondary();
+    w.run_steps(12);
+    w.get_by_label("Start now!").click();
+    w.run_steps(12);
+    wait(&mut w, |a| a.queue_names() == ["C", "A", "B"]);
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!((&v["kept"]["project"], &v["stopped"]["c:\\a"]["by"]), (&json!("c:\\c"), &json!("C:\\C")));
+    assert!(v["started"]["c:\\a"].is_null());
+}
+
+#[test]
 fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store(Some(dir.path().join("kept")));

@@ -5,7 +5,7 @@
 //! outside the job (2026-12-23). So a normal end also kills the [`Family`]. Only if our own process is killed
 //! hard can such a command survive.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{io, mem::size_of, os::windows::io::AsRawHandle, ptr::null};
 use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, UNICODE_STRING};
@@ -17,7 +17,8 @@ use windows_sys::Win32::System::JobObjects::{
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject,
 };
 use windows_sys::Win32::System::Threading::{
-    GetProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
+    GetProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
 };
 
 /// From 1601, where Windows counts from, to 1970, in seconds.
@@ -68,7 +69,7 @@ unsafe impl Sync for Process {}
 
 impl Process {
     fn open(pid: u32) -> Option<Process> {
-        Process::with(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, pid)
+        Process::with(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, pid)
     }
 
     /// Only to ask about it.
@@ -125,6 +126,7 @@ fn entries() -> Vec<PROCESSENTRY32W> {
 /// A program that runs now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
+    pub pid: u32,
     /// Of its file: `cargo.exe`.
     pub name: String,
     /// The whole command, empty if Windows does not tell it.
@@ -136,17 +138,56 @@ pub struct Program {
 /// The programs with a name that is wanted.
 pub fn programs(wanted: impl Fn(&str) -> bool) -> Vec<Program> {
     let all = entries().into_iter().filter_map(|e| {
-        let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
-        let name = String::from_utf16_lossy(&e.szExeFile[..len]);
+        let name = name_of(&e);
         if !wanted(&name) {
             return None;
         }
         let process = Process::look(e.th32ProcessID);
         let born = process.as_ref().and_then(|p| created(p.0)).unwrap_or_default();
         let line = process.and_then(|p| command_line(p.0)).unwrap_or_default();
-        Some(Program { name, line, born: (born / 10_000_000).saturating_sub(EPOCH) })
+        Some(Program { pid: e.th32ProcessID, name, line, born: (born / 10_000_000).saturating_sub(EPOCH) })
     });
     all.collect()
+}
+
+fn name_of(e: &PROCESSENTRY32W) -> String {
+    let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+    String::from_utf16_lossy(&e.szExeFile[..len])
+}
+
+/// Ends these programs with all they started, and what started them as long as `above` (its name and command) says that it belongs to
+/// them. Waits until they are gone, at most 5 seconds. How many were ended.
+pub fn end(pids: &[u32], above: impl Fn(&str, &str) -> bool) -> usize {
+    let all = entries();
+    let mut family = Family::default();
+    for pid in pids {
+        let open = |pid: u32| Process::open(pid).and_then(|p| created(p.0).map(|born| (pid, born, p)));
+        let Some(mut top) = open(*pid) else { continue };
+        for _ in 0..20 {
+            let parent = all.iter().find(|e| e.th32ProcessID == top.0).map_or(0, |e| e.th32ParentProcessID);
+            let Some(entry) = all.iter().find(|e| e.th32ProcessID == parent && parent != std::process::id()) else {
+                break;
+            };
+            // An id can have been used again since.
+            let Some(next) = open(parent).filter(|p| p.1 <= top.1) else { break };
+            if !above(&name_of(entry), &command_line(next.2.0).unwrap_or_default()) {
+                break;
+            }
+            top = next;
+        }
+        if !family.0.iter().any(|m| m.0 == top.0) {
+            family.0.push(top);
+        }
+    }
+    family.grow(Vec::new());
+    family.end(|f| f.grow(Vec::new()));
+    let until = Instant::now() + Duration::from_secs(5);
+    for (_, _, p) in &family.0 {
+        let left = until.saturating_duration_since(Instant::now()).as_millis() as u32;
+        // SAFETY: a handle we opened with the right to wait for it.
+        unsafe { WaitForSingleObject(p.0, left) };
+    }
+    family.0.len()
 }
 
 fn command_line(process: HANDLE) -> Option<String> {
@@ -252,14 +293,19 @@ impl Family {
         };
         // SAFETY: only asks; the handle was good a moment ago.
         let root_id = unsafe { GetProcessId(root.as_raw_handle()) };
+        self.grow(vec![(root_id, root_created)]);
+    }
+
+    /// What these and the members have started.
+    fn grow(&mut self, mut parents: Vec<(u32, u64)>) {
         let all = all_processes();
-        let mut parents = vec![(root_id, root_created)];
         parents.extend(self.0.iter().map(|(pid, born, _)| (*pid, *born)));
         let mut i = 0;
         while let Some(&(parent, parent_born)) = parents.get(i) {
             i += 1;
             for &(pid, _) in all.iter().filter(|(_, p)| *p == parent) {
                 if pid != 0
+                    && pid != std::process::id()
                     && !parents.iter().any(|(known, _)| *known == pid)
                     && let Some(p) = Process::open(pid)
                     && let Some(born) = created(p.0)
@@ -274,6 +320,10 @@ impl Family {
 
     /// Kills all members. `root` must have ended, so that it can't start more.
     pub fn kill(&mut self, root: &impl AsRawHandle) {
+        self.end(|f| f.update(root));
+    }
+
+    fn end(&mut self, look: impl Fn(&mut Self)) {
         // Again until nothing new turns up: a member can start something between the look and the kill.
         for _ in 0..5 {
             let before = self.0.len();
@@ -281,10 +331,38 @@ impl Family {
                 // SAFETY: a handle we opened with the right to terminate; on an ended process this only fails.
                 unsafe { TerminateProcess(p.0, 1) };
             }
-            self.update(root);
+            look(self);
             if self.0.len() == before {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_is_ended_with_what_started_it() {
+        let spawn = || {
+            let args = ["/c", "cmd", "/c", "ping", "-n", "40", "127.0.0.1"];
+            std::process::Command::new("cmd").args(args).stdout(std::process::Stdio::null()).spawn()
+        };
+        let (mut one, mut other) = (spawn().unwrap(), spawn().unwrap());
+        let below = |pid: u32| children(pid).into_iter().flat_map(children).collect::<Vec<_>>();
+        let until = Instant::now() + Duration::from_secs(10);
+        while below(one.id()).is_empty() || below(other.id()).is_empty() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let (ping, stays) = (below(one.id()), below(other.id()));
+        // Not further up than it is told, and never this process.
+        let count = end(&ping, |name, line| name.eq_ignore_ascii_case("cmd.exe") && line.contains("/c"));
+        assert!(count >= 3, "both shells and the program: {count}");
+        assert!(one.try_wait().unwrap().is_some() && !ping.iter().any(|p| is_running(*p)));
+        assert!(other.try_wait().unwrap().is_none() && stays.iter().all(|p| is_running(*p)), "the other one goes on");
+        end(&[other.id()], |_, _| false);
+        assert!(other.try_wait().unwrap().is_some() && !stays.iter().any(|p| is_running(*p)));
     }
 }

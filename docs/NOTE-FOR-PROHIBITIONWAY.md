@@ -60,6 +60,11 @@ A slim strip at the right edge of the conversation has one mark for each message
 goes there. Asked for by OmicronVega. On at first; Settings, "Show marks for your messages beside the conversation" turns it off. If ProhibitionWay wants
 it off at first for everybody: `no_marks` in `main.rs` becomes `text("marks") != "true"`.
 
+## 2026-12-25: "Start now!"
+
+Right click on a waiting project in the Live Queue: ends the test that runs and lets this one start; the stopped one is next and starts again from
+the beginning (`docs/CHECKS.md`). Asked for by OmicronVega. Nothing to choose, a mention is enough.
+
 
 ---
 

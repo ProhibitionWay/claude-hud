@@ -3,7 +3,7 @@
 use crate::{
     live::{Live, RANKS, Times},
     theme,
-    turns::{Queue, Row},
+    turns::{OTHER, Queue, Row},
 };
 use claude_link::clock as time_of_day;
 use eframe::egui::{self, Align, Layout, RichText, Sense, Ui};
@@ -20,6 +20,8 @@ pub enum Act {
     /// This project goes before that one, or behind all.
     Put(String, Option<String>),
     Rank(String, i64),
+    /// This project starts now: the test that runs is stopped, and is next.
+    Start(String),
 }
 
 /// The height it needs. `None`: nobody is there, or there is no room for it.
@@ -157,6 +159,13 @@ pub fn show(ui: &mut Ui, queue: &Queue, here: &str) -> Option<Act> {
             act = Some(Act::Put(r.project.clone(), target(&movable, p)));
         }
         row.context_menu(|ui| {
+            let (can, about) = now_or_why(queue, r);
+            let button = ui.add_enabled(can, egui::Button::new("Start now!"));
+            if button.on_hover_text(&about).on_disabled_hover_text(about).clicked() {
+                act = Some(Act::Start(r.project.clone()));
+                ui.close();
+            }
+            ui.separator();
             for (name, can, to) in [
                 ("Move to the front", at > 0, 0),
                 ("Move up", at > 0, at.saturating_sub(1)),
@@ -187,17 +196,49 @@ pub fn show(ui: &mut Ui, queue: &Queue, here: &str) -> Option<Act> {
             let at = movable.iter().position(|m| m.project == *p);
             to.as_ref() != Some(p) && at.is_some_and(|at| movable.get(at + 1).map(|m| &m.project) != to.as_ref())
         }
-        Act::Rank(..) => true,
+        Act::Rank(..) | Act::Start(_) => true,
     })
+}
+
+/// Whether it can be started at once, and what that does or why not.
+fn now_or_why(queue: &Queue, r: &Row) -> (bool, String) {
+    let running: Vec<&Row> = queue.at_work.iter().filter(|a| a.project != r.project).collect();
+    if !r.waits {
+        return (false, "Its Claude does not wait for the turn yet, so it would not notice".into());
+    }
+    if running.iter().any(|a| a.project == OTHER) {
+        return (
+            false,
+            "A program runs that belongs to none of the projects. It is not stopped from here: close it yourself"
+                .into(),
+        );
+    }
+    let names: Vec<&str> = running.iter().map(|a| a.name.as_str()).collect();
+    if names.is_empty() {
+        return (true, format!("{} gets the turn at once", r.name));
+    }
+    let names = names.join(" and ");
+    let about = format!(
+        "Stops the test of {names} at once, also a game that is open for you, and {} starts.\n{names} is next after that and starts its \
+         test again from the beginning",
+        r.name
+    );
+    (true, about)
 }
 
 /// The same at once on the screen, before the file is written and read again.
 pub fn apply(queue: &mut Queue, act: &Act) {
-    let Act::Put(project, before) = act else { return };
+    let (project, before) = match act {
+        Act::Put(project, before) => (project, before.clone()),
+        Act::Start(project) => (project, queue.waiting.first().map(|r| r.project.clone())),
+        Act::Rank(..) => return,
+    };
+    let first = matches!(act, Act::Start(_));
     let Some(at) = queue.waiting.iter().position(|r| r.project == *project) else { return };
-    let row = queue.waiting.remove(at);
+    let mut row = queue.waiting.remove(at);
+    row.next |= first;
     let to = before.as_ref().and_then(|b| queue.waiting.iter().position(|r| r.project == *b));
-    queue.waiting.insert(to.unwrap_or(queue.waiting.len()), row);
+    queue.waiting.insert(if first { 0 } else { to.unwrap_or(queue.waiting.len()) }, row);
 }
 
 /// With the new rank of the project, if there is one.
@@ -225,6 +266,9 @@ fn more(r: &Row, now: u64, at_work: bool) -> String {
             Some(_) => "It did not say what it waits for, so it waits as an Auto-Test. This is what it ran last".into(),
             None => "It did not say what it waits for".into(),
         });
+    }
+    if r.stopped {
+        lines.push("You stopped its test for another one. It is next, and starts again from the beginning".into());
     }
     let time = r.since.map(|s| clock(now.saturating_sub(s)));
     match time {

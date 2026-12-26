@@ -211,6 +211,75 @@ fn one_that_does_not_say_what_it_waits_for_shows_its_last_task() {
 }
 
 #[test]
+fn the_owner_lets_one_start_now_and_the_stopped_one_is_next() {
+    let t = 1_000_000;
+    let (none, a, b) = (|| at_work(&[]), || at_work(&[A]), || at_work(&[B]));
+    let s = &mut json!({"projects": {B: {"shown": "C:\\Two\\Game"}}});
+    assert_eq!(asks(s, A, "x.ps1", t, none()), None);
+    for (p, what) in [(C, "watch.ps1"), (B, "y.ps1")] {
+        assert!(asks(s, p, what, t + 1, a()).is_some());
+        assert!(!turn(s, p, t + 2, a()));
+    }
+    let order = |s: &Value| s["queue"].as_array().unwrap().iter().map(|q| q["project"].clone()).collect::<Vec<_>>();
+    assert_eq!(order(s), [C, B]);
+    jump(s, B, &a(), t + 10);
+    assert_eq!(order(s), [B, A, C], "the stopped one is right behind it");
+    assert_eq!((&s["stopped"][A]["what"], &s["stopped"][A]["by"]), (&json!("x.ps1"), &json!("C:\\Two\\Game")));
+    assert!(s["runs"][A].is_null() && s["took"].as_array().unwrap().is_empty(), "no run to learn from");
+    // The stopped one can't go on by itself, and nobody else gets in between.
+    assert!(asks(s, A, "x.ps1", t + 11, none()).is_some() && !turn(s, C, t + 12, none()));
+    assert!(turn(s, B, t + 13, none()), "at once, without a pause");
+    assert_eq!(asks(s, B, "y.ps1", t + 14, none()), None);
+    // Its Claude takes long to notice, and a Play-Test comes along.
+    let live = Live { play_first: true, ..Live::default() };
+    for later in [100, 500, 900] {
+        assert!(!turn(s, C, t + later, b()));
+    }
+    sort(s, &live);
+    let other = "c:\\four";
+    assert!(ask(s, other, ("play.bat", Kind::Play), t + 901, b(), &live).is_some());
+    assert_eq!(order(s), [A, other, C]);
+    assert!(!turn(s, A, t + 902, b()));
+    assert!(!turn(s, A, t + 910, none()) && turn(s, A, t + 926, none()));
+    assert_eq!(asks(s, A, "x.ps1", t + 930, none()), None);
+    assert!(s["stopped"][A].is_null());
+    // One that had the turn and had not started yet is next as well, but there is nothing to tell.
+    let s = &mut json!({"kept": {"project": A, "until": t + 300, "what": "x.ps1", "kind": "Auto-Test"}});
+    assert!(asks(s, B, "y.ps1", t, none()).is_some());
+    jump(s, B, &none(), t + 1);
+    assert_eq!((order(s), &s["kept"]["project"]), (vec![json!(B), json!(A)], &json!(B)));
+    assert!(s["stopped"][A].is_null());
+}
+
+#[test]
+fn a_stopped_claude_is_told_once_in_each_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, home) = (Store(Some(dir.path().to_owned())), dir.path().to_owned());
+    fs::write(dir.path().join("defaults.json"), json!({"checks": {"turns": true}}).to_string()).unwrap();
+    let project = window::plain(dir.path());
+    let given = |session: &str| json!({"cwd": dir.path(), "session_id": session, "tool_name": "Bash", "tool_input": {"command": "ls"}});
+    let told = |session: &str| {
+        let answer = hook(home.clone(), dir.path(), &given(session))?;
+        Some(answer["hookSpecificOutput"]["additionalContext"].as_str().unwrap().to_owned())
+    };
+    assert_eq!(told("a"), None);
+    let one = json!({"at": seconds(), "what": "x.ps1", "kind": "Play-Test", "by": "C:\\Two", "told": []});
+    with(&store, |state| state["stopped"] = json!({project: one})).unwrap();
+    let text = told("a").unwrap();
+    assert!(text.contains("x.ps1") && text.contains("C:\\Two") && text.contains("from the beginning"), "{text}");
+    assert!(text.contains("--wait-turn") && text.contains(" play\n"), "{text}");
+    assert_eq!(told("a"), None);
+    assert!(told("b").is_some());
+}
+
+#[test]
+fn only_shells_with_a_task_belong_to_a_test() {
+    assert!(starter("pwsh.exe", "\"C:\\Program Files\\pwsh.exe\" -File x.ps1") && starter("cmd.exe", "cmd /c x.bat"));
+    assert!(!starter("pwsh.exe", "\"C:\\Program Files\\pwsh.exe\"") && !starter("cmd.exe", "cmd.exe "));
+    assert!(!starter("2.1.358", "claude --print x") && !starter("explorer.exe", "explorer.exe /x"));
+}
+
+#[test]
 fn builds_can_be_left_out() {
     let t = 1_000_000;
     let live = Live { free_builds: true, ..Live::default() };
@@ -418,7 +487,7 @@ fn programs_belong_to_a_project() {
     let state = json!({"projects": {A: {"also": "Dedicated"}, B: {"also": ""}, "c:\\one": {"also": ""}}, "also": "cargo build",
         "started": {A: {"at": 1, "what": "check.ps1"}}, "history": [[A, now - 5000], [B, now - 100]]});
     let seen = |name: &str, line: &str, born: u64, untouched: u64| {
-        let all = [Program { name: name.into(), line: line.into(), born }];
+        let all = [Program { pid: 1, name: name.into(), line: line.into(), born }];
         busy(&state, &all, now, untouched).into_keys().next()
     };
     let is = |name: &str, line: &str| seen(name, line, now - 50, 0);

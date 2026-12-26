@@ -37,7 +37,12 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
   the project's other tasks of its kind. A project that waits without having said for what waits as an Auto-Test and shows "Auto-Test?"; the text under the mouse names its last task.
 - **The order** (`live.rs`, `queue.json`; Settings of the app, LIVE QUEUE): first come, first served, unless a project has a priority or Play-Tests
   go first. Waiting projects are moved with the arrows, by dragging or with a right click; that holds until the priorities are changed. A
-  longest turn: after it, a project can't start its next task while others wait. Nothing that runs is ever stopped.
+  longest turn: after it, a project can't start its next task while others wait. Nothing that runs is stopped, except by the owner:
+- **Start now!** (right click on a waiting project; `turns::start_now`): ends the tests of the others at once, with all their programs and the script
+  around them, up to but without their Claude (`claude_link::end`), and gives this project the turn. The stopped one is next, before everything else, and keeps that
+  place until its Claude has noticed. That one is told with its next command, once in each conversation of the project (`turns::stopped`): stopped on
+  purpose, no fault; first put right what the script would have put back at its end (it was ended by force); wait, then run the whole test again. Only for a project whose
+  waiting command runs, and not while a program of no project runs.
 - **Longest test** (LIVE QUEUE, no limit at first; minutes for all projects, and for each that differs): Claude is told of it with a test it starts,
   every two hours at most, and when it has to wait. A test that usually takes longer is held back once, with the request to split it; the same
   command goes through after that. Nothing that runs is cut off. Not for Play-Tests and Compiles.

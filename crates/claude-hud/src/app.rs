@@ -3259,6 +3259,10 @@ impl App {
             if let queue::Act::Put(project, before) = &act {
                 turns::put(&store, project, before.as_deref());
             }
+            // If that fails, the list shows it: all is as before.
+            if let queue::Act::Start(project) = &act {
+                let _ = turns::start_now(&store, project);
+            }
             // If it can't be kept, the list shows the old order again.
             live.iter().for_each(|live| drop(turns::choose(&store, live)));
             Msg::Queue(turns::look(&store))

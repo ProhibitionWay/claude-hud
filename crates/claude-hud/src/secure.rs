@@ -884,7 +884,7 @@ impl Secure {
                 (false, State::Approved) => "It runs in a conversation of its own, and the sender was told.",
                 (false, State::Denied) => "The sender was told that it was rejected.",
                 (true, State::Denied) => "The other owner rejected it.",
-                (true, State::Approved) => "Approved, and their Claude found nothing bad in it.",
+                (true, State::Approved) => "The other owner approved it.",
                 _ => "",
             };
             if !text.is_empty() {

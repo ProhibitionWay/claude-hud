@@ -6217,6 +6217,7 @@ fn the_conversation_stands_still_while_text_is_selected_and_it_is_copied() {
         let text = std::mem::take(&mut w.state_mut().chat.live_text);
         w.state_mut().chat.items.push(Item::Text(text));
         w.run_steps(4);
+        assert!(w.query_by_label_contains("to clipboard").is_none(), "nothing copied yet");
         assert!(!on || taken(&w).is_none(), "not before the mouse is let go");
         w.event(button(end.right_center() + egui::vec2(30.0, 0.0), false));
         w.step();
@@ -6227,6 +6228,8 @@ fn the_conversation_stands_still_while_text_is_selected_and_it_is_copied() {
             assert_eq!(copy, None);
         }
         w.run_steps(12);
+        let said = w.query_by_label("copied 53 chars to clipboard").is_some();
+        assert_eq!(said, on, "it says so");
         assert!(w.query_by_label("Line 7 more.").is_some(), "it follows again");
         assert!(w.query_by_label("Latest").is_none());
 

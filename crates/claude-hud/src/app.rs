@@ -229,6 +229,8 @@ enum Msg {
 const FILES: Duration = Duration::from_secs(10);
 /// So long a copied reply says so.
 const COPIED: Duration = Duration::from_millis(1500);
+/// So long it says how much of the conversation was copied.
+const COPIED_TEXT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub struct Start {
@@ -4231,6 +4233,24 @@ impl App {
                 self.to_end = true;
                 ui.ctx().request_repaint();
             }
+        }
+        // As Claude in a terminal says it. On top, so that nothing moves.
+        if let Some((n, at)) = self.select.copied {
+            let left = COPIED_TEXT.saturating_sub(at.elapsed());
+            if left.is_zero() {
+                self.select.copied = None;
+                return;
+            }
+            let text = format!("copied {n} {} to clipboard", if n == 1 { "char" } else { "chars" });
+            let size = egui::vec2(260.0, 24.0);
+            let place = egui::Rect::from_min_size(shown.inner_rect.right_bottom() - size - egui::vec2(8.0, 4.0), size);
+            let mut over = ui.new_child(
+                egui::UiBuilder::new().id_salt("copied").max_rect(place).layout(Layout::right_to_left(Align::Center)),
+            );
+            egui::Frame::new().fill(theme::card()).inner_margin(egui::Margin::symmetric(6, 2)).show(&mut over, |ui| {
+                ui.add(egui::Label::new(RichText::new(text).small().color(theme::good())).selectable(false));
+            });
+            ui.ctx().request_repaint_after(left);
         }
     }
 

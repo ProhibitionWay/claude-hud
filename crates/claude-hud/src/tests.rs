@@ -8326,7 +8326,7 @@ fn the_buttons_take_half_the_conversation_at_most() {
 
 #[test]
 fn the_queue_is_above_the_mascot() {
-    use crate::turns::{Queue, Row};
+    use crate::turns::{Kind, Queue, Row};
     use std::time::{SystemTime, UNIX_EPOCH};
     let row = |project: &str, name: &str, what: &str, usual| Row {
         project: project.into(),
@@ -8334,7 +8334,8 @@ fn the_queue_is_above_the_mascot() {
         what: what.into(),
         since: Some(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() - 125),
         usual,
-        next: false,
+        kind: Some(if what == "Build.ps1" { Kind::Compile } else { Kind::Auto }),
+        ..Row::default()
     };
     for look in crate::theme::Look::ALL.map(|l| l.0) {
         let dir = tempfile::tempdir().unwrap();
@@ -8344,6 +8345,7 @@ fn the_queue_is_above_the_mascot() {
         let queue = Queue {
             at_work: vec![row("a", "One", "tour.ps1", Some(720))],
             waiting: vec![row("b", "Two", "Build.ps1", Some(180)), row(&here, "A project with a long name", "x", None)],
+            ..Queue::default()
         };
         w.run_steps(3);
         w.state_mut().pane.jarvis = true;
@@ -8357,9 +8359,9 @@ fn the_queue_is_above_the_mascot() {
         w.run_steps(3);
         assert!(w.query_by_label("Est. time").is_some(), "{look:?}");
         assert!(w.query_by_label_contains(" of ~12 min").is_some());
-        assert!(w.query_by_label("~3 min").is_some() && w.query_by_label("no estimate yet").is_some());
-        assert!(w.query_by_label("1. Two").is_some(), "without the task");
-        let (title, low) = (w.get_by_label("Live Queue · 2nd").rect(), w.get_by_label("no estimate yet").rect());
+        assert!(w.query_by_label("~3 min").is_some() && w.query_by_label("no data").is_some());
+        assert!(w.query_by_label("1. Two  Compile").is_some(), "with its kind");
+        let (title, low) = (w.get_by_label("Live Queue · 2nd").rect(), w.get_by_label("no data").rect());
         let mascot = w.state().jarvis_at.expect("the mascot is there");
         assert!(title.top() < low.top() && low.bottom() <= mascot.top() + 1.0, "{title} {low} {mascot}");
         assert!(w.get_by_label_contains("2. A project with").rect().right() <= low.left(), "it is cut off");
@@ -8367,4 +8369,79 @@ fn the_queue_is_above_the_mascot() {
         w.run_steps(3);
         assert!(w.query_by_label("Live Queue · 2nd").is_none(), "the conversations need the place");
     }
+}
+
+#[test]
+fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().join("kept")));
+    let mut defaults = Choices::default();
+    defaults.checks.turns = Some(true);
+    store.keep_defaults(&defaults).unwrap();
+    let file = dir.path().join("kept/checks/turns.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let entry = |p: &str| json!({"project": p, "what": "x.ps1", "kind": "Auto-Test", "asked": now, "seen": now + 600, "waits": true});
+    let projects = json!({"c:\\a": {"shown": "C:\\A"}, "c:\\b": {"shown": "C:\\B"}, "c:\\c": {"shown": "C:\\C"}});
+    let all = json!({"projects": projects, "queue": [entry("c:\\a"), entry("c:\\b"), entry("c:\\c")]});
+    std::fs::write(&file, all.to_string()).unwrap();
+    let kept = || {
+        let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let all = v["queue"].as_array().unwrap().iter();
+        all.map(|q| q["project"].as_str().unwrap()[3..].to_owned()).collect::<String>()
+    };
+    let mut w = window(Start { store: store.clone(), defaults, ..no_claude() });
+    wait(&mut w, |a| a.queue_names() == ["A", "B", "C"]);
+    w.run_steps(3);
+    let button = egui::Role::Button;
+    w.get_by_role_and_label(button, "Move C up").click();
+    w.run_steps(2);
+    wait(&mut w, |a| a.queue_names() == ["A", "C", "B"] && kept() == "acb");
+    w.run_steps(3);
+    w.get_by_role_and_label(button, "Move A down").click();
+    w.run_steps(2);
+    wait(&mut w, |a| a.queue_names() == ["C", "A", "B"] && kept() == "cab");
+    // By dragging: the last one to the front.
+    w.run_steps(3);
+    let from = w.get_by_label("3. B  Auto-Test").rect().center();
+    let to = w.get_by_label("1. C  Auto-Test").rect().center_top();
+    w.drag_at(from);
+    w.run_steps(2);
+    w.hover_at(to);
+    w.run_steps(2);
+    w.drop_at(to);
+    w.run_steps(2);
+    wait(&mut w, |a| a.queue_names() == ["B", "C", "A"] && kept() == "bca");
+    // With a right click.
+    w.run_steps(3);
+    w.get_by_label("2. C  Auto-Test").click_secondary();
+    w.run_steps(12);
+    w.get_by_label("Move to the end").click();
+    w.run_steps(12);
+    wait(&mut w, |a| a.queue_names() == ["B", "A", "C"] && kept() == "bac");
+    w.get_by_label("3. C  Auto-Test").click_secondary();
+    w.run_steps(12);
+    w.get_by_label("High priority").click();
+    w.run_steps(12);
+    wait(&mut w, |a| a.queue_names() == ["C", "B", "A"] && kept() == "cba");
+    assert_eq!(store.live().ranks.get("c:\\c"), Some(&1));
+    // In the settings.
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    w.get_by_label("LIVE QUEUE").scroll_to_me();
+    w.run_steps(12);
+    w.get_by_label("LIVE QUEUE").click();
+    w.run_steps(12);
+    for (name, value) in [("Priority of A", "High"), ("Times", "Wait until its turn"), ("Show when empty", "On")] {
+        let role = egui::accesskit::Role::ComboBox;
+        w.get_by_role_and_label(role, name).scroll_to_me();
+        w.run_steps(12);
+        w.get_by_role_and_label(role, name).click();
+        w.run_steps(12);
+        w.get_all_by_label(value).last().unwrap().click();
+        w.run_steps(12);
+    }
+    let live = store.live();
+    assert!(live.empty && !live.hidden && live.times == crate::live::Times::Wait, "{live:?}");
+    assert_eq!((live.ranks.len(), kept().as_str()), (2, "cab"));
 }

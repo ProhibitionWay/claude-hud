@@ -19,6 +19,7 @@ mod history;
 mod icon;
 mod intro;
 mod jarvis;
+mod live;
 mod notify;
 mod options;
 mod overview;
@@ -83,6 +84,21 @@ fn main() -> eframe::Result {
             if let (Some(home), Some(project)) = (args.next(), args.next()) {
                 use std::io::Write;
                 let _ = writeln!(std::io::stdout(), "{}", turns::wait(home, &project));
+            }
+            return Ok(());
+        }
+        // A hook for a Claude outside the app: `--turn-hook <folder of the settings> [<project>]`.
+        Some("--turn-hook") => {
+            let mut args = std::env::args_os().skip(2).map(PathBuf::from);
+            let given = serde_json::from_reader::<_, serde_json::Value>(std::io::stdin()).unwrap_or_default();
+            let folder = || std::env::var_os("CLAUDE_PROJECT_DIR").map(PathBuf::from);
+            let home = args.next();
+            let project = args.next().or_else(folder).or_else(|| given["cwd"].as_str().map(PathBuf::from));
+            if let (Some(home), Some(project)) = (home, project)
+                && let Some(answer) = turns::hook(home, &project, &given)
+            {
+                use std::io::Write;
+                let _ = writeln!(std::io::stdout(), "{answer}");
             }
             return Ok(());
         }

@@ -6,11 +6,12 @@ use crate::{
     attach::Picture,
     history::{self, Hit},
     intro,
+    live::{self, Live},
     overview::{self, Row},
     release::{self, News, Release},
     servers::{Ask, Server},
     settings::{self, Choices, Known, Page},
-    theme, timed, view,
+    theme, timed, turns, view,
 };
 use claude_link::{
     State, Updater,
@@ -31,6 +32,25 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+/// What is chosen for the Live Queue, the projects in it with their names, and when both were on screen last.
+type LiveChoice = (Live, Vec<(String, String)>, Instant);
+
+/// The part of the settings about the Live Queue.
+fn live_queue(ui: &mut Ui, store: &settings::Store, kept: &mut Option<LiveChoice>, error: &mut Option<String>) {
+    // Read again when the page comes back, for it can be changed in the list too.
+    let (mut live, projects) = match kept.take().filter(|k| k.2.elapsed() < Duration::from_secs(2)) {
+        Some((live, projects, _)) => (live, projects),
+        None => (store.live(), turns::projects(store)),
+    };
+    let was = live.clone();
+    settings::section(ui, "live queue", "LIVE QUEUE".into(), None, |ui| live::show(ui, &mut live, &projects));
+    ui.add_space(10.0);
+    if live != was {
+        *error = turns::choose(store, &live).err().map(|e| e.to_string());
+    }
+    *kept = Some((live, projects, Instant::now()));
+}
 
 /// How often the app lets Claude update itself, and looks for a version that another window installed.
 const UPDATE: Duration = Duration::from_secs(6 * 3600);
@@ -376,6 +396,7 @@ pub struct Window {
     page: Page,
     looking: bool,
     not_kept: Option<String>,
+    live: Option<LiveChoice>,
     frames_until_shot: u32,
     /// A new version of the app is ready to go over into.
     pub newer: bool,
@@ -447,6 +468,7 @@ impl Window {
             page: Page::default(),
             looking: false,
             not_kept: None,
+            live: None,
             frames_until_shot: 60,
             newer: false,
             releases: News::new(&base),
@@ -2048,6 +2070,9 @@ impl Window {
                     ui.label(RichText::new(format!("The settings could not be saved: {e}")).color(theme::bad()));
                 }
                 ui.add_space(4.0);
+                if self.shared.defaults.checks.turns == Some(true) {
+                    live_queue(ui, &self.base.store, &mut self.live, &mut self.not_kept);
+                }
                 click = settings::show(ui, &mut self.page, &mut self.shared.defaults, None);
             });
         });

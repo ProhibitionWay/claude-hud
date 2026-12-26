@@ -25,12 +25,19 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - **The turn:** first come, first served. A project keeps it while something of it runs. 45 seconds without a test end it (tests have gaps); then it
   is kept 5 minutes for the next one. A game that has been open for 4 hours, with nobody at the PC for one, no longer counts.
 - Claude waits with `claude-hud --wait-turn`, a background command, so no tokens. The look after quiet background jobs leaves it out.
-- **Not covered:** play inside an open Unreal editor, programs that Windows does not let us read, a Claude outside this app. A project
+- **Not covered:** play inside an open Unreal editor, programs that Windows does not let us read, a Claude outside this app without the hook below. A project
   with the check off does not wait, but the others wait for its programs.
 - **On screen** (`queue.rs`): above the mascot, while something runs or waits and there is room for the conversations: who is at work and for
   how long, who waits in which order, the place of this project, and what each task usually takes. That is the middle one of its last 15 runs
   (`took` in `turns.json`), of this project or else of any; without one it says so. A run counts from its start until none of its programs
   has been seen for 30 seconds, and only if somebody looked all the time: the window every 5 seconds while it is drawn, a waiting project every 10.
+- **Kinds:** each line says Auto-Test, Play-Test (a game opened for the owner to try) or Compile. By the name of the script, else by what is in
+  it: one that builds and then tests is a test. More Play-Tests are named in the settings. Without runs of the same task, the estimate is that of
+  the project's other tasks of its kind.
+- **The order** (`live.rs`, `queue.json`; Settings of the app, LIVE QUEUE): first come, first served, unless a project has a priority or Play-Tests
+  go first. Waiting projects are moved with the arrows, by dragging or with a right click; that holds until the priorities are changed. A
+  longest turn: after it, a project can't start its next task while others wait. Nothing that runs is ever stopped.
+- **A Claude outside the app** can take part: `claude-hud --turn-hook <settings folder> [<project>]` as its `PreToolUse` hook for Bash and PowerShell.
 - The queue is in `%APPDATA%\claude-hud\checks\turns.json`, each decision in `log.txt` there (`TURN`, `TURN waits`).
 
 ## How it works

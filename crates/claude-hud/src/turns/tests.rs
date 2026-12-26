@@ -4,8 +4,12 @@ const A: &str = "c:\\one\\game";
 const B: &str = "c:\\two\\game";
 const C: &str = "c:\\three";
 
+fn asks(state: &mut Value, project: &str, what: &str, now: u64, busy: Busy) -> Option<String> {
+    ask(state, project, (what, Kind::named(what)), now, busy, &Live::default())
+}
+
 fn at_work(projects: &[&str]) -> Busy {
-    projects.iter().map(|p| ((*p).to_owned(), Work { what: "run".into(), since: 0 })).collect()
+    projects.iter().map(|p| ((*p).to_owned(), Work { what: "run".into(), ..Work::default() })).collect()
 }
 
 #[test]
@@ -13,43 +17,44 @@ fn projects_take_turns_and_the_one_that_waited_longer_comes_first() {
     let s = &mut json!({});
     let t = 1_000_000;
     let (none, a, b) = (|| at_work(&[]), || at_work(&[A]), || at_work(&[B]));
-    assert_eq!(ask(s, A, "x.ps1", t, none()), None, "nobody tests");
-    assert!(ask(s, B, "y", t + 5, a()).unwrap().contains("game is at work (run)"));
-    assert_eq!(ask(s, A, "z", t + 6, a()), None, "its own next test, same turn");
+    assert_eq!(asks(s, A, "x.ps1", t, none()), None, "nobody tests");
+    assert!(asks(s, B, "y", t + 5, a()).unwrap().contains("game is at work (run)"));
+    assert_eq!(asks(s, A, "z", t + 6, a()), None, "its own next test, same turn");
     assert!(!turn(s, B, t + 10, a()));
-    assert!(ask(s, C, "r", t + 12, a()).is_some(), "third in line");
+    assert!(asks(s, C, "r", t + 12, a()).is_some(), "third in line");
     assert!(!turn(s, C, t + 15, none()) && !turn(s, B, t + 20, none()), "a gap between two tests is not the end");
-    assert_eq!(ask(s, A, "z", t + 25, a()), None);
+    assert_eq!(asks(s, A, "z", t + 25, a()), None);
     s["started"] = json!({});
     assert!(!turn(s, B, t + 30, a()));
     for more in [40, 50, 60, 70] {
         assert!(!turn(s, C, t + more, none()) && !turn(s, B, t + more, none()));
     }
-    assert!(ask(s, A, "z", t + 81, none()).unwrap().contains("it is the turn of"), "who waited longer comes first");
+    assert!(asks(s, A, "z", t + 81, none()).unwrap().contains("it is the turn of"), "who waited longer comes first");
     assert!(!turn(s, C, t + 90, none()), "second in line");
     assert!(turn(s, B, t + 91, none()));
     assert!(!turn(s, C, t + 95, none()), "kept for the first");
-    assert!(ask(s, C, "r", t + 96, none()).is_some());
-    assert_eq!(ask(s, B, "y", t + 100, none()), None);
-    assert!(ask(s, C, "r", t + 101, b()).is_some());
+    assert!(asks(s, C, "r", t + 96, none()).is_some());
+    assert_eq!(asks(s, B, "y", t + 100, none()), None);
+    assert!(asks(s, C, "r", t + 101, b()).is_some());
     // One that no longer waits holds nobody up.
     let s = &mut json!({});
-    assert_eq!(ask(s, A, "x", t, none()), None);
-    assert!(ask(s, B, "y", t + 1, none()).is_some(), "just started counts");
-    assert_eq!(ask(s, C, "y", t + 1 + KEPT, none()), None);
+    assert_eq!(asks(s, A, "x", t, none()), None);
+    assert!(asks(s, B, "y", t + 1, none()).is_some(), "just started counts");
+    assert_eq!(asks(s, C, "y", t + 1 + KEPT, none()), None);
 }
 
 #[test]
 fn the_queue_knows_how_long_things_take() {
     let s = &mut json!({"projects": {A: {"shown": "C:\\One\\Game"}}});
     let t = 1_000_000;
-    let seen = |p: &str, since: u64| Busy::from([(p.to_owned(), Work { what: "Engine".into(), since })]);
+    let seen =
+        |p: &str, since: u64| Busy::from([(p.to_owned(), Work { what: "Engine".into(), since, kind: Kind::Play })]);
     let waits = |q: &Queue| q.waiting.iter().map(|r| (r.project.clone(), r.usual)).collect::<Vec<_>>();
-    assert_eq!(ask(s, A, "test.ps1", t, Busy::new()), None);
+    assert_eq!(asks(s, A, "test.ps1", t, Busy::new()), None);
     let q = queue(s, Busy::new(), t + 5);
     assert_eq!((q.at_work[0].what.as_str(), q.at_work[0].since, q.at_work[0].usual), ("test.ps1", Some(t), None));
-    assert!(ask(s, B, "test.ps1", t + 10, seen(A, t + 3)).is_some());
-    assert!(ask(s, C, "other.ps1", t + 11, seen(A, t + 3)).is_some());
+    assert!(asks(s, B, "test.ps1", t + 10, seen(A, t + 3)).is_some());
+    assert!(asks(s, C, "other.ps1", t + 11, seen(A, t + 3)).is_some());
     for at in (20..=600).step_by(20) {
         turn(s, B, t + at, seen(A, t + 3));
         turn(s, C, t + at, seen(A, t + 3));
@@ -62,16 +67,16 @@ fn the_queue_knows_how_long_things_take() {
         turn(s, C, t + at, Busy::new());
         turn(s, B, t + at, Busy::new());
     }
-    assert_eq!(s["took"], json!([[A, "test.ps1", 600]]));
+    assert_eq!(s["took"], json!([[A, "test.ps1", 600, "Auto-Test"]]));
     let q = queue(s, Busy::new(), t + 661);
     assert_eq!(waits(&q), [(B.to_owned(), Some(600)), (C.to_owned(), None)]);
     assert!(q.at_work.is_empty() && q.waiting[0].next && !q.waiting[1].next);
     // Its next start ends a run too. Without anybody looking the end is not known.
-    assert_eq!(ask(s, B, "test.ps1", t + 700, Busy::new()), None);
+    assert_eq!(asks(s, B, "test.ps1", t + 700, Busy::new()), None);
     queue(s, seen(B, t + 701), t + 740);
-    assert_eq!(ask(s, B, "x.ps1", t + 745, seen(B, t + 701)), None);
+    assert_eq!(asks(s, B, "x.ps1", t + 745, seen(B, t + 701)), None);
     queue(s, seen(B, t + 746), t + 750);
-    assert_eq!(s["took"][1], json!([B, "test.ps1", 45]));
+    assert_eq!(s["took"][1], json!([B, "test.ps1", 45, "Auto-Test"]));
     queue(s, Busy::new(), t + 5000);
     queue(s, Busy::new(), t + 5005);
     assert_eq!(s["took"].as_array().unwrap().len(), 2);
@@ -80,8 +85,90 @@ fn the_queue_knows_how_long_things_take() {
     let q = queue(s, seen(C, t + 5000), t + 5100);
     assert_eq!((q.at_work[0].what.as_str(), q.at_work[0].since), ("Engine", Some(t + 5000)));
     let list = |times: &[u64]| json!({"took": times.iter().map(|n| json!([A, "x", n])).collect::<Vec<_>>()});
-    assert_eq!(usual(&list(&[10, 900, 30]), A, "x"), Some(30), "the middle one");
-    assert_eq!(usual(&list(&[10]), A, ""), None);
+    assert_eq!(usual(&list(&[10, 900, 30]), A, "x", Kind::Auto), Some(30), "the middle one");
+    assert_eq!(usual(&list(&[10]), A, "", Kind::Auto), None);
+    let other = |project, kind| usual(&list(&[10]), project, "new.ps1", kind);
+    assert_eq!((other(A, Kind::Auto), other(A, Kind::Compile), other(B, Kind::Auto)), (Some(10), None, None));
+}
+
+#[test]
+fn the_owner_says_who_comes_first() {
+    let t = 1_000_000;
+    let order = |s: &Value| {
+        let all = s["queue"].as_array().unwrap().iter();
+        all.map(|q| q["project"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    let mut live = Live { play_first: true, ..Live::default() };
+    live.give("high", 1);
+    live.give("low", -1);
+    let s = &mut json!({});
+    for (project, what) in
+        [("low", "a.ps1"), (A, "b.ps1"), ("high", "c.ps1"), (C, "d.ps1"), ("play", "Start-ManualTest.ps1")]
+    {
+        assert!(ask(s, project, (what, Kind::named(what)), t, at_work(&[B]), &live).is_some());
+    }
+    assert_eq!(order(s), ["play", "high", A, C, "low"]);
+    // By hand. That holds for those that ask again.
+    place(s, C, Some("play"));
+    place(s, "play", None);
+    place(s, "gone", None);
+    place(s, A, Some(A));
+    assert_eq!(order(s), [C, "high", A, "low", "play"]);
+    assert!(ask(s, "play", ("Start-ManualTest.ps1", Kind::Play), t, at_work(&[B]), &live).is_some());
+    assert_eq!(order(s)[4], "play");
+    sort(s, &Live { plays: "d*".into(), ..live.clone() });
+    assert_eq!(order(s), [C, "play", "high", A, "low"]);
+    // The first one needs no gap if it asks itself.
+    assert_eq!(ask(s, C, ("d.ps1", Kind::Auto), t + 1, Busy::new(), &live), None);
+}
+
+#[test]
+fn a_turn_can_have_an_end() {
+    let t = 1_000_000;
+    let live = Live { longest: 10, ranks: [(A.to_owned(), 1)].into(), ..Live::default() };
+    let s = &mut json!({});
+    let mut next =
+        |project: &str, at: u64, busy: &[&str]| ask(s, project, ("x.ps1", Kind::Auto), t + at, at_work(busy), &live);
+    assert_eq!(next(A, 0, &[]), None);
+    assert_eq!(next(A, 700, &[A]), None, "nobody else waits");
+    assert!(next(B, 710, &[A]).is_some());
+    assert!(next(A, 720, &[A]).unwrap().contains("had its 10 minutes"));
+    assert!(next(A, 900, &[]).unwrap().contains("which comes first"), "behind B, also with a high priority");
+    assert!(turn(s, B, t + 910, at_work(&[A])) || s["queue"][0]["project"] == B);
+}
+
+#[test]
+fn the_wait_is_all_that_comes_before() {
+    let t = 1_000_000;
+    let s = &mut json!({"took": [[A, "x.ps1", 600], [B, "x.ps1", 100]]});
+    asks(s, A, "x.ps1", t, Busy::new());
+    for p in [B, C] {
+        asks(s, p, "x.ps1", t + 10, at_work(&[A]));
+    }
+    s["queue"][1]["what"] = "unknown".into();
+    asks(s, "last", "x.ps1", t + 10, at_work(&[A]));
+    let q = queue(s, at_work(&[A]), t + 100);
+    assert_eq!((q.at_work[0].left, q.at_work[0].more), (500, false));
+    let left: Vec<_> = q.waiting.iter().map(|r| (r.left, r.more)).collect();
+    assert_eq!(left, [(545, false), (690, false), (735, true)]);
+}
+
+#[test]
+fn a_task_is_a_test_a_game_or_a_build() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();
+    write("Build.ps1", "$ubt='C:\\UE\\UnrealBuildTool.exe'\n& $ubt GameEditor Win64 Development");
+    write("both.ps1", "& \"$PSScriptRoot\\Build.ps1\"\n& UnrealEditor.exe x.uproject -game");
+    write("Start-ManualTest.ps1", "& UnrealEditor.exe x.uproject -game");
+    let kind = |command: &str| starts(command, dir.path(), &Also::read("cargo build, cargo test")).unwrap().1.name();
+    assert_eq!(kind("& ./Build.ps1"), "Compile");
+    assert_eq!(kind("& ./both.ps1"), "Auto-Test");
+    assert_eq!(kind("& ./Start-ManualTest.ps1"), "Play-Test");
+    assert_eq!(kind("& C:\\UE\\UnrealEditor.exe a.uproject -game"), "Play-Test");
+    assert_eq!(kind("& C:\\UE\\UnrealEditor.exe a.uproject -ExecCmds=\"Automation RunTests X\""), "Auto-Test");
+    let names = ["AiPlayerTest.ps1", "WatchAiFight.ps1", "PlayGame", "Package-Server.ps1", "RunTourTest.ps1"];
+    let names = names.map(|n| Kind::named(n).name());
+    assert_eq!(names, ["Auto-Test", "Play-Test", "Play-Test", "Compile", "Auto-Test"]);
 }
 
 #[test]

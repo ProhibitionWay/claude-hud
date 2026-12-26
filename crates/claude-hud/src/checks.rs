@@ -940,14 +940,7 @@ impl Judge {
             return None;
         };
         self.log("TURN waits", session, &format!("{}: {why}", start.what));
-        deny(&format!(
-            "[Taking turns] One test or big build at a time on this PC, the user wants that: {why}. This project is in the queue now. Run \
-             this in the background, with the description \"{}\" and a timeout of 7200000: {}\nIt ends when it is your turn, and you are \
-             woken: then start it within 5 minutes. Until then do work that needs neither. Don't start it another way, and never close \
-             programs of another project.",
-            turns::WAITING,
-            turns::command(&self.store, &self.project, tool)
-        ))
+        deny(&turns::refusal(&self.store, &self.project, tool, &why))
     }
 
     /// Claude's file with a rule.

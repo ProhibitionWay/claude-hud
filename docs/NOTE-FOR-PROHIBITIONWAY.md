@@ -9,6 +9,7 @@ explain it to ProhibitionWay and ask with AskUserQuestion whether they want it o
 - **On:** only one project at a time runs a test, a game opened for ProhibitionWay to try, or a big build. The others get a place in a queue, do other
   work, and are woken when it is their turn. OmicronVega uses it.
 - **On screen:** a small list above the mascot shows who is at work and for how long, who waits, and what each task usually takes.
+  Waiting projects can be moved there (arrows, dragging, right click). Settings, LIVE QUEUE: what is shown, priorities, Play-Tests first, longest turn.
 - **Good for ProhibitionWay if** several projects often run at once and the PC gets slow. With one project at a time it does nothing.
 - **Against it:** a long build or a game left open holds up all other projects.
 - **Ask too what ProhibitionWay's projects use:** it knows Unreal Engine by itself. Anything else goes into "Tests and builds" below the switch, such as

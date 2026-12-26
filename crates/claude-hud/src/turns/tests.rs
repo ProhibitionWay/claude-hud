@@ -169,6 +169,38 @@ fn one_that_does_not_say_what_it_waits_for_shows_its_last_task() {
 }
 
 #[test]
+fn builds_can_be_left_out() {
+    let t = 1_000_000;
+    let live = Live { free_builds: true, ..Live::default() };
+    let work = |kind| Work { what: "x".into(), since: t, kind };
+    let both = Busy::from([(A.to_owned(), work(Kind::Compile)), (B.to_owned(), work(Kind::Auto))]);
+    assert_eq!(counted(both.clone(), &live).into_keys().collect::<Vec<_>>(), [B], "nobody waits for a build");
+    assert_eq!(counted(both, &Live::default()).len(), 2);
+
+    // Chosen while some wait.
+    let s = &mut json!({});
+    for (p, what) in [(A, "Build.ps1"), (B, "x.ps1"), (C, "Build.ps1")] {
+        asks(s, p, what, t, at_work(&["other"]));
+    }
+    turn(s, A, t + 1, at_work(&["other"]));
+    s["started"][C] = json!({"at": t, "what": "Build.ps1", "kind": "Compile"});
+    sort(s, &live);
+    let left: Vec<_> = s["queue"].as_array().unwrap().iter().map(|q| q["project"].clone()).collect();
+    assert_eq!(left, [A, B], "one that has no waiting command is gone at once");
+    assert!(s["started"][C].is_null());
+    assert!(!let_go(s, B, &live) && !let_go(s, A, &Live::default()));
+    assert!(let_go(s, A, &live) && !let_go(s, A, &live));
+
+    // As the hook asks it.
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().to_owned()));
+    let start = |command: &str| before(&store, dir.path(), command, dir.path(), ("cargo build, cargo test", ""));
+    assert!(start("cargo build --release").is_some());
+    store.keep_live(&live).unwrap();
+    assert!(start("cargo build --release").is_none() && start("cargo test").is_some());
+}
+
+#[test]
 fn a_task_is_a_test_a_game_or_a_build() {
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();

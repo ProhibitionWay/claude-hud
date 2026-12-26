@@ -37,6 +37,9 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - **The order** (`live.rs`, `queue.json`; Settings of the app, LIVE QUEUE): first come, first served, unless a project has a priority or Play-Tests
   go first. Waiting projects are moved with the arrows, by dragging or with a right click; that holds until the priorities are changed. A
   longest turn: after it, a project can't start its next task while others wait. Nothing that runs is ever stopped.
+- **Leave out Compiles** (LIVE QUEUE, off at first): builds take no turn. They start at once, hold nobody up and are not in the list; one that waits
+  when it is chosen is let go at its next look. A script that builds and then tests still takes its turn. Unreal has a lock of its own for each
+  installed engine (`UnrealBuildTool.cs`, `SingleInstance`): a second build waits with `-WaitMutex`, without it it fails.
 - **A Claude outside the app** can take part: `claude-hud --turn-hook <settings folder> [<project>]` as its `PreToolUse` hook for Bash and PowerShell.
 - The queue is in `%APPDATA%\claude-hud\checks\turns.json`, each decision in `log.txt` there (`TURN`, `TURN waits`).
 

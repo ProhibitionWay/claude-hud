@@ -5,6 +5,9 @@ The app goes over into a newer exe by itself, and Claude goes on with what it wa
 
 - **Bring a new version:** `pwsh -File tools/update.ps1` builds it and puts it where the owner's app was started from
   (`target/release/claude-hud.exe`; the running exe gets the name `.old`). `tools/build.ps1` is the build, also for `release.ps1`.
+- **"Get it now!"** in the menu of "v... is out" (`release.rs`, `get`): fetches the tag of that release, `git merge --ff-only`, then `tools/update.ps1`
+  onto our own exe. The rest is as below, also with "Restart by itself" off. Changes that are not committed, or own commits that are not in
+  the release, stop it: it says why, and nothing is changed. Only where the button is: an app built here from its source.
 - **Notice** (`claude-link/src/renew.rs`, `Watch`): every 3 s size and time of our own exe's path. Changed and the same twice: tried
   with `--keep` without a pipe name, which ends at once with 0 in every version since the keeper. Only with a keeper (`Start.own`).
 - **When** (`Window::renew_by_itself`): setting "Restart by itself when a new version of the app is there" (on by default; `renew` in the

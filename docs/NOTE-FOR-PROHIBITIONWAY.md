@@ -44,6 +44,11 @@ from crates.io). Nothing changes while it is off, but the exe is larger.
 They take half the conversation at most, as long as their texts fit into that on one line (about 750 points). Asked for by OmicronVega. No
 setting: `App::buttons`.
 
+## 2026-12-25: "Get it now!" and "Leave out Compiles"
+
+The menu of "v... is out" can bring that release in by itself: it fetches, builds, and the app restarts as always (`docs/RESTART.md`). Nothing
+happens without that click. "Leave out Compiles" under LIVE QUEUE lets builds run without a turn, off at first (`docs/CHECKS.md`).
+
 ---
 
 How parking works: `docs/AUTORUN.md`, "Parked questions". Once ProhibitionWay has answered, this file can go.

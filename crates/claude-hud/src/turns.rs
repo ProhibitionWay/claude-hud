@@ -86,6 +86,7 @@ patterns! {
     SETS = r#"^\s*(\w+=("[^"]*"|'[^']*'|[^\s"'&(]*)(\s+|$))+|^\s*\$\w+\s*=\s*("[^"]*"|'[^']*')\s*$"#;
     // What is looked for is not run: `grep "a|Game"`.
     SEARCH = r#"\b(e?grep|rg|findstr|sed|awk)\b([^\n;|"']*("[^"\n]*"|'[^'\n]*'))+"#;
+    COMPILE_WORD = r"^(build|compile|publish|package)$";
     LEAD = r"^\s*(\$?\w+\s*=\s*)?[&.({\s]*";
 }
 
@@ -331,7 +332,9 @@ fn starts(command: &str, folder: &Path, also: &Also) -> Option<(String, Kind)> {
         let (name, rest) = bare.trim().split_once(char::is_whitespace).unwrap_or((bare.trim(), ""));
         let name = name.trim_matches(['"', '\'']);
         if !name.is_empty() && also.counts(name, rest) {
-            return Some((stem(name).to_owned(), Kind::named(name)));
+            // `cargo build`: the word behind it tells more.
+            let kind = Kind::named(rest.split_whitespace().next().filter(|w| COMPILE_WORD.is_match(w)).unwrap_or(name));
+            return Some((stem(name).to_owned(), kind));
         }
         if !RUNS.is_match(part) {
             continue;
@@ -471,8 +474,19 @@ fn busy(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Busy {
     found
 }
 
+/// Without the builds, if the owner lets them run beside the rest.
+fn counted(mut busy: Busy, live: &Live) -> Busy {
+    busy.retain(|_, work| !(live.free_builds && work.kind == Kind::Compile));
+    busy
+}
+
+/// Whether this one said that it waits for a build, and builds need not wait.
+fn free(q: &Value, live: &Live) -> bool {
+    live.free_builds && q["what"].as_str().is_some_and(|w| !w.is_empty()) && Kind::of(q) == Kind::Compile
+}
+
 /// What runs now, of all that could count.
-fn running(state: &Value) -> Busy {
+fn running(state: &Value, live: &Live) -> Busy {
     let projects = state["projects"].as_object().into_iter().flatten();
     let also = projects.map(|p| &p.1["also"]).chain([&state["also"]]);
     let also: Vec<Also> = also.map(|a| Also::read(a.as_str().unwrap_or_default())).collect();
@@ -486,7 +500,7 @@ fn running(state: &Value) -> Busy {
     };
     // The tests must not depend on what this PC does right now.
     let programs = if cfg!(test) { Vec::new() } else { claude_link::programs(counts) };
-    busy(state, &programs, seconds(), clock::untouched().as_secs())
+    counted(busy(state, &programs, seconds(), clock::untouched().as_secs()), live)
 }
 
 /// Keeps how long the runs take. A run is what a project started last, or a program nobody told of; it ends when nothing of it is seen.
@@ -643,6 +657,14 @@ fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy:
     }
     let all: Vec<String> = others.iter().map(|(p, w)| format!("{} is at work ({w})", shown(state, p))).collect();
     Some(all.join("; "))
+}
+
+/// Takes a build out of the queue if it need not wait any more.
+fn let_go(state: &mut Value, project: &str, live: &Live) -> bool {
+    let Some(queue) = state["queue"].as_array_mut() else { return false };
+    let before = queue.len();
+    queue.retain(|q| !(q["project"] == project && free(q, live)));
+    queue.len() < before
 }
 
 /// One look of a waiting project. True: it is its turn now.
@@ -804,6 +826,18 @@ pub fn choose(store: &Store, live: &Live) -> io::Result<()> {
 }
 
 fn sort(state: &mut Value, live: &Live) {
+    if live.free_builds {
+        // Those with a waiting command are let go by that one.
+        if let Some(queue) = state["queue"].as_array_mut() {
+            queue.retain(|q| q["waits"] == true || !free(q, live));
+        }
+        if let Some(started) = state["started"].as_object_mut() {
+            started.retain(|_, v| !free(v, live));
+        }
+        if free(&state["kept"], live) {
+            state["kept"] = Value::Null;
+        }
+    }
     if let Some(queue) = state["queue"].as_array_mut() {
         let plays = Also::read(&live.plays);
         for q in queue.iter_mut().filter(|q| plays.counts(q["what"].as_str().unwrap_or_default(), "")) {
@@ -839,9 +873,12 @@ fn names(store: &Store, state: &Value, projects: &[String]) -> Vec<String> {
 
 /// Who is at work and who waits, for the screen. Takes a moment: not while drawing.
 pub fn look(store: &Store) -> Queue {
+    let live = store.live();
     let found = with(store, |state| {
-        let busy = running(state);
+        let busy = running(state, &live);
         let mut found = queue(state, busy, seconds());
+        // Its waiting command ends at its next look.
+        found.waiting.retain(|r| !(live.free_builds && r.kind == Some(Kind::Compile) && !r.guess));
         let all: Vec<String> = found.at_work.iter().chain(&found.waiting).map(|r| r.project.clone()).collect();
         let names = names(store, state, &all);
         for (row, name) in found.at_work.iter_mut().chain(&mut found.waiting).zip(names) {
@@ -849,7 +886,7 @@ pub fn look(store: &Store) -> Queue {
         }
         found
     });
-    Queue { live: store.live(), ..found.unwrap_or_default() }
+    Queue { live, ..found.unwrap_or_default() }
 }
 
 /// What a command starts and, if it has to wait, why.
@@ -865,9 +902,12 @@ pub fn before(store: &Store, project: &Path, command: &str, folder: &Path, also:
     if Also::read(&live.plays).counts(&what, "") {
         kind = Kind::Play;
     }
+    if live.free_builds && kind == Kind::Compile {
+        return None;
+    }
     let wait = with(store, |state| {
         let key = knows(state, project, also);
-        let busy = running(state);
+        let busy = running(state, &live);
         ask(state, &key, (&what, kind), seconds(), busy, &live)
     });
     Some(Start { what, wait: wait.ok().flatten() })
@@ -920,23 +960,29 @@ pub fn wait(home: PathBuf, project: &Path) -> String {
     let all = store.defaults().unwrap_or_default().checks.turns_also;
     let also = (own.as_str(), all.as_str());
     // Nobody is there: no need to wait for a gap.
-    let free = with(&store, |state| {
+    let none_there = with(&store, |state| {
         let key = knows(state, project, also);
-        let busy = running(state);
-        let free = ask(state, &key, ("", Kind::Auto), seconds(), busy, &store.live()).is_none();
+        let live = store.live();
+        let busy = running(state, &live);
+        let free = ask(state, &key, ("", Kind::Auto), seconds(), busy, &live).is_none();
         if free {
             state["kept"] = json!({"project": key, "until": seconds() + KEPT});
         }
         free
     });
-    if free.unwrap_or(true) {
+    if none_there.unwrap_or(true) {
         return go;
     }
     while Instant::now() < end {
         thread::sleep(Duration::from_secs(10));
         let mine = with(&store, |state| {
             let key = knows(state, project, also);
-            let busy = running(state);
+            // It may have been chosen since.
+            let live = store.live();
+            if let_go(state, &key, &live) {
+                return true;
+            }
+            let busy = running(state, &live);
             turn(state, &key, seconds(), busy)
         });
         // A fault must not hold up Claude. Only busy for a moment: on with it.

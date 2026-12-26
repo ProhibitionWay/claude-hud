@@ -12,7 +12,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -39,9 +39,23 @@ pub struct News {
     /// One of `EVERY`, as the owner has set it. The thread that asks looks at it too.
     pub every: Arc<AtomicU64>,
     asked: Option<Instant>,
+    /// "Check now".
+    pub check: Check,
+    /// The thread that asks for commits is to do it now.
+    pub at_once: Arc<AtomicBool>,
     pub latest: Option<Release>,
     /// The owner does not want to see this one, nor those before it.
     pub hidden: Option<Version>,
+}
+
+/// How far "Check now" is.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub enum Check {
+    #[default]
+    No,
+    Busy,
+    /// Whether GitHub answered.
+    Done(bool),
 }
 
 /// "Get it now!"
@@ -95,6 +109,33 @@ impl News {
             hidden: parse_version(&start.hidden_release),
             ..News::default()
         }
+    }
+
+    /// The owner wants to know now. Also a version that was hidden is told then.
+    pub fn check_now(&mut self) {
+        if self.on {
+            (self.asked, self.hidden, self.check) = (None, None, Check::Busy);
+            self.at_once.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// What GitHub said, or that it did not.
+    pub fn told(&mut self, now: Option<Release>) {
+        if self.check == Check::Busy {
+            self.check = Check::Done(now.is_some());
+        }
+        self.latest = now.or(self.latest.take());
+    }
+
+    /// What "Check now" found, in words.
+    pub fn found(&self) -> Option<String> {
+        Some(match (self.check, self.shown()) {
+            (Check::No, _) => return None,
+            (Check::Busy, _) => "Looking…".into(),
+            (Check::Done(false), _) => "GitHub did not answer. Is the internet there?".into(),
+            (Check::Done(true), Some(new)) => format!("v{} is out: see the top of the window", dotted(new.version)),
+            (Check::Done(true), None) => format!("You have the newest version, v{}", env!("CARGO_PKG_VERSION")),
+        })
     }
 
     /// The question for the newest release, if it is time for it.
@@ -387,6 +428,27 @@ mod tests {
         assert_eq!(["", "x", "7", "30", "0"].map(every), [2, 2, 2, 30, 0]);
         let mut news = News { on: true, every: Arc::new(0.into()), ..News::default() };
         assert!(news.due().is_some() && news.due().is_none(), "once, at the start");
+    }
+
+    #[test]
+    fn check_now_asks_at_once_and_says_what_it_found() {
+        let mut news = News { on: true, hidden: Some([999, 0, 0]), ..News::default() };
+        assert!(news.due().is_some() && news.due().is_none() && news.found().is_none());
+        news.check_now();
+        assert!(news.due().is_some() && news.at_once.load(Ordering::Relaxed));
+        assert_eq!(news.found().unwrap(), "Looking…");
+        news.told(None);
+        assert!(news.found().unwrap().contains("did not answer"));
+        news.check_now();
+        news.told(Some(Release { version: [0, 0, 1], ..Release::default() }));
+        assert!(news.found().unwrap().contains("the newest version"));
+        news.check_now();
+        news.told(Some(Release { version: [999, 0, 0], ..Release::default() }));
+        assert!(news.found().unwrap().starts_with("v999.0.0 is out"), "also one that was hidden");
+        // Where the internet is not asked, it does not look for ever.
+        let mut off = News::default();
+        off.check_now();
+        assert_eq!(off.check, Check::No);
     }
 
     /// Asks the real GitHub.

@@ -413,6 +413,8 @@ pub struct Window {
     pub newer: bool,
     /// Newer versions of its source.
     pub releases: News,
+    /// The thread that asks GitHub.
+    watching: Option<thread::Thread>,
     /// On GitHub, and not pulled here.
     pub commits: Vec<Commit>,
     /// The window had the focus in the last frame.
@@ -490,6 +492,7 @@ impl Window {
             frames_until_shot: 60,
             newer: false,
             releases: News::new(&base),
+            watching: None,
             commits: Vec::new(),
             focused: false,
             renewing: None,
@@ -660,13 +663,14 @@ impl Window {
     }
 
     /// As often as it is set: the newest release, and commits in the source. It only tells of them.
-    fn watch_github(&self) {
+    fn watch_github(&mut self) {
         let (tx, ctx, code) = (self.tx.clone(), self.ctx.clone(), self.base.code.clone());
-        let every = self.releases.every.clone();
-        thread::spawn(move || {
+        let (every, at_once) = (self.releases.every.clone(), self.releases.at_once.clone());
+        let watching = thread::spawn(move || {
             let (mut fetched, mut told) = (None::<Instant>, Vec::new());
             loop {
-                let ask = fetched.is_none_or(|f| release::time_for(f.elapsed(), &every));
+                let wanted = at_once.swap(false, std::sync::atomic::Ordering::Relaxed);
+                let ask = wanted || fetched.is_none_or(|f| release::time_for(f.elapsed(), &every));
                 if ask {
                     fetched = Some(Instant::now());
                     code.iter().for_each(|c| release::fetch(c));
@@ -683,9 +687,19 @@ impl Window {
                     }
                     ctx.request_repaint();
                 }
-                thread::sleep(release::LOOK);
+                thread::park_timeout(release::LOOK);
             }
         });
+        self.watching = Some(watching.thread().clone());
+    }
+
+    /// "Check now": the release, and commits in the source.
+    fn check_now(&mut self) {
+        self.releases.check_now();
+        self.ask_news();
+        if let Some(thread) = &self.watching {
+            thread.unpark();
+        }
     }
 
     /// Commits of others in the source of the app, for who works on it.
@@ -1560,7 +1574,7 @@ impl Window {
                     self.releases.getting = done.map_or_else(|e| Getting::Failed(version, e), |()| Getting::Done);
                 }
                 Msg::Released(now) => {
-                    self.releases.latest = now.or(self.releases.latest.take());
+                    self.releases.told(now);
                     if let Some(version) = self.releases.by_itself().filter(|_| self.base.self_update) {
                         self.get_release(version);
                     }
@@ -2201,6 +2215,7 @@ impl Window {
         let window = window.open(&mut self.pane.settings).collapsible(false).pivot(Align2::CENTER_CENTER);
         let window = window.default_pos(screen.center()).default_size(vec2(920.0, 1060.0).min(most)).max_size(most);
         let mut click = None;
+        let mut check = false;
         window.min_size([420.0_f32.min(most.x), 200.0]).show(ui.ctx(), |ui| {
             ScrollArea::vertical().id_salt("app settings").auto_shrink(false).show(ui, |ui| {
                 self.shared.notify.settings(ui);
@@ -2240,7 +2255,7 @@ impl Window {
                             what you selected is in the clipboard, as in a terminal. Ctrl+C works either way.";
                 ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
-                look_for_news(ui, &self.releases.every);
+                check |= look_for_news(ui, &self.releases);
                 let text = "The app asks GitHub itself, so that costs no tokens. What it finds is shown at the top.";
                 ui.label(RichText::new(text).color(theme::dim()));
                 ui.checkbox(&mut self.base.self_update, "Get new versions of the app by itself");
@@ -2307,6 +2322,9 @@ impl Window {
                 click = settings::show(ui, &mut self.page, &mut self.shared.defaults, None);
             });
         });
+        if check {
+            self.check_now();
+        }
         match click {
             Some(settings::Click::Servers(Ask::Look)) => self.look_servers(),
             Some(_) => self.look(),
@@ -2737,8 +2755,8 @@ impl eframe::App for Window {
     }
 }
 
-/// How often GitHub is asked for a new version of the app.
-fn look_for_news(ui: &mut Ui, every: &std::sync::atomic::AtomicU64) {
+/// How often GitHub is asked for a new version of the app. True: now.
+fn look_for_news(ui: &mut Ui, news: &News) -> bool {
     use std::sync::atomic::Ordering::Relaxed;
     const NAME: &str = "Look for new versions of the app";
     let name = |minutes: u64| match minutes {
@@ -2747,16 +2765,22 @@ fn look_for_news(ui: &mut Ui, every: &std::sync::atomic::AtomicU64) {
         n => format!("Every {n} minutes"),
     };
     ui.horizontal(|ui| {
-        let mut value = every.load(Relaxed);
+        let mut value = news.every.load(Relaxed);
         let r = egui::ComboBox::from_id_salt("news every").width(260.0).selected_text(name(value)).show_ui(ui, |ui| {
             for n in release::EVERY {
                 ui.selectable_value(&mut value, n, name(n));
             }
         });
         r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, NAME));
-        every.store(value, Relaxed);
+        news.every.store(value, Relaxed);
         ui.label(NAME);
-    });
+        let now = ui.add_enabled(news.check != release::Check::Busy, egui::Button::new("Check now")).clicked();
+        if let Some(found) = news.found() {
+            ui.label(RichText::new(found).color(theme::dim()));
+        }
+        now
+    })
+    .inner
 }
 
 /// How many compactions back something stays in memory. 0: all.

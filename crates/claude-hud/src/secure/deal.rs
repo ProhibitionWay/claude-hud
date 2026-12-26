@@ -2,6 +2,7 @@
 //! What comes from the other side is never believed: what it may say depends on what was said before, and all else is refused.
 
 use super::{MOST, clean};
+use serde_json::{Value, json};
 
 /// The longest conditions of one round, in bytes.
 pub const MOST_CONDITIONS: usize = 2 * 1024;
@@ -40,6 +41,38 @@ pub enum Wire {
     },
 }
 
+impl Wire {
+    pub fn written(&self) -> Value {
+        match self {
+            Wire::Ask { id, rev, text, agreed } => {
+                json!({"is": "ask", "id": id, "rev": rev, "text": text, "agreed": agreed})
+            }
+            Wire::Conditions { id, rev, text } => json!({"is": "conditions", "id": id, "rev": rev, "text": text}),
+            Wire::Approved { id, rev } => json!({"is": "approved", "id": id, "rev": rev}),
+            Wire::Denied { id, rev } => json!({"is": "denied", "id": id, "rev": rev}),
+            Wire::Withdrawn { id } => json!({"is": "withdrawn", "id": id}),
+        }
+    }
+
+    /// Only what is exactly as it has to be.
+    pub fn read(v: &Value) -> Option<Wire> {
+        let id = v["id"].as_u64()?;
+        let rev = || v["rev"].as_u64().and_then(|r| u32::try_from(r).ok());
+        let text = || v["text"].as_str().map(str::to_owned);
+        Some(match v["is"].as_str()? {
+            "ask" => {
+                let agreed = v["agreed"].as_array()?.iter().map(|a| a.as_str().map(str::to_owned));
+                Wire::Ask { id, rev: rev()?, text: text()?, agreed: agreed.collect::<Option<_>>()? }
+            }
+            "conditions" => Wire::Conditions { id, rev: rev()?, text: text()? },
+            "approved" => Wire::Approved { id, rev: rev()? },
+            "denied" => Wire::Denied { id, rev: rev()? },
+            "withdrawn" => Wire::Withdrawn { id },
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum State {
     /// The owner at this PC has to say something.
@@ -49,6 +82,8 @@ pub enum State {
     Approved,
     Denied,
     Withdrawn,
+    /// One of the apps was closed: it knows nothing of it any more.
+    Over,
 }
 
 /// Which request: whether it was asked here, and its number.
@@ -104,6 +139,16 @@ fn fit(text: &str, most: usize) -> Option<String> {
 }
 
 impl Deals {
+    /// Its numbers go on from here, so that those of an app that was started again are new ones.
+    pub fn from(last: u64) -> Deals {
+        Deals { all: Vec::new(), last }
+    }
+
+    /// Nothing that is open can go on.
+    pub fn over(&mut self) {
+        self.all.iter_mut().filter(|d| !d.finished()).for_each(|d| d.state = State::Over);
+    }
+
     pub fn get(&self, key: Key) -> Option<&Deal> {
         self.all.iter().find(|d| d.key == key)
     }
@@ -349,6 +394,29 @@ mod tests {
         assert!(a.take(Wire::Approved { id: 1, rev: 2 }).is_err());
         assert!(a.take(Wire::Conditions { id: 1, rev: 1, text: "x".repeat(MOST_CONDITIONS + 1) }).is_err());
         assert_eq!(a.all[0].state, State::There);
+    }
+
+    #[test]
+    fn what_goes_over_the_line_is_read_exactly() {
+        for wire in [
+            Wire::Ask { id: 1 << 51, rev: 2, text: "a \"b\"\n".into(), agreed: vec!["c".into()] },
+            Wire::Conditions { id: 1, rev: 1, text: "x".into() },
+            Wire::Approved { id: 1, rev: 1 },
+            Wire::Denied { id: 1, rev: 1 },
+            Wire::Withdrawn { id: 1 },
+        ] {
+            assert_eq!(Wire::read(&serde_json::from_str(&wire.written().to_string()).unwrap()), Some(wire));
+        }
+        for bad in [
+            json!({"is": "ask", "id": 1, "rev": 1, "text": "x"}),
+            json!({"is": "ask", "id": 1, "rev": 1, "text": "x", "agreed": [1]}),
+            json!({"is": "approved", "id": 1, "rev": 1_u64 << 40}),
+            json!({"is": "approved", "id": -1, "rev": 1}),
+            json!({"is": "run", "id": 1}),
+            json!([]),
+        ] {
+            assert_eq!(Wire::read(&bad), None, "{bad}");
+        }
     }
 
     #[test]

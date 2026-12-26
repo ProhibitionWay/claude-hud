@@ -1051,7 +1051,11 @@ impl Window {
 
     /// Starts what came through Secure Chat and was approved and checked: a new conversation in a folder made for it.
     pub fn start_task(&mut self, task: &Task) -> Result<(), String> {
-        let cwd = self.base.store.0.as_ref().ok_or("There is no folder for settings")?.join("Secure Chat practice");
+        let cwd = self.base.store.0.as_ref().ok_or("There is no folder for settings")?.join(if task.practice {
+            "Secure Chat practice"
+        } else {
+            "Secure Chat"
+        });
         std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
         let was = self.base.store.project(&cwd);
         let choices = Choices { mode: Some(ASKS.into()), auto: Some(crate::autorun::Mode::Off), ..was };
@@ -2283,7 +2287,7 @@ impl Window {
                     self.pane.secure &= secure;
                 }
                 let text = "Requests between you and one person you know. You approve, set conditions or deny, and a Claude without tools, \
-                            files or internet checks each one. So far only with a practice partner.";
+                            files or internet checks each one. While it is on and you are connected with somebody, this PC waits for their call or calls them.";
                 ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
                 ui.checkbox(&mut self.base.self_update, "Get new versions of the app by itself");
@@ -2679,6 +2683,7 @@ impl eframe::App for Window {
             }
         }
         self.wake_timed();
+        self.secure.switch(self.base.secure.is_some());
         self.secure.tick();
         if let Some(task) = self.secure.task() {
             let result = self.start_task(&task);

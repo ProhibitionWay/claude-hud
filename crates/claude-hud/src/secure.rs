@@ -2,9 +2,10 @@
 //! approve, approve with conditions (it goes back to the sender), or deny. The rules of that are in `deal`.
 //! A locked Claude (`ask`: without tools, files, internet or memory, one process for each text) checks what leaves and what is to
 //! be started. Only its clear yes lets it through. An approved request starts a new conversation that asks before each change.
-//! There is no connection yet: the other side is a practice partner in here.
+//! The connection to the other PC is in `line`. To try it all there is a practice partner in here.
 
 pub mod deal;
+pub mod line;
 
 use crate::{theme, view};
 use claude_link::{Block, Event, Options, Session};
@@ -12,7 +13,9 @@ use deal::{Deal, Deals, Key, MOST_CONDITIONS, State, Wire};
 use eframe::egui::{
     self, Align, Color32, Frame, Label, Layout, Margin, Panel, RichText, ScrollArea, Stroke, TextEdit, Ui, vec2,
 };
+use line::{Invitation, Line, News, Peer};
 use regex::Regex;
+use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     hash::{BuildHasher, Hasher},
@@ -295,12 +298,14 @@ pub struct Task {
     pub id: u64,
     rev: u32,
     pub text: String,
+    /// From the practice partner.
+    pub practice: bool,
 }
 
 #[cfg(test)]
 impl Task {
     pub fn of(text: &str) -> Task {
-        Task { id: 1, rev: 1, text: text.into() }
+        Task { id: 1, rev: 1, text: text.into(), practice: true }
     }
 }
 
@@ -316,7 +321,22 @@ enum Side {
     /// The number both owners compare on the phone.
     Compare(String),
     Practice,
+    /// Before a real invitation: where the other one can call this PC.
+    Address,
+    /// A real one, and until when it counts.
+    Invites(String, Instant),
+    /// What the owner has typed.
+    Accept(String),
+    Calls,
+    /// The real number, and whether the owner here has said yes. Their yes is `Secure::they_agree`.
+    Agree(String, bool),
+    /// The person this app is connected with, whether they are there now or not.
+    Person,
 }
+
+/// Longer than the message that takes it over has to be.
+const INVITED: Duration = Duration::from_secs(600);
+const PORT: u16 = 47823;
 
 /// What the practice partner asks, one after the other.
 const PRACTICE: [&str; 2] = [
@@ -388,6 +408,31 @@ pub struct Secure {
     /// What a check has stopped. The same text is not checked again until it gets through.
     stopped: Vec<(String, String)>,
     task: Option<Task>,
+    /// Where the key of the other person is kept.
+    file: PathBuf,
+    /// The owner has it switched on.
+    on: bool,
+    line: Option<Line>,
+    /// Kept only once both owners said that the numbers are the same.
+    peer: Option<Peer>,
+    /// The key of this PC while there is no `peer`, and where it calls or can be called.
+    own: Option<(line::Key, String, bool)>,
+    they_agree: bool,
+    /// What the owner calls them.
+    pub who: String,
+    address: String,
+    port: String,
+    /// They are there, and have said what they know (`hello`).
+    there: bool,
+    /// Why something about the connection did not work.
+    trouble: Option<String>,
+    /// This start of the app, and theirs: what is open is only in the memory of both.
+    run: u64,
+    their_run: Option<u64>,
+    /// So many were sent and so many heard since then. What they have not heard yet is kept.
+    sent: u64,
+    heard: u64,
+    outbox: VecDeque<(u64, Wire)>,
     tx: Sender<(u64, Result<String, String>)>,
     rx: Receiver<(u64, Result<String, String>)>,
 }
@@ -399,11 +444,18 @@ impl Secure {
     pub fn new(ctx: &egui::Context, folder: Option<&Path>, never: String) -> Secure {
         let (tx, rx) = channel();
         let folder = folder.map_or_else(|| std::env::temp_dir().join("claude-hud"), Path::to_path_buf);
+        let file = folder.join("secure.bin");
+        let kept = std::fs::read(&file).ok().and_then(|b| claude_link::secret::show(&b));
+        let kept = kept.and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_default();
+        let peer = Peer::read(&kept["peer"]);
+        let text = |name: &str| kept[name].as_str().unwrap_or_default().to_owned();
+        let port = text("port");
+        let run = any();
         Secure {
             ctx: ctx.clone(),
             room: folder.join("locked"),
-            side: Side::Nobody,
-            deals: Deals::default(),
+            side: if peer.is_some() { Side::Person } else { Side::Nobody },
+            deals: Deals::from(run),
             desks: Vec::new(),
             partner: Partner::default(),
             draft: String::new(),
@@ -415,6 +467,22 @@ impl Secure {
             last_job: 0,
             stopped: Vec::new(),
             task: None,
+            file,
+            on: false,
+            line: None,
+            peer,
+            own: None,
+            they_agree: false,
+            who: text("who"),
+            address: text("address"),
+            port: if port.is_empty() { PORT.to_string() } else { port },
+            there: false,
+            trouble: None,
+            run,
+            their_run: None,
+            sent: 0,
+            heard: 0,
+            outbox: VecDeque::new(),
             tx,
             rx,
         }
@@ -425,8 +493,216 @@ impl Secure {
         self.deals.all.iter().filter(|d| d.state == State::Here).count()
     }
 
+    /// There is somebody to talk to.
+    fn talks(&self) -> bool {
+        matches!(self.side, Side::Practice | Side::Person)
+    }
+
+    fn name(&self) -> &str {
+        match self.who.trim() {
+            _ if self.side == Side::Practice => "Practice partner",
+            "" => "The other person",
+            who => who,
+        }
+    }
+
+    /// Keeps the key of the other person, or forgets it. Encrypted for this Windows user.
+    fn keep(&mut self) {
+        let all = json!({"peer": self.peer.as_ref().map(Peer::written), "who": self.who, "address": self.address, "port": self.port});
+        let hidden = claude_link::secret::hide(all.to_string().as_bytes());
+        let kept = hidden.ok_or_else(|| "Windows could not encrypt it".to_owned()).and_then(|b| {
+            if let Some(folder) = self.file.parent() {
+                std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&self.file, b).map_err(|e| e.to_string())
+        });
+        if let Err(why) = kept {
+            self.trouble =
+                Some(format!("The connection could not be saved, so it lasts only until the app closes: {why}"));
+        }
+    }
+
+    fn wake(&self) -> impl Fn() + Send + Sync + 'static {
+        let ctx = self.ctx.clone();
+        move || ctx.request_repaint()
+    }
+
+    /// Switched on by the owner? Otherwise this PC neither listens nor calls.
+    pub fn switch(&mut self, on: bool) {
+        if !on && self.on {
+            (self.line, self.there) = (None, false);
+            if !self.talks() {
+                self.forget(None);
+            }
+        }
+        self.on = on;
+        if on && self.side == Side::Person && self.line.is_none() {
+            let wake = self.wake();
+            self.line = self.peer.as_ref().map(|p| Line::again(p, wake));
+        }
+    }
+
+    fn invite(&mut self) {
+        let Some(port) = self.port.trim().parse::<u16>().ok().filter(|p| *p > 0) else { return };
+        let address = format!("{}:{port}", self.address.trim());
+        match Line::invite(address.clone(), port, INVITED, self.wake()) {
+            Some((line, invitation, own)) => {
+                (self.line, self.own, self.they_agree) = (Some(line), Some((own, address, true)), false);
+                self.side = Side::Invites(invitation.written(), Instant::now() + INVITED);
+                self.trouble = None;
+                self.keep();
+            }
+            None => self.trouble = Some("Windows gave no random numbers, so there is no invitation.".into()),
+        }
+    }
+
+    fn accept(&mut self, typed: &str) {
+        let Some(invitation) = Invitation::read(typed) else {
+            self.trouble = Some("This code is not complete, or something in it is wrong.".into());
+            return;
+        };
+        if let Some((line, own)) = Line::accept(&invitation, self.wake()) {
+            (self.line, self.own, self.they_agree) = (Some(line), Some((own, invitation.address, false)), false);
+            (self.side, self.trouble) = (Side::Calls, None);
+        }
+    }
+
+    /// The owner says that the numbers are the same.
+    fn agree(&mut self) {
+        if let (Side::Agree(_, mine), Some(line)) = (&mut self.side, &self.line) {
+            *mine = true;
+            line.say(json!({"t": "same"}));
+            self.both_agree();
+        }
+    }
+
+    fn both_agree(&mut self) {
+        if !self.they_agree || !matches!(self.side, Side::Agree(_, true)) || self.peer.is_none() {
+            return;
+        }
+        self.side = Side::Person;
+        self.deals = Deals::from(self.run);
+        self.desks.clear();
+        self.keep();
+        self.greet();
+    }
+
+    fn greet(&mut self) {
+        if let Some(line) = &self.line {
+            line.say(json!({"t": "hello", "run": self.run, "knows": self.their_run, "heard": self.heard}));
+        }
+    }
+
+    /// Nothing is connected, and nothing is kept.
+    fn forget(&mut self, why: Option<String>) {
+        self.end();
+        self.trouble = why;
+    }
+
+    fn news(&mut self, news: News) {
+        match news {
+            News::Listens => self.trouble = None,
+            News::Number { number, theirs, secret } => {
+                let Some((own, address, hosts)) = self.own.take() else { return };
+                self.peer = Some(Peer { hosts, address, own, theirs, secret });
+                self.side = Side::Agree(number, false);
+            }
+            News::There if self.side == Side::Person => {
+                self.there = false;
+                self.trouble = None;
+                self.greet();
+            }
+            News::There => {}
+            News::Heard(v) => {
+                if self.heard(&v).is_none() {
+                    // Not what this app says: better nothing than something half understood.
+                    if let Some(line) = &self.line {
+                        line.hang_up();
+                    }
+                }
+            }
+            News::Gone if self.side == Side::Person => {
+                self.there = false;
+                // The line of an invitation is for once.
+                let wake = self.wake();
+                self.line = self.peer.as_ref().map(|p| Line::again(p, wake));
+            }
+            News::Gone => {
+                self.forget(Some("The connection broke off before both of you said yes. Make a new invitation.".into()))
+            }
+            News::Failed(why) if self.side == Side::Person => self.trouble = Some(why),
+            News::Failed(why) => self.forget(Some(why)),
+        }
+    }
+
+    /// `None`: it does not belong here.
+    fn heard(&mut self, v: &Value) -> Option<()> {
+        match (v["t"].as_str()?, &self.side) {
+            ("same", Side::Agree(..)) => {
+                self.they_agree = true;
+                self.both_agree();
+            }
+            ("bye", Side::Agree(..)) => {
+                let why = "The other person said that the numbers are different, or stopped. Nothing is connected.";
+                self.forget(Some(why.into()));
+            }
+            ("bye", Side::Person) => {
+                self.forget(Some(
+                    "The other person has ended the connection. For a new one you need a new invitation.".into(),
+                ));
+            }
+            ("hello", Side::Person) => {
+                let run = v["run"].as_u64()?;
+                if self.their_run != Some(run) {
+                    if self.their_run.is_some() {
+                        // Their app was closed, and with it all that was open.
+                        self.stop(None);
+                        self.deals.over();
+                        self.outbox.clear();
+                        self.sent = 0;
+                    }
+                    (self.their_run, self.heard) = (Some(run), 0);
+                }
+                let known = if v["knows"].as_u64() == Some(self.run) { v["heard"].as_u64()? } else { 0 };
+                self.outbox.retain(|o| o.0 > known);
+                self.there = true;
+                for (n, wire) in self.outbox.clone() {
+                    self.post(n, &wire);
+                }
+            }
+            ("wire", Side::Person) if self.there => {
+                let n = v["n"].as_u64()?;
+                if n > self.heard {
+                    if n != self.heard + 1 {
+                        return None;
+                    }
+                    self.heard = n;
+                    self.hear(Wire::read(&v["wire"])?);
+                }
+                self.line.as_ref()?.say(json!({"t": "ack", "n": n}));
+            }
+            ("ack", Side::Person) => {
+                let n = v["n"].as_u64()?;
+                self.outbox.retain(|o| o.0 > n);
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    fn post(&self, n: u64, wire: &Wire) {
+        if let Some(line) = &self.line {
+            line.say(json!({"t": "wire", "n": n, "wire": wire.written()}));
+        }
+    }
+
     /// In every frame, on screen or not.
     pub fn tick(&mut self) {
+        // Not all at once, if the other side says more than a person would.
+        for _ in 0..50 {
+            let Some(news) = self.line.as_ref().and_then(Line::news) else { break };
+            self.news(news);
+        }
         while let Ok((id, result)) = self.rx.try_recv() {
             if let Some(at) = self.jobs.iter().position(|j| j.id == id) {
                 let job = self.jobs.remove(at);
@@ -455,7 +731,8 @@ impl Secure {
     }
 
     fn practice(&mut self) {
-        (self.side, self.partner) = (Side::Practice, Partner::default());
+        (self.side, self.partner, self.deals) = (Side::Practice, Partner::default(), Deals::default());
+        self.desks.clear();
         self.ctx.request_repaint();
     }
 
@@ -470,8 +747,16 @@ impl Secure {
     }
 
     fn tell(&mut self, wire: Wire) {
-        if self.side == Side::Practice {
-            self.partner.hear(wire);
+        match self.side {
+            Side::Practice => self.partner.hear(wire),
+            Side::Person => {
+                self.sent += 1;
+                if self.there {
+                    self.post(self.sent, &wire);
+                }
+                self.outbox.push_back((self.sent, wire));
+            }
+            _ => {}
         }
     }
 
@@ -507,12 +792,14 @@ impl Secure {
     /// What Claude has to read for this. `None`: it can't be done now.
     fn reading(&self, what: &What) -> Option<String> {
         let here = |key: &Key, rev: &u32| {
-            self.deals.get(*key).filter(|d| d.rev == *rev && d.state == State::Here && self.side == Side::Practice)
+            self.deals.get(*key).filter(|d| d.rev == *rev && d.state == State::Here && self.talks())
         };
         let fits = |text: &str, most| self.problem(text, most).is_none().then(|| clean(text).0.trim().to_owned());
         match what {
             What::Explain(key, rev) | What::Start(key, rev) => here(key, rev).map(|d| whole(&d.text, &d.agreed)),
-            What::Send(Out::Ask(text)) => fits(text, MOST).filter(|_| self.side == Side::Practice),
+            What::Send(Out::Ask(text)) => {
+                fits(text, MOST).filter(|_| self.side == Side::Practice || self.side == Side::Person && self.there)
+            }
             What::Send(Out::Change(key, rev, text)) => {
                 let d = here(key, rev)?;
                 fits(text, MOST).filter(|t| *t != d.text).map(|t| whole(&t, &d.agreed))
@@ -591,7 +878,8 @@ impl Secure {
             What::Send(Out::Accept(key, rev)) => self.deals.accept(key.1, rev),
             What::Send(Out::Change(key, rev, text)) => self.deals.change(key.1, rev, &text),
             What::Start(key, rev) => {
-                self.task = Some(Task { id: key.1, rev, text: order(&job.text) });
+                self.task =
+                    Some(Task { id: key.1, rev, text: order(&job.text), practice: self.side == Side::Practice });
                 None
             }
             What::Explain(..) => None,
@@ -631,6 +919,19 @@ impl Secure {
 
     fn end(&mut self) {
         self.stop(None);
+        if let Some(line) = self.line.take()
+            && matches!(self.side, Side::Person | Side::Agree(..))
+        {
+            line.say(json!({"t": "bye"}));
+        }
+        if self.peer.take().is_some() {
+            self.who.clear();
+            self.keep();
+        }
+        (self.own, self.they_agree, self.there, self.trouble) = (None, false, false, None);
+        // The next one is somebody new, who learns nothing about this one.
+        (self.run, self.their_run, self.sent, self.heard) = (any(), None, 0, 0);
+        self.outbox.clear();
         (self.side, self.partner, self.ending) = (Side::Nobody, Partner::default(), false);
         (self.deals, self.task, self.note) = (Deals::default(), None, None);
         self.desks.clear();
@@ -648,7 +949,7 @@ impl Secure {
 
     /// The whole page.
     pub fn ui(&mut self, ui: &mut Ui, exe: &Path) {
-        if self.side != Side::Practice {
+        if !self.talks() {
             egui::CentralPanel::default().show(ui, |ui| {
                 ScrollArea::vertical().show(ui, |ui| view::centred(ui, |ui| self.start(ui)));
             });
@@ -778,7 +1079,8 @@ impl Secure {
                 });
                 return;
             }
-            Side::Nobody | Side::Practice => {}
+            Side::Nobody | Side::Practice | Side::Person => {}
+            side => return self.meet(ui, side),
         }
         ui.label("A private line to one person you know, for tasks between the two of you and your Claudes.");
         ui.add_space(14.0);
@@ -809,25 +1111,172 @@ impl Secure {
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            let r = ui.button(RichText::new("Invite someone").color(theme::accent()));
-            let about = "The partner is played by the app. Your Claude is real: it checks, and starts what you approve in a folder \
-                         made for this";
-            if r.on_hover_text(about).clicked() {
-                self.side = Side::Invitation(invitation());
+            if ui.button(RichText::new("Invite someone").color(theme::accent())).clicked() {
+                (self.side, self.trouble) = (Side::Address, None);
             }
-            if ui.button("I have an invitation").on_hover_text(about).clicked() {
-                self.side = Side::Enter(invitation(), String::new(), false);
+            if ui.button("I have an invitation").clicked() {
+                (self.side, self.trouble) = (Side::Accept(String::new()), None);
             }
         });
-        let text = "Practice: both buttons connect you to a practice partner. A real connection is not built yet.";
-        ui.label(small(text).color(theme::warn()));
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(small("To try it first, with a practice partner:"));
+            let about = "The partner is played by the app. Your Claude is real: it checks, and starts what you approve in a folder \
+                         made for this";
+            if ui.button(small("Practice inviting")).on_hover_text(about).clicked() {
+                (self.side, self.trouble) = (Side::Invitation(invitation()), None);
+            }
+            if ui.button(small("Practice with an invitation")).on_hover_text(about).clicked() {
+                (self.side, self.trouble) = (Side::Enter(invitation(), String::new(), false), None);
+            }
+        });
+        if let Some(why) = &self.trouble {
+            ui.add_space(6.0);
+            ui.label(RichText::new(why).color(theme::bad()));
+        }
+    }
+
+    /// The steps to a real person.
+    fn meet(&mut self, ui: &mut Ui, side: Side) {
+        let title = |ui: &mut Ui, text: &str| drop(ui.label(RichText::new(text).color(theme::strong())));
+        let (mut cancel, mut enter) = (false, false);
+        match side {
+            Side::Address => {
+                title(ui, "Where can the other person reach this PC?");
+                ui.label(
+                    "Your PC waits for the call, like a game server. In your router the port has to be forwarded to this PC \
+                     (TCP), and Windows may ask whether the app may use the network: allow it.",
+                );
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    let label = ui.label("Your address on the internet:");
+                    let field =
+                        TextEdit::singleline(&mut self.address).hint_text("IP address or name").desired_width(260.0);
+                    ui.add(field).labelled_by(label.id);
+                    let label = ui.label("Port:");
+                    ui.add(TextEdit::singleline(&mut self.port).desired_width(70.0)).labelled_by(label.id);
+                });
+                ui.label(small("Only the person with the invitation learns it. It is not looked up for you: that would ask a stranger."));
+                ui.add_space(10.0);
+                let address = self.address.trim();
+                let fine = !address.is_empty()
+                    && address.len() <= 100
+                    && address.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))
+                    && self.port.trim().parse::<u16>().is_ok_and(|p| p > 0);
+                ui.horizontal(|ui| {
+                    let make = egui::Button::new(RichText::new("Make the invitation").color(theme::accent()));
+                    let make =
+                        ui.add_enabled(fine, make).on_disabled_hover_text("The address or the port is not right yet");
+                    if make.clicked() {
+                        self.invite();
+                    }
+                    cancel = ui.button("Cancel").clicked();
+                });
+            }
+            Side::Invites(code, until) => {
+                title(ui, "Step 1 of 2: the invitation");
+                let left = until.saturating_duration_since(Instant::now()).as_secs();
+                ui.label("Give this code to the person you invite, directly, and to nobody else. They have to enter it in their app.");
+                ui.add_space(12.0);
+                card(ui, theme::accent(), |ui| {
+                    ui.add(Label::new(RichText::new(&code).monospace().color(theme::strong())).wrap());
+                });
+                ui.label(small(format!("It works once, for {}:{:02} more.", left / 60, left % 60)));
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Copy").clicked() {
+                        ui.ctx().copy_text(code.clone());
+                    }
+                    ui.spinner();
+                    ui.label("Waiting for them");
+                    cancel = ui.button("Cancel").clicked();
+                });
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
+            }
+            Side::Accept(mut typed) => {
+                title(ui, "Step 1 of 2: enter the invitation");
+                ui.label("Enter the code you got from the person who invites you. It works once, for 10 minutes.");
+                ui.add_space(12.0);
+                let label = ui.label("Invitation code:");
+                let field = TextEdit::multiline(&mut typed).font(egui::TextStyle::Monospace).desired_rows(3);
+                ui.add(field.desired_width(f32::INFINITY)).labelled_by(label.id);
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let connect = egui::Button::new(RichText::new("Connect").color(theme::accent()));
+                    enter = ui.add_enabled(!typed.trim().is_empty(), connect).clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+                self.side = Side::Accept(typed.clone());
+                if enter {
+                    self.accept(&typed);
+                }
+            }
+            Side::Calls => {
+                title(ui, "Connecting");
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Calling the other app");
+                    cancel = ui.button("Cancel").clicked();
+                });
+            }
+            Side::Agree(number, mine) => {
+                title(ui, "Step 2 of 2: the number");
+                ui.label(
+                    "Call each other and compare this number, by voice and not in the chat that carried the invitation. \
+                     With somebody in between, you two see different numbers.",
+                );
+                ui.add_space(12.0);
+                card(ui, theme::accent(), |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(&number).monospace().size(34.0).color(theme::strong()));
+                        ui.add_space(8.0);
+                    });
+                });
+                ui.horizontal(|ui| {
+                    let label = ui.label("What do you call them?");
+                    let field = TextEdit::singleline(&mut self.who).hint_text("Only you see it").char_limit(40);
+                    ui.add(field.desired_width(200.0)).labelled_by(label.id);
+                });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if mine {
+                        ui.spinner();
+                        ui.label("You said yes. Waiting for the other person");
+                        cancel = ui.button("Cancel").clicked();
+                        return;
+                    }
+                    if ui.button("The numbers are the same").clicked() {
+                        self.agree();
+                    }
+                    let r = ui.button("They are different");
+                    cancel = r.on_hover_text("Then somebody may be in between. Nothing is connected").clicked();
+                });
+            }
+            _ => {}
+        }
+        if cancel {
+            self.forget(None);
+        }
+        if let Some(why) = &self.trouble {
+            ui.add_space(8.0);
+            ui.label(RichText::new(why).color(theme::bad()));
+        }
     }
 
     fn head(&mut self, ui: &mut Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Practice partner").color(theme::strong()));
-            ui.label(small("Practice: nobody else is connected").color(theme::warn()));
+            ui.label(RichText::new(self.name()).color(theme::strong()));
+            let (text, color) = match (&self.side, self.there) {
+                (Side::Practice, _) => ("Practice: nobody else is connected", theme::warn()),
+                (_, true) => ("Connected, encrypted from PC to PC", theme::good()),
+                (_, false) if self.peer.as_ref().is_some_and(|p| p.hosts) => {
+                    ("Not there. This PC waits for their call", theme::dim())
+                }
+                _ => ("Not there. This PC calls again and again", theme::dim()),
+            };
+            ui.label(small(text).color(color));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if self.ending {
                     if ui.button(RichText::new("End and forget it").color(theme::bad())).clicked() {
@@ -842,12 +1291,31 @@ impl Secure {
                 if ui.button("Disconnect").on_hover_text(about).clicked() {
                     self.ending = true;
                 }
-                let r = ui.button("Never send...").on_hover_text("Names and words that must not leave this PC");
+                let r =
+                    ui.button("Options").on_hover_text("Names and words that must not leave this PC, and the address");
                 if r.clicked() {
                     self.list_open = !self.list_open;
                 }
             });
         });
+        if let Some(why) = self.trouble.as_ref().filter(|_| !self.there) {
+            ui.label(small(why).color(theme::warn()));
+        }
+        // The address of a home can change.
+        if self.list_open
+            && let Some(peer) = self.peer.as_mut().filter(|p| !p.hosts)
+        {
+            let mut new = false;
+            ui.horizontal(|ui| {
+                let label = ui.label("Their address, with the port:");
+                ui.add(TextEdit::singleline(&mut peer.address).desired_width(260.0)).labelled_by(label.id);
+                new = ui.button("Call there").clicked();
+            });
+            if new {
+                (self.line, self.there) = (None, false);
+                self.keep();
+            }
+        }
         if self.list_open {
             ui.horizontal(|ui| {
                 ui.label("Never send:");
@@ -888,10 +1356,11 @@ impl Secure {
             State::Approved => ("Approved", theme::good()),
             State::Denied => ("Rejected", theme::bad()),
             State::Withdrawn => ("Withdrawn", theme::dim()),
+            State::Over => ("Over", theme::dim()),
         };
         let at = self.desk(d.key, d.rev).at.clone();
         ui.horizontal(|ui| {
-            let who = if mine { "You ask" } else { "Practice partner asks" };
+            let who = if mine { "You ask".to_owned() } else { format!("{} asks", self.name()) };
             ui.label(RichText::new(who).color(if mine { theme::accent() } else { theme::strong() }));
             let version = if d.rev > 1 { format!("{at}, version {}", d.rev) } else { at };
             ui.label(small(version));
@@ -934,12 +1403,15 @@ impl Secure {
                 (false, State::Denied) => "The sender was told that it was rejected.",
                 (true, State::Denied) => "The other owner rejected it.",
                 (true, State::Approved) => "The other owner approved it.",
+                (_, State::Over) => {
+                    "One of the two apps was closed before this was finished. It has to be asked again."
+                }
                 _ => "",
             };
             if !text.is_empty() {
                 ui.label(small(text));
             }
-            if d.key == TRICK {
+            if d.key == TRICK && self.side == Side::Practice {
                 ui.label(small("Practice: this one was a trick on purpose. Now send a request yourself, below."));
             }
             return;
@@ -969,6 +1441,10 @@ impl Secure {
         }
         let is_stopped = self.reading(&What::Start(key, rev)).is_some_and(|t| self.stopped.iter().any(|s| s.0 == t));
         let never = self.never.clone();
+        let folder = match self.side {
+            Side::Practice => "In the folder \"Secure Chat practice\", in a new conversation.",
+            _ => "In the folder \"Secure Chat\", in a new conversation.",
+        };
         let desk = self.desk(key, rev);
         if let Some(answer) = &desk.answer {
             let mut take = None;
@@ -1026,8 +1502,8 @@ impl Secure {
         }
         if desk.place {
             ui.label(RichText::new("Where should it run?").color(theme::strong()));
-            ui.label("In the folder \"Secure Chat practice\", in a new conversation.");
-            ui.label(small("With a real person you pick one of your projects here."));
+            ui.label(folder);
+            ui.label(small("For anything outside of it Claude has to ask you."));
             ui.label(small(
                 "First your locked Claude checks the request. Then it starts, and asks you before each change.",
             ));
@@ -1090,7 +1566,9 @@ impl Secure {
             ui.add_space(6.0);
             return;
         }
+        let away = self.side == Side::Person && !self.there;
         let problem = self.problem(&self.draft, MOST);
+        let problem = problem.or_else(|| away.then(|| "The other app is not connected".into()));
         let empty = self.draft.trim().is_empty();
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1109,6 +1587,11 @@ impl Secure {
         });
         ui.add_space(6.0);
     }
+}
+
+/// A number nobody has had before. Small enough for every reader of JSON, with room to count on.
+fn any() -> u64 {
+    line::random().map_or(1, |b: [u8; 8]| u64::from_le_bytes(b) >> 12)
 }
 
 /// Only an example, as is `number`: the real one holds a secret and which key the one who invites has.
@@ -1266,7 +1749,7 @@ mod tests {
 
     fn secure() -> Secure {
         let mut s = Secure::new(&egui::Context::default(), None, String::new());
-        s.side = Side::Practice;
+        s.practice();
         s
     }
 
@@ -1358,6 +1841,98 @@ mod tests {
         said(&mut s, What::Send(Out::Accept((true, 1), 1)), "VERDICT: OK");
         deliver(&mut s);
         assert_eq!(s.deals.get((true, 1)).unwrap().state, State::Approved);
+    }
+
+    /// Lets both go on until it is so.
+    fn until(a: &mut Secure, b: &mut Secure, so: impl Fn(&Secure, &Secure) -> bool) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !so(a, b) {
+            assert!(Instant::now() < end, "{:?} {:?}", a.trouble, b.trouble);
+            a.tick();
+            b.tick();
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn at_home(dir: &Path) -> Secure {
+        let mut s = Secure::new(&egui::Context::default(), Some(dir), String::new());
+        s.switch(true);
+        s
+    }
+
+    /// Two that have met, each with a folder of its own.
+    fn met(a: &Path, b: &Path) -> (Secure, Secure) {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let (mut a, mut b) = (at_home(a), at_home(b));
+        (a.address, a.port) = ("127.0.0.1".into(), port.to_string());
+        a.invite();
+        let Side::Invites(code, _) = a.side.clone() else { panic!("no invitation") };
+        thread::sleep(Duration::from_millis(200));
+        b.accept(&code);
+        until(&mut a, &mut b, |a, b| matches!((&a.side, &b.side), (Side::Agree(x, _), Side::Agree(y, _)) if x == y));
+        (a, b)
+    }
+
+    #[test]
+    fn two_apps_meet_only_if_both_owners_say_yes() {
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut a, mut b) = met(one.path(), two.path());
+        a.agree();
+        // Before the other owner has said yes nothing counts, whatever that app sends.
+        a.line.as_ref().unwrap().say(json!({"t": "hello", "run": 5, "heard": 0}));
+        until(&mut a, &mut b, |_, b| b.side == Side::Nobody);
+        assert!(b.deals.all.is_empty() && b.peer.is_none());
+        until(&mut a, &mut b, |a, _| a.side == Side::Nobody);
+        // The numbers are different.
+        let (mut a, mut b) = met(one.path(), two.path());
+        a.agree();
+        b.forget(None);
+        until(&mut a, &mut b, |a, _| a.side == Side::Nobody);
+        assert!(at_home(one.path()).peer.is_none() && at_home(two.path()).peer.is_none());
+    }
+
+    #[test]
+    fn requests_go_from_app_to_app_and_survive_a_broken_line() {
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut a, mut b) = met(one.path(), two.path());
+        a.agree();
+        b.agree();
+        until(&mut a, &mut b, |a, b| a.there && b.there);
+        said(&mut a, What::Send(Out::Ask("make a \"file\"".into())), "VERDICT: OK");
+        until(&mut a, &mut b, |_, b| b.waiting() == 1);
+        let key = b.deals.all[0].key;
+        assert_eq!(b.deals.all[0].text, "make a \"file\"");
+        said(&mut b, What::Send(Out::Conditions(key, 1, "only one".into())), "VERDICT: OK");
+        until(&mut a, &mut b, |a, _| a.waiting() == 1);
+        // It breaks off, and the answer is given meanwhile.
+        a.line.as_ref().unwrap().hang_up();
+        until(&mut a, &mut b, |a, b| !a.there && !b.there);
+        said(&mut a, What::Send(Out::Accept((true, key.1), 1)), "VERDICT: OK");
+        until(&mut a, &mut b, |a, b| a.there && b.there && b.waiting() == 1);
+        until(&mut a, &mut b, |a, _| a.outbox.is_empty());
+        said(&mut b, What::Start(key, 2), "VERDICT: OK");
+        let task = b.task().unwrap();
+        assert!(task.text.contains("1. only one") && !task.practice);
+        b.started(&task, Ok(()));
+        until(&mut a, &mut b, |a, _| a.deals.all[0].state == State::Approved);
+
+        // One of the apps is closed and opened again: they find each other, and what was open is over.
+        said(&mut a, What::Send(Out::Ask("another".into())), "VERDICT: OK");
+        until(&mut a, &mut b, |_, b| b.waiting() == 1);
+        drop(a);
+        let mut a = at_home(one.path());
+        assert!(a.side == Side::Person && a.deals.all.is_empty());
+        until(&mut a, &mut b, |a, b| a.there && b.there && b.waiting() == 0);
+        assert_eq!(b.deals.all[1].state, State::Over);
+        said(&mut a, What::Send(Out::Ask("a new one".into())), "VERDICT: OK");
+        until(&mut a, &mut b, |_, b| b.waiting() == 1);
+        // The key can't be read in the file, and is gone when the owner ends it.
+        let kept = std::fs::read(one.path().join("secure.bin")).unwrap();
+        assert!(!String::from_utf8_lossy(&kept).contains("own"));
+        b.end();
+        until(&mut a, &mut b, |a, _| a.side == Side::Nobody);
+        assert!(a.trouble.is_some());
+        assert!(at_home(one.path()).peer.is_none() && at_home(two.path()).peer.is_none());
     }
 
     #[test]

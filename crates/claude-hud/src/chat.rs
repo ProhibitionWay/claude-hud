@@ -864,6 +864,10 @@ impl Chat {
         if v["type"] == "system" && v["subtype"] == "compact_boundary" {
             return self.note(COMPACTED, false);
         }
+        // Claude calls it an interruption by the user, but it ended together with the app.
+        if v["interruptedByShutdown"] == true {
+            return self.note("Claude ended here in the middle of its work", false);
+        }
         if v["type"] == "user" || v["type"] == "assistant" {
             self.apply(Event::parse(line));
         }

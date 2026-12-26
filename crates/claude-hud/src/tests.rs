@@ -5565,6 +5565,116 @@ fn a_new_version_takes_over() {
     keeper.join().unwrap();
 }
 
+/// After long work by itself nothing the owner said is in memory, and it was ended with the window, with what ran in its background.
+#[test]
+fn a_conversation_without_the_owners_words_in_memory_outlives_the_window() {
+    let (dir, (host, keeper)) = (tempfile::tempdir().unwrap(), keeper("trimmed"));
+    let start =
+        || Start { exe: answering(dir.path()), cwd: dir.path().into(), host: Some(host.clone()), ..Start::default() };
+    let mut w = window(start());
+    w.state_mut().say("work".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    let pid = w.state().session.as_ref().unwrap().pid();
+    let chat = &mut w.state_mut().chat;
+    chat.items.retain(|i| !matches!(i, Item::User { .. }));
+    chat.earlier = true;
+    leave(w, &host);
+    assert!(host.list().len() == 1 && claude_link::is_running(pid));
+
+    // One in which nothing was said is still not worth it.
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
+    wait(&mut w, |a| answers(&a.chat).len() == 1);
+    let key = w.state().pane.open[0].key;
+    w.state_mut().close_now(key);
+    leave(w, &host);
+    let mut w = window(start());
+    wait(&mut w, |a| a.session.is_some());
+    leave(w, &host);
+    let end = Instant::now() + Duration::from_secs(10);
+    while !host.list().is_empty() {
+        assert!(Instant::now() < end, "{:?}", host.list());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    keeper.join().unwrap();
+}
+
+/// The keeper did not hold it, so it is read from its file. The app was the reason, so nobody has to click "Continue".
+#[test]
+fn auto_run_goes_on_by_itself_after_a_new_version_but_only_where_it_was_at_work() {
+    let user = |text: &str| json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":text}]}});
+    let claude = |text: &str| json!({"type":"assistant","message":{"id":"a","content":[{"type":"text","text":text}]}});
+    let with = |mut v: serde_json::Value, key: &str| {
+        v[key] = json!(true);
+        v
+    };
+    let stop = || user("[Request interrupted by user for tool use]");
+    let ended = "<task-notification><summary>It didn't finish</summary></task-notification>";
+    let hour = Duration::from_secs(3600);
+    let (run, new, now) = (Mode::Run, true, Duration::ZERO);
+    let cases = [
+        ("at work", run, new, now, vec![claude("The test runs.")], true),
+        ("not begun yet", run, new, now, vec![], true),
+        ("its test ended", run, new, now, vec![claude("The test runs."), user(ended)], true),
+        ("ended with the app", run, new, now, vec![claude("I look."), with(stop(), "interruptedByShutdown")], true),
+        ("stopped by the owner", run, new, now, vec![claude("I look."), with(stop(), "interruptedByCancel")], false),
+        ("done", run, new, now, vec![claude("Built.\n\nAUTO-RUN DONE")], false),
+        ("done, then news", run, new, now, vec![claude("AUTO-RUN DONE"), user(ended)], false),
+        ("waits", run, new, now, vec![claude("AUTO-RUN WAITING: for a try")], false),
+        ("another mode", Mode::Compact, new, now, vec![claude("The test runs.")], false),
+        ("off", Mode::Off, new, now, vec![claude("The test runs.")], false),
+        ("opened by the owner", run, false, now, vec![claude("The test runs.")], false),
+        ("long ago", run, new, 3 * hour, vec![claude("The test runs.")], false),
+    ];
+    // Not the one on screen: it has to start without a click on its tab.
+    for (what, mode, new, ago, lines, goes_on) in cases {
+        let (dir, [front, project]) = folders(["front", "project"]);
+        history::ELSEWHERE.set(Some(dir.path().join("home")));
+        let name: String =
+            project.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let folder = dir.path().join("home/projects").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        let lines: Vec<_> = std::iter::once(user("Build it")).chain(lines).map(|l| l.to_string()).collect();
+        let file = folder.join("talk.jsonl");
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        let file = std::fs::File::options().write(true).open(file).unwrap();
+        file.set_modified(std::time::SystemTime::now() - ago).unwrap();
+        drop(file);
+        let store = Store(Some(dir.path().join("kept")));
+        store.keep_project(&project, &Choices { auto: Some(mode), ..Choices::default() }).unwrap();
+        let last = Kept { projects: vec![(front, None), (project.clone(), Some("talk".into()))], ..Kept::default() };
+        let again = new.then(Again::default);
+        let start = Start { exe: answering(dir.path()), store, again, ..Start::default() };
+        let mut w = windows(start, Restart::Conversations, last, None);
+        w.run_steps(12);
+        let at = w.state().pane.open.iter().position(|p| p.cwd == project).unwrap();
+        // Which ones start at once is part of it.
+        let by_itself = w.state().pane.open[at].app.is_some();
+        assert_eq!(by_itself, new && mode == Mode::Run && ago < hour, "{what}");
+        let key = w.state().pane.open[at].key;
+        w.state_mut().go(key);
+        wait(&mut w, |a| a.session.is_some());
+        if goes_on {
+            wait(&mut w, |a| !answers(&a.chat).is_empty());
+            let told = notes(&w.state().chat).iter().filter(|n| n.starts_with("The app went over")).count();
+            assert_eq!((told, w.state().chat.auto.stands()), (1, false), "{what}");
+        } else {
+            let until = Instant::now() + Duration::from_millis(1200);
+            while Instant::now() < until {
+                w.run_steps(2);
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(
+                answers(&w.state().chat).is_empty() && !w.state().chat.busy,
+                "{what}: {:?}",
+                notes(&w.state().chat)
+            );
+        }
+        w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+        drop(w);
+        history::ELSEWHERE.set(None);
+    }
+}
+
 /// The app comes back and there is also a newer Claude. Until all is told again a conversation at work looks idle, and was ended.
 #[test]
 fn a_newer_claude_waits_until_a_conversation_at_work_is_back() {

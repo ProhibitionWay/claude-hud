@@ -21,6 +21,7 @@ git log --oneline HEAD..origin/main
 ## What is new since v0.29.0
 
 - v0.55.0: a page for the first start without Claude or without a login (`setup.rs`): Anthropic's installer and `claude auth login` in a terminal on it. Only a clear `"loggedIn": false` opens it. `--setup` shows it for a picture.
+- v0.55.0 has your Live Queue commits up to 4f7f557, unchanged.
 - v0.54.0: your nine commits of 2026-12-25, unchanged. "Park questions" stays off at first; ProhibitionWay wants it as a setting, as it is.
 - v0.53.0: a message can get a time (`timed.rs`, the clock button left of the microphone): the app sends it into its conversation, on screen or not.
 - v0.52.0: a panel at the right with all pictures of the conversation.

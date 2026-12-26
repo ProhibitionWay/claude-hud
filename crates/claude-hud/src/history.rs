@@ -1,6 +1,7 @@
 //! Reads the sessions Claude saved in `~/.claude/projects`. Read only.
 
-use crate::chat::Chat;
+use crate::chat::{self, Chat, Item};
+use claude_link::{Block, Event, keep::Keep};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -20,7 +21,17 @@ pub struct Saved {
     pub open_elsewhere: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// In place of the folder of the real Claude, for what this thread asks.
+    pub static ELSEWHERE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 fn claude_dir() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = ELSEWHERE.with_borrow(Clone::clone) {
+        return Some(dir);
+    }
     std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| Some(std::env::home_dir()?.join(".claude")))
 }
 
@@ -122,12 +133,14 @@ fn folders(dir: &Path) -> Vec<(SystemTime, PathBuf, Files)> {
     fs::read_dir(dir).into_iter().flatten().flatten().filter_map(one).collect()
 }
 
+/// All of it.
+#[cfg(test)]
 pub fn load(file: &Path) -> std::io::Result<Chat> {
-    load_until(file, u64::MAX, None)
+    load_until(file, u64::MAX, None, Keep::ALL)
 }
 
-/// As it was when the file had this size. `leaf`: the owner had gone back to this line then.
-pub fn load_until(file: &Path, bytes: u64, leaf: Option<&str>) -> std::io::Result<Chat> {
+/// As it was when the file had this size, without what is older than `keep`. `leaf`: the owner had gone back to this line then.
+pub fn load_until(file: &Path, bytes: u64, leaf: Option<&str>, keep: Keep) -> std::io::Result<Chat> {
     let mut chat = Chat::default();
     let (mut links, mut size) = (links(file)?, 0);
     let mut end = usize::MAX;
@@ -142,11 +155,61 @@ pub fn load_until(file: &Path, bytes: u64, leaf: Option<&str>) -> std::io::Resul
     each_line(file, |n, line| {
         if n < end && !dropped.contains(&n) {
             chat.apply_saved(line);
+            // At once, so that a long one never is in memory as a whole.
+            if line.contains("compact_boundary") && chat.too_long(keep) {
+                chat.trim(keep);
+            }
         }
     })?;
     // They ended with the process that had them.
     chat.timers.clear();
     Ok(chat)
+}
+
+/// What was said before the part that is in memory, which has `shown` compactions: `more` compactions of it, 0: all. With it
+/// whether there is still more before that.
+pub fn before_that(file: &Path, leaf: Option<&str>, shown: usize, more: usize) -> std::io::Result<(Vec<Item>, bool)> {
+    let text = if more == 0 { 0 } else { shown + more };
+    let mut chat = load_until(file, u64::MAX, leaf, Keep { text, pictures: 0 })?;
+    let at = chat.compactions();
+    chat.items.truncate(at.len().checked_sub(shown).and_then(|n| at.get(n)).copied().unwrap_or_default());
+    Ok((chat.items, chat.earlier))
+}
+
+/// The pictures of these items: by the id of the tool, and by the id and the text of a message.
+pub fn pictures(file: &Path, wanted: &HashSet<String>) -> std::io::Result<HashMap<String, Vec<String>>> {
+    let mut found: HashMap<String, Vec<String>> = HashMap::new();
+    let mut put = |name: &str, data: Vec<String>| {
+        if wanted.contains(name) && !data.is_empty() {
+            found.insert(name.to_owned(), data);
+        }
+    };
+    let images = |blocks: &[Value]| blocks.iter().filter_map(chat::image).map(str::to_owned).collect::<Vec<_>>();
+    each_line(file, |_, line| {
+        if !line.contains("\"image\"") {
+            return;
+        }
+        let v: Value = serde_json::from_str(line).unwrap_or_default();
+        // One that was sent while Claude was at work.
+        let queued = &v["attachment"];
+        if let Some(blocks) = queued["prompt"].as_array() {
+            return put(queued["source_uuid"].as_str().unwrap_or_default(), images(blocks));
+        }
+        let Event::User { blocks, uuid, .. } = Event::parse(line) else { return };
+        let content = v["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let sent = images(content);
+        for b in &blocks {
+            match b {
+                Block::ToolResult(r) => {
+                    put(&r.tool_use_id, images(r.content.as_array().map(Vec::as_slice).unwrap_or_default()));
+                }
+                Block::Text(text) => put(text, sent.clone()),
+                _ => {}
+            }
+        }
+        put(uuid.as_deref().unwrap_or_default(), sent);
+    })?;
+    Ok(found)
 }
 
 fn each_line(file: &Path, mut each: impl FnMut(usize, &str)) -> std::io::Result<()> {

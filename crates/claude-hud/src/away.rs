@@ -34,6 +34,11 @@ pub struct Line {
 }
 
 impl Seen {
+    /// So many items came before the others, or went from there.
+    pub fn moved(&mut self, by: isize) {
+        self.items = self.items.saturating_add_signed(by);
+    }
+
     pub fn now(generation: u64, chat: &Chat) -> Seen {
         Seen { at: Instant::now(), generation, items: chat.items.len() }
     }

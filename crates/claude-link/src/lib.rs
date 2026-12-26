@@ -10,6 +10,7 @@ pub mod console;
 mod event;
 mod job;
 mod judge;
+pub mod keep;
 pub mod keeper;
 mod link;
 pub mod pipe;

@@ -6,9 +6,14 @@ use crate::{
     shell::{self, Output},
     timers::Timers,
 };
-use claude_link::{Ask, Block, Event, ToolResult, request};
+use claude_link::{
+    Ask, Block, Event, ToolResult,
+    keep::{DROPPED, Keep, NOT_LOADED},
+    request,
+};
 use serde_json::{Value, json};
 use std::{
+    collections::{HashMap, HashSet},
     path::PathBuf,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -175,6 +180,16 @@ pub struct Chat {
     pub limits: Vec<Limit>,
     pub auto: Auto,
     pub clock: Clock,
+    /// What came before the first item is not in memory, only in the file.
+    pub earlier: bool,
+    /// The first thing the owner said, once that is not in memory any more.
+    pub first: Option<String>,
+    /// Claude has set a timer there.
+    pub timer_before: bool,
+    /// So many compactions were there when the owner had older parts shown: they stay until the next one.
+    pub opened: usize,
+    /// After so many compactions it was looked through last, and for what.
+    pub trimmed: Option<(usize, Keep)>,
 }
 
 /// Since when Claude is at what it does now: each action has its own time, not that of the whole turn.
@@ -211,6 +226,89 @@ pub fn outcome(t: &Tool) -> Outcome {
 }
 
 impl Chat {
+    /// Where Claude has compacted the conversation, as far as it is in memory.
+    pub fn compactions(&self) -> Vec<usize> {
+        let is = |i: &Item| matches!(i, Item::Note { text, .. } if text == COMPACTED);
+        self.items.iter().enumerate().filter(|(_, i)| is(i)).map(|(n, _)| n).collect()
+    }
+
+    /// Whether `trim` has something to do.
+    pub fn too_long(&self, keep: Keep) -> bool {
+        let at = self.compactions();
+        at.len() > self.opened && self.trimmed != Some((at.len(), keep)) && keep.cuts(&at).1 > 0
+    }
+
+    /// Takes what is older than `keep` out of memory. Gives how many items went.
+    pub fn trim(&mut self, keep: Keep) -> usize {
+        let at = self.compactions();
+        let (text, pictures) = keep.cuts(&at);
+        let runs = |i: &Item| matches!(i, Item::Shell(s) if s.output.is_none());
+        if self.items[..text].iter().any(runs) {
+            return 0;
+        }
+        self.opened = 0;
+        self.items[text..pictures].iter_mut().for_each(without_pictures);
+        if text > 0 {
+            self.first = self.said_first();
+            self.timer_before |= self.items[..text].iter().any(sets_timer);
+            let old: Vec<Item> = self.items.drain(..text).collect();
+            // Claude still has to hear of these.
+            let shells = old.iter().filter_map(|i| if let Item::Shell(s) = i { Some(s) } else { None });
+            let unsent =
+                shells.filter(|s| !s.sent).filter_map(|s| Some(shell::written(&s.command, s.output.as_ref()?)));
+            self.owed.extend(unsent);
+            self.items.shrink_to_fit();
+            self.earlier = true;
+        }
+        self.trimmed = Some((self.compactions().len(), keep));
+        text
+    }
+
+    /// The first thing the owner said.
+    pub fn said_first(&self) -> Option<String> {
+        let said = |i: &Item| match i {
+            Item::User { text, .. } => {
+                text.lines().next().filter(|t| !t.is_empty()).map(|t| t.chars().take(80).collect())
+            }
+            _ => None,
+        };
+        self.first.clone().or_else(|| self.items.iter().find_map(said))
+    }
+
+    /// Older items from the file, before those that are here. `more`: there are still others before them.
+    pub fn put_before(&mut self, mut older: Vec<Item>, more: bool) {
+        older.append(&mut self.items);
+        self.items = older;
+        self.earlier = more;
+        self.opened = self.compactions().len();
+    }
+
+    /// The items with pictures that are not in memory, as `history::pictures` finds them.
+    pub fn not_loaded(&self) -> HashSet<String> {
+        self.items.iter().filter(|i| pictures_in(i).any(|p| p == NOT_LOADED)).flat_map(names).collect()
+    }
+
+    /// They are back. One that is not in the file can't be shown.
+    pub fn fill(&mut self, mut found: HashMap<String, Vec<String>>) {
+        for i in &mut self.items {
+            let mut there = names(i).find_map(|n| found.remove(&n)).unwrap_or_default().into_iter();
+            // By their place: all that this item has are in the file.
+            each_picture(i, |p| {
+                let data = there.next();
+                if p == NOT_LOADED {
+                    *p = data.unwrap_or_default();
+                }
+            });
+        }
+        self.opened = self.compactions().len();
+    }
+
+    /// It is another conversation now.
+    fn begins(&mut self) {
+        (self.earlier, self.first, self.timer_before) = (false, None, false);
+        (self.opened, self.trimmed) = (0, None);
+    }
+
     pub fn note(&mut self, text: impl Into<String>, error: bool) {
         self.items.push(Item::Note { text: text.into(), error });
     }
@@ -309,13 +407,12 @@ impl Chat {
     /// Nothing would be lost if this Claude process ended now and another one went on.
     pub fn idle(&self) -> bool {
         // Its timers live in the process.
-        let timer =
-            |i: &Item| matches!(i, Item::Tool(t) if ["CronCreate", "ScheduleWakeup"].contains(&t.name.as_str()));
         !self.busy
+            && !self.timer_before
             && self.auto.waits().is_none()
             && self.asks.is_empty()
             && self.tasks.is_empty()
-            && !self.items.iter().any(timer)
+            && !self.items.iter().any(sets_timer)
     }
 
     /// The uuid and text of a message the conversation can go back to: Claude is idle, and has read and not compacted it.
@@ -676,9 +773,16 @@ impl Chat {
                 let clear = |i: &Item| matches!(i, Item::User { text, .. } if ["/clear", "/reset", "/new"].iter().any(|c| text.starts_with(c)));
                 let old = self.items.iter().rposition(clear).unwrap_or(self.items.len());
                 self.items.drain(..old);
+                self.begins();
                 self.suggestion = None;
                 self.live_text.clear();
                 self.live_thinking.clear();
+            }
+            // The keeper has taken out what was before.
+            Event::Unknown(v) if v["type"] == DROPPED => {
+                self.timer_before |= self.items.iter().any(sets_timer);
+                self.items.clear();
+                (self.earlier, self.trimmed) = (true, None);
             }
             // Steps of a message that carries our own id.
             Event::Unknown(v) if v["type"] == "command_lifecycle" => {
@@ -855,8 +959,62 @@ impl Chat {
     }
 }
 
+/// Its timers live in the process.
+fn sets_timer(i: &Item) -> bool {
+    matches!(i, Item::Tool(t) if ["CronCreate", "ScheduleWakeup"].contains(&t.name.as_str()))
+}
+
+/// What tells an item with pictures from others, here and in the file, the surest first.
+fn names(i: &Item) -> impl Iterator<Item = String> + use<> {
+    let (first, then) = match i {
+        Item::Tool(t) => (Some(t.id.clone()), None),
+        Item::User { text, uuid, .. } => (uuid.clone(), Some(text.clone())),
+        _ => (None, None),
+    };
+    first.into_iter().chain(then).filter(|n| !n.is_empty())
+}
+
+fn pictures_in(i: &Item) -> impl Iterator<Item = &str> {
+    let (sent, tool) = match i {
+        Item::User { pictures, .. } => (Some(pictures), None),
+        Item::Tool(t) => (None, Some(t)),
+        _ => (None, None),
+    };
+    let shown = tool.into_iter().flat_map(|t| looked_at(t).map(|p| p.0));
+    sent.into_iter().flatten().map(String::as_str).chain(shown)
+}
+
+/// So many pictures are shown only on a click, because they are not in memory.
+pub fn not_loaded(items: &[Item]) -> usize {
+    items.iter().flat_map(pictures_in).filter(|p| *p == NOT_LOADED).count()
+}
+
+fn each_picture(i: &mut Item, mut each: impl FnMut(&mut String)) {
+    match i {
+        Item::User { pictures, .. } => pictures.iter_mut().for_each(each),
+        Item::Tool(Tool { result: Some(r), .. }) => {
+            let blocks = r.content.as_array_mut().into_iter().flatten();
+            for b in blocks.filter(|b| b["type"] == "image") {
+                if let Some(Value::String(data)) = b.get_mut("source").and_then(|s| s.get_mut("data")) {
+                    each(data);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn without_pictures(i: &mut Item) {
+    each_picture(i, |p| {
+        // One that is only linked has none.
+        if !p.is_empty() {
+            *p = NOT_LOADED.into();
+        }
+    });
+}
+
 /// The data of an image block, base64. One that is only linked has an empty text.
-fn image(block: &Value) -> Option<&str> {
+pub fn image(block: &Value) -> Option<&str> {
     (block["type"] == "image").then(|| block["source"]["data"].as_str().unwrap_or_default())
 }
 

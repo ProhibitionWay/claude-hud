@@ -8923,3 +8923,190 @@ fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
     assert!(live.empty && !live.hidden && live.times == crate::live::Times::Wait, "{live:?}");
     assert_eq!((live.ranks.len(), kept().as_str()), (2, "cab"));
 }
+
+/// A saved conversation with so many compactions: a message with a picture, one that Claude looked at and an answer in each part.
+fn long_talk(compactions: usize) -> Vec<String> {
+    let image = |n: usize, what: &str| {
+        let data = format!("{what}{n}");
+        json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}})
+    };
+    let mut lines = Vec::new();
+    let (mut last, mut id) = (serde_json::Value::Null, 0);
+    let mut add = |mut v: serde_json::Value| {
+        id += 1;
+        (v["uuid"], v["parentUuid"]) = (json!(format!("u{id}")), last.clone());
+        last = v["uuid"].clone();
+        lines.push(v.to_string());
+    };
+    for n in 0..=compactions {
+        if n > 0 {
+            add(json!({"type":"system","subtype":"compact_boundary"}));
+            add(json!({"type":"user","isCompactSummary":true,"message":{"role":"user","content":"All of it, short."}}));
+        }
+        let said = json!([{"type":"text","text":format!("question {n}")}, image(n, "sent")]);
+        add(json!({"type":"user","message":{"role":"user","content":said}}));
+        let used = json!({"type":"tool_use","id":format!("t{n}"),"name":"Read","input":{"file_path":"C:/a.png"}});
+        add(json!({"type":"assistant","message":{"id":format!("m{n}"),"content":[used]}}));
+        let result = json!({"type":"tool_result","tool_use_id":format!("t{n}"),"content":[image(n, "seen")]});
+        add(json!({"type":"user","message":{"role":"user","content":[result]}}));
+        let text = json!({"type":"text","text":format!("answer {n}")});
+        add(json!({"type":"assistant","message":{"id":format!("a{n}"),"content":[text]}}));
+    }
+    lines
+}
+
+/// What the items say, with their pictures.
+fn told(items: &[Item]) -> Vec<String> {
+    let one = |i: &Item| match i {
+        Item::User { text, pictures, .. } => format!("{text} {}", pictures.join(",")),
+        Item::Tool(t) => crate::chat::looked_at(t).map(|p| p.0.to_owned()).collect(),
+        Item::Text(text) | Item::Note { text, .. } => text.clone(),
+        _ => "?".into(),
+    };
+    items.iter().map(one).collect()
+}
+
+#[test]
+fn old_parts_of_a_conversation_leave_the_memory_and_come_back_from_the_file() {
+    use claude_link::keep::{Keep, NOT_LOADED};
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("s.jsonl");
+    std::fs::write(&file, long_talk(5).join("\n")).unwrap();
+    let all = told(&history::load(&file).unwrap().items);
+    assert_eq!(all.len(), 6 * 3 + 5);
+    let keep = Keep { text: 3, pictures: 1 };
+    let mut chat = history::load_until(&file, u64::MAX, None, keep).unwrap();
+    assert!(chat.earlier && chat.compactions().len() == 3);
+    assert_eq!(chat.title(), "question 0", "its name stays");
+    let first = all.len() - 3 * 4;
+    let now = told(&chat.items);
+    assert_eq!(now.len(), 12);
+    assert_eq!(now[8..], all[first + 8..], "the newest part is whole");
+    assert_eq!(now[1..3], [format!("question 3 {NOT_LOADED}"), NOT_LOADED.into()]);
+    assert_eq!(crate::chat::not_loaded(&chat.items), 4);
+    // Line by line, as it comes from Claude, it is the same.
+    let mut live = Chat::default();
+    for line in long_talk(5) {
+        live.apply_saved(&line);
+        if live.too_long(keep) {
+            live.trim(keep);
+        }
+    }
+    assert_eq!(told(&live.items), now);
+
+    let found = history::pictures(&file, &chat.not_loaded()).unwrap();
+    chat.fill(found);
+    assert_eq!(told(&chat.items), all[first..]);
+    assert!(!chat.too_long(keep), "they stay until the next compaction");
+    let (older, more) = history::before_that(&file, None, 3, 1).unwrap();
+    assert!(more && told(&older) == all[first - 4..first]);
+    chat.put_before(older, more);
+    let (older, more) = history::before_that(&file, None, 4, 0).unwrap();
+    assert!(!more);
+    chat.put_before(older, more);
+    assert!(told(&chat.items) == all && !chat.earlier && !chat.too_long(keep));
+    chat.apply_saved(&json!({"type":"system","subtype":"compact_boundary"}).to_string());
+    assert!(chat.too_long(keep) && chat.trim(keep) == first + 4);
+    assert!(!chat.too_long(Keep::ALL));
+}
+
+#[test]
+fn what_goes_out_of_memory_is_not_forgotten() {
+    use claude_link::keep::Keep;
+    let keep = Keep { text: 1, pictures: 1 };
+    let boundary = json!({"type":"system","subtype":"compact_boundary"}).to_string();
+    let mut chat = Chat::default();
+    let output = |text: &str| Some(crate::shell::Output { out: text.into(), ..Default::default() });
+    chat.items.push(Item::Shell(crate::chat::Shell { id: 1, command: "dir".into(), output: None, sent: false }));
+    chat.apply_saved(&boundary);
+    assert_eq!(chat.trim(keep), 0, "a command still runs in it");
+    chat.shell_done(1, output("files").unwrap());
+    timer_call("CronCreate", json!({"cron":"* * * * *","prompt":"p"}), json!({"id":"a","recurring":true}))
+        .iter()
+        .for_each(|l| chat.apply(Event::parse(l)));
+    chat.busy = false;
+    chat.apply_saved(&boundary);
+    assert!(!chat.idle() && chat.trim(keep) > 0);
+    assert!(!chat.idle(), "its timer lives in the process");
+    let owed = chat.take_shells();
+    assert!(owed.len() == 1 && owed[0].contains("files"), "Claude still hears of the command: {owed:?}");
+    // The keeper has dropped what was before.
+    let mut chat = Chat::default();
+    chat.apply(Event::parse(&long_talk(0)[0]));
+    chat.apply(Event::parse(&json!({"type": claude_link::keep::DROPPED}).to_string()));
+    assert!(chat.items.is_empty() && chat.earlier);
+    let base = crate::parked::Base { told: json!({"title": "the first"}), ..Default::default() };
+    crate::app::caught_up(&mut chat, false, &base);
+    assert_eq!(chat.title(), "the first");
+    chat.apply(Event::parse(&json!({"type":"conversation_reset"}).to_string()));
+    assert!(!chat.earlier && chat.title() == "Conversation");
+}
+
+#[test]
+fn earlier_messages_are_shown_again_where_the_owner_is() {
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let cwd = dir.path().to_path_buf();
+    let folder: String =
+        cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let folder = home.path().join("projects").join(folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let lines = long_talk(5);
+    std::fs::write(folder.join("talk.jsonl"), lines.join("\n")).unwrap();
+    history::ELSEWHERE.set(Some(home.path().into()));
+    for look in crate::theme::Look::ALL.map(|l| l.0) {
+        let mut w = window(Start { cwd: cwd.clone(), look, ..no_claude() });
+        w.run_steps(12);
+        w.state_mut().chat = Chat { session_id: Some("talk".into()), ..Chat::default() };
+        for line in &lines {
+            w.state_mut().chat.apply_saved(line);
+        }
+        w.run_steps(6);
+        let shown = |w: &Harness<'static, Window>| w.state().chat.compactions().len();
+        assert_eq!(shown(&w), 2, "{look:?}: the rest is out of memory");
+        assert_eq!(told(&w.state().chat.items)[1], "question 4 sent4");
+        // A click, and the part before is there, with what was at the top still in sight.
+        w.state_mut().load_earlier(2);
+        w.run_steps(1);
+        until(&mut w, "the older part", |w| shown(w) == 4);
+        w.run_steps(6);
+        assert_eq!(told(&w.state().chat.items)[1], "question 2 sent2");
+        w.run_steps(6);
+        assert_eq!(shown(&w), 4, "it stays");
+        // All of it, for the search.
+        w.state_mut().search();
+        w.state_mut().find.as_mut().unwrap().text = "question 0".into();
+        w.run_steps(4);
+        w.get_by_label("Earlier messages too").click();
+        w.run_steps(2);
+        until(&mut w, "all of it", |w| shown(w) == 5 && !w.state().chat.earlier);
+        w.run_steps(4);
+        assert!(w.query_by_label("1 of 1").is_some(), "{look:?}: found in the oldest part");
+        assert!(w.query_by_label("Show earlier messages").is_none());
+        // The next compaction takes it out again, but not under the eyes of somebody who searches.
+        w.state_mut().chat.apply_saved(&json!({"type":"system","subtype":"compact_boundary"}).to_string());
+        w.run_steps(3);
+        assert_eq!(shown(&w), 6);
+        w.state_mut().find = None;
+        w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::End);
+        w.run_steps(6);
+        assert_eq!(shown(&w), 2);
+        w.get_by_label("Show earlier messages");
+    }
+    history::ELSEWHERE.set(None);
+}
+
+#[test]
+fn how_much_stays_in_memory_is_a_setting() {
+    let mut w = window(Start { settings: true, ..no_claude() });
+    w.run_steps(12);
+    for (what, chosen) in [("Messages", "Since the last 5 compactions"), ("Pictures", "All of them")] {
+        w.get_by_role_and_label(egui::accesskit::Role::ComboBox, what).scroll_to_me();
+        w.run_steps(4);
+        w.get_by_role_and_label(egui::accesskit::Role::ComboBox, what).click();
+        w.run_steps(4);
+        w.get_by_label(chosen).click();
+        w.run_steps(4);
+    }
+    let keep = w.state().start.keep;
+    assert_eq!((keep.text, keep.pictures), (5, 0));
+}

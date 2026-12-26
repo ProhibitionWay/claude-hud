@@ -50,6 +50,7 @@ mod watch;
 mod window;
 
 use app::Start;
+use claude_link::keep::Keep;
 use std::{
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},
@@ -235,6 +236,9 @@ fn main() -> eframe::Result {
             start.no_hold = text("hold_still") == "false";
             start.no_copy = text("copy_selected") == "false";
             start.no_marks = text("marks") == "false";
+            let many = |key: &'static str, first: usize| text(key).parse().unwrap_or(first);
+            let first = Keep::default();
+            start.keep = Keep { text: many("keep_text", first.text), pictures: many("keep_pictures", first.pictures) };
             start.narrow |= text("narrow") == "true";
             start.assets |= text("assets") == "true";
             start.short |= text("short") == "true";

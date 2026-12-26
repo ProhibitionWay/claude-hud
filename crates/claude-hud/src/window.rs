@@ -456,6 +456,7 @@ impl Window {
                 no_hold: base.no_hold,
                 no_copy: base.no_copy,
                 no_marks: base.no_marks,
+                keep: base.keep,
                 ..Shared::default()
             },
             versions: updater.as_ref().map(Updater::known).unwrap_or_default(),
@@ -2255,6 +2256,13 @@ impl Window {
                             goes there.";
                 ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
+                ui.label("Keep in memory of each conversation");
+                keep_many(ui, "Messages", &mut self.shared.keep.text);
+                keep_many(ui, "Pictures", &mut self.shared.keep.pictures);
+                let text = "Older messages and pictures only leave the memory: the files of Claude stay as they are. A button at the top \
+                            of a conversation shows its earlier messages again. Pictures go with their messages at the latest.";
+                ui.label(RichText::new(text).color(theme::dim()));
+                ui.separator();
                 ui.checkbox(&mut self.base.renew, "Restart by itself when a new version of the app is there");
                 let text = if self.base.renew {
                     "At a quiet moment, never over a full-screen program. Claude goes on meanwhile, and your tabs and text come back."
@@ -2684,6 +2692,8 @@ impl eframe::App for Window {
         storage.set_string("hold_still", (!self.shared.no_hold).to_string());
         storage.set_string("copy_selected", (!self.shared.no_copy).to_string());
         storage.set_string("marks", (!self.shared.no_marks).to_string());
+        storage.set_string("keep_text", self.shared.keep.text.to_string());
+        storage.set_string("keep_pictures", self.shared.keep.pictures.to_string());
         storage.set_string("renew", self.base.renew.to_string());
         storage.set_string("self_update", self.base.self_update.to_string());
         storage.set_string("hidden_release", self.releases.written());
@@ -2719,6 +2729,25 @@ impl eframe::App for Window {
             let _ = t.join();
         }
     }
+}
+
+/// How many compactions back something stays in memory. 0: all.
+fn keep_many(ui: &mut Ui, what: &str, value: &mut usize) {
+    let name = |n: usize| match n {
+        0 => "All of them".to_owned(),
+        1 => "Since the last compaction".to_owned(),
+        n => format!("Since the last {n} compactions"),
+    };
+    ui.horizontal(|ui| {
+        let shown = name(*value);
+        let r = egui::ComboBox::from_id_salt(("keep", what)).width(260.0).selected_text(shown).show_ui(ui, |ui| {
+            for n in [1, 2, 3, 5, 10, 0] {
+                ui.selectable_value(value, n, name(n));
+            }
+        });
+        r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, what));
+        ui.label(what);
+    });
 }
 
 /// What the owner is told of timed messages before they close something.

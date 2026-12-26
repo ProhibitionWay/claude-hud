@@ -6,7 +6,7 @@ use crate::{
     table::{self, Part},
     theme,
 };
-use claude_link::{Ask, request};
+use claude_link::{Ask, keep::NOT_LOADED, request};
 use eframe::egui::{self, Color32, Frame, Label, RichText, ScrollArea, Stroke, TextEdit, Ui};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use serde_json::Value;
@@ -33,6 +33,8 @@ pub struct Cache {
     made: u64,
     /// The picture that was clicked, over the whole window.
     large: Option<Large>,
+    /// The owner wants to see pictures that are not in memory.
+    pub wants: bool,
 }
 
 /// Where a picture comes from.
@@ -89,9 +91,11 @@ pub fn assets(items: &[Item]) -> Vec<Asset<'_>> {
     let mut all = Vec::new();
     for item in items {
         match item {
-            Item::User { pictures, .. } => all.extend(pictures.iter().map(|p| Asset::Data(p, None))),
+            Item::User { pictures, .. } => {
+                all.extend(pictures.iter().filter(|p| *p != NOT_LOADED).map(|p| Asset::Data(p, None)));
+            }
             Item::Tool(t) => {
-                all.extend(looked_at(t).map(|(data, path)| Asset::Data(data, path)));
+                all.extend(looked_at(t).filter(|p| p.0 != NOT_LOADED).map(|(data, path)| Asset::Data(data, path)));
                 all.extend(chat::sent(t).into_iter().filter(|p| claude_media::is_picture(p)).map(Asset::File));
             }
             _ => {}
@@ -168,7 +172,14 @@ impl Cache {
         }
         let mut clicked = None;
         ui.horizontal_wrapped(|ui| {
-            for (n, (data, path)) in all.iter().enumerate() {
+            let away = all.iter().filter(|p| p.0 == NOT_LOADED).count();
+            if away > 0 {
+                let text = if away == 1 { "Show the picture".into() } else { format!("Show the {away} pictures") };
+                let about =
+                    "Not in memory, to save it. A click reads the older pictures of this conversation from its file";
+                self.wants |= ui.small_button(text).on_hover_text(about).clicked();
+            }
+            for (n, (data, path)) in all.iter().enumerate().filter(|(_, p)| p.0 != NOT_LOADED) {
                 match self.of_data(ui.ctx(), data) {
                     Some(Some(p)) => {
                         if small(ui, &p, path.as_deref()) {
@@ -181,7 +192,7 @@ impl Cache {
             }
         });
         if let Some(n) = clicked {
-            let small = |d: &str| self.pictures.get(&place(d)).cloned();
+            let small = |d: &str| if d == NOT_LOADED { Some(None) } else { self.pictures.get(&place(d)).cloned() };
             let group = all.iter().map(|(d, path)| (Source::Data((*d).to_owned(), path.clone()), small(d))).collect();
             self.enlarge(ui.ctx(), group, n);
         }
@@ -304,6 +315,11 @@ impl Cache {
         let near = HashMap::from([(before, Some(first))]);
         self.large = Some(Large { all, at: before, near, sizes: HashMap::new(), made: channel() });
         ctx.request_repaint();
+    }
+
+    /// One is over the whole window.
+    pub fn is_large(&self) -> bool {
+        self.large.is_some()
     }
 
     /// The clicked picture, as large as it is or fits. The X, a click beside it or Escape puts it back, and the arrow keys

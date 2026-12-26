@@ -5,7 +5,7 @@ use crate::{
     autorun::{self, Auto, Moment},
     away::{self, Seen},
     changes::{self, Click},
-    chat::{Chat, Detail, Do, Item, Shell, Waiting},
+    chat::{self, Chat, Detail, Do, Item, Shell, Waiting},
     checks, clawd,
     commands::{self, Action},
     find::{self, Find, Scope},
@@ -31,7 +31,8 @@ use crate::{
     watch::{self, Watch},
 };
 use claude_link::{
-    Event, Host, Kept, KeptConsole, Options, Session, State, Updater, dotted, is_remote, parse_version, request,
+    Event, Host, Kept, KeptConsole, Options, Session, State, Updater, dotted, is_remote, keep::Keep, parse_version,
+    request,
 };
 use claude_media::{Attachment, Heard, Problem, Voice};
 use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, Panel, RichText, ScrollArea, Ui};
@@ -223,6 +224,14 @@ enum Msg {
     Shell(u64, shell::Output),
     /// Who tests or builds, and who waits for it.
     Queue(turns::Queue),
+    /// Something of this conversation that was not in memory.
+    Older(u64, std::io::Result<Older>),
+}
+
+enum Older {
+    /// What came before the part with so many compactions, and whether there is more before that.
+    Items(Vec<Item>, bool, usize),
+    Pictures(HashMap<String, Vec<String>>),
 }
 
 /// The list of files for `@` is read again after this.
@@ -303,6 +312,8 @@ pub struct Start {
     pub no_copy: bool,
     /// No strip with the messages of the owner beside the conversation.
     pub no_marks: bool,
+    /// How much of a conversation stays in memory.
+    pub keep: Keep,
     /// Holds the conversations, so that they outlive the window. Without it they end with it.
     pub host: Option<Host>,
     /// The one with admin rights, for projects the owner opens that way. `None`: there is nothing to switch.
@@ -371,6 +382,7 @@ impl Start {
             no_hold: self.no_hold,
             no_copy: self.no_copy,
             no_marks: self.no_marks,
+            keep: self.keep,
             defaults: self.defaults.clone(),
             store: self.store.clone(),
             host: self.host.clone(),
@@ -399,6 +411,7 @@ pub struct Shared {
     pub no_copy: bool,
     /// No strip with the messages of the owner beside the conversation.
     pub no_marks: bool,
+    pub keep: Keep,
     pub hide_refused: bool,
     /// The refused version the owner chose anyway; it stays until the app closes.
     pub trying: Option<PathBuf>,
@@ -541,6 +554,12 @@ pub struct App {
     /// The messages of the owner, each with its place in the conversation, and the one to go to.
     marks: Vec<(usize, f32)>,
     to_mark: Option<usize>,
+    /// The last line of the conversation was in sight.
+    at_end: bool,
+    /// Older parts of the conversation with this number are being read.
+    older: Option<u64>,
+    /// The item whose pictures the owner wants to see.
+    pictures_at: Option<usize>,
     /// The reply that was copied just now, by its first item.
     copied: Option<(usize, Instant)>,
     pub sessions: Vec<Saved>,
@@ -632,10 +651,10 @@ fn end_attached(msg: Msg) {
 }
 
 /// What was in the conversation before its process started.
-fn before(cwd: &std::path::Path, about: &Value) -> Chat {
+fn before(cwd: &std::path::Path, about: &Value, keep: Keep) -> Chat {
     let file = about["id"].as_str().and_then(|id| history::file_of(cwd, id));
     let bytes = about["bytes"].as_u64().unwrap_or_default();
-    let chat = file.and_then(|f| history::load_until(&f, bytes, about["resume_at"].as_str()).ok());
+    let chat = file.and_then(|f| history::load_until(&f, bytes, about["resume_at"].as_str(), keep).ok());
     let mut chat = Chat { busy: false, ..chat.unwrap_or_default() };
     chat.session_id = about["id"].as_str().map(str::to_owned);
     chat.read_waiting(&about["waiting"]);
@@ -649,6 +668,10 @@ fn before(cwd: &std::path::Path, about: &Value) -> Chat {
 /// All that was said before is there.
 pub fn caught_up(chat: &mut Chat, busy: bool, base: &Base) {
     chat.busy = busy;
+    if chat.earlier {
+        // The keeper may have dropped it.
+        chat.first = base.told["title"].as_str().map(str::to_owned).or(chat.first.take());
+    }
     let (tokens, window) = (chat.auto.tokens, chat.auto.window);
     chat.auto = Auto::back(&base.told);
     chat.auto.tokens = tokens.or(chat.auto.tokens);
@@ -752,6 +775,9 @@ impl App {
             held: None,
             marks: Vec::new(),
             to_mark: None,
+            at_end: true,
+            older: None,
+            pictures_at: None,
             copied: None,
             sessions: Vec::new(),
             everywhere: Vec::new(),
@@ -1067,6 +1093,7 @@ impl App {
             no_hold: self.start.no_hold,
             no_copy: self.start.no_copy,
             no_marks: self.start.no_marks,
+            keep: self.start.keep,
             hide_refused: self.hide_refused,
             trying: self.trying.clone(),
         }
@@ -1083,7 +1110,7 @@ impl App {
             self.outdated |= self.session.is_some() && !self.chat.ended;
         }
         (self.start.no_hold, self.start.no_copy) = (now.no_hold, now.no_copy);
-        self.start.no_marks = now.no_marks;
+        (self.start.no_marks, self.start.keep) = (now.no_marks, now.keep);
         self.start.no_away = now.no_away;
         if now.no_away {
             self.away = None;
@@ -1352,7 +1379,9 @@ impl App {
         let Some(find) = &mut self.find else { return };
         find.read(&self.chat.items, self.generation);
         let list = self.start.chat_list;
-        match Panel::top("search").resizable(false).show(ui, |ui| find.bar(ui, list)).inner {
+        let earlier = self.chat.earlier && self.older.is_none();
+        match Panel::top("search").resizable(false).show(ui, |ui| find.bar(ui, list, earlier)).inner {
+            Some(find::Do::Earlier) => self.load_earlier(0),
             Some(find::Do::List) => self.start.chat_list = !list,
             Some(find::Do::Close) => {
                 self.find = None;
@@ -1384,6 +1413,89 @@ impl App {
             self.wants_hit = Some((hit, find.text.trim().to_owned()));
         }
         true
+    }
+
+    /// Takes the old part of each conversation out of memory. On screen only when nobody looks at it.
+    fn keep_short(&mut self) {
+        let keep = self.start.keep;
+        for p in self.parked.iter_mut().filter(|p| p.chat.too_long(keep)) {
+            p.chat.trim(keep);
+        }
+        let looks = !self.at_end || self.select.any() || self.cache.is_large() || self.find.is_some();
+        let moves = self.rewind.is_some() || self.switching.is_some() || self.older.is_some();
+        if (looks || moves) && !self.coming_back || !self.chat.too_long(keep) {
+            return;
+        }
+        let gone = self.chat.trim(keep);
+        self.seen.iter_mut().for_each(|s| s.moved(-(gone as isize)));
+        self.renumbered();
+        self.to_end = true;
+    }
+
+    /// The items stand at other places now, so nothing that is known by their place counts any more.
+    fn renumbered(&mut self) {
+        self.heights.clear();
+        self.marks.clear();
+        self.select.forget();
+        (self.to_mark, self.copied) = (None, None);
+        self.cache = view::Cache::default();
+    }
+
+    /// Reads what is not in memory from the file of the conversation.
+    fn read_older(&mut self, read: impl FnOnce(&Path, Option<&str>) -> std::io::Result<Older> + Send + 'static) {
+        if self.older.is_some() || self.switching.is_some() || self.coming_back {
+            return;
+        }
+        let file = self.chat.session_id.as_ref().and_then(|id| history::file_of(&self.start.cwd, id));
+        let Some(file) = file else {
+            return self.chat.note("The file of this conversation is not there, so nothing older can be shown", true);
+        };
+        self.older = Some(self.generation);
+        let (generation, leaf) = (self.generation, self.resume_at.clone());
+        self.background(move || Msg::Older(generation, read(&file, leaf.as_deref())));
+    }
+
+    /// `more`: so many compactions further back, 0: all.
+    pub fn load_earlier(&mut self, more: usize) {
+        let shown = self.chat.compactions().len();
+        self.read_older(move |file, leaf| {
+            history::before_that(file, leaf, shown, more).map(|(items, more)| Older::Items(items, more, shown))
+        });
+    }
+
+    pub fn load_pictures(&mut self) {
+        let wanted = self.chat.not_loaded();
+        self.read_older(move |file, _| history::pictures(file, &wanted).map(Older::Pictures));
+    }
+
+    fn older_there(&mut self, older: std::io::Result<Older>) {
+        self.older = None;
+        match older {
+            Err(e) => self.chat.note(format!("The older part could not be read: {e}"), true),
+            // Going back in the conversation counts in items.
+            Ok(_) if self.rewind.is_some() || self.switching.is_some() => {}
+            Ok(Older::Items(items, more, shown)) => {
+                // Claude has compacted it meanwhile.
+                if shown != self.chat.compactions().len() {
+                    return self.load_earlier(self.start.keep.text);
+                }
+                let new = items.len();
+                self.chat.put_before(items, more);
+                self.seen.iter_mut().for_each(|s| s.moved(new as isize));
+                self.renumbered();
+                match &mut self.find {
+                    Some(find) => find.again(),
+                    // What the owner had before them stays there.
+                    None => (self.to_mark, self.to_end) = (Some(new), false),
+                }
+            }
+            Ok(Older::Pictures(found)) => {
+                self.chat.fill(found);
+                let at = self.pictures_at.take();
+                self.renumbered();
+                (self.to_mark, self.to_end) = (at, at.is_none() && self.at_end);
+            }
+        }
     }
 
     /// Whether this conversation is open here: on screen or in the background.
@@ -1478,6 +1590,8 @@ impl App {
         }
         let Some(session) = self.session.take() else { return };
         self.keep_commands();
+        // Nobody looks at the older parts now.
+        self.chat.opened = 0;
         self.parked.push(Parked {
             generation: self.generation,
             exe: self.session_exe.clone(),
@@ -1534,8 +1648,8 @@ impl App {
         self.keep_commands();
         self.chat = chat;
         self.wants().tune(&mut self.chat.auto);
-        self.heights.clear();
-        self.cache = view::Cache::default();
+        self.renumbered();
+        (self.older, self.pictures_at, self.at_end) = (None, None, true);
         self.context = None;
         self.coming_back = false;
         self.base = Base::default();
@@ -1704,8 +1818,10 @@ impl App {
         self.show(Chat::default());
         self.chat.note("Loading…", false);
         self.opening = Some(id.clone());
-        let generation = self.generation;
-        self.background(move || Msg::Loaded(generation, id, history::load(&file).map(Box::new)));
+        let (generation, keep) = (self.generation, self.start.keep);
+        self.background(move || {
+            Msg::Loaded(generation, id, history::load_until(&file, u64::MAX, None, keep).map(Box::new))
+        });
     }
 
     fn launch(&mut self, resume: Option<String>) {
@@ -1835,11 +1951,11 @@ impl App {
                 self.last_generation
             };
             let (tx, ctx, host, cwd) = (self.tx.clone(), self.ctx.clone(), host.clone(), self.start.cwd.clone());
-            let over = self.over.clone();
+            let (over, keep) = (self.over.clone(), self.start.keep);
             self.fetching.push(thread::spawn(move || {
                 let told = match host.attach(&k.key) {
                     Ok((session, events, kept)) => {
-                        let chat = before(&cwd, &kept.about);
+                        let chat = before(&cwd, &kept.about, keep);
                         let all = Msg::Attached(generation, Box::new(Ok(Attached { session, chat, kept })));
                         if let Err(back) = tx.send(all) {
                             if over.load(Ordering::Relaxed) {
@@ -1880,8 +1996,10 @@ impl App {
     fn read_behind(&mut self, id: String, file: PathBuf) {
         self.reading.push(id.clone());
         self.last_generation += 1;
-        let generation = self.last_generation;
-        self.background(move || Msg::Waits(generation, id, history::load(&file).map(Box::new)));
+        let (generation, keep) = (self.last_generation, self.start.keep);
+        self.background(move || {
+            Msg::Waits(generation, id, history::load_until(&file, u64::MAX, None, keep).map(Box::new))
+        });
     }
 
     /// The conversations at work behind the one on screen, for the next start.
@@ -1944,7 +2062,8 @@ impl App {
         for (session, chat, base, shown) in here.into_iter().chain(parked) {
             let Some(s) = session else { continue };
             let now = json!({"auto": chat.auto.written(), "questions": chat.auto.beside(), "shown": shown, "id": base.id, "bytes": base.bytes,
-                "resume_at": base.resume_at, "ends": ends, "waiting": chat.waiting_written()});
+                "resume_at": base.resume_at, "ends": ends, "waiting": chat.waiting_written(),
+                "keep": self.start.keep.written(), "title": chat.said_first()});
             if base.told != now {
                 s.about(&now);
                 base.told = now;
@@ -2111,12 +2230,14 @@ impl App {
                 Msg::Back(g, id, ended) if g == self.generation => self.back(id, ended),
                 Msg::Switched(g) if g == self.generation => self.switched(),
                 Msg::Rewound(g, index, to) if g == self.generation => self.rewound(index, to),
+                Msg::Older(g, older) if g == self.generation => self.older_there(older),
                 Msg::Claude(..)
                 | Msg::Loaded(..)
                 | Msg::Moved(..)
                 | Msg::Back(..)
                 | Msg::Switched(..)
-                | Msg::Rewound(..) => {}
+                | Msg::Rewound(..)
+                | Msg::Older(..) => {}
                 Msg::Changes(cwd, files) => {
                     if let Some(c) = self.changes.as_mut().filter(|_| cwd == self.start.cwd) {
                         c.fill(files);
@@ -2270,7 +2391,13 @@ impl App {
                 }
                 self.info = v;
             }
-            event => self.chat.apply(event),
+            event => {
+                let dropped = matches!(&event, Event::Unknown(v) if v["type"] == claude_link::keep::DROPPED);
+                self.chat.apply(event);
+                if dropped {
+                    self.renumbered();
+                }
+            }
         }
     }
 
@@ -3094,6 +3221,7 @@ impl App {
             return;
         }
         let all = view::assets(&self.chat.items);
+        let (mut older, mut pictures) = (None, false);
         let side = Panel::right("assets").resizable(false).frame(frame).exact_size(wide);
         let close = side.show(ui, |ui| {
             let foot = Panel::bottom("close assets").resizable(false).show_separator_line(false);
@@ -3106,6 +3234,23 @@ impl App {
                     r.on_hover_text("Makes this panel a narrow button at the edge").clicked()
                 },
             );
+            let away = chat::not_loaded(&self.chat.items);
+            if (away > 0 || self.chat.earlier) && self.older.is_none() {
+                let (text, about) = match away {
+                    0 => ("Older ones".to_owned(), "Loads the messages before the first one here, with their pictures"),
+                    n => (
+                        format!("{n} older"),
+                        "Not in memory, to save it. Loads the older pictures of the messages here",
+                    ),
+                };
+                let wide = [ui.available_width(), ui.spacing().interact_size.y];
+                if ui.add_sized(wide, egui::Button::new(text)).on_hover_text(about).clicked() {
+                    match away {
+                        0 => older = Some(self.start.keep.text),
+                        _ => pictures = true,
+                    }
+                }
+            }
             if all.is_empty() {
                 let text = "The pictures of this conversation show up here, the newest at the bottom.";
                 ui.label(RichText::new(text).small().color(theme::dim()));
@@ -3116,6 +3261,11 @@ impl App {
         });
         if close.inner {
             self.assets = false;
+        }
+        if let Some(more) = older {
+            self.load_earlier(more);
+        } else if pictures {
+            self.load_pictures();
         }
     }
 
@@ -4257,6 +4407,7 @@ impl App {
             }
             _ => {}
         }
+        self.at_end = now > end - 1.0;
         self.shown_at = shown.inner_rect;
         if !self.start.no_marks {
             let sight = marks::Sight { top: now, height: shown.inner_rect.height(), all: shown.content_size.y };
@@ -4318,15 +4469,16 @@ impl App {
         let jump = self.find.as_mut().and_then(Find::take_jump);
         let (to_mark, origin) = (self.to_mark.take(), ui.cursor().top());
         self.marks.clear();
-        let mut back = None;
+        self.earlier(ui);
+        let (mut back, mut wants) = (None, false);
         for unit in units {
             let top = ui.cursor().top();
             if matches!(self.chat.items[unit.start], Item::User { .. }) {
                 self.marks.push((unit.start, top - origin));
-                if to_mark == Some(unit.start) {
-                    let place = egui::Rect::from_pos(egui::pos2(ui.cursor().left(), top - 2.0));
-                    ui.scroll_to_rect_animation(place, Some(Align::TOP), egui::style::ScrollAnimation::none());
-                }
+            }
+            if to_mark.is_some_and(|m| unit.contains(&m)) {
+                let place = egui::Rect::from_pos(egui::pos2(ui.cursor().left(), top - 2.0));
+                ui.scroll_to_rect_animation(place, Some(Align::TOP), egui::style::ScrollAnimation::none());
             }
             let go = |ui: &Ui, high: f32| {
                 if let Some((_, part)) = jump.filter(|j| unit.contains(&j.0)) {
@@ -4348,6 +4500,9 @@ impl App {
             let mut own = ui.new_child(egui::UiBuilder::new().id_salt(("unit", unit.start)).max_rect(room));
             let start = select::next(ui);
             view::unit(&mut own, &mut self.cache, items, self.start.detail);
+            if std::mem::take(&mut self.cache.wants) {
+                (wants, self.pictures_at) = (true, Some(unit.start));
+            }
             self.select.unit(ui, unit.start, start, room.min);
             let size = egui::vec2(width, own.min_rect().height());
             go(ui, size.y);
@@ -4386,6 +4541,9 @@ impl App {
                 }
             }
         }
+        if wants {
+            self.load_pictures();
+        }
         if let Some(index) = back {
             self.ask_rewind(index);
         }
@@ -4415,6 +4573,21 @@ impl App {
             Item::Text(text) | Item::User { text, .. } => Some(text.clone()),
             _ => None,
         });
+    }
+
+    /// Above the first item: there is more in the file.
+    fn earlier(&mut self, ui: &mut Ui) {
+        if !self.chat.earlier {
+            return;
+        }
+        let loads = self.older.is_some();
+        let text = if loads { "Loading older messages…" } else { "Show earlier messages" };
+        let about =
+            "They are not in memory, to save it. A click reads the part before this from the file of the conversation";
+        if ui.add_enabled(!loads, egui::Button::new(text)).on_hover_text(about).clicked() {
+            self.load_earlier(self.start.keep.text);
+        }
+        ui.add_space(8.0);
     }
 
     /// An empty conversation: where we are, and the ways to go on.
@@ -4550,6 +4723,7 @@ impl App {
         self.look_at_tab();
         self.after_reset();
         self.keep_time();
+        self.keep_short();
         self.tell_keeper();
         if std::mem::take(&mut self.alert) {
             self.start.notify.give(ctx, window);

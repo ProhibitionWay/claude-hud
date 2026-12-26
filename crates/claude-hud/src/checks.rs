@@ -934,13 +934,19 @@ impl Judge {
         let command = input["tool_input"]["command"].as_str()?;
         let folder = input["cwd"].as_str().map_or_else(|| self.project.clone(), PathBuf::from);
         let all = self.store.defaults().unwrap_or_default().checks.turns_also;
-        let start = turns::before(&self.store, &self.project, command, &folder, (&checks.turns_also, &all))?;
-        match (&start.wait, &start.long) {
-            (Some(why), _) => self.log("TURN waits", session, &format!("{}: {why}", start.what)),
-            (None, Some(_)) => self.log("TURN too long", session, &start.what),
-            (None, None) => self.log("TURN", session, &start.what),
+        let note = turns::stopped(&self.store, &self.project, tool, session);
+        if note.is_some() {
+            self.log("TURN stopped", session, "the owner let another project go first");
         }
-        let (held, text) = turns::answer(&self.store, &self.project, tool, &start)?;
+        let start = turns::before(&self.store, &self.project, command, &folder, (&checks.turns_also, &all));
+        match start.as_ref().map(|s| (&s.what, &s.wait, &s.long)) {
+            Some((what, Some(why), _)) => self.log("TURN waits", session, &format!("{what}: {why}")),
+            Some((what, None, Some(_))) => self.log("TURN too long", session, what),
+            Some((what, None, None)) => self.log("TURN", session, what),
+            None => {}
+        }
+        let answer = start.and_then(|s| turns::answer(&self.store, &self.project, tool, &s));
+        let (held, text) = turns::joined(note, answer)?;
         if held { deny(&text) } else { tell("PreToolUse", &text) }
     }
 

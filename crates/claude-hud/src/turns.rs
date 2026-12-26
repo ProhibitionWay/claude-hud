@@ -49,7 +49,7 @@ pub const MEANWHILE: &str = "Waiting for the turn, other work meanwhile";
 /// The limit for a test is told again after so long: a conversation forgets.
 const TOLD: u64 = 2 * 3600;
 type Within = (Option<String>, Option<String>, Option<String>);
-const OTHER: &str = "a program that is no project's";
+pub const OTHER: &str = "a program that is no project's";
 
 fn regex(text: &str) -> Regex {
     Regex::new(&format!("(?i){text}")).expect("our own")
@@ -433,6 +433,15 @@ fn names_folder(line: &str, folder: &str) -> bool {
 /// The projects that have a test or a build running.
 fn busy(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Busy {
     let mut found = Busy::new();
+    for (whose, work, _) in owned(state, programs, now, untouched) {
+        found.entry(whose).or_insert(work);
+    }
+    found
+}
+
+/// The programs of tests and builds: whose each is, and its id.
+fn owned(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Vec<(String, Work, u32)> {
+    let mut found = Vec::new();
     let empty = serde_json::Map::new();
     let read = |v: &Value| Also::read(v.as_str().unwrap_or_default());
     let projects = state["projects"].as_object().unwrap_or(&empty).iter().map(|(p, v)| (p, read(&v["also"])));
@@ -497,7 +506,7 @@ fn busy(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Busy {
             near.max_by_key(|h| h[1].as_u64()).and_then(|h| h[0].as_str().map(str::to_owned))
         };
         let whose = whose.or(folder).or_else(only).or_else(before).unwrap_or_else(|| OTHER.into());
-        found.entry(whose).or_insert(Work { what, since: p.born, kind });
+        found.push((whose, Work { what, since: p.born, kind }, p.pid));
     }
     found
 }
@@ -515,6 +524,10 @@ fn free(q: &Value, live: &Live) -> bool {
 
 /// What runs now, of all that could count.
 fn running(state: &Value, live: &Live) -> Busy {
+    counted(busy(state, &candidates(state), seconds(), clock::untouched().as_secs()), live)
+}
+
+fn candidates(state: &Value) -> Vec<Program> {
     let projects = state["projects"].as_object().into_iter().flatten();
     let also = projects.map(|p| &p.1["also"]).chain([&state["also"]]);
     let also: Vec<Also> = also.map(|a| Also::read(a.as_str().unwrap_or_default())).collect();
@@ -527,8 +540,7 @@ fn running(state: &Value, live: &Live) -> Busy {
             || also.iter().any(|a| a.names(name))
     };
     // The tests must not depend on what this PC does right now.
-    let programs = if cfg!(test) { Vec::new() } else { claude_link::programs(counts) };
-    counted(busy(state, &programs, seconds(), clock::untouched().as_secs()), live)
+    if cfg!(test) { Vec::new() } else { claude_link::programs(counts) }
 }
 
 /// Keeps how long the runs take. A run is what a project started last, or a program nobody told of; it ends when nothing of it is seen.
@@ -621,7 +633,16 @@ fn tidy(state: &mut Value, busy: &mut Busy, now: u64) {
             fresh || busy.contains_key(project)
         });
     }
+    let until = state["kept"]["until"].as_u64();
+    let kept = state["kept"]["project"].as_str().filter(|_| until >= Some(now)).map(str::to_owned);
     if let Some(queue) = state["queue"].as_array_mut() {
+        // One that was stopped for another one keeps its place until that is done: its Claude has to notice first.
+        for q in queue.iter_mut().filter(|q| q["next"] == true && q["waits"] != true) {
+            let held = busy.keys().chain(&kept).any(|p| q["project"] != p.as_str());
+            if held && now < q["asked"].as_u64().unwrap_or(0) + TOLD {
+                q["seen"] = now.into();
+            }
+        }
         let most = |q: &Value| if q["waits"] == true { GONE } else { KEPT };
         queue.retain(|q| now < q["seen"].as_u64().unwrap_or(0) + most(q));
     }
@@ -634,8 +655,11 @@ fn shown(state: &Value, project: &str) -> String {
     state["projects"][project]["shown"].as_str().unwrap_or(project).to_owned()
 }
 
-/// Who comes first of those that wait: a Play-Test if the owner wants that, then the projects as they are ranked.
+/// Who comes first of those that wait: one that was stopped for another one, a Play-Test if the owner wants that, then the projects as they are ranked.
 fn rank(q: &Value, live: &Live) -> i64 {
+    if q["next"] == true {
+        return 1000;
+    }
     let play = live.play_first && Kind::of(q) == Kind::Play;
     let project = q["project"].as_str().and_then(|p| live.ranks.get(p)).copied().unwrap_or(0);
     if play { 10 + project } else { project }
@@ -656,6 +680,9 @@ fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy:
     let mine = kept.as_deref() == Some(project) || goes_on;
     if !over && (mine || others.is_empty() && kept.is_none() && first.is_none()) {
         queue.retain(|q| q["project"] != project);
+        if let Some(stopped) = state["stopped"].as_object_mut() {
+            stopped.remove(project);
+        }
         state["started"][project] = json!({"at": now, "what": what, "kind": kind.name()});
         state["turn"] = json!({"project": project, "since": since.unwrap_or(now)});
         if kept.as_deref() == Some(project) {
@@ -721,15 +748,17 @@ fn turn(state: &mut Value, project: &str, now: u64, mut busy: Busy) -> bool {
         state["quiet"] = Value::Null;
         return false;
     }
+    // The owner said that it is to start now.
+    let chosen = state["kept"]["project"] == project;
     let quiet = state["quiet"].as_u64().unwrap_or(now);
     state["quiet"] = quiet.into();
     // The one that had the turn waits itself: it starts nothing more.
     let last = &state["turn"]["project"];
     let done = state["queue"].as_array().into_iter().flatten().any(|q| q["project"] == *last && q["waits"] == true);
-    if at > 0 || !done && now < quiet + QUIET {
+    if !chosen && (at > 0 || !done && now < quiet + QUIET) {
         return false;
     }
-    let first = state["queue"].as_array_mut().map(|q| q.remove(0)).unwrap_or_default();
+    let first = state["queue"].as_array_mut().map(|q| q.remove(at)).unwrap_or_default();
     state["kept"] = json!({"project": project, "until": now + KEPT, "what": first["what"], "kind": first["kind"]});
     state["quiet"] = Value::Null;
     true
@@ -794,6 +823,10 @@ pub struct Row {
     pub next: bool,
     /// It did not say what it waits for: this is its last task, and it waits as an Auto-Test.
     pub guess: bool,
+    /// Its waiting command runs: it will notice that it is its turn.
+    pub waits: bool,
+    /// It was stopped for another one, and is the next after that.
+    pub stopped: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -806,6 +839,7 @@ pub struct Queue {
 fn queue(state: &mut Value, mut busy: Busy, now: u64) -> Queue {
     tidy(state, &mut busy, now);
     let row = |project: &str, v: &Value, since: Option<u64>| {
+        let (waits, stopped) = (v["waits"] == true, v["next"] == true);
         // Claude can wait without having tried to start something.
         let guess = v["what"].as_str().unwrap_or_default().is_empty();
         // It waits as an Auto-Test does, so that is what it is called, whatever it ran last.
@@ -815,7 +849,7 @@ fn queue(state: &mut Value, mut busy: Busy, now: u64) -> Queue {
         let what = v["what"].as_str().unwrap_or_default().to_owned();
         let kind = if what.is_empty() { None } else { Some(Kind::of(v)) };
         let usual = kind.and_then(|k| usual(state, project, &what, k));
-        Row { project: project.to_owned(), what, kind, since, usual, guess, ..Row::default() }
+        Row { project: project.to_owned(), what, kind, since, usual, guess, waits, stopped, ..Row::default() }
     };
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     let at_work = busy.iter().map(|(project, work)| {
@@ -861,6 +895,122 @@ fn place(state: &mut Value, project: &str, before: Option<&str>) {
     let one = queue.remove(at);
     let to = before.and_then(|b| queue.iter().position(|q| q["project"] == b)).unwrap_or(queue.len());
     queue.insert(to, one);
+}
+
+/// What a test of a project was started from: a shell, but not one that somebody types in.
+fn starter(name: &str, line: &str) -> bool {
+    let line = line.trim();
+    let rest = line.strip_prefix('"').and_then(|l| l.split_once('"')).or_else(|| line.split_once(char::is_whitespace));
+    SHELL.is_match(name) && rest.is_some_and(|r| !r.1.trim().is_empty())
+}
+
+/// The owner wants this one to start now: ends what the others run, and gives it the turn. They are next after it.
+pub fn start_now(store: &Store, project: &str) -> io::Result<()> {
+    let live = store.live();
+    with(store, |state| {
+        let (now, programs) = (seconds(), candidates(state));
+        let mut own = owned(state, &programs, now, clock::untouched().as_secs());
+        own.retain(|(whose, work, _)| whose != project && !(live.free_builds && work.kind == Kind::Compile));
+        let mut busy = running(state, &live);
+        tidy(state, &mut busy, now);
+        busy.remove(project);
+        let waits = |q: &Value| q["project"] == project && q["waits"] == true;
+        if busy.contains_key(OTHER) || !state["queue"].as_array().is_some_and(|q| q.iter().any(waits)) {
+            return;
+        }
+        let mut pids: Vec<u32> = own.iter().map(|o| o.2).collect();
+        // One that has only just been started shows no program yet, only the shell with its script.
+        for project in busy.keys() {
+            let v = &state["started"][project];
+            let (at, what) = (v["at"].as_u64().unwrap_or(0), v["what"].as_str().unwrap_or_default());
+            let new =
+                |p: &&Program| (at..at + 15).contains(&p.born) && p.line.contains(what) && SHELL.is_match(&p.name);
+            pids.extend(programs.iter().filter(|p| what.contains('.') && new(p)).map(|p| p.pid));
+        }
+        claude_link::end(&pids, starter);
+        jump(state, project, &busy, now);
+    })
+}
+
+/// This one gets the turn. Those at work were stopped: they are next, with all of their test before them.
+fn jump(state: &mut Value, project: &str, busy: &Busy, now: u64) {
+    let by = shown(state, project);
+    if !state["stopped"].is_object() {
+        state["stopped"] = json!({});
+    }
+    let mut next: Vec<(String, Value)> = Vec::new();
+    // It was told to start, and had not yet.
+    let kept = state["kept"].take();
+    if let Some(p) = kept["project"].as_str().filter(|p| *p != project && !busy.contains_key(*p)) {
+        next.push((p.to_owned(), json!({"what": kept["what"], "kind": kept["kind"]})));
+    }
+    for (p, work) in busy {
+        let run = [&state["started"][p], &state["runs"][p]].into_iter().find(|v| v["what"].is_string());
+        let one = run.map(|v| json!({"what": v["what"], "kind": v["kind"]}));
+        let one = one.unwrap_or_else(|| json!({"what": work.what, "kind": work.kind.name()}));
+        state["stopped"][p] = json!({"at": now, "what": one["what"], "kind": one["kind"], "by": by, "told": []});
+        // Not a run that tells how long it takes.
+        for key in ["started", "runs"] {
+            if let Some(all) = state[key].as_object_mut() {
+                all.remove(p);
+            }
+        }
+        next.push((p.clone(), one));
+    }
+    let Some(queue) = state["queue"].as_array_mut() else { return };
+    for (p, one) in next.into_iter().rev() {
+        let old = queue.iter().position(|q| q["project"] == p.as_str()).map(|at| queue.remove(at));
+        let waits = old.is_some_and(|o| o["waits"] == true);
+        let new = json!({"project": p, "what": one["what"], "kind": one["kind"], "asked": now, "seen": now, "waits": waits, "next": true});
+        queue.insert(0, new);
+    }
+    if let Some(at) = queue.iter().position(|q| q["project"] == project) {
+        let one = queue.remove(at);
+        let kept = json!({"project": project, "until": now + KEPT, "what": one["what"], "kind": one["kind"]});
+        queue.insert(0, one);
+        state["kept"] = kept;
+    }
+    (state["quiet"], state["turn"]) = (Value::Null, Value::Null);
+}
+
+/// What Claude is told once if the owner stopped a test of its project, in each conversation: only it knows whether that was its own.
+pub fn stopped(store: &Store, project: &Path, tool: &str, session: &str) -> Option<String> {
+    let key = window::plain(project);
+    let new = |state: &Value| {
+        let v = &state["stopped"][&key];
+        let told = v["told"].as_array().is_some_and(|t| t.iter().any(|s| s == session));
+        (v["at"].as_u64().is_some_and(|at| seconds() < at + TOLD) && !told).then(|| v.clone())
+    };
+    // Before every command: without the lock, as there is hardly ever something.
+    let text = fs::read(store.0.as_ref()?.join("checks").join("turns.json")).ok()?;
+    new(&serde_json::from_slice(&text).ok()?)?;
+    let v = with(store, |state| {
+        let v = new(state)?;
+        state["stopped"][&key]["told"].as_array_mut()?.push(session.into());
+        Some(v)
+    });
+    let v = v.ok()??;
+    let at = v["at"].as_u64().and_then(clock::local).map(clock::shown).unwrap_or_default();
+    let (what, by) = (v["what"].as_str().unwrap_or_default(), v["by"].as_str().unwrap_or_default());
+    let about = if store.live().work { MEANWHILE } else { WAITING };
+    Some(format!(
+        "[Taking turns] The user stopped a test of this project on purpose ({what}, at {at}), so that {by} can test first. It did not \
+         fail: don't look for a fault, and don't use its unfinished results. If this conversation did not start it, leave all this alone. If it \
+         did: (1) It was ended by force, so nothing it does at its end was done. Look at once whether it left something changed for the \
+         time of the test (code or settings that it puts back, a lock), and put that right. (2) This project is next in line. If you don't \
+         wait for the turn already, run this in the background, with the description \"{about}\" and a timeout of 7200000: {}\n(3) When \
+         it ends, run the whole test again from the beginning.",
+        command(store, project, tool, Kind::of(&v).word())
+    ))
+}
+
+/// Both texts for Claude in one.
+pub fn joined(note: Option<String>, answer: Option<(bool, String)>) -> Option<(bool, String)> {
+    match (note, answer) {
+        (Some(note), Some((held, text))) => Some((held, format!("{note}\n\n{text}"))),
+        (Some(note), None) => Some((false, note)),
+        (None, answer) => answer,
+    }
 }
 
 /// Keeps what was chosen, and brings those that wait in the new order if there is one.
@@ -1053,8 +1203,10 @@ pub fn hook(home: PathBuf, project: &Path, given: &Value) -> Option<Value> {
     }
     let folder = given["cwd"].as_str().map_or(project, Path::new);
     let line = given["tool_input"]["command"].as_str()?;
-    let start = before(&store, project, line, folder, (&own.turns_also, &defaults.turns_also))?;
-    let (held, why) = answer(&store, project, given["tool_name"].as_str().unwrap_or("Bash"), &start)?;
+    let tool = given["tool_name"].as_str().unwrap_or("Bash");
+    let note = stopped(&store, project, tool, given["session_id"].as_str().unwrap_or_default());
+    let start = before(&store, project, line, folder, (&own.turns_also, &defaults.turns_also));
+    let (held, why) = joined(note, start.and_then(|s| answer(&store, project, tool, &s)))?;
     if !held {
         return Some(json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": why}}));
     }

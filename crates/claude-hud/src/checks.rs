@@ -797,7 +797,14 @@ impl Judge {
         }
         if checks.turns == Some(true) && s["told_turns"] != true && self.files.has_code() {
             s["told_turns"] = true.into();
-            news.push(format!("{TURNS_RULE}{}", turns::command(&self.store, &self.project, "Bash", "test")));
+            let most = self.store.live().at_once();
+            let several = format!("at most {most} projects at a time run");
+            let rule = if most > 1 {
+                TURNS_RULE.replace("only one project at a time runs", &several)
+            } else {
+                TURNS_RULE.into()
+            };
+            news.push(format!("{rule}{}", turns::command(&self.store, &self.project, "Bash", "test")));
         }
         if s != before {
             self.keep(session, &s);

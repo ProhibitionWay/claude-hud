@@ -22,7 +22,7 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
   `run-tests.ps1`, `MyGame*`). With a minus before it: never counts. A program named in a project's own settings is that project's.
 - **Whose program it is:** by the folder in its command, then by who names it, then by who started something in the 10 minutes before.
   If nobody fits, all projects wait for it.
-- **The turn:** first come, first served. A project keeps it while something of it runs. 15 seconds without a test end it (tests have gaps), or none if
+- **The turn:** first come, first served; one project at a time, or as many as the owner allows (below). A project keeps it while something of it runs. 15 seconds without a test end it (tests have gaps), or none if
   the project itself is waiting again; then it
   is kept 5 minutes for the next one. A game that has been open for 4 hours, with nobody at the PC for one, no longer counts.
 - Claude waits with `claude-hud --wait-turn <settings folder> <project> play|test|compile` (the word decides the order, `Kind::word`), a background command, so no tokens. The look after quiet background jobs leaves it out.
@@ -33,7 +33,7 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
   (`took` in `turns.json`), of this project or else of any; without one it says so. A run counts from its start until none of its programs
   has been seen for 30 seconds, and only if somebody looked all the time: the window every 5 seconds while it is drawn, a waiting project every 5.
 - **Kinds:** each line says Auto-Test, Play-Test (a game opened for the owner to try) or Compile. By the name of the script, else by what is in
-  it: one that builds and then tests is a test. More Play-Tests are named in the settings. Without runs of the same task, the estimate is that of
+  it: one that builds and then tests is a test. Without runs of the same task, the estimate is that of
   the project's other tasks of its kind. A project that waits without having said for what waits as an Auto-Test and shows "Auto-Test?"; the text under the mouse names its last task.
 - **The order** (`live.rs`, `queue.json`; Settings of the app, LIVE QUEUE): first come, first served, unless a project has a priority or Play-Tests
   go first. Waiting projects are moved with the arrows, by dragging or with a right click; that holds until the priorities are changed. A
@@ -42,8 +42,12 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
   around them, up to but without their Claude (`claude_link::end`), and gives this project the turn. The stopped one is next, before everything else, and keeps that
   place until its Claude has noticed. That one is told with its next command, once in each conversation of the project (`turns::stopped`): stopped on
   purpose, no fault; first put right what the script would have put back at its end (it was ended by force); wait, then run the whole test again. Only for a project whose
-  waiting command runs, and not while a program of no project runs.
-- **Longest test** (LIVE QUEUE, no limit at first; minutes for all projects, and for each that differs): Claude is told of it with a test it starts,
+  waiting command runs, and not while a program of no project runs. With several at once the menu names whom to stop ("Start now, instead of
+  ..."); more than one is stopped only if one is not enough, as for a Resource Heavy project.
+- **Tests at the same time** (LIVE QUEUE, 1 at first, up to 6): so many projects may be at it together (`Live::room`, `granted` in `turns.json`).
+  The order stays strict: nobody passes one that waits, also not a Resource Heavy one that needs the PC empty, or it might never get its turn.
+- **Resource Heavy** (LIVE QUEUE, "Projects", off at first): this project tests alone. It starts once nobody else is at it, and nobody starts beside it.
+- **Longest test** (LIVE QUEUE, no limit at first; minutes, the same for all projects): Claude is told of it with a test it starts,
   every two hours at most, and when it has to wait. A test that usually takes longer is held back once, with the request to split it; the same
   command goes through after that. Nothing that runs is cut off. Not for Play-Tests and Compiles.
 - **Work while waiting** (LIVE QUEUE, off at first): Claude is told to take other open work until its turn: nothing another Claude has taken in the

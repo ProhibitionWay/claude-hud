@@ -8627,6 +8627,36 @@ fn one_that_waits_is_started_now_with_a_right_click() {
 }
 
 #[test]
+fn with_several_tests_running_the_owner_says_which_one_makes_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().join("kept")));
+    let mut defaults = Choices::default();
+    defaults.checks.turns = Some(true);
+    store.keep_defaults(&defaults).unwrap();
+    store.keep_live(&crate::live::Live { same: 2, ..Default::default() }).unwrap();
+    let file = dir.path().join("kept/checks/turns.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let projects = json!({"c:\\a": {"shown": "C:\\A"}, "c:\\b": {"shown": "C:\\B"}, "c:\\c": {"shown": "C:\\C"}});
+    let started = |at: u64| json!({"at": at, "what": "tour.ps1", "kind": "Auto-Test"});
+    let waits = json!({"project": "c:\\c", "what": "x.ps1", "kind": "Auto-Test", "asked": now, "seen": now + 600, "waits": true});
+    let all =
+        json!({"projects": projects, "queue": [waits], "started": {"c:\\a": started(now - 5), "c:\\b": started(now)}});
+    std::fs::write(&file, all.to_string()).unwrap();
+    let mut w = window(Start { store, defaults, ..no_claude() });
+    wait(&mut w, |a| a.queue_names() == ["C"]);
+    w.run_steps(3);
+    w.get_by_label("1. C  Auto-Test").click_secondary();
+    w.run_steps(12);
+    assert!(w.query_by_label("Start now, instead of B").is_some());
+    w.get_by_label("Start now, instead of A").click();
+    w.run_steps(12);
+    wait(&mut w, |a| a.queue_names() == ["C", "A"]);
+    let v: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert!(v["started"]["c:\\a"].is_null() && v["started"]["c:\\b"].is_object(), "{v}");
+}
+
+#[test]
 fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store(Some(dir.path().join("kept")));
@@ -8687,7 +8717,14 @@ fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
     w.run_steps(12);
     w.get_by_label("LIVE QUEUE").click();
     w.run_steps(12);
-    for (name, value) in [("Priority of A", "High"), ("Times", "Wait until its turn"), ("Show when empty", "On")] {
+    let choices = [
+        ("Priority of A", "High"),
+        ("B is Resource Heavy", "On"),
+        ("Tests at the same time", "3"),
+        ("Times", "Wait until its turn"),
+        ("Show when empty", "On"),
+    ];
+    for (name, value) in choices {
         let role = egui::accesskit::Role::ComboBox;
         w.get_by_role_and_label(role, name).scroll_to_me();
         w.run_steps(12);
@@ -8696,20 +8733,19 @@ fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
         w.get_all_by_label(value).last().unwrap().click();
         w.run_steps(12);
     }
-    // The minutes for a test: for all, and for one project.
-    for (name, value) in [("Longest test", "10"), ("Longest test of A", "25 min")] {
-        w.get_by_label(name).scroll_to_me();
-        w.run_steps(12);
-        w.get_by_role_and_label(egui::Role::SpinButton, name).click();
-        w.run_steps(4);
-        w.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-        w.event(egui::Event::Text(value.into()));
-        w.run_steps(2);
-        w.key_press(egui::Key::Enter);
-        w.run_steps(12);
-    }
+    // The minutes for a test.
+    w.get_by_label("Longest test").scroll_to_me();
+    w.run_steps(12);
+    w.get_by_role_and_label(egui::Role::SpinButton, "Longest test").click();
+    w.run_steps(4);
+    w.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    w.event(egui::Event::Text("10 min".into()));
+    w.run_steps(2);
+    w.key_press(egui::Key::Enter);
+    w.run_steps(12);
     let live = store.live();
-    assert_eq!((live.limit("c:\\a"), live.limit("c:\\b"), live.tests.len()), (25, 10, 1), "{live:?}");
+    assert_eq!((live.test, live.at_once()), (10, 3), "{live:?}");
+    assert!(live.heavy.iter().eq(["c:\\b"]), "{live:?}");
     assert!(live.empty && !live.hidden && live.times == crate::live::Times::Wait, "{live:?}");
     assert_eq!((live.ranks.len(), kept().as_str()), (2, "cab"));
 }

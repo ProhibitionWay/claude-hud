@@ -65,6 +65,11 @@ it off at first for everybody: `no_marks` in `main.rs` becomes `text("marks") !=
 Right click on a waiting project in the Live Queue: ends the test that runs and lets this one start; the stopped one is next and starts again from
 the beginning (`docs/CHECKS.md`). Asked for by OmicronVega. Nothing to choose, a mention is enough.
 
+## 2026-12-25: several tests at the same time, and "Resource Heavy"
+
+Under LIVE QUEUE, asked for by OmicronVega: "Tests at the same time" (1 at first, as before) and, for each project, "Resource Heavy": it always
+tests alone. "Also Play-Tests" and the longest test of a single project are gone; the one for all projects stays. A mention is enough.
+
 
 ---
 

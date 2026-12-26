@@ -8,6 +8,20 @@ fn asks(state: &mut Value, project: &str, what: &str, now: u64, busy: Busy) -> O
     ask(state, project, (what, Kind::named(what)), now, busy, &Live::default())
 }
 
+fn turn(state: &mut Value, project: &str, now: u64, busy: Busy) -> bool {
+    super::turn(state, project, now, busy, &Live::default())
+}
+
+fn queue(state: &mut Value, busy: Busy, now: u64) -> Queue {
+    super::queue(state, busy, now, &Live::default())
+}
+
+/// All others stop for it.
+fn jump(state: &mut Value, project: &str, busy: &Busy, now: u64) {
+    let out = in_the_way(state, busy, project, None, &Live::default()).unwrap();
+    super::jump(state, project, busy, &out, now);
+}
+
 fn at_work(projects: &[&str]) -> Busy {
     projects.iter().map(|p| ((*p).to_owned(), Work { what: "run".into(), ..Work::default() })).collect()
 }
@@ -137,8 +151,9 @@ fn the_owner_says_who_comes_first() {
     assert_eq!(order(s), [C, "high", A, "low", "play"]);
     assert!(ask(s, "play", ("Start-ManualTest.ps1", Kind::Play), t, at_work(&[B]), &live).is_some());
     assert_eq!(order(s)[4], "play");
-    sort(s, &Live { plays: "d*".into(), ..live.clone() });
-    assert_eq!(order(s), [C, "play", "high", A, "low"]);
+    sort(s, &live);
+    assert_eq!(order(s), ["play", "high", C, A, "low"]);
+    place(s, C, Some("play"));
     // The first one needs no gap if it asks itself.
     assert_eq!(ask(s, C, ("d.ps1", Kind::Auto), t + 1, Busy::new(), &live), None);
 }
@@ -244,11 +259,96 @@ fn the_owner_lets_one_start_now_and_the_stopped_one_is_next() {
     assert_eq!(asks(s, A, "x.ps1", t + 930, none()), None);
     assert!(s["stopped"][A].is_null());
     // One that had the turn and had not started yet is next as well, but there is nothing to tell.
-    let s = &mut json!({"kept": {"project": A, "until": t + 300, "what": "x.ps1", "kind": "Auto-Test"}});
+    let s = &mut json!({"granted": {A: {"until": t + 300, "what": "x.ps1", "kind": "Auto-Test"}}});
     assert!(asks(s, B, "y.ps1", t, none()).is_some());
     jump(s, B, &none(), t + 1);
-    assert_eq!((order(s), &s["kept"]["project"]), (vec![json!(B), json!(A)], &json!(B)));
+    assert_eq!((order(s), granted(s).collect::<Vec<_>>()), (vec![json!(B), json!(A)], vec![B]));
     assert!(s["stopped"][A].is_null());
+}
+
+#[test]
+fn several_can_test_at_the_same_time_but_a_heavy_one_alone() {
+    let t = 1_000_000;
+    let live = Live { same: 2, heavy: [C.to_owned()].into(), ..Live::default() };
+    let s = &mut json!({"projects": {C: {"shown": "C:\\Three"}}, "took": [[A, "x.ps1", 100], [B, "x.ps1", 300], [C, "x.ps1", 50]]});
+    let start =
+        |s: &mut Value, p: &str, at: u64, busy: &[&str]| ask(s, p, ("x.ps1", Kind::Auto), t + at, at_work(busy), &live);
+    let look = |s: &mut Value, p: &str, at: u64, busy: &[&str]| super::turn(s, p, t + at, at_work(busy), &live);
+    assert_eq!(start(s, A, 0, &[]), None);
+    assert_eq!(start(s, B, 1, &[A]), None, "there is room for two");
+    assert!(start(s, "d", 2, &[A, B]).unwrap().contains("; "), "both are named");
+    assert!(start(s, C, 3, &[A, B]).unwrap().contains("tests alone"));
+    assert!(start(s, "e", 4, &[A, B]).is_some());
+    for p in ["d", C, "e"] {
+        assert!(!look(s, p, 5, &[A, B]));
+    }
+    let q = super::queue(s, at_work(&[A, B]), t + 5, &live);
+    let left: Vec<_> = q.waiting.iter().map(|r| (r.project.as_str(), r.left)).collect();
+    // The first when A is done, the heavy one when both are done, the last after that.
+    assert_eq!(left, [("d", 110), (C, 311), ("e", 376)]);
+    // A is done: a gap is waited for here too.
+    s["started"] = json!({});
+    assert!(!look(s, "d", 10, &[B]) && !look(s, C, 12, &[B]) && !look(s, "e", 14, &[B]));
+    assert!(look(s, "d", 26, &[B]));
+    assert!(!look(s, C, 27, &[B]), "it was told to start: no room");
+    assert_eq!(start(s, "d", 28, &[B]), None);
+    s["started"] = json!({});
+    for at in [40, 60, 80] {
+        assert!(
+            !look(s, C, at, &["d"]) && !look(s, "e", at, &["d"]),
+            "nobody goes past the heavy one, though there is room"
+        );
+    }
+    assert!(!look(s, C, 90, &[]) && look(s, C, 106, &[]));
+    assert_eq!(start(s, C, 107, &[]), None);
+    assert!(
+        !look(s, "e", 130, &[C]) && !look(s, "e", 160, &[C]) && start(s, B, 161, &[C]).is_some(),
+        "beside it nobody"
+    );
+    // One is told to start after the other, both have the turn then.
+    s["started"] = json!({});
+    assert!(!look(s, "e", 170, &[]) && !look(s, B, 171, &[]) && look(s, "e", 186, &[]));
+    assert!(!look(s, B, 187, &[]) && look(s, B, 203, &[]));
+    assert_eq!(granted(s).count(), 2);
+}
+
+#[test]
+fn start_now_stops_no_more_than_it_has_to() {
+    let live = Live { same: 2, heavy: [C.to_owned()].into(), ..Live::default() };
+    let work = |since| Work { what: "x".into(), since, kind: Kind::Auto };
+    let both = Busy::from([(A.to_owned(), work(5)), (B.to_owned(), work(9))]);
+    let out = |state: &Value, busy: &Busy, project: &str, instead| in_the_way(state, busy, project, instead, &live);
+    let none = json!({});
+    assert_eq!(out(&none, &both, "d", None).unwrap(), [B], "the last one started loses least");
+    assert_eq!(out(&none, &both, "d", Some(A)).unwrap(), [A]);
+    assert_eq!(out(&none, &both, C, Some(A)).unwrap(), [A, B], "a heavy one needs all of it");
+    let one = Busy::from([(A.to_owned(), work(5))]);
+    assert!(out(&none, &one, "d", Some(A)).unwrap().is_empty(), "there is room");
+    assert_eq!(out(&json!({"granted": {B: {}}}), &one, "d", Some(A)).unwrap(), [B], "it has not started yet");
+    let other = Busy::from([(A.to_owned(), work(5)), (OTHER.to_owned(), work(9))]);
+    assert_eq!(out(&none, &other, "d", None).unwrap(), [A]);
+    assert_eq!(out(&none, &other, C, None), None, "not ours to end");
+}
+
+#[test]
+fn older_waiting_commands_see_that_somebody_has_the_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().to_owned()));
+    let until = seconds() + 100;
+    with(&store, |state| state["kept"] = json!({"project": A, "until": until, "what": "x.ps1", "kind": "Auto-Test"}))
+        .unwrap();
+    // `for_old` has written it from the list, which was empty: as an older one writes it.
+    let file = dir.path().join("checks").join("turns.json");
+    fs::write(&file, json!({"kept": {"project": A, "until": until}}).to_string()).unwrap();
+    with(&store, |state| {
+        assert_eq!(granted(state).collect::<Vec<_>>(), [A]);
+        grant(state, B, &Value::Null, seconds());
+    })
+    .unwrap();
+    let kept = || serde_json::from_slice::<Value>(&fs::read(&file).unwrap()).unwrap()["kept"]["project"].clone();
+    assert_eq!(kept(), A);
+    with(&store, |state| state["granted"] = json!({})).unwrap();
+    assert!(kept().is_null());
 }
 
 #[test]
@@ -314,8 +414,7 @@ fn builds_can_be_left_out() {
 #[test]
 fn a_test_has_a_limit_that_claude_is_told() {
     let t = 1_000_000;
-    let mut live = Live { test: 10, ..Live::default() };
-    live.tests.insert(C.into(), 0);
+    let live = Live { test: 10, ..Live::default() };
     let s = &mut json!({"took": [[A, "long.ps1", 1500], [A, "short.ps1", 60], [C, "long.ps1", 1500]]});
     let mut asks = |p: &str, what: &str, kind: Kind, at: u64, busy: Busy| {
         let r = asks_within(s, p, (what, kind), t + at, busy, &live);
@@ -329,7 +428,6 @@ fn a_test_has_a_limit_that_claude_is_told() {
     let ((_, long, _), _) = asks(A, "long.ps1", Kind::Auto, 20, none());
     assert!(long.unwrap().contains("long.ps1 usually takes about 25 minutes"));
     assert_eq!(asks(A, "long.ps1", Kind::Auto, 30, none()), ((None, None, None), true), "only once");
-    assert_eq!(asks(C, "long.ps1", Kind::Auto, 1000, none()), ((None, None, None), true), "without a limit");
     // It has to wait: told with that, not held back once more after it.
     let ((wait, long, note), started) = asks(B, "long.ps1", Kind::Auto, 1010, at_work(&[C]));
     assert!(wait.is_some() && long.is_none() && note.unwrap().contains("usually takes") && !started);

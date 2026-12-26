@@ -1,9 +1,9 @@
 //! What the owner chose for the Live Queue: what is shown, and who comes first. In `queue.json`, for all projects: `docs/CHECKS.md`.
 
 use crate::settings;
-use eframe::egui::{self, RichText, TextEdit, Ui};
+use eframe::egui::{self, RichText, Ui};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the column with the times says.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -48,13 +48,14 @@ pub struct Live {
     pub free_builds: bool,
     /// A Claude that waits for its turn is sent to other open work.
     pub work: bool,
-    /// More names of Play-Tests, as in "Tests and builds".
-    pub plays: String,
+    /// So many projects test at the same time. 0 is 1 too.
+    pub same: u64,
+    /// Those that test alone, by `window::plain`.
+    pub heavy: BTreeSet<String>,
     /// In minutes. 0: no limit.
     pub longest: u64,
-    /// How many minutes a test may take, as Claude is told. 0: no limit. Then those of projects that differ.
+    /// How many minutes a test may take, as Claude is told. 0: no limit.
     pub test: u64,
-    pub tests: BTreeMap<String, u64>,
     /// 1 comes before the others, -1 after them. By `window::plain`.
     pub ranks: BTreeMap<String, i64>,
 }
@@ -65,7 +66,7 @@ pub const RANKS: [(i64, &str); 3] = [(1, "High"), (0, "Normal"), (-1, "Low")];
 impl Live {
     pub fn read(v: &Value) -> Live {
         let ranks = v["ranks"].as_object().into_iter().flatten();
-        let tests = v["tests"].as_object().into_iter().flatten();
+        let heavy = v["heavy"].as_array().into_iter().flatten();
         Live {
             hidden: v["hidden"] == true,
             empty: v["empty"] == true,
@@ -73,10 +74,10 @@ impl Live {
             play_first: v["play_first"] == true,
             free_builds: v["free_builds"] == true,
             work: v["work"] == true,
-            plays: v["plays"].as_str().unwrap_or_default().to_owned(),
+            same: v["same"].as_u64().unwrap_or(0),
+            heavy: heavy.filter_map(|p| p.as_str().map(str::to_owned)).collect(),
             longest: v["longest"].as_u64().unwrap_or(0),
             test: v["test"].as_u64().unwrap_or(0),
-            tests: tests.filter_map(|(p, t)| Some((p.clone(), t.as_u64()?))).collect(),
             ranks: ranks.filter_map(|(p, r)| Some((p.clone(), r.as_i64()?))).collect(),
         }
     }
@@ -84,7 +85,7 @@ impl Live {
     pub fn written(&self) -> Value {
         json!({"hidden": self.hidden, "empty": self.empty, "times": self.times.told().0, "play_first": self.play_first,
             "free_builds": self.free_builds, "work": self.work,
-            "plays": self.plays, "longest": self.longest, "test": self.test, "tests": self.tests, "ranks": self.ranks})
+            "same": self.same, "heavy": self.heavy, "longest": self.longest, "test": self.test, "ranks": self.ranks})
     }
 
     pub fn give(&mut self, project: &str, rank: i64) {
@@ -94,22 +95,20 @@ impl Live {
         }
     }
 
-    /// In minutes. 0: no limit.
-    pub fn limit(&self, project: &str) -> u64 {
-        self.tests.get(project).copied().unwrap_or(self.test)
+    pub fn at_once(&self) -> usize {
+        self.same.max(1) as usize
     }
 
-    /// As for all: then it follows that.
-    fn limits(&mut self, project: &str, minutes: u64) {
-        self.tests.remove(project);
-        if minutes != self.test {
-            self.tests.insert(project.to_owned(), minutes);
-        }
+    /// Whether this one may test beside the others that are at it.
+    pub fn room<'a>(&self, project: &str, others: impl IntoIterator<Item = &'a str>) -> bool {
+        let others: BTreeSet<&str> = others.into_iter().filter(|o| *o != project).collect();
+        let alone = |p: &str| self.heavy.contains(p);
+        others.is_empty() || !alone(project) && !others.iter().any(|o| alone(o)) && others.len() < self.at_once()
     }
 
     /// Whether the order may be another one with these.
     pub fn orders_as(&self, other: &Live) -> bool {
-        let order = |l: &Live| (l.play_first, l.free_builds, l.plays.clone(), l.ranks.clone());
+        let order = |l: &Live| (l.play_first, l.free_builds, l.ranks.clone());
         order(self) == order(other)
     }
 }
@@ -119,50 +118,80 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
     let text = "Who tests or builds, and who waits, above the figure at the lower left. In the list itself, move a waiting project \
                 with its arrows, by dragging it, or with a right click.";
     ui.label(RichText::new(text).small().color(crate::theme::dim()));
-    egui::Grid::new("live queue").num_columns(2).min_col_width(115.0).spacing([24.0, 8.0]).show(ui, |ui| {
-        let mut switch = |name: &str, about: &str, on: &mut bool| {
-            let both = [true, false].map(|on| (on.to_string(), settings::on_off(on).to_owned(), String::new()));
-            choose(ui, name, about, on, &both, |on| on.to_string());
-        };
+    let grid = |ui: &mut Ui, title: &str, lines: &mut dyn FnMut(&mut Ui)| {
+        ui.add_space(8.0);
+        ui.label(RichText::new(title).strong().color(crate::theme::accent()));
+        let grid = egui::Grid::new(("live queue", title)).num_columns(2).min_col_width(115.0).spacing([24.0, 8.0]);
+        grid.show(ui, |ui| lines(ui));
+    };
+    let switch = |ui: &mut Ui, name: &str, about: &str, on: &mut bool| {
+        let both = [true, false].map(|on| (on.to_string(), settings::on_off(on).to_owned(), String::new()));
+        choose(ui, name, about, on, &both, |on| on.to_string());
+    };
+    grid(ui, "The list", &mut |ui| {
         let mut shown = !live.hidden;
-        switch("Show Live Queue", "Hidden, the projects take turns all the same", &mut shown);
+        switch(ui, "Show Live Queue", "Hidden, the projects take turns all the same", &mut shown);
         live.hidden = !shown;
-        switch("Show when empty", "The area stays when nothing runs or waits, so nothing moves", &mut live.empty);
+        switch(ui, "Show when empty", "The area stays when nothing runs or waits, so nothing moves", &mut live.empty);
+        let all = Times::ALL.map(|t| (t.told().0.to_owned(), t.told().1.to_owned(), t.told().3.to_owned()));
+        choose(ui, "Times", "What the times beside the projects say", &mut live.times, &all, |t| t.told().0.to_owned());
+    });
+    grid(ui, "Taking turns", &mut |ui| {
+        let name = |n: u64| if n == 1 { "1, one after the other".to_owned() } else { n.to_string() };
+        let steps = [1, 2, 3, 4, 5, 6].map(|n| (n.to_string(), name(n), String::new()));
+        let about = "So many projects may test or build at the same time. More at once need more memory, and slow each other down. A project that \
+                     is marked as Resource Heavy below always runs alone";
+        let mut same = live.at_once() as u64;
+        choose(ui, "Tests at the same time", about, &mut same, &steps, |n| n.to_string());
+        live.same = if same == 1 { 0 } else { same };
         let about = "A game opened for you to try goes ahead of waiting Auto-Tests and Compiles";
-        switch("Play-Tests go first", about, &mut live.play_first);
+        switch(ui, "Play-Tests go first", about, &mut live.play_first);
         let about = "Compiles start at once, also beside a test or another build, and are not in the list. A script that builds and \
                      then tests still takes its turn. Unreal itself allows one build at a time for each installed engine: a second one \
                      waits with -WaitMutex, else it fails";
-        switch("Leave out Compiles", about, &mut live.free_builds);
+        switch(ui, "Leave out Compiles", about, &mut live.free_builds);
         let about = "A Claude that waits for its turn takes other open work that needs no test or build. It reads the notes that Claudes of the \
                      same project share, and leaves alone what another one works on. With Auto-Run it is sent on once per wait if it \
                      stops. This costs tokens; waiting costs none";
-        switch("Work while waiting", about, &mut live.work);
-        let all = Times::ALL.map(|t| (t.told().0.to_owned(), t.told().1.to_owned(), t.told().3.to_owned()));
-        choose(ui, "Times", "What the times beside the projects say", &mut live.times, &all, |t| t.told().0.to_owned());
+        switch(ui, "Work while waiting", about, &mut live.work);
         let name = |n: u64| if n == 0 { "No limit".to_owned() } else { format!("{n} min") };
         let steps = [0, 10, 20, 30, 45, 60, 90, 120].map(|n| (n.to_string(), name(n), String::new()));
-        let about = "After so long a project can't start its next task while others wait. What runs is never stopped";
+        let about =
+            "After so long a project can't start its next task while others wait. What runs is not stopped by this";
         choose(ui, "Longest turn", about, &mut live.longest, &steps, |n| n.to_string());
         let about = "Claude is told that a test may take so many minutes, and to break longer ones into parts. One that usually takes longer \
                      is held back once, with that request. Nothing that runs is cut off. For Auto-Tests, not for Play-Tests or Compiles";
         minutes(ui, "Longest test", about, &mut live.test);
-        let label = ui.label("Also Play-Tests");
-        let field = TextEdit::singleline(&mut live.plays).hint_text("Known by their names").desired_width(260.0);
-        let about = "Scripts that open a game for you to try, with commas between, such as Start-Demo.ps1, Show*. \
-                     Names with \"manual\", \"playtest\", or that begin with \"watch\" or \"play\", are known";
-        ui.add(field).labelled_by(label.id).on_hover_text(about);
+    });
+    let ranks = RANKS.map(|(n, name)| (n.to_string(), name.to_owned(), String::new()));
+    let yes = [true, false].map(|on| (on.to_string(), settings::on_off(on).to_owned(), String::new()));
+    if projects.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    ui.label(RichText::new("Projects").strong().color(crate::theme::accent()));
+    egui::Grid::new("live queue projects").num_columns(3).min_col_width(115.0).spacing([24.0, 8.0]).show(ui, |ui| {
+        for (title, about) in [
+            ("", ""),
+            ("Priority", "High goes ahead of the others that wait. It never stops what runs"),
+            ("Resource Heavy", "It tests alone: it starts once nobody else is at it, and nobody starts beside it"),
+        ] {
+            ui.label(RichText::new(title).small().color(crate::theme::dim())).on_hover_text(about);
+        }
         ui.end_row();
-        let ranks = RANKS.map(|(n, name)| (n.to_string(), name.to_owned(), String::new()));
         for (project, name) in projects {
+            ui.label(name).on_hover_text(project);
             let mut rank = live.ranks.get(project).copied().unwrap_or(0);
-            let about = format!("{project}\nHigh goes ahead of the others that wait. It never stops what runs");
-            choose(ui, &format!("Priority of {name}"), &about, &mut rank, &ranks, |r| r.to_string());
+            pick(ui, &format!("Priority of {name}"), 110.0, &mut rank, &ranks, |r| r.to_string());
             live.give(project, rank);
-            let mut limit = live.limit(project);
-            let about = format!("{project}\nAs under \"Longest test\" until you change it here");
-            minutes(ui, &format!("Longest test of {name}"), &about, &mut limit);
-            live.limits(project, limit);
+            let mut heavy = live.heavy.contains(project);
+            pick(ui, &format!("{name} is Resource Heavy"), 110.0, &mut heavy, &yes, |on| on.to_string());
+            if heavy {
+                live.heavy.insert(project.clone())
+            } else {
+                live.heavy.remove(project)
+            };
+            ui.end_row();
         }
     });
 }
@@ -194,11 +223,24 @@ fn choose<T: Known>(
     all: &[(String, String, String)],
     key: impl Fn(&T) -> String,
 ) {
+    ui.label(name).on_hover_text(about);
+    pick(ui, name, 260.0, value, all, key);
+    ui.end_row();
+}
+
+/// Only the dropdown.
+fn pick<T: Known>(
+    ui: &mut Ui,
+    name: &str,
+    width: f32,
+    value: &mut T,
+    all: &[(String, String, String)],
+    key: impl Fn(&T) -> String,
+) {
     let now = key(value);
     let shown = all.iter().find(|o| o.0 == now).map_or(now.as_str(), |o| &o.1).to_owned();
-    ui.label(name).on_hover_text(about);
     let mut chosen = now.clone();
-    let r = egui::ComboBox::from_id_salt(name).width(260.0).selected_text(shown).show_ui(ui, |ui| {
+    let r = egui::ComboBox::from_id_salt(name).width(width).selected_text(shown).show_ui(ui, |ui| {
         for (key, shown, about) in all {
             let r = ui.selectable_value(&mut chosen, key.clone(), shown);
             if !about.is_empty() {
@@ -207,7 +249,6 @@ fn choose<T: Known>(
         }
     });
     r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name));
-    ui.end_row();
     if chosen != now
         && let Some(new) = T::of(&chosen)
     {
@@ -235,6 +276,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_heavy_one_tests_alone() {
+        let one = Live::default();
+        assert!(one.room("a", []) && one.room("a", ["a"]) && !one.room("a", ["b"]));
+        let two = Live { same: 2, heavy: ["h".to_owned()].into(), ..Live::default() };
+        assert!(two.room("a", ["b"]) && two.room("a", ["b", "b", "a"]) && !two.room("a", ["b", "c"]));
+        assert!(!two.room("a", ["h"]) && !two.room("h", ["a"]) && two.room("h", ["h"]));
+    }
+
+    #[test]
     fn what_is_chosen_is_kept() {
         assert_eq!(Live::read(&json!(null)), Live::default());
         for times in Times::ALL {
@@ -248,14 +298,11 @@ mod tests {
                 longest: 30,
                 ..Live::default()
             };
-            live.plays = "Show*".into();
+            (live.same, live.heavy) = (3, ["c".to_owned()].into());
             live.give("a", 1);
             live.give("b", -1);
             live.give("b", 0);
             live.test = 10;
-            live.limits("a", 20);
-            live.limits("b", 10);
-            assert_eq!((live.limit("a"), live.limit("b"), live.tests.len()), (20, 10, 1));
             assert_eq!(Live::read(&live.written()), live);
             assert_eq!(live.ranks.len(), 1);
         }

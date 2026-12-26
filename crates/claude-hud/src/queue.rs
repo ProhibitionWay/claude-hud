@@ -20,8 +20,8 @@ pub enum Act {
     /// This project goes before that one, or behind all.
     Put(String, Option<String>),
     Rank(String, i64),
-    /// This project starts now: the test that runs is stopped, and is next.
-    Start(String),
+    /// This project starts now. If a test has to be stopped for it, that of the second one; it is next.
+    Start(String, Option<String>),
 }
 
 /// The height it needs. `None`: nobody is there, or there is no room for it.
@@ -101,8 +101,12 @@ pub fn show(ui: &mut Ui, queue: &Queue, here: &str) -> Option<Act> {
     };
     let times = queue.live.times;
     let (_, _, title, meant) = times.told();
+    let most = match queue.live.at_once() {
+        1 => "One project".to_owned(),
+        n => format!("Up to {n} projects"),
+    };
     let hint = format!(
-        "One project at a time tests or builds on this PC, and this is the place of this project.\n{meant}. \
+        "{most} at a time tests or builds on this PC, and this is the place of this project.\n{meant}. \
          Another choice: Settings, LIVE QUEUE"
     );
     let rect = ui.allocate_exact_size(egui::vec2(ui.available_width(), LINE), Sense::hover());
@@ -116,7 +120,7 @@ pub fn show(ui: &mut Ui, queue: &Queue, here: &str) -> Option<Act> {
         let rect = ui.allocate_exact_size(egui::vec2(ui.available_width(), LINE), Sense::hover());
         let time = RichText::new(time(r, true, times, now)).small().color(theme::good());
         line(ui, rect.0, name_of(r, "▶", theme::good(), r.project == here), time, |_| ());
-        rect.1.on_hover_text(more(r, now, true));
+        rect.1.on_hover_text(more(queue, r, now, true));
     }
     let movable: Vec<&Row> = queue.waiting.iter().filter(|r| !r.next).collect();
     let mut act = None;
@@ -129,7 +133,7 @@ pub fn show(ui: &mut Ui, queue: &Queue, here: &str) -> Option<Act> {
         let Some(at) = movable.iter().position(|m| m.project == r.project) else {
             line(ui, rect, name, time, |_| ());
             ui.interact(rect, ui.scope_id().with(("next", &r.project)), Sense::hover())
-                .on_hover_text(more(r, now, false));
+                .on_hover_text(more(queue, r, now, false));
             continue;
         };
         let top = *first.get_or_insert(rect.top());
@@ -159,11 +163,12 @@ pub fn show(ui: &mut Ui, queue: &Queue, here: &str) -> Option<Act> {
             act = Some(Act::Put(r.project.clone(), target(&movable, p)));
         }
         row.context_menu(|ui| {
-            let (can, about) = now_or_why(queue, r);
-            let button = ui.add_enabled(can, egui::Button::new("Start now!"));
-            if button.on_hover_text(&about).on_disabled_hover_text(about).clicked() {
-                act = Some(Act::Start(r.project.clone()));
-                ui.close();
+            for (name, can, about, instead) in now_or_why(queue, r) {
+                let button = ui.add_enabled(can, egui::Button::new(name));
+                if button.on_hover_text(&about).on_disabled_hover_text(about).clicked() {
+                    act = Some(Act::Start(r.project.clone(), instead));
+                    ui.close();
+                }
             }
             ui.separator();
             for (name, can, to) in [
@@ -187,7 +192,7 @@ pub fn show(ui: &mut Ui, queue: &Queue, here: &str) -> Option<Act> {
             }
         });
         if !row.dragged() {
-            row.on_hover_text(more(r, now, false));
+            row.on_hover_text(more(queue, r, now, false));
         }
     }
     // One that goes before itself or before the one behind it stays.
@@ -196,44 +201,59 @@ pub fn show(ui: &mut Ui, queue: &Queue, here: &str) -> Option<Act> {
             let at = movable.iter().position(|m| m.project == *p);
             to.as_ref() != Some(p) && at.is_some_and(|at| movable.get(at + 1).map(|m| &m.project) != to.as_ref())
         }
-        Act::Rank(..) | Act::Start(_) => true,
+        Act::Rank(..) | Act::Start(..) => true,
     })
 }
 
-/// Whether it can be started at once, and what that does or why not.
-fn now_or_why(queue: &Queue, r: &Row) -> (bool, String) {
-    let running: Vec<&Row> = queue.at_work.iter().filter(|a| a.project != r.project).collect();
+/// How it can be started at once: the name of the button, whether it can be clicked, what it does or why not, and who is stopped for it.
+fn now_or_why(queue: &Queue, r: &Row) -> Vec<(String, bool, String, Option<String>)> {
+    let live = &queue.live;
+    let start = || "Start now!".to_owned();
     if !r.waits {
-        return (false, "Its Claude does not wait for the turn yet, so it would not notice".into());
-    }
-    if running.iter().any(|a| a.project == OTHER) {
-        return (
+        return vec![(
+            start(),
             false,
-            "A program runs that belongs to none of the projects. It is not stopped from here: close it yourself"
-                .into(),
-        );
+            "Its Claude does not wait for the turn yet, so it would not notice".into(),
+            None,
+        )];
     }
-    let names: Vec<&str> = running.iter().map(|a| a.name.as_str()).collect();
-    if names.is_empty() {
-        return (true, format!("{} gets the turn at once", r.name));
+    let running: Vec<&Row> = queue.at_work.iter().filter(|a| a.project != r.project).collect();
+    if live.room(&r.project, running.iter().map(|a| a.project.as_str())) {
+        return vec![(start(), true, format!("{} gets the turn at once, nothing is stopped", r.name), None)];
     }
-    let names = names.join(" and ");
-    let about = format!(
-        "Stops the test of {names} at once, also a game that is open for you, and {} starts.\n{names} is next after that and starts its \
-         test again from the beginning",
-        r.name
-    );
-    (true, about)
+    let others: Vec<&Row> = running.iter().copied().filter(|a| a.project != OTHER).collect();
+    if others.len() < running.len() && !live.room(&r.project, [OTHER]) {
+        let about =
+            "A program runs that belongs to none of the projects. It is not stopped from here: close it yourself";
+        return vec![(start(), false, about.into(), None)];
+    }
+    let about = |names: &str| {
+        format!(
+            "Stops the test of {names} at once, also a game that is open for you, and {} starts.\n{names} is next after that and starts its \
+             test again from the beginning",
+            r.name
+        )
+    };
+    // Whether it is enough to stop one of them.
+    let enough =
+        |a: &Row| live.room(&r.project, running.iter().map(|b| b.project.as_str()).filter(|b| *b != a.project));
+    if others.len() > 1 && others.iter().all(|a| enough(a)) {
+        let one =
+            |a: &&Row| (format!("Start now, instead of {}", a.name), true, about(&a.name), Some(a.project.clone()));
+        return others.iter().map(one).collect();
+    }
+    let names: Vec<&str> = others.iter().map(|a| a.name.as_str()).collect();
+    vec![(start(), true, about(&names.join(" and ")), None)]
 }
 
 /// The same at once on the screen, before the file is written and read again.
 pub fn apply(queue: &mut Queue, act: &Act) {
     let (project, before) = match act {
         Act::Put(project, before) => (project, before.clone()),
-        Act::Start(project) => (project, queue.waiting.first().map(|r| r.project.clone())),
+        Act::Start(project, _) => (project, queue.waiting.first().map(|r| r.project.clone())),
         Act::Rank(..) => return,
     };
-    let first = matches!(act, Act::Start(_));
+    let first = matches!(act, Act::Start(..));
     let Some(at) = queue.waiting.iter().position(|r| r.project == *project) else { return };
     let mut row = queue.waiting.remove(at);
     row.next |= first;
@@ -256,11 +276,14 @@ fn name_of(r: &Row, sign: &str, color: egui::Color32, here: bool) -> RichText {
 }
 
 /// All that is known of it, for the mouse.
-fn more(r: &Row, now: u64, at_work: bool) -> String {
+fn more(queue: &Queue, r: &Row, now: u64, at_work: bool) -> String {
     let mut lines = vec![match r.kind {
         Some(kind) => format!("{}: {}", r.name, kind.name()),
         None => r.name.clone(),
     }];
+    if queue.live.heavy.contains(&r.project) {
+        lines.push("Resource Heavy: it tests alone".into());
+    }
     if r.guess {
         lines.push(match r.kind {
             Some(_) => "It did not say what it waits for, so it waits as an Auto-Test. This is what it ran last".into(),

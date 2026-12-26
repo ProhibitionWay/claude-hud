@@ -606,9 +606,45 @@ fn usual(state: &Value, project: &str, what: &str, kind: Kind) -> Option<u64> {
     own.or_else(|| if what.is_empty() { None } else { middle(&|t| t[0] == project && of(t) == kind) })
 }
 
+/// Those that were told to start, and have not yet.
+fn granted(state: &Value) -> impl Iterator<Item = &str> {
+    state["granted"].as_object().into_iter().flatten().map(|g| g.0.as_str())
+}
+
+/// This one may start, for a while. `of`: what, as far as it is known.
+fn grant(state: &mut Value, project: &str, of: &Value, now: u64) {
+    if !state["granted"].is_object() {
+        state["granted"] = json!({});
+    }
+    state["granted"][project] = json!({"until": now + KEPT, "what": of["what"], "kind": of["kind"]});
+}
+
+/// Whether there is room for this one beside those at work and those that were told to start.
+fn room(state: &Value, busy: &Busy, project: &str, live: &Live) -> bool {
+    live.room(project, busy.keys().map(String::as_str).chain(granted(state)))
+}
+
+/// Waiting commands from before several could have the turn know only one, under `kept`, and run for up to 2 hours.
+fn from_old(state: &mut Value) {
+    if let Some(p) = state["kept"]["project"].as_str().map(str::to_owned)
+        && state["granted"][&p].is_null()
+    {
+        if !state["granted"].is_object() {
+            state["granted"] = json!({});
+        }
+        state["granted"][&p] = state["kept"].clone();
+    }
+}
+
+fn for_old(state: &mut Value) {
+    let one = state["granted"].as_object().and_then(|g| g.iter().next());
+    let one = one.map(|(p, v)| json!({"project": p, "until": v["until"], "what": v["what"], "kind": v["kind"]}));
+    state["kept"] = one.unwrap_or_default();
+}
+
 /// Forgets what is over, and counts what has just been started.
-fn tidy(state: &mut Value, busy: &mut Busy, now: u64) {
-    for key in ["started", "projects"] {
+fn tidy(state: &mut Value, busy: &mut Busy, now: u64, live: &Live) {
+    for key in ["started", "projects", "granted", "turns"] {
         if !state[key].is_object() {
             state[key] = json!({});
         }
@@ -633,21 +669,20 @@ fn tidy(state: &mut Value, busy: &mut Busy, now: u64) {
             fresh || busy.contains_key(project)
         });
     }
-    let until = state["kept"]["until"].as_u64();
-    let kept = state["kept"]["project"].as_str().filter(|_| until >= Some(now)).map(str::to_owned);
+    if let Some(granted) = state["granted"].as_object_mut() {
+        granted.retain(|_, g| g["until"].as_u64().is_some_and(|until| now <= until));
+    }
+    let taken: Vec<String> = busy.keys().map(String::as_str).chain(granted(state)).map(str::to_owned).collect();
     if let Some(queue) = state["queue"].as_array_mut() {
         // One that was stopped for another one keeps its place until that is done: its Claude has to notice first.
         for q in queue.iter_mut().filter(|q| q["next"] == true && q["waits"] != true) {
-            let held = busy.keys().chain(&kept).any(|p| q["project"] != p.as_str());
-            if held && now < q["asked"].as_u64().unwrap_or(0) + TOLD {
+            let held = |p: &str| !live.room(p, taken.iter().map(String::as_str));
+            if q["project"].as_str().is_some_and(held) && now < q["asked"].as_u64().unwrap_or(0) + TOLD {
                 q["seen"] = now.into();
             }
         }
         let most = |q: &Value| if q["waits"] == true { GONE } else { KEPT };
         queue.retain(|q| now < q["seen"].as_u64().unwrap_or(0) + most(q));
-    }
-    if state["kept"]["until"].as_u64().is_none_or(|until| now > until) {
-        state["kept"] = Value::Null;
     }
 }
 
@@ -667,26 +702,29 @@ fn rank(q: &Value, live: &Live) -> i64 {
 
 /// The project wants to start something. `None`: it may. Else who is in the way.
 fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy: Busy, live: &Live) -> Option<String> {
-    tidy(state, &mut busy, now);
+    tidy(state, &mut busy, now, live);
     let (what, kind) = what;
-    let others: Vec<_> = busy.iter().filter(|b| b.0 != project).collect();
-    let kept = state["kept"]["project"].as_str().map(str::to_owned);
+    let room = room(state, &busy, project, live);
+    let kept = granted(state).any(|p| p == project);
+    let next = granted(state).find(|p| *p != project && !busy.contains_key(*p)).map(str::to_owned);
     let goes_on = busy.contains_key(project);
-    let since = state["turn"]["since"].as_u64().filter(|_| goes_on && state["turn"]["project"] == project);
+    let since = state["turns"][project].as_u64().filter(|_| goes_on);
     let queue = state["queue"].as_array_mut()?;
     let first = queue.first().and_then(|q| q["project"].as_str()).filter(|p| *p != project).map(str::to_owned);
     let waits = queue.iter().any(|q| q["project"] != project);
     let over = live.longest > 0 && waits && since.is_some_and(|s| now >= s + live.longest * 60);
-    let mine = kept.as_deref() == Some(project) || goes_on;
-    if !over && (mine || others.is_empty() && kept.is_none() && first.is_none()) {
+    if !over && (kept || goes_on || room && first.is_none()) {
         queue.retain(|q| q["project"] != project);
         if let Some(stopped) = state["stopped"].as_object_mut() {
             stopped.remove(project);
         }
         state["started"][project] = json!({"at": now, "what": what, "kind": kind.name()});
-        state["turn"] = json!({"project": project, "since": since.unwrap_or(now)});
-        if kept.as_deref() == Some(project) {
-            state["kept"] = Value::Null;
+        if let Some(granted) = state["granted"].as_object_mut() {
+            granted.remove(project);
+        }
+        if let Some(turns) = state["turns"].as_object_mut() {
+            turns.retain(|p, _| busy.contains_key(p));
+            turns.insert(project.to_owned(), since.unwrap_or(now).into());
         }
         if let Some(history) = state["history"].as_array_mut() {
             history.push(json!([project, now]));
@@ -719,12 +757,14 @@ fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy:
             "this project has had its {long} minutes and others wait. Its turn ends once all it opened is closed"
         ));
     }
-    if others.is_empty() {
-        let next = kept.or(first).unwrap_or_default();
-        return Some(format!("it is the turn of {}, which comes first", shown(state, &next)));
+    let others: Vec<_> = busy.iter().filter(|b| b.0 != project).collect();
+    let alone = if live.heavy.contains(project) { "; this project tests alone, the user wants that" } else { "" };
+    if room || others.is_empty() {
+        let next = next.filter(|_| !room).or(first).unwrap_or_default();
+        return Some(format!("it is the turn of {}, which comes first{alone}", shown(state, &next)));
     }
     let all: Vec<String> = others.iter().map(|(p, w)| format!("{} is at work ({w})", shown(state, p))).collect();
-    Some(all.join("; "))
+    Some(all.join("; ") + alone)
 }
 
 /// Takes a build out of the queue if it need not wait any more.
@@ -736,35 +776,42 @@ fn let_go(state: &mut Value, project: &str, live: &Live) -> bool {
 }
 
 /// One look of a waiting project. True: it is its turn now.
-fn turn(state: &mut Value, project: &str, now: u64, mut busy: Busy) -> bool {
-    tidy(state, &mut busy, now);
+fn turn(state: &mut Value, project: &str, now: u64, mut busy: Busy, live: &Live) -> bool {
+    tidy(state, &mut busy, now, live);
     let Some(queue) = state["queue"].as_array_mut() else { return false };
     let at = queue.iter().position(|q| q["project"] == project).unwrap_or_else(|| {
         queue.push(json!({"project": project, "asked": now}));
         queue.len() - 1
     });
     (queue[at]["seen"], queue[at]["waits"]) = (now.into(), true.into());
-    if busy.keys().any(|p| p != project) || state["kept"]["project"].as_str().is_some_and(|p| p != project) {
+    // The first one goes first, also if there is room only for one behind it: else one that tests alone would never get its turn.
+    let first = queue[0]["project"].as_str().unwrap_or_default().to_owned();
+    // The owner said that it is to start now.
+    let chosen = granted(state).any(|p| p == project);
+    if !room(state, &busy, if chosen { project } else { &first }, live) {
         state["quiet"] = Value::Null;
         return false;
     }
-    // The owner said that it is to start now.
-    let chosen = state["kept"]["project"] == project;
     let quiet = state["quiet"].as_u64().unwrap_or(now);
     state["quiet"] = quiet.into();
-    // The one that had the turn waits itself: it starts nothing more.
-    let last = &state["turn"]["project"];
-    let done = state["queue"].as_array().into_iter().flatten().any(|q| q["project"] == *last && q["waits"] == true);
+    // Those that had the turn wait themselves: they start nothing more.
+    let waiting =
+        |p: &str| state["queue"].as_array().into_iter().flatten().any(|q| q["project"] == p && q["waits"] == true);
+    let mut had = state["turns"].as_object().into_iter().flatten().filter(|t| !busy.contains_key(t.0)).peekable();
+    let done = had.peek().is_some() && had.all(|t| waiting(t.0));
     if !chosen && (at > 0 || !done && now < quiet + QUIET) {
         return false;
     }
-    let first = state["queue"].as_array_mut().map(|q| q.remove(at)).unwrap_or_default();
-    state["kept"] = json!({"project": project, "until": now + KEPT, "what": first["what"], "kind": first["kind"]});
+    let one = state["queue"].as_array_mut().map(|q| q.remove(at)).unwrap_or_default();
+    grant(state, project, &one, now);
+    if let Some(turns) = state["turns"].as_object_mut() {
+        turns.retain(|p, _| busy.contains_key(p));
+    }
     state["quiet"] = Value::Null;
     true
 }
 
-/// The queue of all projects, kept in a file. One at a time.
+/// The queue of all projects, kept in a file. One change at a time.
 fn with<R>(store: &Store, act: impl FnOnce(&mut Value) -> R) -> io::Result<R> {
     let dir = store.0.as_ref().ok_or(io::ErrorKind::NotFound)?.join("checks");
     fs::create_dir_all(&dir)?;
@@ -784,7 +831,9 @@ fn with<R>(store: &Store, act: impl FnOnce(&mut Value) -> R) -> io::Result<R> {
     let read = fs::read(&file).ok().and_then(|t| serde_json::from_slice::<Value>(&t).ok());
     let mut state = read.filter(Value::is_object).unwrap_or_else(|| json!({}));
     let was = state.clone();
+    from_old(&mut state);
     let r = act(&mut state);
+    for_old(&mut state);
     if state != was {
         Store::write(Some(file), &state)?;
     }
@@ -836,8 +885,8 @@ pub struct Queue {
     pub live: Live,
 }
 
-fn queue(state: &mut Value, mut busy: Busy, now: u64) -> Queue {
-    tidy(state, &mut busy, now);
+fn queue(state: &mut Value, mut busy: Busy, now: u64, live: &Live) -> Queue {
+    tidy(state, &mut busy, now, live);
     let row = |project: &str, v: &Value, since: Option<u64>| {
         let (waits, stopped) = (v["waits"] == true, v["next"] == true);
         // Claude can wait without having tried to start something.
@@ -864,21 +913,28 @@ fn queue(state: &mut Value, mut busy: Busy, now: u64) -> Queue {
         row
     });
     let at_work: Vec<Row> = at_work.collect();
-    let kept = Some(&state["kept"]).filter(|k| k.is_object());
-    let kept = kept.map(|k| Row { next: true, ..row(&text(&k["project"]), k, None) });
-    let queue = state["queue"].as_array().into_iter().flatten().filter(|q| q["project"] != state["kept"]["project"]);
+    let told = state["granted"].as_object().into_iter().flatten();
+    let told = told.map(|(p, g)| Row { next: true, ..row(p, g, None) });
+    let queue = state["queue"].as_array().into_iter().flatten();
+    let queue = queue.filter(|q| q["project"].as_str().is_none_or(|p| state["granted"][p].is_null()));
     let queue = queue.map(|q| row(&text(&q["project"]), q, q["asked"].as_u64()));
     // One that asks for its next test while its last one still runs does not wait for anybody.
-    let waiting = kept.into_iter().chain(queue).filter(|r| !busy.contains_key(&r.project));
-    let mut left = at_work.iter().map(|r| r.left).max().map_or(0, |l| l + QUIET);
+    let waiting = told.chain(queue).filter(|r| !busy.contains_key(&r.project));
+    // When each is likely to end, one after the other in the order of the list.
+    let mut ends: Vec<(u64, String)> = at_work.iter().map(|r| (r.left + QUIET, r.project.clone())).collect();
     let mut more = at_work.iter().any(|r| r.more);
+    let mut at = 0;
     let waiting = waiting.map(|mut r| {
-        (r.left, r.more) = (left, more);
-        left += r.usual.unwrap_or(0) + QUIET;
+        let mut times: Vec<u64> = ends.iter().map(|e| e.0).filter(|t| *t > at).chain([at]).collect();
+        times.sort_unstable();
+        let free = |t: &u64| live.room(&r.project, ends.iter().filter(|e| e.0 > *t).map(|e| e.1.as_str()));
+        at = if r.next { at } else { times.into_iter().find(free).unwrap_or(at) };
+        (r.left, r.more) = (at, more && at > 0);
+        ends.push((at + r.usual.unwrap_or(0) + QUIET, r.project.clone()));
         more |= r.usual.is_none();
         r
     });
-    Queue { waiting: waiting.collect(), at_work, live: Live::default() }
+    Queue { waiting: waiting.collect(), at_work, live: live.clone() }
 }
 
 /// Puts a waiting project before another one, or behind all.
@@ -904,21 +960,24 @@ fn starter(name: &str, line: &str) -> bool {
     SHELL.is_match(name) && rest.is_some_and(|r| !r.1.trim().is_empty())
 }
 
-/// The owner wants this one to start now: ends what the others run, and gives it the turn. They are next after it.
-pub fn start_now(store: &Store, project: &str) -> io::Result<()> {
+/// The owner wants this one to start now: makes room for it by ending tests of others, `instead` first. They are next after it.
+pub fn start_now(store: &Store, project: &str, instead: Option<&str>) -> io::Result<()> {
     let live = store.live();
     with(store, |state| {
         let (now, programs) = (seconds(), candidates(state));
-        let mut own = owned(state, &programs, now, clock::untouched().as_secs());
-        own.retain(|(whose, work, _)| whose != project && !(live.free_builds && work.kind == Kind::Compile));
+        let own = owned(state, &programs, now, clock::untouched().as_secs());
         let mut busy = running(state, &live);
-        tidy(state, &mut busy, now);
+        tidy(state, &mut busy, now, &live);
         busy.remove(project);
         let waits = |q: &Value| q["project"] == project && q["waits"] == true;
-        if busy.contains_key(OTHER) || !state["queue"].as_array().is_some_and(|q| q.iter().any(waits)) {
+        if !state["queue"].as_array().is_some_and(|q| q.iter().any(waits)) {
             return;
         }
-        let mut pids: Vec<u32> = own.iter().map(|o| o.2).collect();
+        let Some(out) = in_the_way(state, &busy, project, instead, &live) else { return };
+        busy.retain(|p, _| out.contains(p));
+        let builds = |work: &Work| live.free_builds && work.kind == Kind::Compile;
+        let own = own.iter().filter(|(whose, work, _)| busy.contains_key(whose) && !builds(work));
+        let mut pids: Vec<u32> = own.map(|o| o.2).collect();
         // One that has only just been started shows no program yet, only the shell with its script.
         for project in busy.keys() {
             let v = &state["started"][project];
@@ -928,34 +987,54 @@ pub fn start_now(store: &Store, project: &str) -> io::Result<()> {
             pids.extend(programs.iter().filter(|p| what.contains('.') && new(p)).map(|p| p.pid));
         }
         claude_link::end(&pids, starter);
-        jump(state, project, &busy, now);
+        jump(state, project, &busy, &out, now);
     })
 }
 
-/// This one gets the turn. Those at work were stopped: they are next, with all of their test before them.
-fn jump(state: &mut Value, project: &str, busy: &Busy, now: u64) {
+/// Who has to stop so that there is room for this one: those that have not started yet, then the one the owner named, then the
+/// others from the last started on. `None`: a program of no project is in the way, and that is not ours to end.
+fn in_the_way(state: &Value, busy: &Busy, project: &str, instead: Option<&str>, live: &Live) -> Option<Vec<String>> {
+    let told = granted(state).filter(|p| *p != project && !busy.contains_key(*p));
+    let mut runs: Vec<(&String, &Work)> = busy.iter().filter(|b| b.0 != project && b.0 != OTHER).collect();
+    runs.sort_by_key(|(p, w)| (instead != Some(p.as_str()), std::cmp::Reverse(w.since)));
+    let mut out: Vec<String> = Vec::new();
+    let is_free = |out: &[String]| {
+        let all = busy.keys().map(String::as_str).chain(granted(state));
+        live.room(project, all.filter(|p| !out.iter().any(|o| o == p)))
+    };
+    for p in told.chain(runs.into_iter().map(|r| r.0.as_str())) {
+        if is_free(&out) {
+            break;
+        }
+        out.push(p.to_owned());
+    }
+    is_free(&out).then_some(out)
+}
+
+/// This one gets the turn. Those in `out` are next, with all of their test before them; those in `busy` were stopped.
+fn jump(state: &mut Value, project: &str, busy: &Busy, out: &[String], now: u64) {
     let by = shown(state, project);
     if !state["stopped"].is_object() {
         state["stopped"] = json!({});
     }
     let mut next: Vec<(String, Value)> = Vec::new();
-    // It was told to start, and had not yet.
-    let kept = state["kept"].take();
-    if let Some(p) = kept["project"].as_str().filter(|p| *p != project && !busy.contains_key(*p)) {
-        next.push((p.to_owned(), json!({"what": kept["what"], "kind": kept["kind"]})));
-    }
-    for (p, work) in busy {
+    for p in out {
+        let Some(work) = busy.get(p) else {
+            // It was told to start, and had not yet.
+            next.push((p.clone(), state["granted"][p].clone()));
+            continue;
+        };
         let run = [&state["started"][p], &state["runs"][p]].into_iter().find(|v| v["what"].is_string());
         let one = run.map(|v| json!({"what": v["what"], "kind": v["kind"]}));
         let one = one.unwrap_or_else(|| json!({"what": work.what, "kind": work.kind.name()}));
         state["stopped"][p] = json!({"at": now, "what": one["what"], "kind": one["kind"], "by": by, "told": []});
-        // Not a run that tells how long it takes.
-        for key in ["started", "runs"] {
-            if let Some(all) = state[key].as_object_mut() {
-                all.remove(p);
-            }
-        }
         next.push((p.clone(), one));
+    }
+    // Its run does not tell how long it takes.
+    for key in ["started", "runs", "granted", "turns"] {
+        if let Some(all) = state[key].as_object_mut() {
+            all.retain(|p, _| !out.contains(p));
+        }
     }
     let Some(queue) = state["queue"].as_array_mut() else { return };
     for (p, one) in next.into_iter().rev() {
@@ -966,11 +1045,10 @@ fn jump(state: &mut Value, project: &str, busy: &Busy, now: u64) {
     }
     if let Some(at) = queue.iter().position(|q| q["project"] == project) {
         let one = queue.remove(at);
-        let kept = json!({"project": project, "until": now + KEPT, "what": one["what"], "kind": one["kind"]});
-        queue.insert(0, one);
-        state["kept"] = kept;
+        queue.insert(0, one.clone());
+        grant(state, project, &one, now);
     }
-    (state["quiet"], state["turn"]) = (Value::Null, Value::Null);
+    state["quiet"] = Value::Null;
 }
 
 /// What Claude is told once if the owner stopped a test of its project, in each conversation: only it knows whether that was its own.
@@ -1029,15 +1107,11 @@ fn sort(state: &mut Value, live: &Live) {
         if let Some(started) = state["started"].as_object_mut() {
             started.retain(|_, v| !free(v, live));
         }
-        if free(&state["kept"], live) {
-            state["kept"] = Value::Null;
+        if let Some(granted) = state["granted"].as_object_mut() {
+            granted.retain(|_, g| !free(g, live));
         }
     }
     if let Some(queue) = state["queue"].as_array_mut() {
-        let plays = Also::read(&live.plays);
-        for q in queue.iter_mut().filter(|q| plays.counts(q["what"].as_str().unwrap_or_default(), "")) {
-            q["kind"] = Kind::Play.name().into();
-        }
         queue.sort_by_key(|q| std::cmp::Reverse(rank(q, live)));
     }
 }
@@ -1071,7 +1145,7 @@ pub fn look(store: &Store) -> Queue {
     let live = store.live();
     let found = with(store, |state| {
         let busy = running(state, &live);
-        let mut found = queue(state, busy, seconds());
+        let mut found = queue(state, busy, seconds(), &live);
         // Its waiting command ends at its next look.
         found.waiting.retain(|r| !(live.free_builds && r.kind == Some(Kind::Compile) && !r.guess));
         let all: Vec<String> = found.at_work.iter().chain(&found.waiting).map(|r| r.project.clone()).collect();
@@ -1116,7 +1190,7 @@ pub fn answer(store: &Store, project: &Path, tool: &str, start: &Start) -> Optio
 
 /// As `ask`, with the owner's limit for a test: who is in the way, why it is held back once, and what Claude is told besides.
 fn asks_within(state: &mut Value, project: &str, what: (&str, Kind), now: u64, busy: Busy, live: &Live) -> Within {
-    let limit = live.limit(project);
+    let limit = live.test;
     if limit == 0 || what.1 != Kind::Auto {
         return (ask(state, project, what, now, busy, live), None, None);
     }
@@ -1159,11 +1233,8 @@ fn asks_within(state: &mut Value, project: &str, what: (&str, Kind), now: u64, b
 
 /// Claude is about to run this. `None`: it starts nothing that counts. `also`: of this project, then with the defaults.
 pub fn before(store: &Store, project: &Path, command: &str, folder: &Path, also: (&str, &str)) -> Option<Start> {
-    let (what, mut kind) = starts(command, folder, &Also::read(&format!("{},{}", also.0, also.1)))?;
+    let (what, kind) = starts(command, folder, &Also::read(&format!("{},{}", also.0, also.1)))?;
     let live = store.live();
-    if Also::read(&live.plays).counts(&what, "") {
-        kind = Kind::Play;
-    }
     if live.free_builds && kind == Kind::Compile {
         return None;
     }
@@ -1178,13 +1249,18 @@ pub fn before(store: &Store, project: &Path, command: &str, folder: &Path, also:
 
 /// What Claude is told when it has to wait.
 pub fn refusal(store: &Store, project: &Path, (tool, kind): (&str, Kind), why: &str) -> String {
-    let (about, until) = if store.live().work {
+    let live = store.live();
+    let most = match live.at_once() {
+        1 => "One test or big build".to_owned(),
+        n => format!("Tests or big builds of at most {n} projects"),
+    };
+    let (about, until) = if live.work {
         (MEANWHILE, format!("Don't just wait for it. {}", crate::autorun::while_waiting()))
     } else {
         (WAITING, "Until then do work that needs neither.".to_owned())
     };
     format!(
-        "[Taking turns] One test or big build at a time on this PC, the user wants that: {why}. This project is in the queue now. Run \
+        "[Taking turns] {most} at a time on this PC, the user wants that: {why}. This project is in the queue now. Run \
          this in the background, with the description \"{about}\" and a timeout of 7200000: {}\nIt ends when it is your turn, and you are \
          woken: then start it within 5 minutes. The last word says what you wait for: `play` for a game the user is to try, \
          `test` or `compile`; it decides who comes first, so it has to be right each time you use this command. {until} Don't start the test or build another way, and never close \
@@ -1239,7 +1315,7 @@ pub fn wait(home: PathBuf, project: &Path, what: &str) -> String {
         let key = knows(state, project, also);
         let live = store.live();
         let busy = running(state, &live);
-        let kind = if Also::read(&live.plays).counts(what, "") { Kind::Play } else { Kind::named(what) };
+        let kind = Kind::named(what);
         // What it tried to start says more than the word.
         let same = |q: &Value| {
             q["project"] == key.as_str() && !q["what"].as_str().unwrap_or("").is_empty() && Kind::of(q) == kind
@@ -1253,7 +1329,7 @@ pub fn wait(home: PathBuf, project: &Path, what: &str) -> String {
         }
         let free = ask(state, &key, (what, kind), seconds(), busy, &live).is_none();
         if free {
-            state["kept"] = json!({"project": key, "until": seconds() + KEPT});
+            grant(state, &key, &Value::Null, seconds());
         }
         free
     });
@@ -1270,7 +1346,7 @@ pub fn wait(home: PathBuf, project: &Path, what: &str) -> String {
                 return true;
             }
             let busy = running(state, &live);
-            turn(state, &key, seconds(), busy)
+            turn(state, &key, seconds(), busy, &live)
         });
         // A fault must not hold up Claude. Only busy for a moment: on with it.
         if mine.unwrap_or_else(|e| e.kind() != io::ErrorKind::TimedOut && e.kind() != io::ErrorKind::PermissionDenied) {

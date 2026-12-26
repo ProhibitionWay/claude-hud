@@ -76,6 +76,9 @@ Both asked for by OmicronVega, nothing to choose. The clock button left of the m
 running, no open question, no waiting message and no timer for 10 seconds. A yellow hand with a number on a tab: so many questions wait there for
 "Ask me now" (`docs/AUTORUN.md`, "Parked questions").
 
+Done as you asked (2026-12-26): one that still waited when the app or its project was closed is "Not sent" when that opens again (`timed::missed`,
+`Window::was_closed`), and no project starts for it. A restart into a new version does not count, for Claude goes on meanwhile.
+
 ## 2026-12-25: please ask ProhibitionWay: new versions by themselves, for everybody?
 
 OmicronVega would like all apps, also those that came as an exe, to get a new version by themselves. The setting "Get new versions of the app by

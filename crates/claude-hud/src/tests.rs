@@ -8466,6 +8466,59 @@ fn a_timed_message_that_was_missed_waits_for_the_owner() {
     assert!(read(&store, dir.path()).is_empty());
 }
 
+/// Closed, Claude may have been idle for days: what the message says may no longer be right.
+#[test]
+fn a_message_for_an_idle_claude_is_not_sent_after_the_app_was_closed() {
+    use crate::timed::{Timed, next, now, read, write};
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+    [&a, &b].iter().for_each(|d| std::fs::create_dir_all(d).unwrap());
+    let store = Store(Some(home.path().into()));
+    let waits = |d: &Path| {
+        write(&store, d, &[Timed { at: now(), idle: true, text: "go on".into(), ..Timed::default() }]).unwrap();
+    };
+    let open = |again: Option<Again>| {
+        let last = Kept { projects: vec![(a.clone(), None), (b.clone(), None)], ..Kept::default() };
+        let mut w = windows(Start { store: store.clone(), again, ..no_claude() }, Restart::Conversations, last, None);
+        w.run_steps(12);
+        w
+    };
+    [&a, &b].iter().for_each(|d| waits(d));
+    let mut w = open(None);
+    assert!(w.state().timed[0].problem.is_some() && w.state().waits_for_time() == 0);
+    assert!(w.query_by_label_contains("Not sent").is_some());
+    assert!(
+        w.state().pane.open[1].app.is_none() && next(&store, &b, now()).is_none(),
+        "the other one is not started for it"
+    );
+    // Also when the app goes over into a new version before the owner looked at it.
+    drop(w);
+    w = open(Some(Again::default()));
+    assert!(w.state().timed[0].problem.is_some() && w.state().pane.open[1].app.is_none());
+    // The owner still wants it: it goes out like any other.
+    w.get_by_label("Send now").click();
+    w.run_steps(1);
+    let m = read(&store, &a).pop().unwrap();
+    assert!(!m.idle && m.problem.is_none(), "{m:?}");
+    // A tab that was closed and comes back.
+    waits(&b);
+    w.state_mut().open_folder(b.clone());
+    assert!(read(&store, &b)[0].problem.is_none(), "it was open all the time");
+    let key = w.state().pane.open[1].key;
+    w.state_mut().close_now(key);
+    w.run_steps(4);
+    waits(&b);
+    w.state_mut().open_folder(b.clone());
+    assert!(read(&store, &b)[0].problem.is_some());
+    // A new version of the app is no end: Claude goes on meanwhile.
+    drop(w);
+    [&a, &b].iter().for_each(|d| waits(d));
+    let w = open(Some(Again::default()));
+    let open = &w.state().pane.open;
+    assert!(open.iter().all(|p| p.app.as_ref().is_some_and(|a| a.timed[0].idle)), "both run");
+    assert!([&a, &b].iter().all(|d| read(&store, d).iter().all(|m| m.problem.is_none())));
+}
+
 #[test]
 fn a_timed_message_wakes_a_project_that_was_not_on_screen() {
     use crate::timed::{Timed, now, write};

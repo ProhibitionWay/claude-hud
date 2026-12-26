@@ -520,7 +520,7 @@ impl Window {
         // A picture is for a check, which has nothing to do with the owner's projects.
         let again = w.base.again.is_some();
         if (again || w.restart != Restart::Nothing) && w.base.shot.is_none() {
-            w.reopen(again || w.restart == Restart::Conversations, folders.is_empty());
+            w.reopen(again || w.restart == Restart::Conversations, folders.is_empty(), again);
         }
         let next = |w: &Window| {
             w.held.first().map(|k| k.options.cwd.clone()).or_else(|| w.consoles.first().map(|k| k.cwd.clone()))
@@ -914,6 +914,22 @@ impl Window {
     }
 
     fn add(&mut self, cwd: PathBuf, resume: Option<String>) -> u64 {
+        self.was_closed(&cwd);
+        self.put(cwd, resume)
+    }
+
+    /// A project opens that was closed until now: its messages for an idle Claude wait for the owner.
+    fn was_closed(&mut self, cwd: &Path) {
+        // A picture is for a check, and the owner may have the project open meanwhile.
+        if cwd.as_os_str().is_empty() || self.base.shot.is_some() {
+            return;
+        }
+        if let Err(e) = timed::missed(&self.base.store, cwd) {
+            self.not_kept = Some(e.to_string());
+        }
+    }
+
+    fn put(&mut self, cwd: PathBuf, resume: Option<String>) -> u64 {
         self.last_key += 1;
         // What runs already tells it itself.
         let runs = |admin: bool| {
@@ -981,6 +997,7 @@ impl Window {
                 key
             }
             (None, Some(at)) => {
+                self.was_closed(&cwd);
                 self.pane.open[at].cwd.clone_from(&cwd);
                 self.pane.open[at].admin = self.wants_admin(&cwd);
                 let Choices { name, titled, .. } = self.base.store.project(&cwd);
@@ -1035,8 +1052,8 @@ impl Window {
         });
     }
 
-    /// The projects of last time. Only the one on screen starts Claude.
-    fn reopen(&mut self, conversations: bool, show: bool) {
+    /// The projects of last time. Only the one on screen starts Claude. `went_on`: the app only went over into a new version.
+    fn reopen(&mut self, conversations: bool, show: bool, went_on: bool) {
         let Kept { projects, active, behind } = self.last.clone();
         let mut wanted = None;
         for (i, (cwd, session)) in projects.into_iter().enumerate() {
@@ -1044,7 +1061,8 @@ impl Window {
                 continue;
             }
             let waiting = behind.iter().filter(|b| conversations && same(&b.0, &cwd)).map(|b| b.1.clone()).collect();
-            let key = self.add(cwd, session.filter(|_| conversations));
+            let session = session.filter(|_| conversations);
+            let key = if went_on { self.put(cwd, session) } else { self.add(cwd, session) };
             if let Some(p) = self.pane.open.last_mut() {
                 p.waiting = waiting;
             }
@@ -1378,6 +1396,7 @@ impl Window {
             self.closing.extend(p.after);
         } else {
             let key = p.key;
+            self.was_closed(&p.cwd);
             self.pane.open.push(p);
             self.go(key);
         }
@@ -1905,7 +1924,7 @@ impl Window {
                     if count == 1 { "Reopen the last project".into() } else { format!("Reopen the last {count}") };
                 let names: Vec<String> = self.last.projects.iter().map(|p| name_of(&p.0)).collect();
                 if ui.button(text).on_hover_text(format!("With their conversations:\n{}", names.join("\n"))).clicked() {
-                    self.reopen(true, true);
+                    self.reopen(true, true, false);
                 }
             }
         });

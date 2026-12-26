@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: long notes in the questions of Claude
+
+"Something else" grows with what one writes there: Enter goes on or sends as before, Shift+Enter makes a new line. In the chat the whole answer stands (v0.62.1).
+Asked for by OmicronVega, nothing to choose.
+
 ## 2026-12-26: "Ask me when idle"
 
 Beside "Ask me now", asked for by OmicronVega, nothing to choose: the questions for later come by themselves once Claude has nothing left running for

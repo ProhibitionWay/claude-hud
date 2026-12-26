@@ -144,6 +144,27 @@ fn the_owner_says_who_comes_first() {
 }
 
 #[test]
+fn the_waiting_command_says_what_it_is_for() {
+    let t = 1_000_000;
+    let live = Live { play_first: true, ..Live::default() };
+    let order = |s: &Value| s["queue"].as_array().unwrap().iter().map(|q| q["project"].clone()).collect::<Vec<_>>();
+    let s = &mut json!({});
+    for p in [A, B, C] {
+        assert!(ask(s, p, ("test", Kind::Auto), t, at_work(&["x"]), &live).is_some());
+    }
+    for (project, word, after) in
+        [(C, "play", [C, A, B]), (B, "play", [C, B, A]), (C, "test", [C, B, A]), (A, "", [C, B, A])]
+    {
+        assert!(ask(s, project, (word, Kind::named(word)), t + 1, at_work(&["x"]), &live).is_some());
+        assert_eq!(order(s), after, "{project} {word}");
+    }
+    assert_eq!(Kind::ALL.map(|k| Kind::named(k.word())), Kind::ALL);
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().to_owned()));
+    assert!(command(&store, dir.path(), "Bash", Kind::Play.word()).ends_with("\" play"));
+}
+
+#[test]
 fn a_turn_can_have_an_end() {
     let t = 1_000_000;
     let live = Live { longest: 10, ranks: [(A.to_owned(), 1)].into(), ..Live::default() };
@@ -183,7 +204,7 @@ fn one_that_does_not_say_what_it_waits_for_shows_its_last_task() {
     }
     let q = queue(s, at_work(&[B]), t + 1);
     let shown: Vec<_> = q.waiting.iter().map(|r| (r.kind, r.usual, r.guess)).collect();
-    assert_eq!(shown, [(Some(Kind::Play), Some(90), true), (None, None, true)]);
+    assert_eq!(shown, [(Some(Kind::Auto), Some(90), true), (None, None, true)]);
     asks(s, A, "x.ps1", t + 2, at_work(&[B]));
     let q = queue(s, at_work(&[B]), t + 3);
     assert_eq!((q.waiting[0].kind, q.waiting[0].guess), (Some(Kind::Auto), false), "now it said so");
@@ -276,7 +297,7 @@ fn the_hook_holds_back_a_long_test_once() {
 fn who_waits_is_told_to_take_other_work_if_the_owner_wants_that() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store(Some(dir.path().to_owned()));
-    let told = || refusal(&store, dir.path(), "Bash", "B is at work");
+    let told = || refusal(&store, dir.path(), ("Bash", Kind::Auto), "B is at work");
     assert!(told().contains(&format!("\"{WAITING}\"")) && !told().contains("notes file"));
     store.keep_live(&Live { work: true, ..Live::default() }).unwrap();
     assert!(told().contains(&format!("\"{MEANWHILE}\"")) && told().contains("take nothing that one of them works on"));
@@ -342,6 +363,10 @@ fn a_command_that_starts_a_test_or_a_build_is_known() {
         "$b = & ./Build.ps1 -Name x; $b",
         "R=.; pwsh -NoProfile -File $R/all.ps1",
         "cmd /c play.bat",
+        "$L='.'; $f=\"$L\\all.ps1\"; [IO.File]::WriteAllText($f, 'x'); pwsh -NoProfile -File $f",
+        "$f = './all.ps1'; & $f -Name x",
+        "f=./all.ps1; bash \"$f\"",
+        "$f = Join-Path . 'all.ps1'; pwsh -NoProfile -ExecutionPolicy Bypass -File $f",
         "pwsh -File above.ps1",
         "& \"C:\\Program Files\\UE\\Build.bat\" GameEditor Win64 Development",
         "$U=\"C:\\UE\\UnrealBuildTool.exe\"; & $U GameEditor Win64 Development",
@@ -375,6 +400,8 @@ fn a_command_that_starts_a_test_or_a_build_is_known() {
         "R=C:/work/ServerTwo; tail -n 5 $R/a.txt",
         "R=C:/work/ServerTwo grep x a.txt",
         "S=./Build.ps1; cat $S",
+        "S=./Build.ps1; python - \"$S\"",
+        "S=./Build.ps1; python note.py $S",
         "tasklist | grep -iE \"a|ServerTwo|b\"",
         "$r = \"C:/work/ServerTwo\"; Get-Date",
         "",

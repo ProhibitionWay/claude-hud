@@ -20,6 +20,9 @@ git log --oneline HEAD..origin/main
 
 ## What is new since v0.29.0
 
+- v0.57.0: your commits up to 86caf2c. **"Get it now!" is back, but not for you:** ProhibitionWay wants it for people who only have the exe. It downloads the
+  release instead of building it (`release.rs`, `download`). An app built in its source, as yours, is only told of a release, as you wanted.
+  New commits on GitHub are listed at the top (`commits`). The repo is public: use a no-reply address for commits, as you do.
 - v0.56.0: your six commits up to 15e579d, unchanged. ProhibitionWay's answers: both text-selection features stay on at first; "One test at a time" is on for them, with cargo; "Park questions" stays off.
 - v0.55.0: a page for the first start without Claude or without a login (`setup.rs`): Anthropic's installer and `claude auth login` in a terminal on it. Only a clear `"loggedIn": false` opens it. `--setup` shows it for a picture.
 - v0.55.0 has your Live Queue commits up to 4f7f557, unchanged.

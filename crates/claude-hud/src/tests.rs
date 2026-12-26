@@ -6263,6 +6263,7 @@ fn the_conversation_stands_still_while_text_is_selected_and_it_is_copied() {
         let text = std::mem::take(&mut w.state_mut().chat.live_text);
         w.state_mut().chat.items.push(Item::Text(text));
         w.run_steps(4);
+        assert!(w.query_by_label_contains("to clipboard").is_none(), "nothing copied yet");
         assert!(!on || taken(&w).is_none(), "not before the mouse is let go");
         w.event(button(end.right_center() + egui::vec2(30.0, 0.0), false));
         w.step();
@@ -6273,6 +6274,8 @@ fn the_conversation_stands_still_while_text_is_selected_and_it_is_copied() {
             assert_eq!(copy, None);
         }
         w.run_steps(12);
+        let said = w.query_by_label("copied 53 chars to clipboard").is_some();
+        assert_eq!(said, on, "it says so");
         assert!(w.query_by_label("Line 7 more.").is_some(), "it follows again");
         assert!(w.query_by_label("Latest").is_none());
 
@@ -7207,6 +7210,46 @@ fn how_long_a_real_search_takes() {
 fn room_below(w: &Harness<'static, Window>, last: &str) -> f32 {
     let end = w.query_by_label(last).map(|n| n.rect().bottom());
     end.map_or(f32::NEG_INFINITY, |end| w.state().shown_at.bottom() - end)
+}
+
+#[test]
+fn a_click_on_a_mark_goes_to_that_message_of_the_owner() {
+    for look in [crate::theme::Look::Jarvis, crate::theme::Look::Terminal] {
+        let (_dir, mut w) = talk(&[], look);
+        for n in 0..30 {
+            w.state_mut().chat.said(&format!("Question {n}?"), Vec::new(), None);
+            let long: Vec<String> = (0..12).map(|l| format!("Answer {n}, line {l}.")).collect();
+            w.state_mut().chat.items.push(Item::Text(long.join("\n\n")));
+        }
+        w.run_steps(12);
+        let mark = |n: usize| format!("Go to your message: Question {n}?");
+        let edge = w.get_by_label(&mark(29)).rect().right();
+        for n in [3, 17, 0] {
+            assert!(w.query_by_label(&format!("Answer {n}, line 0.")).is_none(), "{look:?}");
+            w.get_by_label(&mark(n)).click();
+            w.run_steps(12);
+            let answer = w.get_by_label(&format!("Answer {n}, line 0.")).rect();
+            assert!(answer.top() < 250.0 && answer.right() < edge - 14.0, "{look:?} {n}: {answer:?}");
+            assert!(w.query_by_label("Latest").is_some(), "{look:?}: it stays there");
+        }
+        // Text that comes in does not take it away.
+        w.state_mut().chat.live_text = "More.".into();
+        w.run_steps(5);
+        assert!(w.query_by_label("Answer 0, line 0.").is_some());
+        // Turned off.
+        w.state_mut().pane.settings = true;
+        w.run_steps(12);
+        w.get_by_label("Show marks for your messages beside the conversation").scroll_to_me();
+        w.run_steps(12);
+        w.get_by_label("Show marks for your messages beside the conversation").click();
+        w.run_steps(2);
+        w.state_mut().pane.settings = false;
+        w.run_steps(12);
+        assert!(w.query_by_label(&mark(3)).is_none());
+        let mut kept = Saved::default();
+        eframe::App::save(w.state_mut(), &mut kept);
+        assert_eq!(kept.0["marks"], "false");
+    }
 }
 
 #[test]

@@ -209,7 +209,7 @@ pub fn ranked(live: &Live, act: &Act) -> Option<Live> {
 }
 
 fn name_of(r: &Row, sign: &str, color: egui::Color32, here: bool) -> RichText {
-    let kind = r.kind.map(|k| format!("  {}", k.name())).unwrap_or_default();
+    let kind = r.kind.map(|k| format!("  {}{}", k.name(), if r.guess { "?" } else { "" })).unwrap_or_default();
     let name = RichText::new(format!("{sign} {}{kind}", r.name)).small();
     if here { name.strong().color(theme::accent()) } else { name.color(color) }
 }
@@ -222,7 +222,7 @@ fn more(r: &Row, now: u64, at_work: bool) -> String {
     }];
     if r.guess {
         lines.push(match r.kind {
-            Some(_) => "It did not say what it waits for: this is what it ran last".into(),
+            Some(_) => "It did not say what it waits for, so it waits as an Auto-Test. This is what it ran last".into(),
             None => "It did not say what it waits for".into(),
         });
     }

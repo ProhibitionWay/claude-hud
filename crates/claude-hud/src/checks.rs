@@ -112,7 +112,7 @@ const CLOSE_RULE: &str = "[Close test programs] When you opened a program to tes
 const TURNS_RULE: &str = "[Taking turns] On this PC only one project at a time runs a test, a game opened for the user to try, or a big build. \
     The app holds back a command of yours that starts one while another project is at it, and says how to wait. It can't recognise \
     each one: before you start another kind, run this in the background, with the description \"Waiting for the turn\", and start it once \
-    that has ended: ";
+    that has ended. The last word says what for: `play` for a game the user is to try, `test` or `compile`. ";
 const DESIGN_FORM: &str = "## Design check
 Covers: <the files or folders you are going to change, with commas between>
 User's view: <what the user of the result sees or does differently>
@@ -797,7 +797,7 @@ impl Judge {
         }
         if checks.turns == Some(true) && s["told_turns"] != true && self.files.has_code() {
             s["told_turns"] = true.into();
-            news.push(format!("{TURNS_RULE}{}", turns::command(&self.store, &self.project, "Bash")));
+            news.push(format!("{TURNS_RULE}{}", turns::command(&self.store, &self.project, "Bash", "test")));
         }
         if s != before {
             self.keep(session, &s);

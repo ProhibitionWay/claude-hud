@@ -20,6 +20,7 @@ mod icon;
 mod intro;
 mod jarvis;
 mod live;
+mod marks;
 mod notify;
 mod options;
 mod overview;
@@ -83,8 +84,9 @@ fn main() -> eframe::Result {
         Some("--wait-turn") => {
             let mut args = std::env::args_os().skip(2).map(PathBuf::from);
             if let (Some(home), Some(project)) = (args.next(), args.next()) {
+                let what = args.next().unwrap_or_default().to_string_lossy().into_owned();
                 use std::io::Write;
-                let _ = writeln!(std::io::stdout(), "{}", turns::wait(home, &project));
+                let _ = writeln!(std::io::stdout(), "{}", turns::wait(home, &project, &what));
             }
             return Ok(());
         }
@@ -232,6 +234,7 @@ fn main() -> eframe::Result {
             start.no_away = cc.storage.and_then(|s| s.get_string("away")).as_deref() == Some("false");
             start.no_hold = text("hold_still") == "false";
             start.no_copy = text("copy_selected") == "false";
+            start.no_marks = text("marks") == "false";
             start.narrow |= text("narrow") == "true";
             start.assets |= text("assets") == "true";
             start.short |= text("short") == "true";

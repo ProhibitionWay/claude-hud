@@ -77,6 +77,10 @@ patterns! {
     RUNS = r#"^\s*(\$?\w+\s*=\s*)?[({]*\s*(&|\.\s|pwsh|powershell|cmd|start\b|bash|sh\b|\./|\.\\|python|py\b|Start-Process|nohup|timeout|env\b|["']?[A-Za-z]:|["']?/[a-z]/|["']?\$\w+[\\/])"#;
     DIRECT = r#"&|Start-Process|^\s*["']?(/[a-z]/|[A-Z]:)"#;
     CALLED = r#"(&|Start-Process)\s+(-FilePath\s+)?["']?\$(\w+)"#;
+    // `pwsh -File $f`, `& $f`: what is run stands in a variable. Not `python - $f`, that only reads it.
+    HELD = r#"(?:-File(?:Path)?|&|^\s*\.|\b(?:pwsh|powershell|bash|sh|python|py|cmd|start)(?:\.exe)?)(?:\s+[-/]\w+(?:\s+(?:Bypass|Unrestricted|RemoteSigned|Hidden))?)*\s*["']?\$\{?(\w+)\}?["']?(?:[\s)]|$)"#;
+    JOINED = r#"\$?(\w+)\s*=\s*\(?\s*Join-Path\s+["']?([^"'\s]+)["']?\s+["']?([^"'\n;)]+)"#;
+    FROM_SYSTEM = r"\$\{?env:(\w+)\}?";
     SCRIPT = r#"[^\s"'`;|&<>()]+\.(ps1|bat|cmd|sh|py|exe)\b"#;
     QUOTED = r#"["']([^"'\n]+\.(ps1|bat|cmd|sh|py|exe))["']"#;
     PARTS = r"\n|;|&&|\|\|?|[{}]";
@@ -120,6 +124,15 @@ impl Kind {
 
     fn read(v: &Value) -> Option<Kind> {
         Kind::ALL.into_iter().find(|k| v["kind"] == k.name())
+    }
+
+    /// How the waiting command says it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Compile => "compile",
+            Kind::Auto => "test",
+            Kind::Play => "play",
+        }
     }
 
     /// By the name of a script or program alone.
@@ -235,6 +248,9 @@ fn without_texts(command: &str) -> String {
 
 fn variables(text: &str) -> HashMap<String, String> {
     let mut found = HashMap::new();
+    for m in JOINED.captures_iter(text) {
+        found.entry(m[1].to_lowercase()).or_insert_with(|| format!("{}/{}", &m[2], m[3].trim()));
+    }
     for m in SET.captures_iter(text) {
         found.entry(m[1].to_lowercase()).or_insert_with(|| m[2].trim().to_owned());
     }
@@ -247,7 +263,8 @@ fn fill(path: &str, known: &HashMap<String, String>) -> String {
         let value = |m: &regex::Captures| known.get(&m[1].to_lowercase()).cloned().unwrap_or_else(|| m[0].to_owned());
         path = USED.replace_all(&path, value).into_owned();
     }
-    path
+    let system = |m: &regex::Captures| std::env::var(&m[1]).unwrap_or_else(|_| m[0].to_owned());
+    FROM_SYSTEM.replace_all(&path, system).into_owned()
 }
 
 /// `/c/x` as Git Bash writes it, and what is below `folder`.
@@ -364,13 +381,16 @@ fn starts(command: &str, folder: &Path, also: &Also) -> Option<(String, Kind)> {
         // In quotes a path can have spaces, but a whole command stands there too: `pwsh -Command '& ./build.ps1'`.
         let quoted = quoted.filter(|q| found.is_none_or(|f| q.start() <= f.start()));
         let quoted = quoted.filter(|q| full(&fill(q.as_str(), &known), &folder).is_file());
-        if let Some(first) = quoted.or(found) {
-            let path = fill(first.as_str(), &known);
-            if let Some(kind) = script_starts(&near(&path, &folder), also, 0, &mut HashSet::new()) {
-                let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
-                let kind = if PLAY_NAME.is_match(stem(&name)) { Kind::Play } else { kind };
-                return Some((name, kind));
-            }
+        let first = quoted.or(found);
+        let held = HELD.captures(part).and_then(|c| c.get(1)).filter(|h| first.is_none_or(|f| h.start() < f.start()));
+        let held = held.and_then(|h| known.get(&h.as_str().to_lowercase())).map(|v| fill(v, &known));
+        let held = held.filter(|v| SCRIPT.find_iter(v).last().is_some_and(|m| m.end() == v.len()));
+        if let Some(path) = held.or_else(|| first.map(|f| fill(f.as_str(), &known)))
+            && let Some(kind) = script_starts(&near(&path, &folder), also, 0, &mut HashSet::new())
+        {
+            let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
+            let kind = if PLAY_NAME.is_match(stem(&name)) { Kind::Play } else { kind };
+            return Some((name, kind));
         }
         if (holds(&ENGINE, &called) || ENGINE.is_match(part) && direct) && PLAYS.is_match(&command) {
             let kind = if AUTOMATIC.is_match(&command) { Kind::Auto } else { Kind::Play };
@@ -648,6 +668,14 @@ fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy:
         }
         return None;
     }
+    // For something more important than before it moves up, as a new one would.
+    let new = json!({"kind": kind.name(), "project": project});
+    let up = |q: &Value| !what.is_empty() && q["project"] == project && rank(&new, live) > rank(q, live);
+    if let Some(at) = queue.iter().position(up) {
+        let one = queue.remove(at);
+        let to = queue.iter().rposition(|q| rank(q, live) >= rank(&new, live)).map_or(0, |i| i + 1);
+        queue.insert(to.min(at), one);
+    }
     match queue.iter_mut().find(|q| q["project"] == project) {
         Some(q) if !what.is_empty() => (q["what"], q["kind"]) = (what.into(), kind.name().into()),
         Some(_) => {}
@@ -764,7 +792,7 @@ pub struct Row {
     pub more: bool,
     /// Nobody is at work, and it was told to start.
     pub next: bool,
-    /// It did not say what it waits for: this is its last task.
+    /// It did not say what it waits for: this is its last task, and it waits as an Auto-Test.
     pub guess: bool,
 }
 
@@ -780,8 +808,9 @@ fn queue(state: &mut Value, mut busy: Busy, now: u64) -> Queue {
     let row = |project: &str, v: &Value, since: Option<u64>| {
         // Claude can wait without having tried to start something.
         let guess = v["what"].as_str().unwrap_or_default().is_empty();
+        // It waits as an Auto-Test does, so that is what it is called, whatever it ran last.
         let last = || state["took"].as_array()?.iter().rfind(|t| t[0] == project);
-        let last = if guess { last().map(|t| json!({"what": t[1], "kind": t[3]})) } else { None };
+        let last = if guess { last().map(|t| json!({"what": t[1], "kind": Kind::Auto.name()})) } else { None };
         let v = last.as_ref().unwrap_or(v);
         let what = v["what"].as_str().unwrap_or_default().to_owned();
         let kind = if what.is_empty() { None } else { Some(Kind::of(v)) };
@@ -908,6 +937,7 @@ pub fn look(store: &Store) -> Queue {
 /// What a command starts and, if it has to wait, why.
 pub struct Start {
     pub what: String,
+    pub kind: Kind,
     pub wait: Option<String>,
     /// It could start, but usually takes longer than the owner wants: held back once, with this.
     pub long: Option<String>,
@@ -929,7 +959,7 @@ pub fn answer(store: &Store, project: &Path, tool: &str, start: &Start) -> Optio
     let note = start.note.as_ref();
     if let Some(why) = &start.wait {
         let more = note.map(|n| format!("\n{n}")).unwrap_or_default();
-        return Some((true, refusal(store, project, tool, why) + &more));
+        return Some((true, refusal(store, project, (tool, start.kind), why) + &more));
     }
     start.long.clone().map(|l| (true, l)).or_else(|| Some((false, note?.clone())))
 }
@@ -993,11 +1023,11 @@ pub fn before(store: &Store, project: &Path, command: &str, folder: &Path, also:
         asks_within(state, &key, (&what, kind), seconds(), busy, &live)
     });
     let (wait, long, note) = asked.unwrap_or_default();
-    Some(Start { what, wait, long, note })
+    Some(Start { what, kind, wait, long, note })
 }
 
 /// What Claude is told when it has to wait.
-pub fn refusal(store: &Store, project: &Path, tool: &str, why: &str) -> String {
+pub fn refusal(store: &Store, project: &Path, (tool, kind): (&str, Kind), why: &str) -> String {
     let (about, until) = if store.live().work {
         (MEANWHILE, format!("Don't just wait for it. {}", crate::autorun::while_waiting()))
     } else {
@@ -1006,9 +1036,10 @@ pub fn refusal(store: &Store, project: &Path, tool: &str, why: &str) -> String {
     format!(
         "[Taking turns] One test or big build at a time on this PC, the user wants that: {why}. This project is in the queue now. Run \
          this in the background, with the description \"{about}\" and a timeout of 7200000: {}\nIt ends when it is your turn, and you are \
-         woken: then start it within 5 minutes. {until} Don't start the test or build another way, and never close \
+         woken: then start it within 5 minutes. The last word says what you wait for: `play` for a game the user is to try, \
+         `test` or `compile`; it decides who comes first, so it has to be right each time you use this command. {until} Don't start the test or build another way, and never close \
          programs of another project.",
-        command(store, project, tool)
+        command(store, project, tool, kind.word())
     )
 }
 
@@ -1033,17 +1064,18 @@ pub fn hook(home: PathBuf, project: &Path, given: &Value) -> Option<Value> {
 }
 
 /// The command that waits, for the shell Claude has just used.
-pub fn command(store: &Store, project: &Path, tool: &str) -> String {
+pub fn command(store: &Store, project: &Path, tool: &str, what: &str) -> String {
     let slashed = |p: &Path| p.to_string_lossy().replace('\\', "/");
     let exe = std::env::current_exe().map(|e| slashed(&e)).unwrap_or_default();
     let home = store.0.as_deref().map(slashed).unwrap_or_default();
-    let line = format!("\"{exe}\" --wait-turn \"{home}\" \"{}\"", slashed(project));
+    let line = format!("\"{exe}\" --wait-turn \"{home}\" \"{}\" {what}", slashed(project));
     // PowerShell does not wait for a program with a window, unless it reads what that says.
     if tool == "PowerShell" { format!("& {line} | Out-String") } else { line }
 }
 
-/// `--wait-turn`: ends once it is the turn of this project. What to tell Claude.
-pub fn wait(home: PathBuf, project: &Path) -> String {
+/// `--wait-turn`: ends once it is the turn of this project. `what`: play, test, compile or a name; empty if it was not said. What to
+/// tell Claude.
+pub fn wait(home: PathBuf, project: &Path, what: &str) -> String {
     let store = Store(Some(home));
     let end = Instant::now() + WAIT;
     let go = format!("It is your turn: start the test or build within {} minutes.", KEPT / 60);
@@ -1055,7 +1087,19 @@ pub fn wait(home: PathBuf, project: &Path) -> String {
         let key = knows(state, project, also);
         let live = store.live();
         let busy = running(state, &live);
-        let free = ask(state, &key, ("", Kind::Auto), seconds(), busy, &live).is_none();
+        let kind = if Also::read(&live.plays).counts(what, "") { Kind::Play } else { Kind::named(what) };
+        // What it tried to start says more than the word.
+        let same = |q: &Value| {
+            q["project"] == key.as_str() && !q["what"].as_str().unwrap_or("").is_empty() && Kind::of(q) == kind
+        };
+        let known = state["queue"].as_array().is_some_and(|q| q.iter().any(same));
+        let what = if known { "" } else { what };
+        if live.free_builds && kind == Kind::Compile {
+            // Takes no turn.
+            let_go(state, &key, &live);
+            return true;
+        }
+        let free = ask(state, &key, (what, kind), seconds(), busy, &live).is_none();
         if free {
             state["kept"] = json!({"project": key, "until": seconds() + KEPT});
         }

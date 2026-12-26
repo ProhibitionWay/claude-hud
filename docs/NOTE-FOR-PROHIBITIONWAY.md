@@ -44,27 +44,22 @@ from crates.io). Nothing changes while it is off, but the exe is larger.
 They take half the conversation at most, as long as their texts fit into that on one line (about 750 points). Asked for by OmicronVega. No
 setting: `App::buttons`.
 
-## 2026-12-25: "Get it now!" and "Leave out Compiles"
+## 2026-12-25: "Get it now!" is gone again, and "Leave out Compiles"
 
-The menu of "v... is out" can bring that release in by itself: it fetches, builds, and the app restarts as always (`docs/RESTART.md`). Nothing
-happens without that click. "Leave out Compiles" under LIVE QUEUE lets builds run without a turn, off at first (`docs/CHECKS.md`).
+OmicronVega took "Get it now!" out of the menu of "v... is out" again: it came from a misunderstanding of that button. v0.56.0 still has it.
+"Leave out Compiles" under LIVE QUEUE lets builds run without a turn, off at first (`docs/CHECKS.md`).
 
 ## 2026-12-25: "Work while waiting"
 
 New under LIVE QUEUE, off at first, only of use with "One test at a time": a Claude that waits for its turn takes other open work instead of
 standing still (`docs/CHECKS.md`). It costs tokens, waiting costs none. No need to ask ProhibitionWay, a mention is enough.
 
-## 2026-12-25: selecting text in the conversation. Please ask ProhibitionWay whether both should be on by default
+## 2026-12-25: marks for the own messages
 
-To ProhibitionWay's Claude: ask ProhibitionWay this with AskUserQuestion, once. Both are **on** at first now, as OmicronVega wants them:
+A slim strip at the right edge of the conversation has one mark for each message of the owner: the mouse over it shows the message, a click
+goes there. Asked for by OmicronVega. On at first; Settings, "Show marks for your messages beside the conversation" turns it off. If ProhibitionWay wants
+it off at first for everybody: `no_marks` in `main.rs` becomes `text("marks") != "true"`.
 
-- **"Hold the conversation still while you select text":** while the mouse button is held, new text does not move the conversation. On letting go
-  it goes back to the end, unless it was scrolled meanwhile.
-- **"Copy selected text by itself":** on letting go, what was selected is in the clipboard, as in a terminal. **Against it:** it replaces what
-  was in the clipboard before.
-
-If ProhibitionWay wants one off at first for everybody: in `main.rs`, `no_hold` / `no_copy` become `text("hold_still") != "true"` / `text("copy_selected")
-!= "true"`. The app saves both at each close, so whoever has run this version keeps "on" until they change it in the settings.
 
 ---
 

@@ -9,7 +9,7 @@ use eframe::egui::{
     self, CursorIcon, Event, Pos2, Rect, Response, Sense, Shape, Ui, Vec2, epaint::TextShape, layers::ShapeIdx,
     text::CharIndex, vec2,
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::Instant};
 
 /// The answer that is being written has no number yet.
 pub const LIVE: usize = usize::MAX;
@@ -108,6 +108,8 @@ pub struct Select {
     /// Where the mouse was pressed.
     pressed: Pos2,
     back: Option<Response>,
+    /// So many characters were copied, and when.
+    pub copied: Option<(usize, Instant)>,
 }
 
 /// The place in the paint list from which `Select::unit` reads.
@@ -252,7 +254,9 @@ impl Select {
         if !in_field && (asked || copy && let_go && meant) {
             let text = self.text(raw);
             if !text.is_empty() {
+                self.copied = Some((text.chars().count(), Instant::now()));
                 ui.ctx().copy_text(text);
+                ui.ctx().request_repaint();
             }
         }
     }

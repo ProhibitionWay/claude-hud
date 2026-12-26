@@ -721,6 +721,8 @@ pub struct Row {
     pub more: bool,
     /// Nobody is at work, and it was told to start.
     pub next: bool,
+    /// It did not say what it waits for: this is its last task.
+    pub guess: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -733,10 +735,15 @@ pub struct Queue {
 fn queue(state: &mut Value, mut busy: Busy, now: u64) -> Queue {
     tidy(state, &mut busy, now);
     let row = |project: &str, v: &Value, since: Option<u64>| {
+        // Claude can wait without having tried to start something.
+        let guess = v["what"].as_str().unwrap_or_default().is_empty();
+        let last = || state["took"].as_array()?.iter().rfind(|t| t[0] == project);
+        let last = if guess { last().map(|t| json!({"what": t[1], "kind": t[3]})) } else { None };
+        let v = last.as_ref().unwrap_or(v);
         let what = v["what"].as_str().unwrap_or_default().to_owned();
         let kind = if what.is_empty() { None } else { Some(Kind::of(v)) };
         let usual = kind.and_then(|k| usual(state, project, &what, k));
-        Row { project: project.to_owned(), what, kind, since, usual, ..Row::default() }
+        Row { project: project.to_owned(), what, kind, since, usual, guess, ..Row::default() }
     };
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     let at_work = busy.iter().map(|(project, work)| {

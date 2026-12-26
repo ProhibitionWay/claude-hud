@@ -68,6 +68,11 @@ impl Timers {
         self.0.is_empty()
     }
 
+    /// Whether one is still to ring. One that rang is taken out only where it is shown.
+    pub fn to_come(&self, now: u64) -> bool {
+        self.0.iter().any(|t| t.cron.is_some() || t.at.is_none_or(|at| at > now))
+    }
+
     /// The next one first. One that rang is gone, or has its next time.
     pub fn at(&mut self, now: u64) -> &[Timer] {
         self.0.retain_mut(|t| {

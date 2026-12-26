@@ -2576,7 +2576,7 @@ impl eframe::App for Window {
 /// What the owner is told of timed messages before they close something.
 fn unsent(count: usize, what: &str) -> String {
     let some = if count == 1 { "1 timed message waits".to_owned() } else { format!("{count} timed messages wait") };
-    format!("{some} for the time to be sent. With the {what} closed that does not happen; you find it here again.")
+    format!("{some} to be sent. With the {what} closed that does not happen; you find it here again.")
 }
 
 /// As `save` wrote them.
@@ -2600,6 +2600,31 @@ fn ghost(ui: &mut Ui, name: &str, width: f32) {
     ui.painter().galley(rect.center() - text.size() / 2.0, text, theme::accent());
 }
 
+fn hand(paint: &egui::Painter, at: Pos2, size: f32, color: egui::Color32) {
+    let bar = |from: (f32, f32), to: (f32, f32), wide: f32| {
+        let (from, to, wide) = (at + size * vec2(from.0, from.1), at + size * vec2(to.0, to.1), size * wide);
+        paint.line_segment([from, to], Stroke::new(wide, color));
+        paint.circle_filled(from, wide / 2.0, color);
+        paint.circle_filled(to, wide / 2.0, color);
+    };
+    for (x, top) in [(-2.9, -4.6), (-0.6, -6.2), (1.7, -5.6), (4.0, -3.6)] {
+        bar((x, top), (x, 2.0), 1.7);
+    }
+    // The thumb, and the palm below the fingers.
+    bar((-6.0, 0.6), (-2.6, 4.2), 1.9);
+    let palm = Rect::from_min_max(at + size * vec2(-3.7, 0.6), at + size * vec2(4.8, 7.0));
+    paint.rect_filled(palm, egui::CornerRadius { nw: 0, ne: 0, sw: 3, se: 3 }, color);
+}
+
+/// So many questions are kept for later: a hand with the number in its palm.
+fn draw_questions(paint: &egui::Painter, at: Pos2, count: usize) {
+    const SIZE: f32 = 1.55;
+    hand(paint, at, SIZE, theme::warn());
+    let text = if count > 9 { "9+".to_owned() } else { count.to_string() };
+    let font = egui::FontId::proportional(if count > 9 { 8.5 } else { 11.0 });
+    paint.text(at + SIZE * vec2(0.55, 2.9), Align2::CENTER_CENTER, text, font, egui::Color32::BLACK);
+}
+
 /// The picture at the left of a tab. Each state has a shape of its own, not only a colour.
 pub fn draw_sign(ui: &Ui, at: Pos2, sign: Sign, color: egui::Color32) {
     let (paint, time) = (ui.painter(), ui.input(|i| i.time));
@@ -2611,21 +2636,7 @@ pub fn draw_sign(ui: &Ui, at: Pos2, sign: Sign, color: egui::Color32) {
             paint.line((0..=18).map(point).collect::<Vec<_>>(), Stroke::new(2.0, color));
             ui.ctx().request_repaint_after(Duration::from_secs_f32(1.0 / RATE));
         }
-        Sign::Asks => {
-            let bar = |from: (f32, f32), to: (f32, f32), wide: f32| {
-                let (from, to) = (at + vec2(from.0, from.1), at + vec2(to.0, to.1));
-                paint.line_segment([from, to], Stroke::new(wide, color));
-                paint.circle_filled(from, wide / 2.0, color);
-                paint.circle_filled(to, wide / 2.0, color);
-            };
-            for (x, top) in [(-2.9, -4.6), (-0.6, -6.2), (1.7, -5.6), (4.0, -3.6)] {
-                bar((x, top), (x, 2.0), 1.7);
-            }
-            // The thumb, and the palm below the fingers.
-            bar((-6.0, 0.6), (-2.6, 4.2), 1.9);
-            let palm = Rect::from_min_max(at + vec2(-3.7, 0.6), at + vec2(4.8, 7.0));
-            paint.rect_filled(palm, egui::CornerRadius { nw: 0, ne: 0, sw: 3, se: 3 }, color);
-        }
+        Sign::Asks => hand(paint, at, 1.0, color),
         Sign::Shell => {
             let stroke = Stroke::new(1.7, color);
             paint.line(vec![at + vec2(-5.5, -4.0), at + vec2(-1.5, 0.0), at + vec2(-5.5, 4.0)], stroke);
@@ -2690,10 +2701,15 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
         _ if on => ui.visuals().text_color(),
         _ => theme::dim(),
     });
-    let room = rect.width() - 24.0 - 26.0;
+    let questions = p.app.as_ref().map_or(0, App::questions);
+    let left = if questions > 0 { 46.0 } else { 24.0 };
+    if questions > 0 {
+        draw_questions(ui.painter(), rect.left_center() + vec2(33.0, -0.5), questions);
+    }
+    let room = rect.width() - left - 26.0;
     let text = egui::WidgetText::from(text);
     let text = text.into_galley(ui, Some(egui::TextWrapMode::Truncate), room, TextStyle::Button);
-    let place = egui::pos2(rect.left() + 24.0, rect.center().y - text.size().y / 2.0);
+    let place = egui::pos2(rect.left() + left, rect.center().y - text.size().y / 2.0);
     ui.painter().galley(place, text, theme::dim());
     if on || hovered {
         let color = if x.hovered() { theme::bad() } else { theme::dim() };
@@ -2702,7 +2718,12 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
     let closed = x.on_hover_text("Close (Ctrl+W)").clicked();
     let auto = p.app.as_ref().map(|a| format!("\n{}", a.auto_state())).unwrap_or_default();
     let admin = if p.admin { "\nHas admin rights" } else { "" };
-    (r.on_hover_text(format!("{}{admin}\n{state}{auto}", p.cwd.display())), closed)
+    let kept = match questions {
+        0 => String::new(),
+        1 => "\n1 question waits for you".into(),
+        n => format!("\n{n} questions wait for you"),
+    };
+    (r.on_hover_text(format!("{}{admin}\n{state}{auto}{kept}", p.cwd.display())), closed)
 }
 
 /// The folder that most of these are in; the first of equals.

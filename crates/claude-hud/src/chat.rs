@@ -300,6 +300,12 @@ impl Chat {
         !self.busy && self.auto.waits().is_none() && self.tasks.is_empty()
     }
 
+    /// Nothing goes on, and nothing is about to: no open question, no message that waits, no timer of Claude's own.
+    pub fn at_rest(&self) -> bool {
+        let timer = self.timers.to_come(crate::timed::now());
+        self.stopped() && self.asks.is_empty() && self.waiting.is_empty() && !timer
+    }
+
     /// Nothing would be lost if this Claude process ended now and another one went on.
     pub fn idle(&self) -> bool {
         // Its timers live in the process.

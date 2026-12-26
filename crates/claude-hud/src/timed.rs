@@ -1,4 +1,4 @@
-//! Messages that the app sends at a set time. Claude knows nothing of them before, so waiting costs no tokens.
+//! Messages that the app sends at a set time, or once Claude is idle. Claude knows nothing of them before, so waiting costs no tokens.
 //! This file knows the times, the list and how it is saved; `App::keep_time` in `app.rs` sends.
 
 use crate::{gauges, settings::Store, theme};
@@ -22,8 +22,10 @@ const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Timed {
     pub id: u64,
-    /// Seconds since 1970.
+    /// Seconds since 1970. For one that waits until Claude is idle: when it was written.
     pub at: u64,
+    /// Sent once nothing goes on in its conversation (`Chat::at_rest`), whenever that is.
+    pub idle: bool,
     pub text: String,
     /// Base64.
     pub pictures: Vec<String>,
@@ -56,6 +58,7 @@ pub fn read(store: &Store, project: &Path) -> Vec<Timed> {
         Some(Timed {
             id: id as u64,
             at: m["at"].as_u64()?,
+            idle: m["idle"] == true,
             text: m["text"].as_str()?.to_owned(),
             pictures: pictures.collect(),
             to: m["to"].as_str().map(str::to_owned),
@@ -74,14 +77,14 @@ pub fn write(store: &Store, project: &Path, all: &[Timed]) -> io::Result<()> {
             _ => Ok(()),
         };
     }
-    let one = |m: &Timed| json!({"at": m.at, "text": m.text, "pictures": m.pictures, "to": m.to, "title": m.title});
+    let one = |m: &Timed| json!({"at": m.at, "idle": m.idle, "text": m.text, "pictures": m.pictures, "to": m.to, "title": m.title});
     let all: Vec<Value> = all.iter().map(one).collect();
     Store::write(file, &json!({"folder": project.to_string_lossy(), "messages": all}))
 }
 
-/// When the next one of a project that does not run is to be sent.
+/// When the next one of a project that does not run is to be sent. It has to run to know whether its Claude is idle.
 pub fn next(store: &Store, project: &Path, now: u64) -> Option<u64> {
-    read(store, project).iter().map(|m| m.at).filter(|at| at + LATE >= now).min()
+    read(store, project).iter().map(|m| if m.idle { now } else { m.at }).filter(|at| at + LATE >= now).min()
 }
 
 /// What the owner wrote as a time: `45m`, `1h 30m`, `14:30`, `2:30 pm`, `tomorrow 9:00`, `friday 9am`, `2027-01-31 09:00`.
@@ -243,6 +246,7 @@ pub fn list(ui: &mut Ui, all: &[Timed], here: u64) -> Option<Click> {
 fn line(ui: &mut Ui, m: &Timed, here: u64, now: u64) {
     let (time, color) = match &m.problem {
         Some(_) => (format!("Not sent · {}", shown(m.at, now)), theme::warn()),
+        None if m.idle => ("When Claude is idle".into(), theme::accent()),
         None => (told(m.at, now), theme::accent()),
     };
     let r = ui.label(RichText::new(time).small().color(color));
@@ -276,6 +280,8 @@ pub struct Choosing {
     pub problem: Option<String>,
     /// The field gets the focus on the next frame.
     pub focus: bool,
+    /// No time: once Claude is idle.
+    pub idle: bool,
 }
 
 pub enum Chosen {
@@ -305,6 +311,12 @@ pub fn choose(ui: &mut Ui, c: &mut Choosing) -> Option<Chosen> {
                     (c.time, c.problem) = (time.into(), None);
                 }
             }
+            let about = "Sends it once Claude has finished everything: nothing it works on or runs in the background, no question to you, no message \
+                         that waits, no timer of its own, for 10 seconds. If several wait, one at a time";
+            if ui.button("When idle").on_hover_text(about).clicked() {
+                c.idle = true;
+                chosen = Some(Chosen::Set);
+            }
             if ui.button(RichText::new("Set timer").color(theme::accent())).clicked() {
                 chosen = Some(Chosen::Set);
             }
@@ -319,7 +331,7 @@ pub fn choose(ui: &mut Ui, c: &mut Choosing) -> Option<Chosen> {
                 (format!("{}. The app has to be open then, with this project", told(at, now)), theme::dim())
             }
             _ if c.time.trim().is_empty() => {
-                ("The message below, at a time: 14:30, 2:30 pm, tomorrow 9:00, friday 9am, 1h 30m".into(), theme::dim())
+                ("The message below, at a time: 14:30, 2:30 pm, tomorrow 9:00, friday 9am, 1h 30m. Or once Claude is idle".into(), theme::dim())
             }
             _ => (NO_TIME.into(), theme::warn()),
         };

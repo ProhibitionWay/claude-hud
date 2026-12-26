@@ -8329,6 +8329,81 @@ fn a_message_gets_a_time_and_others_are_sent_meanwhile() {
 }
 
 #[test]
+fn a_message_waits_until_claude_is_idle() {
+    use crate::timed::{next, now, read};
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let store = Store(Some(home.path().into()));
+    let mut w = window(Start { cwd: dir.path().into(), store: store.clone(), ..no_claude() });
+    w.run_steps(12);
+    // Without words nothing is set.
+    w.get_by_label("Timer").click();
+    w.run_steps(4);
+    w.get_by_label("When idle").click();
+    w.run_steps(4);
+    assert!(w.state().timed.is_empty() && w.state().timing.as_ref().is_some_and(|t| t.problem.is_some() && !t.idle));
+    w.state_mut().chat.busy = true;
+    for text in ["first", "second"] {
+        w.state_mut().timing = Some(crate::timed::Choosing::default());
+        w.state_mut().input = text.into();
+        w.run_steps(3);
+        w.get_by_label("When idle").click();
+        w.run_steps(4);
+    }
+    assert_eq!(w.get_all_by_label("When Claude is idle").count(), 2);
+    let kept = read(&store, dir.path());
+    assert!(kept.len() == 2 && kept.iter().all(|m| m.idle));
+    let later = now() + 100_000;
+    assert_eq!(next(&store, dir.path(), later), Some(later), "its project is started, however late");
+    // At work, however long: it is not sent, and it is never too late.
+    w.state_mut().timed.iter_mut().for_each(|m| m.at -= 100_000);
+    let tried = |w: &mut Harness<'static, Window>| {
+        std::thread::sleep(Duration::from_millis(1100));
+        w.run_steps(4);
+        w.state().timed.iter().filter(|m| m.problem.is_some()).count()
+    };
+    assert_eq!(tried(&mut w), 0);
+    assert!(w.state().at_rest.is_empty());
+    // Idle, but not for long enough yet.
+    w.state_mut().chat.busy = false;
+    assert_eq!(tried(&mut w), 0);
+    let long_ago = |w: &mut Harness<'static, Window>| {
+        w.state_mut().at_rest.values_mut().for_each(|at| *at -= Duration::from_secs(10));
+    };
+    assert_eq!(w.state().at_rest.len(), 1);
+    // A timer of Claude that is still to ring: not idle. One that rang does not count.
+    let ring = |w: &mut Harness<'static, Window>, at: u64| {
+        let told = json!({"scheduledFor": at as f64 * 1000.0});
+        timer_call("ScheduleWakeup", json!({"reason": "r"}), told)
+            .iter()
+            .for_each(|l| w.state_mut().chat.apply(Event::parse(l)));
+        w.state_mut().chat.busy = false;
+    };
+    ring(&mut w, now() + 600);
+    long_ago(&mut w);
+    assert_eq!(tried(&mut w), 0);
+    ring(&mut w, now() - 5);
+    assert!(w.state().chat.at_rest());
+    w.run_steps(2);
+    long_ago(&mut w);
+    assert!(tried(&mut w) > 0, "it was tried; there is no Claude here");
+}
+
+#[test]
+fn a_tab_counts_the_questions_that_wait() {
+    let mut w = window(no_claude());
+    w.run_steps(4);
+    assert_eq!(w.state().questions(), 0);
+    let line = |id: &str, text: &str| {
+        json!({"type":"assistant","message":{"id":id,"content":[{"type":"text","text":text}]}}).to_string()
+    };
+    let text = "Done.\n\nASK LATER: Which color?\n\nASK LATER: Which size?";
+    w.state_mut().chat.apply(Event::parse(&line("m1", text)));
+    w.state_mut().chat.apply(Event::parse(&json!({"type":"result","subtype":"success","is_error":false}).to_string()));
+    w.run_steps(4);
+    assert_eq!(w.state().questions(), 2, "{:?}", w.state().chat.auto.saved());
+}
+
+#[test]
 fn a_timed_message_that_was_missed_waits_for_the_owner() {
     use crate::timed::{LATE, Timed, now, read, write};
     let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

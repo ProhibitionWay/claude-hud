@@ -503,6 +503,8 @@ pub struct App {
     pub timing: Option<Choosing>,
     /// When one that is due was last tried.
     timed_tried: Option<Instant>,
+    /// Since when nothing goes on in the conversations that a message waits for, by their numbers.
+    pub at_rest: HashMap<u64, Instant>,
     /// The saved conversation that is being read for the screen, and those read to go on behind it.
     opening: Option<String>,
     reading: Vec<String>,
@@ -724,6 +726,7 @@ impl App {
             timed_id: 1 << 32,
             timing: None,
             timed_tried: None,
+            at_rest: HashMap::new(),
             opening: None,
             reading: Vec::new(),
             guess: String::new(),
@@ -2646,7 +2649,9 @@ impl App {
     /// What is in the message field gets its time.
     fn set_timer(&mut self, text: String) {
         let Some(timing) = &mut self.timing else { return };
-        let Some(at) = timed::when(&timing.time, timed::now()) else {
+        let idle = std::mem::take(&mut timing.idle);
+        let at = if idle { Some(timed::now()) } else { timed::when(&timing.time, timed::now()) };
+        let Some(at) = at else {
             timing.problem = Some(timed::NO_TIME.into());
             timing.focus = true;
             return;
@@ -2667,6 +2672,7 @@ impl App {
         self.timed.push(Timed {
             id: self.timed_id,
             at,
+            idle,
             text,
             pictures: std::mem::take(&mut self.pictures).into_iter().map(|p| p.data).collect(),
             to: self.opening.clone().or_else(|| self.chat.session_id.clone()),
@@ -2689,12 +2695,17 @@ impl App {
         self.timed.iter().filter(|m| m.problem.is_none()).count()
     }
 
+    /// How many questions the Claudes of this project keep for later.
+    pub fn questions(&self) -> usize {
+        self.chat.auto.saved().len() + self.parked.iter().map(|p| p.chat.auto.saved().len()).sum::<usize>()
+    }
+
     fn timed_list(&mut self, ui: &mut Ui) {
         let click = timed::list(ui, &self.timed, self.generation);
         let Some(timed::Click::Now(id) | timed::Click::Edit(id) | timed::Click::Delete(id)) = click else { return };
         let Some(i) = self.timed.iter().position(|m| m.id == id) else { return };
         if let Some(timed::Click::Now(_)) = click {
-            (self.timed[i].at, self.timed[i].problem) = (timed::now(), None);
+            (self.timed[i].at, self.timed[i].idle, self.timed[i].problem) = (timed::now(), false, None);
             self.timed_tried = None;
             self.ctx.request_repaint();
         } else {
@@ -2732,12 +2743,13 @@ impl App {
                 changed = true;
             }
         }
+        self.see_rest();
         let now = timed::now();
-        for m in self.timed.iter_mut().filter(|m| m.at + timed::LATE < now) {
+        for m in self.timed.iter_mut().filter(|m| !m.idle && m.at + timed::LATE < now) {
             let why = "The app was closed, the computer slept or the conversation was not free when its time came";
             m.problem.get_or_insert_with(|| why.into());
         }
-        let next = self.timed.iter().filter(|m| m.problem.is_none()).map(|m| m.at).min();
+        let next = self.timed.iter().filter(|m| m.problem.is_none()).map(|m| if m.idle { now } else { m.at }).min();
         if let Some(left) = next.map(|at| at.saturating_sub(now)).filter(|left| *left > 0) {
             // Not in one go: the computer may sleep in between.
             self.ctx.request_repaint_after(Duration::from_secs(left.min(60)));
@@ -2747,9 +2759,14 @@ impl App {
                 self.timed_tried = Some(Instant::now());
                 let due = self.timed.iter().filter(|m| m.at <= now && m.problem.is_none()).cloned();
                 for m in due.collect::<Vec<_>>() {
+                    if m.idle && !self.rests_for(&m) {
+                        continue;
+                    }
                     match self.send_timed(&m) {
                         Ok(false) => {}
                         Ok(true) => {
+                            // The next one waits until this one is done.
+                            m.here.map(|here| self.at_rest.remove(&here));
                             self.timed.retain(|t| t.id != m.id);
                             changed = true;
                         }
@@ -2764,6 +2781,24 @@ impl App {
         if changed {
             self.keep_timed();
         }
+    }
+
+    /// Notes since when nothing goes on where a message waits for that.
+    fn see_rest(&mut self) {
+        let wanted: Vec<u64> = self.timed.iter().filter(|m| m.idle).filter_map(|m| m.here).collect();
+        let here = std::iter::once((self.generation, &self.chat));
+        let open = here.chain(self.parked.iter().map(|p| (p.generation, &p.chat)));
+        let rests: Vec<u64> = open.filter(|o| wanted.contains(&o.0) && o.1.at_rest()).map(|o| o.0).collect();
+        self.at_rest.retain(|g, _| rests.contains(g));
+        for g in rests {
+            self.at_rest.entry(g).or_insert_with(Instant::now);
+        }
+    }
+
+    /// Long enough, so that it is no gap between two steps. A conversation that is not open has to be opened first.
+    fn rests_for(&self, m: &Timed) -> bool {
+        const REST: Duration = Duration::from_secs(10);
+        m.here.is_none_or(|here| self.at_rest.get(&here).is_some_and(|since| since.elapsed() >= REST))
     }
 
     /// `false`: not yet, its conversation is on its way.
@@ -3552,7 +3587,7 @@ impl App {
         let color = if self.timing.is_some() || !self.timed.is_empty() { theme::accent() } else { theme::dim() };
         let r = look.show(ui, STOP + 1, "⏰", Some(color), self.timing.is_some());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Timer"));
-        let about = "Send this message at a set time. The app waits, not Claude, so that costs no tokens";
+        let about = "Send this message at a set time, or once Claude is idle. The app waits, not Claude, so that costs no tokens";
         if r.on_hover_text(about).clicked() {
             // Without a message that comes first.
             let focus = !self.input.trim().is_empty() || !self.pictures.is_empty();
@@ -4145,7 +4180,7 @@ impl App {
             let empty = text.is_empty() && self.pictures.is_empty();
             if let Some(timing) = &mut self.timing {
                 if empty {
-                    timing.problem = Some("Write the message first".into());
+                    (timing.problem, timing.idle) = (Some("Write the message first".into()), false);
                     self.want_focus = true;
                 } else {
                     self.set_timer(text);

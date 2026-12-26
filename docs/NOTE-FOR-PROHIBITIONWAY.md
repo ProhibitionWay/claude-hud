@@ -70,6 +70,12 @@ the beginning (`docs/CHECKS.md`). Asked for by OmicronVega. Nothing to choose, a
 Under LIVE QUEUE, asked for by OmicronVega: "Tests at the same time" (1 at first, as before) and, for each project, "Resource Heavy": it always
 tests alone. "Also Play-Tests" and the longest test of a single project are gone; the one for all projects stays. A mention is enough.
 
+## 2026-12-25: "When idle", and a hand on the tab
+
+Both asked for by OmicronVega, nothing to choose. The clock button left of the microphone has "When idle": the message is sent once Claude has nothing
+running, no open question, no waiting message and no timer for 10 seconds. A yellow hand with a number on a tab: so many questions wait there for
+"Ask me now" (`docs/AUTORUN.md`, "Parked questions").
+
 
 ---
 

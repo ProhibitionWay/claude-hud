@@ -50,6 +50,9 @@ pub struct Live {
     pub plays: String,
     /// In minutes. 0: no limit.
     pub longest: u64,
+    /// How many minutes a test may take, as Claude is told. 0: no limit. Then those of projects that differ.
+    pub test: u64,
+    pub tests: BTreeMap<String, u64>,
     /// 1 comes before the others, -1 after them. By `window::plain`.
     pub ranks: BTreeMap<String, i64>,
 }
@@ -60,6 +63,7 @@ pub const RANKS: [(i64, &str); 3] = [(1, "High"), (0, "Normal"), (-1, "Low")];
 impl Live {
     pub fn read(v: &Value) -> Live {
         let ranks = v["ranks"].as_object().into_iter().flatten();
+        let tests = v["tests"].as_object().into_iter().flatten();
         Live {
             hidden: v["hidden"] == true,
             empty: v["empty"] == true,
@@ -68,6 +72,8 @@ impl Live {
             free_builds: v["free_builds"] == true,
             plays: v["plays"].as_str().unwrap_or_default().to_owned(),
             longest: v["longest"].as_u64().unwrap_or(0),
+            test: v["test"].as_u64().unwrap_or(0),
+            tests: tests.filter_map(|(p, t)| Some((p.clone(), t.as_u64()?))).collect(),
             ranks: ranks.filter_map(|(p, r)| Some((p.clone(), r.as_i64()?))).collect(),
         }
     }
@@ -75,13 +81,26 @@ impl Live {
     pub fn written(&self) -> Value {
         json!({"hidden": self.hidden, "empty": self.empty, "times": self.times.told().0, "play_first": self.play_first,
             "free_builds": self.free_builds,
-            "plays": self.plays, "longest": self.longest, "ranks": self.ranks})
+            "plays": self.plays, "longest": self.longest, "test": self.test, "tests": self.tests, "ranks": self.ranks})
     }
 
     pub fn give(&mut self, project: &str, rank: i64) {
         self.ranks.remove(project);
         if rank != 0 {
             self.ranks.insert(project.to_owned(), rank);
+        }
+    }
+
+    /// In minutes. 0: no limit.
+    pub fn limit(&self, project: &str) -> u64 {
+        self.tests.get(project).copied().unwrap_or(self.test)
+    }
+
+    /// As for all: then it follows that.
+    fn limits(&mut self, project: &str, minutes: u64) {
+        self.tests.remove(project);
+        if minutes != self.test {
+            self.tests.insert(project.to_owned(), minutes);
         }
     }
 
@@ -118,6 +137,9 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
         let steps = [0, 10, 20, 30, 45, 60, 90, 120].map(|n| (n.to_string(), name(n), String::new()));
         let about = "After so long a project can't start its next task while others wait. What runs is never stopped";
         choose(ui, "Longest turn", about, &mut live.longest, &steps, |n| n.to_string());
+        let about = "Claude is told that a test may take so many minutes, and to break longer ones into parts. One that usually takes longer \
+                     is held back once, with that request. Nothing that runs is cut off. For Auto-Tests, not for Play-Tests or Compiles";
+        minutes(ui, "Longest test", about, &mut live.test);
         let label = ui.label("Also Play-Tests");
         let field = TextEdit::singleline(&mut live.plays).hint_text("Known by their names").desired_width(260.0);
         let about = "Scripts that open a game for you to try, with commas between, such as Start-Demo.ps1, Show*. \
@@ -130,8 +152,30 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
             let about = format!("{project}\nHigh goes ahead of the others that wait. It never stops what runs");
             choose(ui, &format!("Priority of {name}"), &about, &mut rank, &ranks, |r| r.to_string());
             live.give(project, rank);
+            let mut limit = live.limit(project);
+            let about = format!("{project}\nAs under \"Longest test\" until you change it here");
+            minutes(ui, &format!("Longest test of {name}"), &about, &mut limit);
+            live.limits(project, limit);
         }
     });
+}
+
+/// One line with a number to type or to drag.
+fn minutes(ui: &mut Ui, name: &str, about: &str, value: &mut u64) {
+    let label = ui.label(name).on_hover_text(about);
+    let number = egui::DragValue::new(value).range(0..=600).speed(0.2).update_while_editing(false);
+    let shown = number
+        .custom_formatter(|n, _| if n < 1.0 { "No limit".into() } else { format!("{n:.0} min") })
+        .custom_parser(|t| {
+            let digits: String = t.trim().chars().take_while(char::is_ascii_digit).collect();
+            if digits.is_empty() {
+                t.trim().to_lowercase().starts_with("no").then_some(0.0)
+            } else {
+                digits.parse().ok()
+            }
+        });
+    ui.add(shown).labelled_by(label.id).on_hover_text("Click to type the minutes, or drag. 0: no limit");
+    ui.end_row();
 }
 
 /// One line with a dropdown, for what always has a value.
@@ -200,6 +244,10 @@ mod tests {
             live.give("a", 1);
             live.give("b", -1);
             live.give("b", 0);
+            live.test = 10;
+            live.limits("a", 20);
+            live.limits("b", 10);
+            assert_eq!((live.limit("a"), live.limit("b"), live.tests.len()), (20, 10, 1));
             assert_eq!(Live::read(&live.written()), live);
             assert_eq!(live.ranks.len(), 1);
         }

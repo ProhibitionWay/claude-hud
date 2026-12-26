@@ -935,12 +935,13 @@ impl Judge {
         let folder = input["cwd"].as_str().map_or_else(|| self.project.clone(), PathBuf::from);
         let all = self.store.defaults().unwrap_or_default().checks.turns_also;
         let start = turns::before(&self.store, &self.project, command, &folder, (&checks.turns_also, &all))?;
-        let Some(why) = start.wait else {
-            self.log("TURN", session, &start.what);
-            return None;
-        };
-        self.log("TURN waits", session, &format!("{}: {why}", start.what));
-        deny(&turns::refusal(&self.store, &self.project, tool, &why))
+        match (&start.wait, &start.long) {
+            (Some(why), _) => self.log("TURN waits", session, &format!("{}: {why}", start.what)),
+            (None, Some(_)) => self.log("TURN too long", session, &start.what),
+            (None, None) => self.log("TURN", session, &start.what),
+        }
+        let (held, text) = turns::answer(&self.store, &self.project, tool, &start)?;
+        if held { deny(&text) } else { tell("PreToolUse", &text) }
     }
 
     /// Claude's file with a rule.

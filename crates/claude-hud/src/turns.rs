@@ -41,6 +41,9 @@ const UNSEEN: u64 = 120;
 const WAIT: Duration = Duration::from_secs(110 * 60);
 /// What the waiting command is called in the list of background jobs.
 pub const WAITING: &str = "Waiting for the turn";
+/// The limit for a test is told again after so long: a conversation forgets.
+const TOLD: u64 = 2 * 3600;
+type Within = (Option<String>, Option<String>, Option<String>);
 const OTHER: &str = "a program that is no project's";
 
 fn regex(text: &str) -> Regex {
@@ -893,6 +896,72 @@ pub fn look(store: &Store) -> Queue {
 pub struct Start {
     pub what: String,
     pub wait: Option<String>,
+    /// It could start, but usually takes longer than the owner wants: held back once, with this.
+    pub long: Option<String>,
+    /// What Claude is told besides.
+    pub note: Option<String>,
+}
+
+/// The owner's limit for a test, as Claude is told.
+pub fn limit_rule(minutes: u64) -> String {
+    format!(
+        "[Test limit] The user wants a single test run of this project to take {minutes} minutes at most. Break a longer one into parts \
+         (one area, one map, fewer cases or repeats) and start them one after the other; other projects may get their turn in between. \
+         Nothing is cut off, and it is no reason to leave out a test that is needed."
+    )
+}
+
+/// What the check answers to a command that starts something: whether it is held back, and the words for Claude.
+pub fn answer(store: &Store, project: &Path, tool: &str, start: &Start) -> Option<(bool, String)> {
+    let note = start.note.as_ref();
+    if let Some(why) = &start.wait {
+        let more = note.map(|n| format!("\n{n}")).unwrap_or_default();
+        return Some((true, refusal(store, project, tool, why) + &more));
+    }
+    start.long.clone().map(|l| (true, l)).or_else(|| Some((false, note?.clone())))
+}
+
+/// As `ask`, with the owner's limit for a test: who is in the way, why it is held back once, and what Claude is told besides.
+fn asks_within(state: &mut Value, project: &str, what: (&str, Kind), now: u64, busy: Busy, live: &Live) -> Within {
+    let limit = live.limit(project);
+    if limit == 0 || what.1 != Kind::Auto {
+        return (ask(state, project, what, now, busy, live), None, None);
+    }
+    let usual = usual(state, project, what.0, what.1).filter(|u| *u > limit * 60);
+    let lately = |v: &Value| v["limit"] == limit && v["at"].as_u64().is_some_and(|at| now < at + TOLD);
+    let told = lately(&state["limits"][project]);
+    let held = usual.is_none() || lately(&state["limits"][project]["long"][what.0]);
+    let mut then = state.clone();
+    let wait = ask(&mut then, project, what, now, busy, live);
+    let rule = limit_rule(limit);
+    let text = match usual.map(|u| u.div_ceil(60)) {
+        Some(usual) if !held => format!(
+            "{rule} {} usually takes about {usual} minutes here. Split it and start a part of it. Is this command a short part already, or \
+             can it not be split: run it again as it is, it is not held back for this a second time.",
+            what.0
+        ),
+        _ => rule,
+    };
+    // Held back, it has not started: nothing of that is kept.
+    if held || wait.is_some() {
+        *state = then;
+    }
+    if !state["limits"].is_object() {
+        state["limits"] = json!({});
+    }
+    let kept = &mut state["limits"][project];
+    if !told {
+        let long = kept["long"].take();
+        *kept = json!({"at": now, "limit": limit, "long": if long.is_object() { long } else { json!({}) }});
+    }
+    if !held {
+        kept["long"][what.0] = json!({"at": now, "limit": limit});
+    }
+    match wait {
+        Some(wait) => (Some(wait), None, (!held || !told).then_some(text)),
+        None if !held => (None, Some(text), None),
+        None => (None, None, (!told).then_some(text)),
+    }
 }
 
 /// Claude is about to run this. `None`: it starts nothing that counts. `also`: of this project, then with the defaults.
@@ -905,12 +974,13 @@ pub fn before(store: &Store, project: &Path, command: &str, folder: &Path, also:
     if live.free_builds && kind == Kind::Compile {
         return None;
     }
-    let wait = with(store, |state| {
+    let asked = with(store, |state| {
         let key = knows(state, project, also);
         let busy = running(state, &live);
-        ask(state, &key, (&what, kind), seconds(), busy, &live)
+        asks_within(state, &key, (&what, kind), seconds(), busy, &live)
     });
-    Some(Start { what, wait: wait.ok().flatten() })
+    let (wait, long, note) = asked.unwrap_or_default();
+    Some(Start { what, wait, long, note })
 }
 
 /// What Claude is told when it has to wait.
@@ -934,8 +1004,11 @@ pub fn hook(home: PathBuf, project: &Path, given: &Value) -> Option<Value> {
     }
     let folder = given["cwd"].as_str().map_or(project, Path::new);
     let line = given["tool_input"]["command"].as_str()?;
-    let why = before(&store, project, line, folder, (&own.turns_also, &defaults.turns_also))?.wait?;
-    let why = refusal(&store, project, given["tool_name"].as_str().unwrap_or("Bash"), &why);
+    let start = before(&store, project, line, folder, (&own.turns_also, &defaults.turns_also))?;
+    let (held, why) = answer(&store, project, given["tool_name"].as_str().unwrap_or("Bash"), &start)?;
+    if !held {
+        return Some(json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": why}}));
+    }
     Some(
         json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}}),
     )

@@ -201,6 +201,57 @@ fn builds_can_be_left_out() {
 }
 
 #[test]
+fn a_test_has_a_limit_that_claude_is_told() {
+    let t = 1_000_000;
+    let mut live = Live { test: 10, ..Live::default() };
+    live.tests.insert(C.into(), 0);
+    let s = &mut json!({"took": [[A, "long.ps1", 1500], [A, "short.ps1", 60], [C, "long.ps1", 1500]]});
+    let mut asks = |p: &str, what: &str, kind: Kind, at: u64, busy: Busy| {
+        let r = asks_within(s, p, (what, kind), t + at, busy, &live);
+        (r, s["started"][p].is_object())
+    };
+    let none = Busy::new;
+    let ((wait, long, note), started) = asks(A, "short.ps1", Kind::Auto, 0, none());
+    assert!(wait.is_none() && long.is_none() && started);
+    assert!(note.unwrap().contains("10 minutes at most"), "told with the first one");
+    assert_eq!(asks(A, "short.ps1", Kind::Auto, 10, none()), ((None, None, None), true), "and not each time");
+    let ((_, long, _), _) = asks(A, "long.ps1", Kind::Auto, 20, none());
+    assert!(long.unwrap().contains("long.ps1 usually takes about 25 minutes"));
+    assert_eq!(asks(A, "long.ps1", Kind::Auto, 30, none()), ((None, None, None), true), "only once");
+    assert_eq!(asks(C, "long.ps1", Kind::Auto, 1000, none()), ((None, None, None), true), "without a limit");
+    // It has to wait: told with that, not held back once more after it.
+    let ((wait, long, note), started) = asks(B, "long.ps1", Kind::Auto, 1010, at_work(&[C]));
+    assert!(wait.is_some() && long.is_none() && note.unwrap().contains("usually takes") && !started);
+    assert_eq!(asks(B, "long.ps1", Kind::Auto, 1300, none()), ((None, None, None), true));
+    for kind in [Kind::Play, Kind::Compile] {
+        assert_eq!(asks(B, "long.ps1", kind, 9000, none()).0, (None, None, None));
+    }
+    assert!(asks(B, "long.ps1", Kind::Auto, 9010, none()).0.1.is_some(), "after some hours again");
+}
+
+#[test]
+fn the_hook_holds_back_a_long_test_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, home) = (Store(Some(dir.path().to_owned())), dir.path().to_owned());
+    let checks = json!({"checks": {"turns": true, "turns_also": "cargo test"}});
+    fs::write(dir.path().join("defaults.json"), checks.to_string()).unwrap();
+    let project = window::plain(dir.path());
+    store.keep_live(&Live { test: 7, ..Live::default() }).unwrap();
+    with(&store, |state| state["took"] = json!([[project, "cargo", 900]])).unwrap();
+    let given = json!({"cwd": dir.path(), "tool_name": "Bash", "tool_input": {"command": "cargo test"}});
+    let answer = || hook(home.clone(), dir.path(), &given).map(|a| a["hookSpecificOutput"].clone());
+    let first = answer().unwrap();
+    assert_eq!(first["permissionDecision"], "deny");
+    let why = first["permissionDecisionReason"].as_str().unwrap();
+    assert!(why.starts_with("[Test limit]") && why.contains("7 minutes at most") && why.contains("about 15 minutes"));
+    assert_eq!(answer(), None, "then it may");
+    with(&store, |state| state["limits"] = json!({})).unwrap();
+    store.keep_live(&Live { test: 20, ..Live::default() }).unwrap();
+    let told = answer().unwrap();
+    assert!(told["permissionDecision"].is_null() && told["additionalContext"].as_str().unwrap().contains("20 minutes"));
+}
+
+#[test]
 fn a_task_is_a_test_a_game_or_a_build() {
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();

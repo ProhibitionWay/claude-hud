@@ -8601,7 +8601,20 @@ fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
         w.get_all_by_label(value).last().unwrap().click();
         w.run_steps(12);
     }
+    // The minutes for a test: for all, and for one project.
+    for (name, value) in [("Longest test", "10"), ("Longest test of A", "25 min")] {
+        w.get_by_label(name).scroll_to_me();
+        w.run_steps(12);
+        w.get_by_role_and_label(egui::Role::SpinButton, name).click();
+        w.run_steps(4);
+        w.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        w.event(egui::Event::Text(value.into()));
+        w.run_steps(2);
+        w.key_press(egui::Key::Enter);
+        w.run_steps(12);
+    }
     let live = store.live();
+    assert_eq!((live.limit("c:\\a"), live.limit("c:\\b"), live.tests.len()), (25, 10, 1), "{live:?}");
     assert!(live.empty && !live.hidden && live.times == crate::live::Times::Wait, "{live:?}");
     assert_eq!((live.ranks.len(), kept().as_str()), (2, "cab"));
 }

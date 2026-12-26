@@ -37,6 +37,9 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - **The order** (`live.rs`, `queue.json`; Settings of the app, LIVE QUEUE): first come, first served, unless a project has a priority or Play-Tests
   go first. Waiting projects are moved with the arrows, by dragging or with a right click; that holds until the priorities are changed. A
   longest turn: after it, a project can't start its next task while others wait. Nothing that runs is ever stopped.
+- **Longest test** (LIVE QUEUE, no limit at first; minutes for all projects, and for each that differs): Claude is told of it with a test it starts,
+  every two hours at most, and when it has to wait. A test that usually takes longer is held back once, with the request to split it; the same
+  command goes through after that. Nothing that runs is cut off. Not for Play-Tests and Compiles.
 - **Leave out Compiles** (LIVE QUEUE, off at first): builds take no turn. They start at once, hold nobody up and are not in the list; one that waits
   when it is chosen is let go at its next look. A script that builds and then tests still takes its turn. Unreal has a lock of its own for each
   installed engine (`UnrealBuildTool.cs`, `SingleInstance`): a second build waits with `-WaitMutex`, without it it fails.

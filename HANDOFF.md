@@ -9,7 +9,7 @@ without breaking.
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
-1. Next release: don't replace the owner's exe, they try "Get it now!". `docs/SECURE-LINE.md`: a proposal, wait for the answer.
+1. Next release: leave the owner's exe, they try "Get it now!". `docs/SECURE-LINE.md`: only a proposal.
 2. What the owner saw in the app. "Gaps found" in `docs/PARITY.md`, if the owner names one.
 
 ## Where things are (`crates/claude-hud/src`)

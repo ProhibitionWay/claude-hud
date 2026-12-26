@@ -1,5 +1,5 @@
 //! Whether a newer version of the app is released, and "Get it now!": the finished exe from the Releases page (`download`), by itself only if
-//! the owner has set that. An app that was built here from its source is only told of it: `git` asks where that comes from.
+//! the owner has set that. An app that was built here from its source gets it only by itself, and only if that loses nothing (`holds`).
 //! Beside a source it also tells of commits there that were not pulled (`commits`). It never pulls them.
 
 use crate::app;
@@ -52,11 +52,13 @@ pub enum Getting {
     Failed(Version, String),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Release {
     pub version: Version,
     /// Its page on GitHub.
     pub page: Option<String>,
+    /// For an app that was built here: its exe is there, and all of the source here is in it.
+    pub holds: bool,
 }
 
 impl News {
@@ -80,9 +82,10 @@ impl News {
         Some(move || source.map_or_else(|| published().map(|p| p.release()), |s| latest(&s)))
     }
 
-    /// An app that was built here from its source is not replaced by another one: who does that brings the source up to date.
+    /// An app that was built here from its source is not replaced by one that lacks some of it.
     pub fn can_get(&self) -> bool {
-        self.source.is_none() && self.own.is_some() && !matches!(self.getting, Getting::Busy | Getting::Done)
+        let loses = self.source.is_some() && !self.latest.as_ref().is_some_and(|r| r.holds);
+        !loses && self.own.is_some() && !matches!(self.getting, Getting::Busy | Getting::Done)
     }
 
     /// The one to get without a click. One that failed is not tried again before the next start.
@@ -157,7 +160,7 @@ struct Published {
 
 impl Published {
     fn release(&self) -> Release {
-        Release { version: self.version, page: page(&format!("https://github.com/{REPO}"), self.version) }
+        Release { version: self.version, page: page(&format!("https://github.com/{REPO}"), self.version), holds: false }
     }
 
     /// Only an exe from our own page, with a sum to check it by.
@@ -263,9 +266,28 @@ fn run(source: &Path, program: &str, args: &[&str]) -> Result<String, String> {
 /// `None`: no network, or no right to read it.
 pub fn latest(source: &Path) -> Option<Release> {
     let git = |args: &[&str]| run(source, "git", args).ok();
-    let version = newest(&git(&["ls-remote", "--tags", "--refs", "origin"])?)?;
+    let tags = git(&["ls-remote", "--tags", "--refs", "origin"])?;
+    let version = newest(&tags)?;
     let page = git(&["remote", "get-url", "origin"]).and_then(|url| page(url.trim(), version));
-    Some(Release { version, page })
+    // The tag is there some minutes before the exe.
+    let newer = Some(version) > parse_version(env!("CARGO_PKG_VERSION"));
+    let holds = newer && published().is_some_and(|p| p.version >= version) && holds(source, &tags, version);
+    Some(Release { version, page, holds })
+}
+
+/// Whether all that the source here has is in that version: nothing changed and not committed, no commit that it lacks. If git does
+/// not say, it is not.
+fn holds(source: &Path, tags: &str, version: Version) -> bool {
+    let name = format!("refs/tags/v{}", dotted(version));
+    let Some((id, _)) = tags.lines().filter_map(|l| l.split_once('\t')).find(|t| t.1.trim() == name) else {
+        return false;
+    };
+    let git = |args: &[&str]| run(source, "git", args);
+    let changed = git(&["--no-optional-locks", "status", "--porcelain", "--untracked-files=no"]);
+    // Gets only what git needs to compare: no branch and no tag here changes.
+    changed.is_ok_and(|c| c.trim().is_empty())
+        && git(&["fetch", "--quiet", "--no-tags", "origin", &name]).is_ok()
+        && git(&["merge-base", "--is-ancestor", "HEAD", id]).is_ok()
 }
 
 fn newest(tags: &str) -> Option<Version> {
@@ -363,7 +385,9 @@ mod tests {
         let ours = parse_version(env!("CARGO_PKG_VERSION")).unwrap();
         let next = [ours[0], ours[1] + 1, 0];
         let told = |version, hidden| {
-            News { latest: Some(Release { version, page: None }), hidden, ..News::default() }.shown().is_some()
+            News { latest: Some(Release { version, ..Release::default() }), hidden, ..News::default() }
+                .shown()
+                .is_some()
         };
         assert!(told(next, None) && !told(ours, None) && !told([0, 0, 1], None));
         assert!(!told(next, Some(next)) && told([ours[0], ours[1] + 2, 0], Some(next)), "hidden until the next one");
@@ -385,7 +409,8 @@ mod tests {
         assert_eq!(latest(&ours), None, "nothing released");
         // After our copy was made, so we have to ask there.
         git(&theirs, &["tag", "v7.1.0"]);
-        assert_eq!(latest(&ours), Some(Release { version: [7, 1, 0], page: None }));
+        let seven = Release { version: [7, 1, 0], ..Release::default() };
+        assert_eq!(latest(&ours), Some(seven.clone()));
         let known = Command::new("git").arg("tag").current_dir(&ours).output().unwrap().stdout;
         assert!(known.is_empty(), "and nothing was fetched");
 
@@ -394,12 +419,48 @@ mod tests {
         let mut news = News { source: Some(ours.clone()), ..News::default() };
         assert!(news.due().is_none(), "not in a picture or a test");
         news.on = true;
-        assert_eq!(news.due().map(|ask| ask()), Some(Some(Release { version: [7, 1, 0], page: None })));
+        assert_eq!(news.due().map(|ask| ask()), Some(Some(seven.clone())));
         assert!(news.due().is_none(), "not so soon again");
         news.own = Some(ours.join("target/release/claude-hud.exe"));
         assert!(!news.can_get(), "built here");
+        news.latest = Some(seven.clone());
+        assert_eq!(news.by_itself(), None, "it may lack something");
+        news.latest = Some(Release { holds: true, ..seven });
+        assert_eq!(news.by_itself(), Some([7, 1, 0]));
+        news.latest = None;
         news.source = None;
         assert!(news.can_get());
+    }
+
+    #[test]
+    fn a_release_that_lacks_something_of_the_source_is_not_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |folder: &Path, args: &[&str]| {
+            let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+            let out = Command::new("git").args(who).args(args).current_dir(folder).output().unwrap();
+            assert!(out.status.success(), "{args:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        let (theirs, ours) = (dir.path().join("theirs"), dir.path().join("ours"));
+        fs::create_dir_all(&theirs).unwrap();
+        fs::write(theirs.join("a"), "a").unwrap();
+        git(&theirs, &["init"]);
+        git(&theirs, &["add", "."]);
+        git(&theirs, &["commit", "-m", "x"]);
+        git(dir.path(), &["clone", "theirs", "ours"]);
+        git(&theirs, &["commit", "--allow-empty", "-m", "newer"]);
+        git(&theirs, &["tag", "v7.1.0"]);
+        let tags = git(&ours, &["ls-remote", "--tags", "--refs", "origin"]);
+        let holds = |version| super::holds(&ours, &tags, version);
+        assert!(holds([7, 1, 0]) && !holds([7, 2, 0]));
+        assert!(git(&ours, &["tag"]).is_empty(), "nothing here has changed");
+        // A file that git does not know is not lost.
+        fs::write(ours.join("note"), "n").unwrap();
+        assert!(holds([7, 1, 0]));
+        fs::write(ours.join("a"), "b").unwrap();
+        assert!(!holds([7, 1, 0]), "changed here");
+        git(&ours, &["commit", "-am", "ours"]);
+        assert!(!holds([7, 1, 0]), "a commit of ours that it lacks");
     }
 
     #[test]

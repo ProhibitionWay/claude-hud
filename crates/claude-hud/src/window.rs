@@ -732,7 +732,14 @@ impl Window {
                 (format!("{version} did not work"), theme::bad(), format!("The app is as it was. {why}"))
             }
             Getting::No | Getting::Failed(..) => {
-                let about = "A newer Claude HUD is released. Nothing changes without a click here";
+                let about = match (&self.releases.source, self.base.self_update) {
+                    (Some(_), true) if !new.holds => {
+                        "A newer Claude HUD is released. It is not installed by itself yet: its exe is not there, or your source has changes \
+                         that are not in it"
+                    }
+                    (_, true) => "A newer Claude HUD is released. It is installed by itself",
+                    _ => "A newer Claude HUD is released. Nothing changes without a click here",
+                };
                 (format!("{version} is out"), theme::good(), about.to_owned())
             }
             Getting::Busy => {
@@ -745,7 +752,8 @@ impl Window {
         };
         let mut get = false;
         let r = ui.menu_button(RichText::new(text).color(color), |ui| {
-            if self.releases.can_get() {
+            // Who builds it from the source was only irritated by it (OmicronVega, 2026-12-25).
+            if self.releases.can_get() && self.releases.source.is_none() {
                 let about = "Gets it from GitHub, then the app restarts. Claude goes on meanwhile";
                 get = ui.button("Get it now!").on_hover_text(about).clicked();
             }
@@ -2211,13 +2219,16 @@ impl Window {
                             what you selected is in the clipboard, as in a terminal. Ctrl+C works either way.";
                 ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
-                if self.releases.source.is_none() {
-                    ui.checkbox(&mut self.base.self_update, "Get new versions of the app by itself");
-                    let text = "From the Releases page on GitHub, checked against its checksum. Off: a new version is only shown at the top, \
-                                with a button to get it.";
-                    ui.label(RichText::new(text).color(theme::dim()));
-                    ui.separator();
-                }
+                ui.checkbox(&mut self.base.self_update, "Get new versions of the app by itself");
+                let text = if self.releases.source.is_none() {
+                    "From the Releases page on GitHub, checked against its checksum. Off: a new version is only shown at the top, with a \
+                     button to get it."
+                } else {
+                    "From the Releases page on GitHub, checked against its checksum, and only if all of your source is in it: what you \
+                     changed is never replaced. Off: a new version is only shown at the top."
+                };
+                ui.label(RichText::new(text).color(theme::dim()));
+                ui.separator();
                 let mut marks = !self.shared.no_marks;
                 ui.checkbox(&mut marks, "Show marks for your messages beside the conversation");
                 self.shared.no_marks = !marks;

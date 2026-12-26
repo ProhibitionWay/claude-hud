@@ -76,6 +76,15 @@ Both asked for by OmicronVega, nothing to choose. The clock button left of the m
 running, no open question, no waiting message and no timer for 10 seconds. A yellow hand with a number on a tab: so many questions wait there for
 "Ask me now" (`docs/AUTORUN.md`, "Parked questions").
 
+## 2026-12-25: please ask ProhibitionWay: new versions by themselves, for everybody?
+
+OmicronVega would like all apps, also those that came as an exe, to get a new version by themselves. The setting "Get new versions of the app by
+itself" is off at first, as ProhibitionWay chose; this did not change that. Please ask with AskUserQuestion whether it should be on at first.
+
+- **For it:** nobody stays on an old version. **Against it:** what is released runs on everybody's PC minutes later, faults too, without a click.
+- **If yes:** v0.57.0 already wrote "false" for everybody, chosen or not. So read a new key in `main.rs` (`text("get_new") != "false"`) and write that
+  one in `Window::save` instead of `self_update`.
+- New: the setting is also there for an app that was built in its source (`release.rs`, `holds`; `docs/RESTART.md`).
 
 ---
 

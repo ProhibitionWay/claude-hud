@@ -5608,7 +5608,7 @@ fn a_released_version_is_told_and_can_be_hidden() {
     w.run_steps(6);
     assert!(w.query_by_label_contains("is out").is_none());
     let page = Some("https://github.com/a/b".to_owned());
-    w.state_mut().releases.latest = Some(crate::release::Release { version: [99, 1, 0], page });
+    w.state_mut().releases.latest = Some(crate::release::Release { version: [99, 1, 0], page, holds: false });
     w.run_steps(6);
     w.get_by_label("v99.1.0 is out").click();
     w.run_steps(6);
@@ -5642,7 +5642,7 @@ fn a_released_version_is_told_and_can_be_hidden() {
     let mut kept = Saved::default();
     eframe::App::save(w.state_mut(), &mut kept);
     assert_eq!(kept.0["hidden_release"], "99.1.0", "also after the next start");
-    w.state_mut().releases.latest = Some(crate::release::Release { version: [99, 1, 1], page: None });
+    w.state_mut().releases.latest = Some(crate::release::Release { version: [99, 1, 1], page: None, holds: false });
     w.run_steps(6);
     w.get_by_label("v99.1.1 is out");
 }

@@ -6475,6 +6475,39 @@ fn a_conversation_that_has_stopped_takes_other_work_while_the_owner_is_away() {
 }
 
 #[test]
+fn a_claude_that_waits_for_its_turn_is_sent_to_other_work_once() {
+    let waits = |id: &str, about: &str| {
+        let task = json!({"task_id": id, "task_type": "local_bash", "description": about});
+        json!({"type":"system","subtype":"background_tasks_changed","tasks":[task]})
+    };
+    let sent_to =
+        |sent: Option<String>| sent.is_some_and(|t| t.contains("wait for your turn") && t.contains("notes file"));
+    for (park, end) in [
+        (Park::Off, "It waits.\nAUTO-RUN DONE"),
+        (Park::Always, "It waits.\nAUTO-RUN WAITING"),
+        (Park::Off, "It waits."),
+    ] {
+        let mut chat = left_alone();
+        chat.auto.park = park;
+        happens(&mut chat, &waits("a", crate::turns::MEANWHILE));
+        assert!(sent_to(reply(&mut chat, 1000, true, end)), "{park:?} {end}");
+        chat.auto = Auto::read(&chat.auto.written());
+        chat.auto.away = Some(true);
+        assert!(!sent_to(reply(&mut chat, 1000, true, end)), "once for each wait");
+        assert_eq!(reply(&mut chat, 1000, true, "No more.\nNOTHING LEFT"), None);
+        happens(&mut chat, &waits("b", crate::turns::MEANWHILE));
+        assert!(sent_to(reply(&mut chat, 1000, true, end)), "the next wait");
+    }
+    // Not without the setting, nor where it does not keep working by itself.
+    for (mode, about) in [(Mode::Run, crate::turns::WAITING), (Mode::Compact, crate::turns::MEANWHILE)] {
+        let mut chat = left_alone();
+        (chat.auto.park, chat.auto.mode) = (Park::Off, mode);
+        happens(&mut chat, &waits("a", about));
+        assert!(!sent_to(reply(&mut chat, 1000, true, "AUTO-RUN DONE")), "{mode:?}");
+    }
+}
+
+#[test]
 fn parked_questions_are_asked_when_the_owner_is_back() {
     let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"ASK LATER: Wide?"}]}});
     let nothing = "AUTO-RUN WAITING, NOTHING LEFT";

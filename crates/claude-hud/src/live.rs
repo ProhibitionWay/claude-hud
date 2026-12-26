@@ -46,6 +46,8 @@ pub struct Live {
     pub play_first: bool,
     /// Compiles take no turn: they wait for nobody, nobody waits for them, and they are not shown.
     pub free_builds: bool,
+    /// A Claude that waits for its turn is sent to other open work.
+    pub work: bool,
     /// More names of Play-Tests, as in "Tests and builds".
     pub plays: String,
     /// In minutes. 0: no limit.
@@ -70,6 +72,7 @@ impl Live {
             times: Times::ALL.into_iter().find(|t| v["times"] == t.told().0).unwrap_or_default(),
             play_first: v["play_first"] == true,
             free_builds: v["free_builds"] == true,
+            work: v["work"] == true,
             plays: v["plays"].as_str().unwrap_or_default().to_owned(),
             longest: v["longest"].as_u64().unwrap_or(0),
             test: v["test"].as_u64().unwrap_or(0),
@@ -80,7 +83,7 @@ impl Live {
 
     pub fn written(&self) -> Value {
         json!({"hidden": self.hidden, "empty": self.empty, "times": self.times.told().0, "play_first": self.play_first,
-            "free_builds": self.free_builds,
+            "free_builds": self.free_builds, "work": self.work,
             "plays": self.plays, "longest": self.longest, "test": self.test, "tests": self.tests, "ranks": self.ranks})
     }
 
@@ -131,6 +134,10 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
                      then tests still takes its turn. Unreal itself allows one build at a time for each installed engine: a second one \
                      waits with -WaitMutex, else it fails";
         switch("Leave out Compiles", about, &mut live.free_builds);
+        let about = "A Claude that waits for its turn takes other open work that needs no test or build. It reads the notes that Claudes of the \
+                     same project share, and leaves alone what another one works on. With Auto-Run it is sent on once per wait if it \
+                     stops. This costs tokens; waiting costs none";
+        switch("Work while waiting", about, &mut live.work);
         let all = Times::ALL.map(|t| (t.told().0.to_owned(), t.told().1.to_owned(), t.told().3.to_owned()));
         choose(ui, "Times", "What the times beside the projects say", &mut live.times, &all, |t| t.told().0.to_owned());
         let name = |n: u64| if n == 0 { "No limit".to_owned() } else { format!("{n} min") };
@@ -237,6 +244,7 @@ mod tests {
                 times,
                 play_first: true,
                 free_builds: true,
+                work: true,
                 longest: 30,
                 ..Live::default()
             };

@@ -41,6 +41,8 @@ const UNSEEN: u64 = 120;
 const WAIT: Duration = Duration::from_secs(110 * 60);
 /// What the waiting command is called in the list of background jobs.
 pub const WAITING: &str = "Waiting for the turn";
+/// The same if the owner wants other work done until then ("Work while waiting"). Auto-Run knows it by this.
+pub const MEANWHILE: &str = "Waiting for the turn, other work meanwhile";
 /// The limit for a test is told again after so long: a conversation forgets.
 const TOLD: u64 = 2 * 3600;
 type Within = (Option<String>, Option<String>, Option<String>);
@@ -985,10 +987,15 @@ pub fn before(store: &Store, project: &Path, command: &str, folder: &Path, also:
 
 /// What Claude is told when it has to wait.
 pub fn refusal(store: &Store, project: &Path, tool: &str, why: &str) -> String {
+    let (about, until) = if store.live().work {
+        (MEANWHILE, format!("Don't just wait for it. {}", crate::autorun::while_waiting()))
+    } else {
+        (WAITING, "Until then do work that needs neither.".to_owned())
+    };
     format!(
         "[Taking turns] One test or big build at a time on this PC, the user wants that: {why}. This project is in the queue now. Run \
-         this in the background, with the description \"{WAITING}\" and a timeout of 7200000: {}\nIt ends when it is your turn, and you are \
-         woken: then start it within 5 minutes. Until then do work that needs neither. Don't start it another way, and never close \
+         this in the background, with the description \"{about}\" and a timeout of 7200000: {}\nIt ends when it is your turn, and you are \
+         woken: then start it within 5 minutes. {until} Don't start the test or build another way, and never close \
          programs of another project.",
         command(store, project, tool)
     )

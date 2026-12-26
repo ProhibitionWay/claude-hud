@@ -49,6 +49,11 @@ setting: `App::buttons`.
 The menu of "v... is out" can bring that release in by itself: it fetches, builds, and the app restarts as always (`docs/RESTART.md`). Nothing
 happens without that click. "Leave out Compiles" under LIVE QUEUE lets builds run without a turn, off at first (`docs/CHECKS.md`).
 
+## 2026-12-25: "Work while waiting"
+
+New under LIVE QUEUE, off at first, only of use with "One test at a time": a Claude that waits for its turn takes other open work instead of
+standing still (`docs/CHECKS.md`). It costs tokens, waiting costs none. No need to ask ProhibitionWay, a mention is enough.
+
 ## 2026-12-25: selecting text in the conversation. Please ask ProhibitionWay whether both should be on by default
 
 To ProhibitionWay's Claude: ask ProhibitionWay this with AskUserQuestion, once. Both are **on** at first now, as OmicronVega wants them:

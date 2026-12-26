@@ -252,6 +252,18 @@ fn the_hook_holds_back_a_long_test_once() {
 }
 
 #[test]
+fn who_waits_is_told_to_take_other_work_if_the_owner_wants_that() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().to_owned()));
+    let told = || refusal(&store, dir.path(), "Bash", "B is at work");
+    assert!(told().contains(&format!("\"{WAITING}\"")) && !told().contains("notes file"));
+    store.keep_live(&Live { work: true, ..Live::default() }).unwrap();
+    assert!(told().contains(&format!("\"{MEANWHILE}\"")) && told().contains("take nothing that one of them works on"));
+    // The look after quiet tasks leaves both out.
+    assert!(MEANWHILE.starts_with(WAITING));
+}
+
+#[test]
 fn a_task_is_a_test_a_game_or_a_build() {
     let dir = tempfile::tempdir().unwrap();
     let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();

@@ -99,6 +99,8 @@ const LOOK: &str = "Look once whether it really works: does its output or log gr
     as a failed run and go on. If it is fine, say so in one line and end your turn: you are woken when it ends, and the app checks again \
     later, so start no timer of your own. If all of it is meant to stay open (a server, a program the user tests in), end with the line \
     STAYS OPEN: then it is not checked again.";
+/// It stopped, and only waits for its turn to test.
+const MEANWHILE: &str = "You wait for your turn to test or build, and the user wants that time used.";
 /// Minutes without news until Claude looks after what runs in the background, if none are chosen.
 pub const CHECK: u64 = 15;
 /// Each look that finds all well makes the wait longer, but not longer than this: after an hour the conversation is no longer cached,
@@ -321,6 +323,8 @@ pub struct Auto {
     kept_back: bool,
     /// When it was last sent to other work, in seconds since 1970.
     sent_on: Option<u64>,
+    /// The command that waits for the turn, for which it was sent to other work.
+    meanwhile: Option<String>,
     /// It has stopped. Once the owner is away it looks for other work.
     rests: bool,
     /// So often in a row it stopped soon after it was sent on.
@@ -397,6 +401,7 @@ impl Default for Auto {
             away: None,
             kept_back: false,
             sent_on: None,
+            meanwhile: None,
             rests: false,
             short_rounds: 0,
             asking: 0,
@@ -476,7 +481,7 @@ impl Auto {
             "returned": self.returned,
         });
         // One `json!` can't hold more.
-        let away = json!({"park": self.park.written(), "short_rounds": self.short_rounds, "kept_back": self.kept_back, "sent_on": self.sent_on, "rests": self.rests,
+        let away = json!({"park": self.park.written(), "short_rounds": self.short_rounds, "kept_back": self.kept_back, "sent_on": self.sent_on, "meanwhile": self.meanwhile, "rests": self.rests,
             "asking": self.asking});
         if let (Some(all), Value::Object(away)) = (all.as_object_mut(), away) {
             all.extend(away);
@@ -502,6 +507,7 @@ impl Auto {
             park: Park::read(&v["park"]).unwrap_or_default(),
             kept_back: on("kept_back"),
             sent_on: v["sent_on"].as_u64(),
+            meanwhile: v["meanwhile"].as_str().map(str::to_owned),
             rests: on("rests"),
             short_rounds: small("short_rounds").unwrap_or_default(),
             asking: small("asking").unwrap_or_default(),
@@ -981,14 +987,25 @@ impl Auto {
             return None;
         }
         let last = text.trim_end().lines().last().unwrap_or_default();
-        let stops = last.contains(DONE) || last.contains(WAITING);
+        // It waits for its turn, and the owner wants that time used.
+        let turn = tasks.iter().find(|t| t.about.starts_with(crate::turns::MEANWHILE));
+        let nothing = last.contains(NOTHING);
+        let stops = last.contains(DONE) || last.contains(WAITING) || turn.is_some() && nothing;
         let alone = self.mode.runs() && self.told_run;
-        self.rests = alone && stops && !last.contains(NOTHING);
+        self.rests = alone && stops && !nothing;
         let asked_again = std::mem::take(&mut self.asked_again);
         if self.mode != Mode::Off && !plan_used_up {
             if !prompted && !asked_again && asks_in_text(text) {
                 self.asked_again = true;
                 return say(NOT_IN_TEXT);
+            }
+            // Once for each wait. At the limit it compacts first.
+            if let Some(turn) = turn.filter(|t| alone && !nothing && !looked && self.meanwhile.as_ref() != Some(&t.id))
+                && !self.over()
+            {
+                self.meanwhile = Some(turn.id.clone());
+                (self.rests, self.sent_on) = (false, Some(seconds()));
+                return say(&format!("{MEANWHILE} {}", while_waiting()));
             }
             let away = self.parks();
             let parks = away && !self.later.is_empty();
@@ -1003,7 +1020,7 @@ impl Auto {
                 let again = |at: u64| worked && !looked && (long(at) || always && self.short_rounds < SHORT_ROUNDS);
                 if self.over() {
                     // Compacted first: it goes on from there.
-                } else if alone && ends && !last.contains(NOTHING) && self.sent_on.is_none_or(again) {
+                } else if alone && ends && !nothing && self.sent_on.is_none_or(again) {
                     return Some(Step::Say(self.send_on()));
                 } else if parks && ends && always {
                     // Nothing is left: the sign on the tab calls the owner, the click is theirs.
@@ -1213,11 +1230,24 @@ fn ends() -> String {
     )
 }
 
+/// Where other work is found, without getting in the way of another Claude.
+const FROM: &str = "from what the user asked for, the handoff notes or the project's TODO list. If other Claudes work on this project too \
+    and share a notes file, read it first, take nothing that one of them works on, and write down there what you take. The project's rules \
+    hold as before, also for what needs the user's yes.";
+
+/// What a Claude does that waits for its turn to test.
+pub fn while_waiting() -> String {
+    format!(
+        "Take other open work now that needs no test, no big build and no answer: {FROM} Leave alone what the waiting test is to check, and \
+         keep the project in a state that builds: when it is your turn, the test comes first. So work in small steps, with no long command in \
+         the foreground, or you miss the turn. If there is no such work, or the user told you to stop, wait or do only this, end your \
+         reply with the line {NOTHING}: the waiting command wakes you."
+    )
+}
+
 fn other_work() -> String {
     format!(
-        "Take other open work now that needs no answer: from what the user asked for, the handoff notes or the project's TODO list. If \
-        other Claudes work on this project too and share a notes file, read it first, take nothing that one of them works on, and \
-        write down there what you take. The project's rules hold as before, also for what needs the user's yes. If there is none, or the user told you to stop or wait, end \
+        "Take other open work now that needs no answer: {FROM} If there is none, or the user told you to stop or wait, end \
         your reply with the line {DONE}, {NOTHING}, or {WAITING}, {NOTHING} if something waits for the user."
     )
 }

@@ -2040,19 +2040,9 @@ const ENTER: &str = "Enter does the same. Shift+Enter makes a new line";
 
 /// A field for a text to the other side. Whether Enter was pressed in it, which sends as in the chats with Claude.
 fn message(ui: &mut Ui, id: egui::Id, text: &mut String, hint: &str, on: bool) -> bool {
-    // Windows repeats a key that is held: that must not send what is written next.
-    let fresh =
-        |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, .. });
-    let none = egui::Modifiers::NONE;
-    let enter = on
-        && ui.memory(|m| m.has_focus(id))
-        && ui.input_mut(|i| {
-            let fresh = i.modifiers.is_none() && i.events.iter().any(fresh);
-            i.modifiers.is_none() && i.consume_key(none, egui::Key::Enter) && fresh
-        });
+    let enter = on && crate::view::enter_in(ui, id);
     let field = TextEdit::multiline(text).id(id).hint_text(hint).desired_rows(2).desired_width(f32::INFINITY);
-    let field = field.return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter));
-    ui.add_enabled(on, field);
+    ui.add_enabled(on, field.return_key(crate::view::NEW_LINE));
     enter
 }
 

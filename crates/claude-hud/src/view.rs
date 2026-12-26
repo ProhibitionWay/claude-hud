@@ -900,6 +900,20 @@ pub fn enter(ui: &Ui, field: &egui::Response) -> bool {
     field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
 }
 
+pub const NEW_LINE: egui::KeyboardShortcut = egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter);
+
+/// The same for a field of several lines, before it is drawn: Enter does not get into the text, [`NEW_LINE`] does.
+pub fn enter_in(ui: &Ui, field: egui::Id) -> bool {
+    // Windows repeats a key that is held: that must not send what is written next.
+    let fresh =
+        |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, .. });
+    ui.memory(|m| m.has_focus(field))
+        && ui.input_mut(|i| {
+            let fresh = i.modifiers.is_none() && i.events.iter().any(fresh);
+            i.modifiers.is_none() && i.consume_key(egui::Modifiers::NONE, egui::Key::Enter) && fresh
+        })
+}
+
 /// Draws a waiting ask. Gives the reply once the user has decided.
 pub fn ask(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draft) -> Option<Value> {
     if draft.request_id != ask.request_id {
@@ -1041,7 +1055,16 @@ fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft) -> O
                     ui.indent(("about", i, n), |ui| ui.label(RichText::new(d).small().color(theme::dim())));
                 }
             }
-            let typed = ui.add(TextEdit::singleline(other).id_salt(("other", i)).hint_text("Something else"));
+            // It grows with its text, so that a long note can be read as a whole while it is written.
+            let id = ui.make_persistent_id(("other", i));
+            let enter = enter_in(ui, id);
+            let before = TextEdit::load_state(ui.ctx(), id).and_then(|s| s.cursor.char_range());
+            let field = TextEdit::multiline(other).id(id).hint_text("Something else").return_key(NEW_LINE);
+            let shown = field.desired_rows(1).desired_width(f32::INFINITY).show(ui);
+            // The arrow down goes through the text first.
+            let row = before.map_or(0, |c| shown.galley.layout_from_cursor(c.primary).row);
+            let last = row + 1 >= shown.galley.rows.len();
+            let typed = shown.response.response;
             if typed.changed() && !many {
                 picks.fill(false);
             }
@@ -1052,8 +1075,7 @@ fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft) -> O
             } else {
                 answers.push((text.to_owned(), all.join(", ")));
             }
-            let enter = enter(ui, &typed);
-            if down(ui, &typed) || enter {
+            if enter || last && down(ui, &typed) {
                 from = Some(i);
                 entered = enter;
             }

@@ -7766,14 +7766,16 @@ fn the_arrow_down_and_enter_in_the_text_of_a_question() {
             w.state_mut().event(Event::parse(&line.to_string()));
             w.run_steps(12);
             let sends = |w: &Harness<'static, Window>| w.get_by_role_and_label(Role::Button, button).is_focused();
+            // The one of a question of Claude grows with its text.
+            let grows = request["tool_name"] == "AskUserQuestion";
+            let kind = if grows { Role::MultilineTextInput } else { Role::TextInput };
             // Those of the question are above the message field.
             let field = |w: &Harness<'static, Window>, n: usize| {
-                let mut all: Vec<_> =
-                    w.query_all_by_role(Role::TextInput).map(|f| (f.rect().top(), f.is_focused())).collect();
+                let mut all: Vec<_> = w.query_all_by_role(kind).map(|f| (f.rect().top(), f.is_focused())).collect();
                 all.sort_by(|a, b| a.0.total_cmp(&b.0));
                 all[n].1
             };
-            let mut all: Vec<_> = w.query_all_by_role(Role::TextInput).collect();
+            let mut all: Vec<_> = w.query_all_by_role(kind).collect();
             all.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
             all[0].focus();
             drop(all);
@@ -7814,6 +7816,58 @@ fn the_arrow_down_and_enter_in_the_text_of_a_question() {
             w.run_steps(12);
             assert!(w.state().chat.asks.is_empty(), "{what}: Enter sends");
         }
+    }
+    crate::theme::apply(&egui::Context::default(), Default::default());
+}
+
+/// The whole note is in sight while it is written, and Claude gets all of it.
+#[test]
+fn the_text_of_a_question_grows_with_what_is_written() {
+    use crate::theme::Look;
+    use egui::{Key, Modifiers, Role};
+    let request = json!({"type":"control_request","request_id":"a","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion",
+        "input":{"questions":[{"question":"Which?","header":"Pick","multiSelect":false,"options":[{"label":"One","description":"first"}]}]}}});
+    for look in Look::ALL.map(|l| l.0) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut w = window(Start { look, cwd: dir.path().into(), ..no_claude() });
+        w.set_size(egui::vec2(1200.0, 1000.0));
+        w.run_steps(3);
+        w.state_mut().event(Event::parse(&request.to_string()));
+        w.run_steps(12);
+        let first = |w: &Harness<'static, Window>| {
+            let all = w.query_all_by_role(Role::MultilineTextInput);
+            all.map(|f| (f.rect(), f.is_focused())).min_by(|a, b| a.0.top().total_cmp(&b.0.top())).unwrap()
+        };
+        let top = first(&w).0.top();
+        w.query_all_by_role(Role::MultilineTextInput).find(|f| f.rect().top() == top).unwrap().focus();
+        w.run_steps(3);
+        let low = first(&w).0.height();
+        let note = "a long note ".repeat(40);
+        w.event(egui::Event::Text(note.clone()));
+        w.run_steps(12);
+        let high = first(&w).0.height();
+        assert!(high > low * 1.8, "{look:?}: {low} to {high}");
+        // A new line, not the end.
+        w.key_press_modifiers(Modifiers::SHIFT, Key::Enter);
+        w.event(egui::Event::Text("last".into()));
+        w.run_steps(12);
+        assert!(first(&w).0.height() > high && w.state().chat.asks.len() == 1, "{look:?}");
+        // The arrows go through the lines, and only from the last one to the button.
+        let sends = |w: &Harness<'static, Window>| w.get_by_role_and_label(Role::Button, "Answer").is_focused();
+        w.key_press(Key::ArrowUp);
+        w.run_steps(3);
+        w.key_press(Key::ArrowDown);
+        w.run_steps(3);
+        assert!(first(&w).1 && !sends(&w), "{look:?}: still in the text");
+        w.key_press(Key::ArrowDown);
+        w.run_steps(3);
+        assert!(sends(&w), "{look:?}");
+        let written =
+            w.query_all_by_role(Role::MultilineTextInput).find_map(|f| f.value().filter(|v| v.contains("note")));
+        assert_eq!(written, Some(format!("{note}\nlast")));
+        w.key_press(Key::Enter);
+        w.run_steps(12);
+        assert!(w.state().chat.asks.is_empty());
     }
     crate::theme::apply(&egui::Context::default(), Default::default());
 }

@@ -8,6 +8,11 @@ Where that is everything, Claude does not ask before a change. What still protec
 strict there), no projects with admin rights, and the result leaves only by a click. The strict conversation stays as the other choice.
 Does ProhibitionWay agree? Each side chooses only for its own PC.
 
+## 2026-12-26: long notes in the questions of Claude
+
+"Something else" grows with what one writes there: Enter goes on or sends as before, Shift+Enter makes a new line. In the chat the whole answer stands (v0.62.1).
+Asked for by OmicronVega, nothing to choose.
+
 ## 2026-12-26: "Ask me when idle"
 
 Beside "Ask me now", asked for by OmicronVega, nothing to choose: the questions for later come by themselves once Claude has nothing left running for

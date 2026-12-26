@@ -9423,7 +9423,7 @@ fn live_a_task_from_secure_chat_asks_and_writes_a_result() {
     };
     let mut w = window(start());
     let words = "Look at p.png with the tool mcp__hud__look, then use the Write tool to create a.txt with the name of its colour.";
-    let mut task = Task::of(&crate::secure::order(words));
+    let mut task = Task::of(&crate::secure::order(words, None));
     task.folder = Some(one.clone());
     w.state_mut().start_task(&task).unwrap();
     wait(&mut w, |a| a.chat.task == Some(task.mark) && a.chat.busy);
@@ -9478,11 +9478,10 @@ fn a_task_runs_where_the_owner_says_and_its_result_leaves_only_by_a_click() {
         w.state_mut().secure.deals.take(ask).unwrap();
         w.run_steps(4);
         click(&mut w, "Approve");
-        w.get_by_label("In a folder of its own, \"Secure Chat\"");
-        w.get_by_label("In one");
-        click(&mut w, "In two");
+        w.get_by_label("In the folder \"Secure Chat\"");
+        w.get_by_label("New in one");
         let before = w.state().chat.task;
-        check(&mut w, "Check and start");
+        check(&mut w, "New in two");
         wait(&mut w, |a| a.chat.task != before && answers(&a.chat).len() == 1 && !a.chat.busy);
         assert_eq!(on_screen(&w), two);
         assert_eq!(w.state().secure.waiting(), 0);
@@ -9526,7 +9525,7 @@ fn secure_chat_sends_with_enter_and_its_tab_blinks_until_it_is_looked_at() {
         w.event(egui::Event::ModifiersChanged(modifiers));
         w.event(enter(true));
         w.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
-        // As if the locked Claude had said yes, if it was asked: here it answers nonsense very soon.
+        // As if the locked Claude had said yes, if it was asked.
         (0..4).any(|_| {
             w.step();
             w.state_mut().secure.fine()
@@ -9582,6 +9581,101 @@ fn secure_chat_sends_with_enter_and_its_tab_blinks_until_it_is_looked_at() {
     w.get_by_label("Approve").click();
     w.run_steps(4);
     w.get_by_label("In one");
-    assert!(w.query_by_label("In two").is_none());
+    assert!(w.query_by_label("In two").is_none() && w.query_by_label("New in two").is_none());
     w.get_by_label_contains("Not possible in two");
+}
+
+/// The owner picks a chat that is open. It stays the one for the next requests until its tab is closed.
+#[test]
+fn a_request_runs_in_the_open_chat_the_owner_chose_and_so_do_the_next_ones() {
+    use crate::secure::deal::Wire;
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w =
+        window(Start { exe: answering(dir.path()), cwd: two.clone(), store, secure: Some(true), ..Start::default() });
+    w.run_steps(8);
+    w.state_mut().say("my own work".into());
+    wait(&mut w, |a| answers(&a.chat).len() == 1 && !a.chat.busy);
+    w.state_mut().input = "a draft".into();
+    w.state_mut().open_folder(one.clone());
+    w.state_mut().secure.connected();
+    let app = |w: &Harness<'static, Window>| w.state().pane.open.iter().position(|p| p.cwd == two).unwrap();
+    let ask = |w: &mut Harness<'static, Window>, id: u64| {
+        w.state_mut().pane.secure = true;
+        w.state_mut().secure.hears(Wire::Ask { id, rev: 1, text: format!("task {id}"), agreed: Vec::new() });
+        w.run_steps(4);
+    };
+    // As if the locked Claude had said yes.
+    let check = |w: &mut Harness<'static, Window>, what: &str| {
+        w.get_by_label(what).click();
+        assert!((0..10).any(|_| {
+            w.step();
+            w.state_mut().secure.fine()
+        }));
+    };
+    for id in [1, 2] {
+        ask(&mut w, id);
+        if id == 1 {
+            w.get_by_label("Approve").click();
+            w.run_steps(4);
+            check(&mut w, "In two");
+        } else {
+            w.get_by_label("Runs in your chat \"two\"");
+            check(&mut w, "Approve");
+        }
+        let at = app(&w);
+        let done = id as usize + 1;
+        for _ in 0..600 {
+            w.step();
+            let chat = &w.state().pane.open[at].app.as_ref().unwrap().chat;
+            if answers(chat).len() == done && !chat.busy {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let there = w.state().pane.open[at].app.as_ref().unwrap();
+        assert_eq!(answers(&there.chat).len(), done, "in the same conversation");
+        assert!(there.chat.task.is_none() && there.input == "a draft");
+        assert_eq!(on_screen(&w), one, "what is on screen stays");
+        let told = w.get_all_by_label("It runs in your chat \"two\", and the sender was told.").count();
+        assert_eq!(told, id as usize);
+
+        // The number stands in what Claude was told, and with it the result is found, also in the middle of other work.
+        let told = there.chat.items.iter().rev().find_map(|i| match i {
+            Item::User { text, .. } if text.contains(&format!("task {id}")) => Some(text.clone()),
+            _ => None,
+        });
+        let told = told.expect("the request is there");
+        let number = told.split("RESULT FOR THE SENDER ").nth(1).unwrap()[..6].to_owned();
+        let says = |w: &mut Harness<'static, Window>, number: &str, text: &str| {
+            let text = format!("Done.\n\nRESULT FOR THE SENDER {number}\n{text}\n\nAUTO-RUN DONE");
+            let v = json!({"type":"assistant","message":{"id":"r","content":[{"type":"text","text":text}]}});
+            w.state_mut().pane.open[at].app.as_mut().unwrap().event(Event::parse(&v.to_string()));
+            w.run_steps(4);
+        };
+        says(&mut w, "000000", "not ours");
+        assert_eq!(w.state().secure.waiting(), 0);
+        says(&mut w, &number, "It works.");
+        assert_eq!(w.state().secure.waiting(), 1);
+        w.get_by_label("Don't send").click();
+        w.run_steps(4);
+        // A chat that comes back says all of it again.
+        says(&mut w, &number, "It works.");
+        assert_eq!(w.state().secure.waiting(), 0);
+    }
+
+    // A closed tab is the end of it.
+    assert_eq!(w.state().secure.chat.as_ref(), Some(&two));
+    ask(&mut w, 3);
+    w.get_by_label("Runs in your chat \"two\"");
+    let key = w.state().pane.open[app(&w)].key;
+    w.state_mut().close_now(key);
+    w.run_steps(4);
+    assert!(w.state().secure.chat.is_none());
+    w.state_mut().pane.secure = true;
+    w.run_steps(4);
+    assert!(w.query_by_label_contains("Runs in your chat").is_none());
+    w.get_by_label("Approve").click();
+    w.run_steps(4);
+    w.get_by_label("In one");
 }

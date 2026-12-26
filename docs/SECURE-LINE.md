@@ -73,7 +73,11 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   said yes. Then a new secret is kept with DPAPI (`secure.bin`), and the invitation is worth nothing.
 - A locked Claude checks each text before it leaves, and the whole request again before it starts. Only `VERDICT: OK` as the first line lets it through; what was
   stopped is not asked again. It can be wrong, so it is not the only protection.
-- An approved request starts a new conversation, in the folder "Secure Chat" or in an open project the owner picks (none with admin rights). It asks before each
+- The owner says where an approved request runs. **In a chat that is open** (one button for each, none with admin rights): it goes there as a message of the owner,
+  with what that chat is allowed, so where everything is allowed Claude does not ask. The page says so above "Approve", and the locked Claude is told to be strict.
+  Later requests go there too, also after a restart, until the owner changes it, closes that tab or ends Secure Chat. Other work can go on in that chat, so the
+  result is found by a number of six digits in its line (`order`, `numbered_result`), and lines for the app (`AUTO-RUN`, `ASK LATER`) are cut off.
+- **Or in a new conversation,** in the folder "Secure Chat" or in an open project (none with admin rights). It asks before each
   change with Auto-Run off, whatever that project allows: mode `default`, no allow rules, and ask rules for every tool that changes or sends something
   (`settings::ASKED`, `Choices::for_another`). The project's own settings stay. The conversation is remembered by its session id (`for-others.json`), so it
   is as strict after a restart. Reading files of the project is not asked for.

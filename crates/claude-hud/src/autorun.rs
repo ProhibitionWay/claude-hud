@@ -1177,6 +1177,12 @@ fn asked_in(text: &str) -> String {
     plain.concat().split_inclusive(['.', '!', '?', '\n']).filter(|s| s.ends_with('?')).collect()
 }
 
+/// A line that Claude writes for the app: how its work stands, or a question for later.
+pub fn is_for_app(line: &str) -> bool {
+    let line = line.trim_start_matches(|c: char| !c.is_alphanumeric());
+    line.starts_with("AUTO-RUN ") || line.starts_with(LATER)
+}
+
 /// The end of the reply, or a point of a list in it, is a question. Code and what waits for later do not count.
 pub fn asks_in_text(text: &str) -> bool {
     let mut code = false;

@@ -1030,14 +1030,19 @@ impl Window {
         all.map(|p| Place { name: p.name(), folder: p.cwd.clone(), admin: p.admin }).collect()
     }
 
-    /// Starts what came through Secure Chat and was approved and checked: a new conversation in the project the owner chose, or in
-    /// a folder made for it.
-    pub fn start_task(&mut self, task: &Task) -> Result<(), String> {
+    /// Starts what came through Secure Chat and was approved and checked: in the open chat the owner chose, or as a new conversation
+    /// in a project or in a folder made for it. Gives the name of the project.
+    pub fn start_task(&mut self, task: &Task) -> Result<String, String> {
         if let Some(folder) = &task.folder {
-            if !self.places().iter().any(|p| !p.admin && same(&p.folder, folder)) {
-                return Err("The project is not open any more, or has admin rights now.".into());
+            let places = self.places();
+            let place = places.into_iter().find(|p| !p.admin && same(&p.folder, folder));
+            let name = place.ok_or("The project is not open any more, or has admin rights now.")?.name;
+            if task.open {
+                self.hand_over(task, folder)?;
+            } else {
+                self.begin_task(task, folder.clone())?;
             }
-            return self.begin_task(task, folder.clone());
+            return Ok(name);
         }
         let cwd = self.base.store.0.as_ref().ok_or("There is no folder for settings")?.join(if task.practice {
             "Secure Chat practice"
@@ -1045,7 +1050,35 @@ impl Window {
             "Secure Chat"
         });
         std::fs::create_dir_all(&cwd).map_err(|e| e.to_string())?;
-        self.begin_task(task, cwd)
+        self.begin_task(task, cwd).map(|()| String::new())
+    }
+
+    /// Into the chat that is open in this project, in whatever window. What is on screen stays there.
+    fn hand_over(&mut self, task: &Task, folder: &Path) -> Result<(), String> {
+        let find = |p: &Pane| p.open.iter().position(|p| same(&p.cwd, folder));
+        if let Some(at) = find(&self.pane) {
+            return self.hand_over_here(task, at);
+        }
+        let there = self.others.iter().enumerate().find_map(|(i, p)| Some((i, find(p)?)));
+        let (i, at) = there.ok_or("The project is not open any more.")?;
+        self.within(i, |w| w.hand_over_here(task, at))
+    }
+
+    fn hand_over_here(&mut self, task: &Task, at: usize) -> Result<(), String> {
+        let p = &self.pane.open[at];
+        if p.admin {
+            return Err("This project has admin rights. A task of somebody else does not get them.".into());
+        }
+        if p.app.is_none() && p.after.iter().any(|t| !t.is_finished()) {
+            return Err("Claude is just ending there. Try again in a moment.".into());
+        }
+        self.start(at);
+        let app = self.pane.open[at].app.as_mut().ok_or("The project did not open")?;
+        if app.claude_in_terminal() {
+            return Err("Claude is open in the terminal of this project. Go back to the chat there first.".into());
+        }
+        app.take_in(task.text.clone());
+        Ok(())
     }
 
     fn begin_task(&mut self, task: &Task, cwd: PathBuf) -> Result<(), String> {
@@ -2702,6 +2735,10 @@ impl eframe::App for Window {
         self.wake_timed();
         self.secure.switch(self.base.secure.is_some());
         results.into_iter().for_each(|(task, text)| self.secure.result(task, text));
+        if self.secure.chat.is_some() {
+            let places = self.places();
+            self.secure.open_now(&places);
+        }
         self.secure.tick();
         if std::mem::take(&mut self.secure.sign) {
             self.shared.notify.give(ctx, ViewportId::ROOT);

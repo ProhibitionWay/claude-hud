@@ -667,8 +667,15 @@ fn end_attached(msg: Msg) {
 
 /// What Claude has for the other person, if this ends a task of theirs.
 fn result_of(chat: &Chat, event: &Event) -> Option<(u64, String)> {
-    let Event::TurnEnd(t) = event else { return None };
-    Some((chat.task?, crate::secure::result_in(t.text.as_ref().filter(|_| !t.is_error)?)?))
+    match event {
+        // In a chat with other work it may come long before the end.
+        Event::Assistant { blocks, parent: None, .. } => blocks.iter().rev().find_map(|b| match b {
+            claude_link::Block::Text(text) => crate::secure::numbered_result(text),
+            _ => None,
+        }),
+        Event::TurnEnd(t) => Some((chat.task?, crate::secure::result_in(t.text.as_ref().filter(|_| !t.is_error)?)?)),
+        _ => None,
+    }
 }
 
 /// What was in the conversation before its process started.
@@ -2909,6 +2916,23 @@ impl App {
             problem: None,
         });
         self.keep_timed();
+    }
+
+    /// A task of somebody else for the conversation on screen, as if the owner had written it there. What they are writing stays.
+    pub fn take_in(&mut self, text: String) {
+        self.timed_id += 1;
+        self.timed.push(Timed {
+            id: self.timed_id,
+            at: timed::now(),
+            text,
+            to: self.opening.clone().or_else(|| self.chat.session_id.clone()),
+            title: if self.chat.items.is_empty() { String::new() } else { self.chat.title() },
+            here: Some(self.generation),
+            ..Timed::default()
+        });
+        self.timed_tried = None;
+        self.keep_timed();
+        self.ctx.request_repaint();
     }
 
     fn keep_timed(&mut self) {

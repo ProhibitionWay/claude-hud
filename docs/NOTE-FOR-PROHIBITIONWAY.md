@@ -1,5 +1,13 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: a question before it goes to `main`: requests in an open chat
+
+OmicronVega wants to choose one of the open chats for a request, and that one stays for the next requests until its tab is closed or Secure Chat ends. It is built,
+on the branch `feature/secure-chat-open-chat`, and **not in `main`, because it touches permissions**: such a request runs with what the owner allows in that chat.
+Where that is everything, Claude does not ask before a change. What still protects: the owner's "Approve" with the warning above it, the locked Claude (told to be
+strict there), no projects with admin rights, and the result leaves only by a click. The strict conversation stays as the other choice.
+Does ProhibitionWay agree? Each side chooses only for its own PC.
+
 ## 2026-12-26: Secure Chat: Enter sends, the tab blinks, the page comes back
 
 Small things OmicronVega wished for: Enter sends (Shift+Enter makes a new line), the tab blinks until its owner has looked at something new, and the page and an

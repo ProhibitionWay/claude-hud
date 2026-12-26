@@ -781,7 +781,7 @@ pub struct Row {
     pub more: bool,
     /// Nobody is at work, and it was told to start.
     pub next: bool,
-    /// It did not say what it waits for: this is its last task.
+    /// It did not say what it waits for: this is its last task, and it waits as an Auto-Test.
     pub guess: bool,
 }
 
@@ -797,8 +797,9 @@ fn queue(state: &mut Value, mut busy: Busy, now: u64) -> Queue {
     let row = |project: &str, v: &Value, since: Option<u64>| {
         // Claude can wait without having tried to start something.
         let guess = v["what"].as_str().unwrap_or_default().is_empty();
+        // It waits as an Auto-Test does, so that is what it is called, whatever it ran last.
         let last = || state["took"].as_array()?.iter().rfind(|t| t[0] == project);
-        let last = if guess { last().map(|t| json!({"what": t[1], "kind": t[3]})) } else { None };
+        let last = if guess { last().map(|t| json!({"what": t[1], "kind": Kind::Auto.name()})) } else { None };
         let v = last.as_ref().unwrap_or(v);
         let what = v["what"].as_str().unwrap_or_default().to_owned();
         let kind = if what.is_empty() { None } else { Some(Kind::of(v)) };

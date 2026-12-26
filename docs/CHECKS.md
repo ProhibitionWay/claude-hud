@@ -34,7 +34,7 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
   has been seen for 30 seconds, and only if somebody looked all the time: the window every 5 seconds while it is drawn, a waiting project every 5.
 - **Kinds:** each line says Auto-Test, Play-Test (a game opened for the owner to try) or Compile. By the name of the script, else by what is in
   it: one that builds and then tests is a test. More Play-Tests are named in the settings. Without runs of the same task, the estimate is that of
-  the project's other tasks of its kind. A project that waits without having said for what shows its last task; the text under the mouse says so.
+  the project's other tasks of its kind. A project that waits without having said for what waits as an Auto-Test and shows "Auto-Test?"; the text under the mouse names its last task.
 - **The order** (`live.rs`, `queue.json`; Settings of the app, LIVE QUEUE): first come, first served, unless a project has a priority or Play-Tests
   go first. Waiting projects are moved with the arrows, by dragging or with a right click; that holds until the priorities are changed. A
   longest turn: after it, a project can't start its next task while others wait. Nothing that runs is ever stopped.

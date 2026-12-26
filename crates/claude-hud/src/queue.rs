@@ -222,7 +222,7 @@ fn more(r: &Row, now: u64, at_work: bool) -> String {
     }];
     if r.guess {
         lines.push(match r.kind {
-            Some(_) => "It did not say what it waits for: this is what it ran last".into(),
+            Some(_) => "It did not say what it waits for, so it waits as an Auto-Test. This is what it ran last".into(),
             None => "It did not say what it waits for".into(),
         });
     }

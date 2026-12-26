@@ -294,6 +294,10 @@ pub struct Start {
     pub no_suggestions: bool,
     /// Who comes back is not told what happened.
     pub no_away: bool,
+    /// The conversation goes on to its end also while text in it is being selected.
+    pub no_hold: bool,
+    /// What is selected in the conversation is only copied with Ctrl+C.
+    pub no_copy: bool,
     /// Holds the conversations, so that they outlive the window. Without it they end with it.
     pub host: Option<Host>,
     /// The one with admin rights, for projects the owner opens that way. `None`: there is nothing to switch.
@@ -353,6 +357,8 @@ impl Start {
             stop_on_close: self.stop_on_close,
             no_suggestions: self.no_suggestions,
             no_away: self.no_away,
+            no_hold: self.no_hold,
+            no_copy: self.no_copy,
             defaults: self.defaults.clone(),
             store: self.store.clone(),
             host: self.host.clone(),
@@ -377,6 +383,8 @@ pub struct Shared {
     pub stop_on_close: bool,
     pub no_suggestions: bool,
     pub no_away: bool,
+    pub no_hold: bool,
+    pub no_copy: bool,
     pub hide_refused: bool,
     /// The refused version the owner chose anyway; it stays until the app closes.
     pub trying: Option<PathBuf>,
@@ -512,6 +520,8 @@ pub struct App {
     drawn: (f32, bool),
     /// The text the owner has selected in the conversation.
     pub select: select::Select,
+    /// Text is being selected: where the conversation stood when that began, and whether that was its end.
+    held: Option<(f32, bool)>,
     /// The reply that was copied just now, by its first item.
     copied: Option<(usize, Instant)>,
     pub sessions: Vec<Saved>,
@@ -719,6 +729,7 @@ impl App {
             heights: HashMap::new(),
             drawn: (0.0, false),
             select: select::Select::default(),
+            held: None,
             copied: None,
             sessions: Vec::new(),
             everywhere: Vec::new(),
@@ -1031,6 +1042,8 @@ impl App {
             stop_on_close: self.start.stop_on_close,
             no_suggestions: self.start.no_suggestions,
             no_away: self.start.no_away,
+            no_hold: self.start.no_hold,
+            no_copy: self.start.no_copy,
             hide_refused: self.hide_refused,
             trying: self.trying.clone(),
         }
@@ -1046,6 +1059,7 @@ impl App {
             // Claude hears it only at its start: the conversation goes on in a new process once it is idle.
             self.outdated |= self.session.is_some() && !self.chat.ended;
         }
+        (self.start.no_hold, self.start.no_copy) = (now.no_hold, now.no_copy);
         self.start.no_away = now.no_away;
         if now.no_away {
             self.away = None;
@@ -4139,7 +4153,10 @@ impl App {
             return;
         }
         let units = self.chat.units(self.start.detail);
-        let area = ScrollArea::vertical().id_salt((self.key, self.generation)).auto_shrink(false).stick_to_bottom(true);
+        // It would run away under the mouse.
+        let holds = self.select.dragging() && !self.start.no_hold;
+        let area =
+            ScrollArea::vertical().id_salt((self.key, self.generation)).auto_shrink(false).stick_to_bottom(!holds);
         let to_end = std::mem::take(&mut self.to_end);
         let shown = area.show(ui, |ui| {
             let top = ui.min_rect().top();
@@ -4162,6 +4179,18 @@ impl App {
             ui.ctx().request_discard("the conversation has grown");
             ui.ctx().request_repaint();
         }
+        match self.held {
+            None if self.select.dragging() && !self.start.no_hold => self.held = Some((now, now > end - 1.0)),
+            Some((at, was_end)) if !self.select.dragging() => {
+                self.held = None;
+                // Unless the owner has moved it since.
+                if was_end && (now - at).abs() < 1.0 {
+                    self.to_end = true;
+                    ui.ctx().request_repaint();
+                }
+            }
+            _ => {}
+        }
         self.shown_at = shown.inner_rect;
         let below = shown.content_size.y - shown.state.clamped_offset().y - shown.inner_rect.height();
         if below > 60.0 {
@@ -4183,6 +4212,11 @@ impl App {
             self.heights.clear();
         }
         self.select.begin(ui, self.generation);
+        if self.chat.live_text.is_empty()
+            && let Some(done) = units.iter().rfind(|u| matches!(self.chat.items[u.start], Item::Text(_)))
+        {
+            self.select.settle(done.start);
+        }
         let first = select::next(ui);
         let here = self.find.as_ref().filter(|f| f.scope == Scope::Chat);
         let (current, wanted) = (here.and_then(Find::current), here.map(|f| f.text.trim().to_owned()));
@@ -4273,7 +4307,7 @@ impl App {
         }
         self.select.unit(ui, select::LIVE, start, top);
         let all = &self.chat.items;
-        self.select.end(ui, |unit| match all.get(unit)? {
+        self.select.end(ui, !self.start.no_copy, |unit| match all.get(unit)? {
             Item::Text(text) | Item::User { text, .. } => Some(text.clone()),
             _ => None,
         });

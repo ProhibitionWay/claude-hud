@@ -105,6 +105,8 @@ pub struct Select {
     from: Option<Place>,
     to: Option<Place>,
     dragging: bool,
+    /// Where the mouse was pressed.
+    pressed: Pos2,
     back: Option<Response>,
 }
 
@@ -127,6 +129,23 @@ impl Select {
         self.units.values_mut().flatten().for_each(|b| b.clip = None);
         ui.style_mut().interaction.selectable_labels = false;
         self.back = Some(ui.interact(ui.clip_rect(), ui.unique_id().with("select"), Sense::DRAG));
+    }
+
+    /// The mouse is held to select.
+    pub fn dragging(&self) -> bool {
+        self.dragging
+    }
+
+    /// The answer that was being written is done and stands in this unit now: what is selected in it stays so.
+    pub fn settle(&mut self, unit: usize) {
+        let live = |p: &&mut Place| p.unit == LIVE;
+        let mut any = false;
+        for p in [&mut self.from, &mut self.to].into_iter().flatten().filter(live) {
+            (p.unit, any) = (unit, true);
+        }
+        if any && let Some(blocks) = self.units.remove(&LIVE) {
+            self.units.insert(unit, blocks);
+        }
     }
 
     /// Reads what was painted since `start` for the unit whose upper left corner is `top`.
@@ -164,8 +183,8 @@ impl Select {
         known.retain(|b| b.clip.is_some() || !screen.intersects(b.rect));
     }
 
-    /// After the conversation was drawn. `raw` gives the text of a unit that was jumped over and so never seen.
-    pub fn end(&mut self, ui: &mut Ui, raw: impl Fn(usize) -> Option<String>) {
+    /// After the conversation was drawn. `copy`: what was selected is copied once the mouse is let go. `raw` gives the text of a unit that was jumped over and so never seen.
+    pub fn end(&mut self, ui: &mut Ui, copy: bool, raw: impl Fn(usize) -> Option<String>) {
         let Some(back) = self.back.take() else { return };
         let area = ui.clip_rect();
         let mut held = back.is_pointer_button_down_on();
@@ -179,8 +198,11 @@ impl Select {
             let p = &i.pointer;
             (p.interact_pos(), p.primary_pressed(), p.primary_down(), i.modifiers.shift)
         });
+        // A click that shook a little is no selection to copy.
+        let mut meant = shift || pos.is_none_or(|p| p.distance(self.pressed) > 6.0);
         if let Some(pos) = pos {
             if pressed && held {
+                self.pressed = pos;
                 let place = self.nearest(pos);
                 self.dragging = place.is_some();
                 if !shift || self.from.is_none() {
@@ -209,6 +231,7 @@ impl Select {
             });
             if (twice || thrice) && nothing_else && self.dragging {
                 self.widen(pos, thrice);
+                meant = true;
             }
             let on_text = || self.rows_seen().any(|(_, r)| r.contains(pos));
             if ui.ctx().output(|o| o.cursor_icon) == CursorIcon::Default
@@ -217,6 +240,7 @@ impl Select {
                 ui.set_cursor_icon(CursorIcon::Text);
             }
         }
+        let let_go = self.dragging && !down;
         if !down {
             self.dragging = false;
         }
@@ -224,7 +248,8 @@ impl Select {
         // A field with a selection of its own, such as the message, has copied that already. It is meant before this one.
         let copied = |c: &egui::OutputCommand| matches!(c, egui::OutputCommand::CopyText(_));
         let in_field = ui.ctx().output(|o| o.commands.iter().any(copied));
-        if !in_field && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy | Event::Cut))) {
+        let asked = ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Copy | Event::Cut)));
+        if !in_field && (asked || copy && let_go && meant) {
             let text = self.text(raw);
             if !text.is_empty() {
                 ui.ctx().copy_text(text);

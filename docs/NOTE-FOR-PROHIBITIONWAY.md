@@ -49,6 +49,18 @@ setting: `App::buttons`.
 The menu of "v... is out" can bring that release in by itself: it fetches, builds, and the app restarts as always (`docs/RESTART.md`). Nothing
 happens without that click. "Leave out Compiles" under LIVE QUEUE lets builds run without a turn, off at first (`docs/CHECKS.md`).
 
+## 2026-12-25: selecting text in the conversation. Please ask ProhibitionWay whether both should be on by default
+
+To ProhibitionWay's Claude: ask ProhibitionWay this with AskUserQuestion, once. Both are **on** at first now, as OmicronVega wants them:
+
+- **"Hold the conversation still while you select text":** while the mouse button is held, new text does not move the conversation. On letting go
+  it goes back to the end, unless it was scrolled meanwhile.
+- **"Copy selected text by itself":** on letting go, what was selected is in the clipboard, as in a terminal. **Against it:** it replaces what
+  was in the clipboard before.
+
+If ProhibitionWay wants one off at first for everybody: in `main.rs`, `no_hold` / `no_copy` become `text("hold_still") != "true"` / `text("copy_selected")
+!= "true"`. The app saves both at each close, so whoever has run this version keeps "on" until they change it in the settings.
+
 ---
 
 How parking works: `docs/AUTORUN.md`, "Parked questions". Once ProhibitionWay has answered, this file can go.

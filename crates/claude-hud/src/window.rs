@@ -447,6 +447,8 @@ impl Window {
                 stop_on_close: base.stop_on_close,
                 no_suggestions: base.no_suggestions,
                 no_away: base.no_away,
+                no_hold: base.no_hold,
+                no_copy: base.no_copy,
                 ..Shared::default()
             },
             versions: updater.as_ref().map(Updater::known).unwrap_or_default(),
@@ -2123,6 +2125,14 @@ impl Window {
                 let text = "A few lines above the message field when you are back after 10 minutes or more. The app writes them itself, without tokens.";
                 ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
+                let (mut hold, mut copy) = (!self.shared.no_hold, !self.shared.no_copy);
+                ui.checkbox(&mut hold, "Hold the conversation still while you select text");
+                ui.checkbox(&mut copy, "Copy selected text by itself");
+                (self.shared.no_hold, self.shared.no_copy) = (!hold, !copy);
+                let text = "While you hold the mouse button, new text does not move the conversation. When you let go, it follows again and \
+                            what you selected is in the clipboard, as in a terminal. Ctrl+C works either way.";
+                ui.label(RichText::new(text).color(theme::dim()));
+                ui.separator();
                 ui.checkbox(&mut self.base.renew, "Restart by itself when a new version of the app is there");
                 let text = if self.base.renew {
                     "At a quiet moment, never over a full-screen program. Claude goes on meanwhile, and your tabs and text come back."
@@ -2549,6 +2559,8 @@ impl eframe::App for Window {
         storage.set_string("keep_running", (!self.renewing.unwrap_or(self.shared.stop_on_close)).to_string());
         storage.set_string("suggestions", (!self.shared.no_suggestions).to_string());
         storage.set_string("away", (!self.shared.no_away).to_string());
+        storage.set_string("hold_still", (!self.shared.no_hold).to_string());
+        storage.set_string("copy_selected", (!self.shared.no_copy).to_string());
         storage.set_string("renew", self.base.renew.to_string());
         storage.set_string("hidden_release", self.releases.written());
         let drafts = if self.renewing.is_some() { self.drafts() } else { Vec::new() };

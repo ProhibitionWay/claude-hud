@@ -2875,6 +2875,9 @@ fn the_look_changes_at_once_and_stays() {
     let (before, accent) = (panel(&w), theme::accent());
     w.state_mut().pane.settings = true;
     w.run_steps(12);
+    // The page is longer than the window.
+    w.get_by_label("Claude terminal").scroll_to_me();
+    w.run_steps(30);
     w.get_by_label("Claude terminal").click();
     w.run_steps(12);
     let mut kept = Saved::default();
@@ -6179,6 +6182,82 @@ fn a_selection_goes_on_while_the_conversation_scrolls() {
     w.event(button(up, false));
     w.run_steps(3);
     assert_eq!(copied(&mut w).unwrap(), all.join("\n\n"));
+}
+
+#[test]
+fn the_conversation_stands_still_while_text_is_selected_and_it_is_copied() {
+    let button = |pos, pressed| {
+        let button = egui::PointerButton::Primary;
+        egui::Event::PointerButton { pos, button, pressed, modifiers: egui::Modifiers::NONE }
+    };
+    let taken = |w: &Harness<'static, Window>| {
+        let all = &w.output().platform_output.commands;
+        all.iter().find_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None })
+    };
+    for on in [true, false] {
+        let all: Vec<String> = (0..60).map(|n| format!("Answer {n} says something.")).collect();
+        let all: Vec<&str> = all.iter().map(String::as_str).collect();
+        let (_dir, mut w) = talk(&all, crate::theme::Look::Jarvis);
+        if !on {
+            w.state_mut().pane.settings = true;
+            w.run_steps(12);
+            w.get_by_label("Hold the conversation still while you select text").click();
+            w.run_steps(2);
+            w.get_by_label("Copy selected text by itself").click();
+            w.run_steps(2);
+            w.state_mut().pane.settings = false;
+            w.run_steps(12);
+        }
+        let mut kept = Saved::default();
+        eframe::App::save(w.state_mut(), &mut kept);
+        assert_eq!([&kept.0["hold_still"], &kept.0["copy_selected"]], [&on.to_string(); 2]);
+
+        // Claude writes while the last but one is being selected, also the answer it is in.
+        w.state_mut().chat.live_text = "Written now, a first line.".into();
+        w.run_steps(6);
+        let place = |w: &Harness<'static, Window>| w.query_by_label("Answer 59 says something.").map(|n| n.rect());
+        let line = place(&w).unwrap();
+        let end = w.get_by_label("Written now, a first line.").rect();
+        w.event(egui::Event::PointerMoved(line.left_center() - egui::vec2(8.0, 0.0)));
+        w.run_steps(2);
+        w.event(button(line.left_center() - egui::vec2(8.0, 0.0), true));
+        w.run_steps(2);
+        w.event(egui::Event::PointerMoved(end.right_center() + egui::vec2(30.0, 0.0)));
+        w.run_steps(2);
+        for n in 0..8 {
+            w.state_mut().chat.live_text += &format!("\n\nLine {n} more.");
+            w.run_steps(2);
+        }
+        assert_eq!(place(&w).is_some_and(|r| (r.top() - line.top()).abs() < 1.0), on, "it stands still");
+        // The answer is done.
+        let text = std::mem::take(&mut w.state_mut().chat.live_text);
+        w.state_mut().chat.items.push(Item::Text(text));
+        w.run_steps(4);
+        assert!(!on || taken(&w).is_none(), "not before the mouse is let go");
+        w.event(button(end.right_center() + egui::vec2(30.0, 0.0), false));
+        w.step();
+        let copy = taken(&w);
+        if on {
+            assert_eq!(copy.unwrap(), "Answer 59 says something.\n\nWritten now, a first line.");
+        } else {
+            assert_eq!(copy, None);
+        }
+        w.run_steps(12);
+        assert!(w.query_by_label("Line 7 more.").is_some(), "it follows again");
+        assert!(w.query_by_label("Latest").is_none());
+
+        // A click that shook a little copies nothing.
+        let at = w.get_by_label("Line 7 more.").rect().center();
+        w.run_steps(20);
+        w.event(egui::Event::PointerMoved(at));
+        w.event(button(at, true));
+        w.step();
+        w.event(egui::Event::PointerMoved(at + egui::vec2(5.0, 0.0)));
+        w.step();
+        w.event(button(at + egui::vec2(5.0, 0.0), false));
+        w.step();
+        assert_eq!(taken(&w), None);
+    }
 }
 
 #[test]

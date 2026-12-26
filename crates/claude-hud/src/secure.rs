@@ -311,6 +311,8 @@ enum Side {
     Nobody,
     /// What one owner gives to the other, by a way both trust.
     Invitation(String),
+    /// The other way round: the invitation of the practice partner, what the owner has entered, and whether that was wrong.
+    Enter(String, String, bool),
     /// The number both owners compare on the phone.
     Compare(String),
     Practice,
@@ -636,6 +638,14 @@ impl Secure {
         self.draft.clear();
     }
 
+    #[cfg(test)]
+    pub fn invited(&self) -> &str {
+        match &self.side {
+            Side::Enter(code, ..) => code,
+            _ => "",
+        }
+    }
+
     /// The whole page.
     pub fn ui(&mut self, ui: &mut Ui, exe: &Path) {
         if self.side != Side::Practice {
@@ -688,23 +698,62 @@ impl Secure {
             Side::Invitation(code) => {
                 ui.label(RichText::new("Step 1 of 2: the invitation").color(theme::strong()));
                 ui.label(
-                    "One of you makes it and gives it to the other, directly. It works once, for 10 minutes. \
-                     An app without it gets no answer: no number, no message, nothing.",
+                    "Give this code to the person you invite, directly. They have to enter it in their app. It works once, for \
+                     10 minutes. An app without it gets no answer: no number, no message, nothing.",
                 );
                 ui.add_space(14.0);
                 big(ui, &code, 18.0);
                 ui.label(small("Practice: this invitation is only an example."));
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if ui.button("The practice partner uses it").clicked() {
-                        let n = std::hash::RandomState::new().build_hasher().finish();
-                        let part = |by: u32| n / 1000_u64.pow(by) % 1000;
-                        let number = format!("{:03} {:03} {:03} {:03}", part(0), part(1), part(2), part(3));
-                        self.side = Side::Compare(number);
+                    if ui.button("Copy").clicked() {
+                        ui.ctx().copy_text(code.clone());
+                    }
+                    if ui.button("The practice partner enters it").clicked() {
+                        self.side = Side::Compare(number());
                     }
                     if ui.button("Cancel").clicked() {
                         self.side = Side::Nobody;
                     }
+                });
+                return;
+            }
+            Side::Enter(code, mut typed, mut wrong) => {
+                ui.label(RichText::new("Step 1 of 2: enter the invitation").color(theme::strong()));
+                ui.label(
+                    "Enter the code you got from the person who invites you. Without the right one you get no answer.",
+                );
+                ui.add_space(14.0);
+                ui.label(small("Practice: the practice partner invites you with this example."));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&code).monospace());
+                    if ui.button("Copy").clicked() {
+                        ui.ctx().copy_text(code.clone());
+                    }
+                });
+                ui.add_space(8.0);
+                let field =
+                    TextEdit::singleline(&mut typed).hint_text("XXXX-XXXX-...").font(egui::TextStyle::Monospace);
+                let label = ui.label("Invitation code:");
+                let r = ui.add(field.desired_width(f32::INFINITY)).labelled_by(label.id);
+                wrong &= !r.changed();
+                let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if wrong {
+                    ui.label(small("No answer: this is not the right code. Nothing is connected.").color(theme::bad()));
+                }
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let connect = egui::Button::new(RichText::new("Connect").color(theme::accent()));
+                    let connect = ui.add_enabled(!typed.trim().is_empty(), connect).clicked();
+                    self.side = if ui.button("Cancel").clicked() {
+                        Side::Nobody
+                    } else if !connect && (!enter || typed.trim().is_empty()) {
+                        Side::Enter(code, typed, wrong)
+                    } else if same_code(&code, &typed) {
+                        Side::Compare(number())
+                    } else {
+                        Side::Enter(code, typed, true)
+                    };
                 });
                 return;
             }
@@ -736,8 +785,8 @@ impl Secure {
         for (title, text) in [
             (
                 "Only by invitation",
-                "One of you gives the other an invitation that works once, then you compare a number on the phone. \
-                 Nobody else gets an answer.",
+                "The one who invites gets a long code that works once, and the other has to enter it. Then you compare a \
+                 number on the phone. Nobody else gets an answer.",
             ),
             (
                 "You decide on each request",
@@ -760,18 +809,18 @@ impl Secure {
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            let r = ui.button(RichText::new("Try it with a practice partner").color(theme::accent()));
+            let r = ui.button(RichText::new("Invite someone").color(theme::accent()));
             let about = "The partner is played by the app. Your Claude is real: it checks, and starts what you approve in a folder \
                          made for this";
             if r.on_hover_text(about).clicked() {
-                let part = || format!("{:016X}", std::hash::RandomState::new().build_hasher().finish());
-                let all = part() + &part();
-                let groups: Vec<_> = (0..8).map(|i| &all[i * 4..i * 4 + 4]).collect();
-                self.side = Side::Invitation(groups.join("-"));
+                self.side = Side::Invitation(invitation());
             }
-            let r = ui.add_enabled(false, egui::Button::new("Connect to a person (not built yet)"));
-            r.on_disabled_hover_text("The connection is not built yet");
+            if ui.button("I have an invitation").on_hover_text(about).clicked() {
+                self.side = Side::Enter(invitation(), String::new(), false);
+            }
         });
+        let text = "Practice: both buttons connect you to a practice partner. A real connection is not built yet.";
+        ui.label(small(text).color(theme::warn()));
     }
 
     fn head(&mut self, ui: &mut Ui) {
@@ -1060,6 +1109,25 @@ impl Secure {
         });
         ui.add_space(6.0);
     }
+}
+
+/// Only an example, as is `number`: the real one holds a secret and which key the one who invites has.
+fn invitation() -> String {
+    let part = || format!("{:016X}", std::hash::RandomState::new().build_hasher().finish());
+    let all = part() + &part();
+    (0..8).map(|i| &all[i * 4..i * 4 + 4]).collect::<Vec<_>>().join("-")
+}
+
+fn number() -> String {
+    let n = std::hash::RandomState::new().build_hasher().finish();
+    let part = |by: u32| n / 1000_u64.pow(by) % 1000;
+    format!("{:03} {:03} {:03} {:03}", part(0), part(1), part(2), part(3))
+}
+
+/// Typed by hand or pasted: small letters, spaces and lines between do not matter.
+fn same_code(code: &str, typed: &str) -> bool {
+    let plain = |t: &str| t.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_uppercase();
+    plain(code) == plain(typed)
 }
 
 enum Click {

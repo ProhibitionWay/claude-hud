@@ -9124,14 +9124,26 @@ fn secure_chat_is_a_tab_at_the_top_that_the_owner_switches_on() {
             w.get_by_label(what).click();
             w.run_steps(4);
         };
-        for what in
-            ["Secure Chat", "Try it with a practice partner", "The practice partner uses it", "They are different"]
-        {
+        for what in ["Secure Chat", "Invite someone", "The practice partner enters it", "They are different"] {
             click(&mut w, what);
         }
-        for what in ["Try it with a practice partner", "The practice partner uses it", "The numbers are the same"] {
-            click(&mut w, what);
-        }
+        // The other way round: only the right code gets an answer.
+        click(&mut w, "I have an invitation");
+        let field = |w: &mut Harness<'static, Window>, text: &str| {
+            let field = w.get_by_role_and_label(egui::accesskit::Role::TextInput, "Invitation code:");
+            field.focus();
+            field.type_text(text);
+            w.run_steps(4);
+        };
+        field(&mut w, "ABCD-");
+        click(&mut w, "Connect");
+        w.get_by_label("No answer: this is not the right code. Nothing is connected.");
+        click(&mut w, "Cancel");
+        click(&mut w, "I have an invitation");
+        let code = w.state().secure.invited().to_lowercase().replace('-', " ");
+        field(&mut w, &code);
+        click(&mut w, "Connect");
+        click(&mut w, "The numbers are the same");
         let ask = |id, text: &str| Wire::Ask { id, rev: 1, text: text.into(), agreed: Vec::new() };
         w.state_mut().secure.deals.take(ask(71, "see [this](https://example.com)")).unwrap();
         w.run_steps(4);

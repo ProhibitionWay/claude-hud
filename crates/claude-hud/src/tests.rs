@@ -8349,21 +8349,22 @@ fn the_queue_is_above_the_mascot() {
         w.state_mut().pane.jarvis = true;
         w.state_mut().show_queue(queue.clone());
         w.run_steps(3);
-        assert!(w.query_by_label("TESTS AND BUILDS").is_none(), "only with the check on");
+        assert!(w.query_by_label("Live Queue · 2nd").is_none(), "only with the check on");
         let mut mine = Choices::default();
         mine.checks.turns = Some(true);
         w.state_mut().choose(mine);
         w.state_mut().show_queue(queue);
         w.run_steps(3);
-        assert!(w.query_by_label("2nd in line").is_some(), "{look:?}");
+        assert!(w.query_by_label("Est. time").is_some(), "{look:?}");
         assert!(w.query_by_label_contains(" of ~12 min").is_some());
         assert!(w.query_by_label("~3 min").is_some() && w.query_by_label("no estimate yet").is_some());
-        let (title, low) = (w.get_by_label("TESTS AND BUILDS").rect(), w.get_by_label("no estimate yet").rect());
+        assert!(w.query_by_label("1. Two").is_some(), "without the task");
+        let (title, low) = (w.get_by_label("Live Queue · 2nd").rect(), w.get_by_label("no estimate yet").rect());
         let mascot = w.state().jarvis_at.expect("the mascot is there");
         assert!(title.top() < low.top() && low.bottom() <= mascot.top() + 1.0, "{title} {low} {mascot}");
         assert!(w.get_by_label_contains("2. A project with").rect().right() <= low.left(), "it is cut off");
         w.set_size(egui::vec2(1200.0, 330.0));
         w.run_steps(3);
-        assert!(w.query_by_label("TESTS AND BUILDS").is_none(), "the conversations need the place");
+        assert!(w.query_by_label("Live Queue · 2nd").is_none(), "the conversations need the place");
     }
 }

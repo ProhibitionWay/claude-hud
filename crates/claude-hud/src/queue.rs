@@ -55,14 +55,16 @@ pub fn show(ui: &mut Ui, queue: &Queue, here: &str) {
     ui.add_space(MARGIN);
     let waits = queue.waiting.iter().position(|r| r.project == here);
     let mine = match waits {
-        Some(i) if queue.waiting[i].next => "your turn".into(),
-        Some(i) => format!("{} in line", place(i + 1)),
-        None if queue.at_work.iter().any(|r| r.project == here) => "at work".into(),
+        Some(i) if queue.waiting[i].next => " · next".into(),
+        Some(i) => format!(" · {}", place(i + 1)),
+        None if queue.at_work.iter().any(|r| r.project == here) => " · at work".into(),
         None => String::new(),
     };
-    let title = RichText::new("TESTS AND BUILDS").small().color(theme::accent());
-    let mine = RichText::new(mine).small().strong().color(theme::warn());
-    line(ui, title, mine, "One project at a time tests or builds on this PC. Right: the place of this project");
+    let title = RichText::new(format!("Live Queue{mine}")).small().strong().color(theme::accent());
+    let time = RichText::new("Est. time").small().color(theme::accent());
+    let hint = "One project at a time tests or builds on this PC, and this is the place of this project.\n\
+                 Est. time: what each task usually takes, from its earlier runs. At work: the time so far, of that";
+    line(ui, title, time, hint);
     for r in &queue.at_work {
         let time = r.since.map(|s| clock(now.saturating_sub(s))).unwrap_or_default();
         let time = match r.usual {
@@ -92,7 +94,7 @@ pub fn show(ui: &mut Ui, queue: &Queue, here: &str) {
 
 fn row(ui: &mut Ui, sign: &str, r: &Row, time: &str, more: &str, color: egui::Color32, here: bool) {
     let what = if r.what.is_empty() { "a test or build" } else { r.what.as_str() };
-    let mut name = RichText::new(format!("{sign} {}  {what}", r.name)).small();
+    let mut name = RichText::new(format!("{sign} {}", r.name)).small();
     name = if here { name.strong().color(theme::accent()) } else { name.color(color) };
     let time = RichText::new(time).small().color(color);
     line(ui, name, time, &format!("{}: {what}\n{more}", r.name));

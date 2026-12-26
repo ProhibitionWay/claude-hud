@@ -248,6 +248,7 @@ fn main() -> eframe::Result {
             start.source = start.own.as_deref().filter(|_| start.news).and_then(release::source);
             start.code = start.own.as_deref().filter(|_| start.news).and_then(release::beside);
             start.self_update = text("self_update") == "true";
+            start.news_every = release::every(&text("news_every"));
             start.hidden_release = text("hidden_release");
             start.jarvis = cc.storage.and_then(|s| s.get_string("jarvis")).as_deref() != Some("false") || start.demo;
             let notify = cc.storage.and_then(|s| s.get_string("notify"));

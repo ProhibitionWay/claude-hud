@@ -659,13 +659,14 @@ impl Window {
         });
     }
 
-    /// Every half hour: the newest release, and commits in the source. It only tells of them.
+    /// As often as it is set: the newest release, and commits in the source. It only tells of them.
     fn watch_github(&self) {
         let (tx, ctx, code) = (self.tx.clone(), self.ctx.clone(), self.base.code.clone());
+        let every = self.releases.every.clone();
         thread::spawn(move || {
             let (mut fetched, mut told) = (None::<Instant>, Vec::new());
             loop {
-                let ask = fetched.is_none_or(|f| f.elapsed() >= release::EVERY);
+                let ask = fetched.is_none_or(|f| release::time_for(f.elapsed(), &every));
                 if ask {
                     fetched = Some(Instant::now());
                     code.iter().for_each(|c| release::fetch(c));
@@ -714,7 +715,7 @@ impl Window {
     }
 
     /// Asks whether a newer version of the app is released: when the app opens, when its window is chosen again, when another
-    /// project is, and every half hour.
+    /// project is, and as often as it is set, never more often.
     fn ask_news(&mut self) {
         let Some(ask) = self.releases.due() else { return };
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
@@ -2239,6 +2240,9 @@ impl Window {
                             what you selected is in the clipboard, as in a terminal. Ctrl+C works either way.";
                 ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
+                look_for_news(ui, &self.releases.every);
+                let text = "The app asks GitHub itself, so that costs no tokens. What it finds is shown at the top.";
+                ui.label(RichText::new(text).color(theme::dim()));
                 ui.checkbox(&mut self.base.self_update, "Get new versions of the app by itself");
                 let text = if self.releases.source.is_none() {
                     "From the Releases page on GitHub, checked against its checksum. Off: a new version is only shown at the top, with a \
@@ -2695,6 +2699,8 @@ impl eframe::App for Window {
         storage.set_string("keep_text", self.shared.keep.text.to_string());
         storage.set_string("keep_pictures", self.shared.keep.pictures.to_string());
         storage.set_string("renew", self.base.renew.to_string());
+        let every = self.releases.every.load(std::sync::atomic::Ordering::Relaxed);
+        storage.set_string("news_every", every.to_string());
         storage.set_string("self_update", self.base.self_update.to_string());
         storage.set_string("hidden_release", self.releases.written());
         let drafts = if self.renewing.is_some() { self.drafts() } else { Vec::new() };
@@ -2729,6 +2735,28 @@ impl eframe::App for Window {
             let _ = t.join();
         }
     }
+}
+
+/// How often GitHub is asked for a new version of the app.
+fn look_for_news(ui: &mut Ui, every: &std::sync::atomic::AtomicU64) {
+    use std::sync::atomic::Ordering::Relaxed;
+    const NAME: &str = "Look for new versions of the app";
+    let name = |minutes: u64| match minutes {
+        0 => "Only when the app starts".to_owned(),
+        60 => "Every hour".to_owned(),
+        n => format!("Every {n} minutes"),
+    };
+    ui.horizontal(|ui| {
+        let mut value = every.load(Relaxed);
+        let r = egui::ComboBox::from_id_salt("news every").width(260.0).selected_text(name(value)).show_ui(ui, |ui| {
+            for n in release::EVERY {
+                ui.selectable_value(&mut value, n, name(n));
+            }
+        });
+        r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, NAME));
+        every.store(value, Relaxed);
+        ui.label(NAME);
+    });
 }
 
 /// How many compactions back something stays in memory. 0: all.

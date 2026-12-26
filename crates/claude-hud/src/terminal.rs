@@ -39,6 +39,8 @@ use std::{
 };
 
 const FONT_SIZE: f32 = 14.0;
+/// So long after the end of a program its terminal must have noticed.
+const MISSED: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[derive(Clone, Copy, PartialEq)]
 struct Size {
@@ -200,16 +202,30 @@ impl Terminal {
             let (screen, pieces) = host.start_console(&crate::app::new_uuid(), &program, &Value::Null)?;
             return Ok(Terminal::kept(ctx, screen, pieces, size, cwd));
         }
+        Terminal::own(ctx, exe, args, cwd, env.collect(), |_| ())
+    }
+
+    /// Without a keeper. `before`: between the start of the program and that of the thread that listens to it, for a test.
+    fn own(
+        ctx: &egui::Context,
+        exe: &Path,
+        args: &[&str],
+        cwd: &Path,
+        env: std::collections::HashMap<String, String>,
+        before: impl FnOnce(Option<u32>),
+    ) -> io::Result<Terminal> {
+        let size = Size { columns: 100, lines: 12 };
         let options = tty::Options {
             shell: Some(Shell::new(format!("\"{}\"", exe.display()), args.iter().map(|a| (*a).to_owned()).collect())),
             working_directory: Some(cwd.to_owned()),
             drain_on_exit: true,
-            env: env.collect(),
+            env,
             escape_args: true,
         };
         claude_link::allow_ctrl_c();
         let pty = tty::new(&options, size.window(), 0)?;
         let pid = pty.child_watcher().pid().map(Into::into);
+        before(pid);
         let listener = Listener::new(ctx);
         let term = Arc::new(FairMutex::new(Term::new(Config::default(), &size, listener.clone())));
         let (cell, now) = (listener.out.clone(), listener.clone());
@@ -219,6 +235,19 @@ impl Terminal {
         let input: Input = Arc::new(move |bytes| drop(reply.send(Msg::Input(bytes.into()))));
         let _ = cell.set(input.clone());
         events.spawn();
+        if let Some(pid) = pid {
+            let (out, now) = (out.clone(), now.clone());
+            // The library drops the news of an end that comes before it listens (`ChildExitWatcher::register`).
+            std::thread::spawn(move || {
+                claude_link::wait_for(pid);
+                // Normally it notices by itself, and reads the last output first.
+                std::thread::sleep(MISSED);
+                if !now.ended.load(Ordering::Relaxed) {
+                    let _ = out.send(Msg::Shutdown);
+                    now.send_event(TermEvent::Exit);
+                }
+            });
+        }
         Ok(Terminal::new(term, (Way::Own(out), input), now, size, cwd, pid))
     }
 
@@ -712,6 +741,25 @@ fn font() -> FontId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The library misses the end of a program that is gone before it listens.
+    #[test]
+    fn a_program_that_ends_at_once_is_noticed() {
+        let end = Instant::now() + std::time::Duration::from_secs(20);
+        let wait = |what: &str, done: &dyn Fn() -> bool| {
+            while !done() {
+                assert!(Instant::now() < end, "{what}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        };
+        let gone = |pid: Option<u32>| {
+            wait("the program itself", &|| !claude_link::is_running(pid.unwrap()));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        };
+        let (ctx, here) = (egui::Context::default(), std::env::temp_dir());
+        let t = Terminal::own(&ctx, Path::new("cmd.exe"), &["/c", "exit"], &here, Default::default(), gone).unwrap();
+        wait("it seems to run on", &|| t.ended());
+    }
 
     #[test]
     fn keys_become_the_bytes_programs_expect() {

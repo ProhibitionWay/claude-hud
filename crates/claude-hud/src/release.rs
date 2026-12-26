@@ -10,14 +10,16 @@ use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-/// It is asked when something happens in the window, but not more often than this.
-const AGAIN: Duration = Duration::from_secs(600);
-/// Without anything happening it is asked so often, and so often GitHub is asked for commits.
-pub const EVERY: Duration = Duration::from_secs(1800);
+/// How often GitHub is asked for a release and for commits, in minutes. 0: only when the app starts.
+pub const EVERY: [u64; 6] = [2, 5, 10, 30, 60, 0];
 /// While commits are told, whether they were pulled is looked up so often. That asks nobody but this PC.
 pub const LOOK: Duration = Duration::from_secs(60);
 const REPO: &str = "ProhibitionWay/claude-hud";
@@ -34,6 +36,8 @@ pub struct News {
     pub getting: Getting,
     /// Whether the internet is asked at all: not for a picture or a test.
     on: bool,
+    /// One of `EVERY`, as the owner has set it. The thread that asks looks at it too.
+    pub every: Arc<AtomicU64>,
     asked: Option<Instant>,
     pub latest: Option<Release>,
     /// The owner does not want to see this one, nor those before it.
@@ -61,12 +65,33 @@ pub struct Release {
     pub holds: bool,
 }
 
+/// The two clocks, of the thread and of the window, are not in step.
+const EARLY: Duration = Duration::from_secs(20);
+
+/// Whether GitHub is to be asked again, so long after the last time.
+pub fn time_for(since: Duration, every: &AtomicU64) -> bool {
+    let minutes = every.load(Ordering::Relaxed);
+    minutes > 0 && since >= Duration::from_secs(minutes * 60)
+}
+
+/// What the owner set before, if it is one that can be chosen.
+pub fn every(kept: &str) -> u64 {
+    kept.parse().ok().filter(|m| EVERY.contains(m)).unwrap_or(EVERY[0])
+}
+
+impl Release {
+    fn on_page(version: Version) -> Release {
+        Release { version, page: page(&format!("https://github.com/{REPO}"), version), holds: false }
+    }
+}
+
 impl News {
     pub fn new(start: &app::Start) -> News {
         News {
             source: start.source.clone(),
             own: start.own.clone(),
             on: start.news,
+            every: Arc::new(start.news_every.into()),
             hidden: parse_version(&start.hidden_release),
             ..News::default()
         }
@@ -74,12 +99,15 @@ impl News {
 
     /// The question for the newest release, if it is time for it.
     pub fn due(&mut self) -> Option<impl FnOnce() -> Option<Release> + Send + 'static> {
-        if !self.on || self.asked.is_some_and(|a| a.elapsed() < AGAIN) {
+        if !self.on || self.asked.is_some_and(|a| !time_for(a.elapsed() + EARLY, &self.every)) {
             return None;
         }
         self.asked = Some(Instant::now());
-        let source = self.source.clone();
-        Some(move || source.map_or_else(|| published().map(|p| p.release()), |s| latest(&s)))
+        let (source, known) = (self.source.clone(), self.latest.clone());
+        Some(move || match source {
+            Some(source) => latest(&source, known),
+            None => there(known),
+        })
     }
 
     /// An app that was built here from its source is not replaced by one that lacks some of it.
@@ -136,7 +164,7 @@ pub struct Commit {
 
 /// Asks GitHub. It changes no file of the source, only what git knows of the other side.
 pub fn fetch(source: &Path) {
-    let _ = run(source, "git", &["fetch", "--quiet", "origin"]);
+    let _ = run(source, "git", &["-c", "maintenance.auto=false", "-c", "gc.auto=0", "fetch", "--quiet", "origin"]);
 }
 
 /// Those that were fetched but not pulled, the newest first. `None`: git does not say.
@@ -160,7 +188,7 @@ struct Published {
 
 impl Published {
     fn release(&self) -> Release {
-        Release { version: self.version, page: page(&format!("https://github.com/{REPO}"), self.version), holds: false }
+        Release::on_page(self.version)
     }
 
     /// Only an exe from our own page, with a sum to check it by.
@@ -190,6 +218,35 @@ fn curl(args: &[&str]) -> Result<String, String> {
 /// The newest release on the page. The tests must not depend on the internet.
 fn published() -> Option<Published> {
     if cfg!(test) { None } else { ask_github() }
+}
+
+/// The newest release. GitHub answers the question of `ask_github` only 60 times an hour for one address, so that one is put only
+/// if there is something new.
+fn there(known: Option<Release>) -> Option<Release> {
+    if cfg!(test) {
+        return None;
+    }
+    let ours = parse_version(env!("CARGO_PKG_VERSION"));
+    enough(newest_page(), known, ours).or_else(|| published().map(|p| p.release()))
+}
+
+/// What is known without asking further. `there`: the version that the page shows. `None`: it has to be asked for.
+fn enough(there: Option<Version>, known: Option<Release>, ours: Option<Version>) -> Option<Release> {
+    let there = there?;
+    known.filter(|k| k.version == there).or_else(|| (Some(there) <= ours).then(|| Release::on_page(there)))
+}
+
+/// Where the address of the newest release leads. Only that: the page itself is not loaded.
+fn newest_page() -> Option<Version> {
+    let url = format!("https://github.com/{REPO}/releases/latest");
+    let only =
+        ["--silent", "--show-error", "--fail", "--proto", "=https", "--connect-timeout", "20", "--max-time", "60"];
+    let tell = ["--output", "NUL", "--write-out", "%{redirect_url}", &url];
+    version_in(&run(&std::env::temp_dir(), &windows("curl.exe"), &[&only[..], &tell].concat()).ok()?)
+}
+
+fn version_in(url: &str) -> Option<Version> {
+    parse_version(url.trim().strip_prefix(&format!("https://github.com/{REPO}/releases/tag/v"))?)
 }
 
 /// Nothing is sent but the question.
@@ -264,14 +321,17 @@ fn run(source: &Path, program: &str, args: &[&str]) -> Result<String, String> {
 }
 
 /// `None`: no network, or no right to read it.
-pub fn latest(source: &Path) -> Option<Release> {
+pub fn latest(source: &Path, known: Option<Release>) -> Option<Release> {
     let git = |args: &[&str]| run(source, "git", args).ok();
     let tags = git(&["ls-remote", "--tags", "--refs", "origin"])?;
     let version = newest(&tags)?;
+    if let Some(known) = known.filter(|k| k.version == version && k.holds) {
+        return Some(known);
+    }
     let page = git(&["remote", "get-url", "origin"]).and_then(|url| page(url.trim(), version));
     // The tag is there some minutes before the exe.
     let newer = Some(version) > parse_version(env!("CARGO_PKG_VERSION"));
-    let holds = newer && published().is_some_and(|p| p.version >= version) && holds(source, &tags, version);
+    let holds = newer && holds(source, &tags, version) && published().is_some_and(|p| p.version >= version);
     Some(Release { version, page, holds })
 }
 
@@ -302,6 +362,40 @@ fn page(url: &str, version: Version) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn github_is_asked_for_more_only_if_there_is_something_new() {
+        let at = |v| Some(Release { version: v, ..Release::default() });
+        let ours = Some([0, 58, 0]);
+        let asks = |there, known| enough(there, known, ours).map(|r| r.version);
+        assert_eq!(asks(Some([0, 58, 0]), None), ours);
+        assert_eq!(asks(Some([0, 59, 0]), None), None, "a new one");
+        assert_eq!(asks(Some([0, 59, 0]), at([0, 59, 0])), Some([0, 59, 0]), "known by now");
+        assert_eq!(asks(Some([0, 60, 0]), at([0, 59, 0])), None, "a newer one than that");
+        assert_eq!(asks(None, at([0, 59, 0])), None, "the page does not say");
+        let page = format!("https://github.com/{REPO}/releases/");
+        assert_eq!(version_in(&format!("{page}tag/v0.59.1\n")), Some([0, 59, 1]));
+        assert_eq!(version_in(&page), None);
+        assert_eq!(version_in("https://example.com/releases/tag/v9.9.9"), None);
+    }
+
+    #[test]
+    fn github_is_asked_as_often_as_it_was_set() {
+        let after = |minutes: u64, seconds| time_for(Duration::from_secs(seconds), &minutes.into());
+        assert!(!after(2, 119) && after(2, 120) && !after(30, 1700) && after(30, 1800));
+        assert!(!after(0, 1_000_000), "only when the app starts");
+        assert_eq!(["", "x", "7", "30", "0"].map(every), [2, 2, 2, 30, 0]);
+        let mut news = News { on: true, every: Arc::new(0.into()), ..News::default() };
+        assert!(news.due().is_some() && news.due().is_none(), "once, at the start");
+    }
+
+    /// Asks the real GitHub.
+    #[test]
+    #[ignore = "needs the internet"]
+    fn live_newest_page() {
+        assert_eq!(newest_page(), ask_github().map(|p| p.version));
+        assert!(newest_page().is_some());
+    }
 
     #[test]
     fn only_an_exe_from_our_own_page_with_a_sum_counts() {
@@ -406,11 +500,11 @@ mod tests {
         git(&theirs, &["add", "."]);
         git(&theirs, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "x"]);
         git(dir.path(), &["clone", "theirs", "ours"]);
-        assert_eq!(latest(&ours), None, "nothing released");
+        assert_eq!(latest(&ours, None), None, "nothing released");
         // After our copy was made, so we have to ask there.
         git(&theirs, &["tag", "v7.1.0"]);
         let seven = Release { version: [7, 1, 0], ..Release::default() };
-        assert_eq!(latest(&ours), Some(seven.clone()));
+        assert_eq!(latest(&ours, None), Some(seven.clone()));
         let known = Command::new("git").arg("tag").current_dir(&ours).output().unwrap().stdout;
         assert!(known.is_empty(), "and nothing was fetched");
 
@@ -466,7 +560,8 @@ mod tests {
     #[test]
     #[ignore = "asks the real GitHub, with the right of this PC to read it"]
     fn live_release() {
-        let r = latest(&source(&std::env::current_exe().unwrap()).unwrap()).expect("network and the right to read it");
+        let r = latest(&source(&std::env::current_exe().unwrap()).unwrap(), None)
+            .expect("network and the right to read it");
         println!("{r:?}");
         assert!(r.version >= [0, 45, 0] && r.page.unwrap().starts_with("https://github.com/"));
         // The same without the source, as an app has it that came as an exe: the real one is fetched and takes the place of ours.

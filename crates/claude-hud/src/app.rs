@@ -332,6 +332,8 @@ pub struct Start {
     pub news: bool,
     /// Get a new release without a click.
     pub self_update: bool,
+    /// How often it is asked whether there is one, in minutes: `release::EVERY`.
+    pub news_every: u64,
     /// Where the source is whose new commits are told.
     pub code: Option<PathBuf>,
     /// The app goes over into a new version by itself.

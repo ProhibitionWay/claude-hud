@@ -25,7 +25,7 @@ mod versions;
 pub use admin::elevated;
 pub use check::check;
 pub use event::{Ask, Block, ELICITATION, Event, ToolResult, TurnEnd};
-pub use job::{Family, Job, Program, allow_ctrl_c, beep, children, end, hide_windows, is_running, programs};
+pub use job::{Family, Job, Program, allow_ctrl_c, beep, children, end, hide_windows, is_running, programs, wait_for};
 pub use judge::{Judge, SAID, judge_with};
 pub use link::{Host, Kept, KeptConsole, Screen};
 pub use session::{Options, Session, is_remote, leave_parent_session};

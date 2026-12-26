@@ -229,6 +229,14 @@ pub fn is_running(pid: u32) -> bool {
     all_processes().iter().any(|p| p.0 == pid)
 }
 
+/// Waits until this program has ended. At once if there is none with this id.
+pub fn wait_for(pid: u32) {
+    if let Some(p) = Process::with(PROCESS_SYNCHRONIZE, pid) {
+        // SAFETY: a handle we opened with the right to wait for it.
+        unsafe { WaitForSingleObject(p.0, u32::MAX) };
+    }
+}
+
 /// Children inherit "ignore Ctrl+C" from us, and we may have it from whatever started us (seen when run from Claude's
 /// shell). Programs in a terminal must react to it.
 pub fn allow_ctrl_c() {

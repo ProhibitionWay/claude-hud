@@ -60,7 +60,7 @@ fn stamp(exe: &Path) -> Option<Stamp> {
 }
 
 /// Without the name of a pipe the keeper of every version ends at once, without a window.
-fn starts(exe: &Path) -> io::Result<bool> {
+pub fn starts(exe: &Path) -> io::Result<bool> {
     let mut c = Command::new(exe);
     c.arg("--keep").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let mut child = c.creation_flags(CREATE_NO_WINDOW).spawn()?;

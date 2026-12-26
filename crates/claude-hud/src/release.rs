@@ -1,28 +1,39 @@
-//! Whether a newer version of the app is released. Only for an app that was built here from its source: then `git` knows where
-//! that comes from and may read it. By itself it only asks and tells; it is fetched and built when the owner clicks "Get it now!".
+//! Whether a newer version of the app is released, and "Get it now!": the finished exe from the Releases page (`download`), by itself only if
+//! the owner has set that. An app that was built here from its source is only told of it: `git` asks where that comes from.
+//! Beside a source it also tells of commits there that were not pulled (`commits`). It never pulls them.
 
 use crate::app;
-use claude_link::{dotted, parse_version};
+use claude_link::{dotted, parse_version, renew};
+use serde_json::Value;
 use std::{
+    fs,
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// It is asked when something happens in the window, but not more often than this.
 const AGAIN: Duration = Duration::from_secs(600);
+/// Without anything happening it is asked so often, and so often GitHub is asked for commits.
+pub const EVERY: Duration = Duration::from_secs(1800);
+/// While commits are told, whether they were pulled is looked up so often. That asks nobody but this PC.
+pub const LOOK: Duration = Duration::from_secs(60);
+const REPO: &str = "ProhibitionWay/claude-hud";
+const EXE: &str = "claude-hud.exe";
 
 pub type Version = [u32; 3];
 
 #[derive(Default)]
 pub struct News {
-    /// The folder of the source. `None`: nobody asks.
+    /// The folder of the source, if our exe was built in it.
     pub source: Option<PathBuf>,
     /// Our exe, where the new one goes.
-    own: Option<PathBuf>,
+    pub own: Option<PathBuf>,
     pub getting: Getting,
+    /// Whether the internet is asked at all: not for a picture or a test.
+    on: bool,
     asked: Option<Instant>,
     pub latest: Option<Release>,
     /// The owner does not want to see this one, nor those before it.
@@ -53,27 +64,37 @@ impl News {
         News {
             source: start.source.clone(),
             own: start.own.clone(),
+            on: start.news,
             hidden: parse_version(&start.hidden_release),
             ..News::default()
         }
     }
 
-    /// The folder to ask in, if it is time to.
-    pub fn due(&mut self) -> Option<PathBuf> {
-        if self.asked.is_some_and(|a| a.elapsed() < AGAIN) {
+    /// The question for the newest release, if it is time for it.
+    pub fn due(&mut self) -> Option<impl FnOnce() -> Option<Release> + Send + 'static> {
+        if !self.on || self.asked.is_some_and(|a| a.elapsed() < AGAIN) {
             return None;
         }
-        let source = self.source.clone()?;
         self.asked = Some(Instant::now());
-        Some(source)
+        let source = self.source.clone();
+        Some(move || source.map_or_else(|| published().map(|p| p.release()), |s| latest(&s)))
+    }
+
+    /// An app that was built here from its source is not replaced by another one: who does that brings the source up to date.
+    pub fn can_get(&self) -> bool {
+        self.source.is_none() && self.own.is_some() && !matches!(self.getting, Getting::Busy | Getting::Done)
+    }
+
+    /// The one to get without a click. One that failed is not tried again before the next start.
+    pub fn by_itself(&self) -> Option<Version> {
+        self.shown().filter(|_| self.can_get() && self.getting == Getting::No).map(|r| r.version)
     }
 
     /// The work of "Get it now!", for a thread of its own.
     pub fn get(&mut self, version: Version) -> Option<impl FnOnce() -> Result<(), String> + Send + 'static> {
-        let source = self.source.clone().filter(|_| !matches!(self.getting, Getting::Busy | Getting::Done))?;
-        let own = self.own.clone();
+        let own = self.own.clone().filter(|_| self.can_get())?;
         self.getting = Getting::Busy;
-        Some(move || get(&source, own.as_deref(), version))
+        Some(move || download(&own, version))
     }
 
     /// What there is to tell.
@@ -93,6 +114,136 @@ pub fn source(exe: &Path) -> Option<PathBuf> {
     exe.ancestors().find(here).map(Path::to_owned)
 }
 
+/// The source to tell commits of: the one our exe was built in, or one beside the exe, where the owner works on the app.
+pub fn beside(exe: &Path) -> Option<PathBuf> {
+    source(exe).or_else(|| {
+        let near = exe.parent()?.join("claude-hud");
+        (near.join(".git").exists() && near.join("crates").join("claude-hud").is_dir()).then_some(near)
+    })
+}
+
+/// A commit that is on GitHub and not here.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Commit {
+    pub who: String,
+    /// How long ago, as git says it.
+    pub when: String,
+    pub what: String,
+}
+
+/// Asks GitHub. It changes no file of the source, only what git knows of the other side.
+pub fn fetch(source: &Path) {
+    let _ = run(source, "git", &["fetch", "--quiet", "origin"]);
+}
+
+/// Those that were fetched but not pulled, the newest first. `None`: git does not say.
+pub fn commits(source: &Path) -> Option<Vec<Commit>> {
+    let list = run(source, "git", &["log", "--no-merges", "--format=%an%x1f%ar%x1f%s", "HEAD..origin/main"]).ok()?;
+    let one = |l: &str| {
+        let mut parts = l.split('\x1f').map(str::to_owned);
+        Some(Commit { who: parts.next()?, when: parts.next()?, what: parts.next()? })
+    };
+    Some(list.lines().filter_map(one).collect())
+}
+
+/// A release as its page has it, with the exe.
+#[derive(Debug, PartialEq)]
+struct Published {
+    version: Version,
+    url: String,
+    /// SHA-256, as GitHub worked it out.
+    sum: String,
+}
+
+impl Published {
+    fn release(&self) -> Release {
+        Release { version: self.version, page: page(&format!("https://github.com/{REPO}"), self.version) }
+    }
+
+    /// Only an exe from our own page, with a sum to check it by.
+    fn read(answer: &str) -> Option<Published> {
+        let v: Value = serde_json::from_str(answer).ok()?;
+        let version = parse_version(v["tag_name"].as_str()?.strip_prefix('v')?)?;
+        let exe = v["assets"].as_array()?.iter().find(|a| a["name"] == EXE)?;
+        let url = exe["browser_download_url"].as_str()?;
+        let sum = exe["digest"].as_str()?.strip_prefix("sha256:")?.to_lowercase();
+        let ours = url == format!("https://github.com/{REPO}/releases/download/v{}/{EXE}", dotted(version));
+        let whole = sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit());
+        (ours && whole).then(|| Published { version, url: url.to_owned(), sum })
+    }
+}
+
+/// A program that comes with Windows, and no other of that name.
+fn windows(name: &str) -> String {
+    let root = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into());
+    format!("{root}\\System32\\{name}")
+}
+
+fn curl(args: &[&str]) -> Result<String, String> {
+    let always = ["--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--connect-timeout", "20"];
+    run(&std::env::temp_dir(), &windows("curl.exe"), &[&always, args].concat())
+}
+
+/// The newest release on the page. The tests must not depend on the internet.
+fn published() -> Option<Published> {
+    if cfg!(test) { None } else { ask_github() }
+}
+
+/// Nothing is sent but the question.
+fn ask_github() -> Option<Published> {
+    let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
+    Published::read(&curl(&["--max-time", "60", &url]).ok()?)
+}
+
+fn sum_of(file: &Path) -> Option<String> {
+    let said =
+        run(&std::env::temp_dir(), &windows("certutil.exe"), &["-hashfile", &file.to_string_lossy(), "SHA256"]).ok()?;
+    // A line of its own among words in the language of Windows. Older ones put spaces between the bytes.
+    let lines = said.lines().map(|l| l.replace(' ', "").trim().to_lowercase());
+    lines.into_iter().find(|l| l.len() == 64 && l.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The finished exe into the place of ours.
+fn download(own: &Path, version: Version) -> Result<(), String> {
+    let new = published().ok_or("GitHub does not tell of a release with an exe. Is the internet there?")?;
+    if new.version < version {
+        return Err(format!("GitHub has only v{} now.", dotted(new.version)));
+    }
+    bring(own, &new)
+}
+
+fn bring(own: &Path, new: &Published) -> Result<(), String> {
+    let file = own.with_extension("exe.new");
+    let got = curl(&["--max-time", "1200", "--output", &file.to_string_lossy(), &new.url]);
+    let done = got.map_err(|e| format!("It could not be downloaded:\n{e}")).and_then(|_| put(&file, own, &new.sum));
+    if done.is_err() {
+        let _ = fs::remove_file(&file);
+    }
+    done
+}
+
+/// Checks the new exe and puts it where ours is. Ours stays beside it as `.old`. The app then notices it as always.
+fn put(new: &Path, own: &Path, sum: &str) -> Result<(), String> {
+    if sum_of(new).as_deref() != Some(sum) {
+        return Err("What came is not what GitHub has: its checksum is another one.".into());
+    }
+    if !renew::starts(new).unwrap_or(false) {
+        return Err("The new version does not start on this PC.".into());
+    }
+    let failed = |e: std::io::Error| format!("It could not be put in its place: {e}");
+    // One that runs can't be deleted or replaced, but it can get another name.
+    let mut old = own.with_extension("old.exe");
+    if old.exists() && fs::remove_file(&old).is_err() {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        old = own.with_extension(format!("old-{now}.exe"));
+    }
+    fs::rename(own, &old).map_err(failed)?;
+    fs::rename(new, own).map_err(|e| {
+        let _ = fs::rename(&old, own);
+        failed(e)
+    })
+}
+
 /// What it said, or why it failed.
 fn run(source: &Path, program: &str, args: &[&str]) -> Result<String, String> {
     let mut c = Command::new(program);
@@ -107,24 +258,6 @@ fn run(source: &Path, program: &str, args: &[&str]) -> Result<String, String> {
     let all = text(&out.stderr) + &text(&out.stdout);
     let lines: Vec<&str> = all.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     Err(lines[lines.len().saturating_sub(6)..].join("\n"))
-}
-
-/// Brings the source to that release and builds it into the place of our exe (`tools/update.ps1`). The app then notices the new exe
-/// as always. Nothing of the owner's is lost: with changes or commits of its own in the source it only says so.
-fn get(source: &Path, own: Option<&Path>, version: Version) -> Result<(), String> {
-    let git = |args: &[&str]| run(source, "git", args);
-    if !git(&["status", "--porcelain", "--untracked-files=no"])?.trim().is_empty() {
-        return Err(format!("There are changes in {} that are not committed.", source.display()));
-    }
-    let tag = format!("refs/tags/v{}", dotted(version));
-    git(&["fetch", "origin", &format!("{tag}:{tag}")]).map_err(|e| format!("It could not be fetched:\n{e}"))?;
-    git(&["merge", "--ff-only", &tag]).map_err(|e| format!("It does not fit onto the source here:\n{e}"))?;
-    let mut args = vec!["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "tools/update.ps1"];
-    let own = own.map(|o| o.to_string_lossy());
-    if let Some(own) = &own {
-        args.extend(["-Exe", own]);
-    }
-    run(source, "pwsh", &args).map(drop).map_err(|e| format!("It could not be built:\n{e}"))
 }
 
 /// `None`: no network, or no right to read it.
@@ -147,6 +280,75 @@ fn page(url: &str, version: Version) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_exe_from_our_own_page_with_a_sum_counts() {
+        let answer = |url: &str, digest: Value| {
+            let exe = serde_json::json!({"name": EXE, "browser_download_url": url, "digest": digest});
+            serde_json::json!({"tag_name": "v9.1.0", "assets": [{"name": "notes.txt"}, exe]}).to_string()
+        };
+        let good = "https://github.com/ProhibitionWay/claude-hud/releases/download/v9.1.0/claude-hud.exe";
+        let sum = "AB".repeat(32);
+        let found = Published::read(&answer(good, format!("sha256:{sum}").into())).unwrap();
+        assert_eq!((found.version, found.sum.as_str()), ([9, 1, 0], sum.to_lowercase().as_str()));
+        assert!(found.release().page.unwrap().ends_with("/ProhibitionWay/claude-hud/releases/tag/v9.1.0"));
+        assert_eq!(Published::read(&answer(good, Value::Null)), None, "no sum");
+        assert_eq!(Published::read(&answer(good, "sha256:12".into())), None);
+        let other = good.replace("ProhibitionWay", "Somebody");
+        assert_eq!(Published::read(&answer(&other, format!("sha256:{sum}").into())), None);
+        assert_eq!(Published::read("<html>"), None);
+    }
+
+    #[test]
+    fn a_download_takes_the_place_of_our_exe_only_if_it_is_right_and_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (new, own, old) = (dir.path().join("a.exe.new"), dir.path().join("a.exe"), dir.path().join("a.old.exe"));
+        let read = |p: &Path| fs::read(p).unwrap();
+        fs::write(&own, "ours").unwrap();
+        fs::write(&old, "older").unwrap();
+        fs::write(&new, "abc").unwrap();
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(sum_of(&new).as_deref(), Some(abc));
+        assert!(put(&new, &own, &"0".repeat(64)).unwrap_err().contains("checksum"));
+        assert!(put(&new, &own, abc).unwrap_err().contains("does not start"));
+        assert_eq!((read(&own), read(&old)), (b"ours".to_vec(), b"older".to_vec()), "nothing was touched");
+        // Ends at once with 0, whatever it is told.
+        fs::copy(windows("rundll32.exe"), &new).unwrap();
+        let (sum, bytes) = (sum_of(&new).unwrap(), read(&new));
+        assert_eq!(put(&new, &own, &sum), Ok(()));
+        assert_eq!((read(&own), read(&old)), (bytes, b"ours".to_vec()));
+        assert!(!new.exists());
+    }
+
+    #[test]
+    fn commits_that_were_not_pulled_are_told_and_nothing_is_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let git = |folder: &Path, args: &[&str]| {
+            let who = ["-c", "user.name=Omi", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"];
+            let out = Command::new("git").args(who).args(args).current_dir(folder).output().unwrap();
+            assert!(out.status.success(), "{args:?}");
+        };
+        let (theirs, ours) = (dir.path().join("theirs"), dir.path().join("claude-hud"));
+        fs::create_dir_all(theirs.join("crates/claude-hud")).unwrap();
+        fs::write(theirs.join("crates/claude-hud/a"), "a").unwrap();
+        git(&theirs, &["init"]);
+        git(&theirs, &["add", "."]);
+        git(&theirs, &["commit", "-m", "first"]);
+        git(dir.path(), &["clone", "theirs", "claude-hud"]);
+        assert_eq!(beside(&dir.path().join("claude-hud.exe")), Some(ours.clone()), "the exe is beside its source");
+        assert_eq!(source(&dir.path().join("claude-hud.exe")), None, "but was not built in it");
+        for what in ["second", "third: a | b"] {
+            git(&theirs, &["commit", "--allow-empty", "-m", what]);
+        }
+        assert_eq!(commits(&ours), Some(vec![]), "not asked yet");
+        fetch(&ours);
+        let found = commits(&ours).unwrap();
+        assert_eq!(found.iter().map(|c| c.what.as_str()).collect::<Vec<_>>(), ["third: a | b", "second"]);
+        assert_eq!(found[0].who, "Omi");
+        git(&ours, &["merge", "--ff-only", "origin/main"]);
+        assert_eq!(commits(&ours), Some(vec![]), "pulled");
+        assert_eq!(commits(dir.path()), None, "no source");
+    }
 
     #[test]
     fn the_newest_tag_counts_and_only_one_that_is_newer_is_told() {
@@ -190,52 +392,14 @@ mod tests {
         assert_eq!(source(&ours.join("target/release/claude-hud.exe")), Some(ours.clone()));
         assert_eq!(source(Path::new(r"C:\Windows\explorer.exe")), None);
         let mut news = News { source: Some(ours.clone()), ..News::default() };
-        assert_eq!((news.due(), news.due()), (Some(ours), None));
-        assert_eq!(News::default().due(), None);
-    }
-
-    #[test]
-    fn a_release_is_brought_in_and_built_but_never_over_own_work() {
-        let dir = tempfile::tempdir().unwrap();
-        let git = |folder: &Path, args: &[&str]| {
-            let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
-            let out = Command::new("git").args(who).args(args).current_dir(folder).output().unwrap();
-            assert!(out.status.success(), "{args:?}");
-        };
-        let (theirs, ours, exe) = (dir.path().join("theirs"), dir.path().join("ours"), dir.path().join("my app.exe"));
-        let write = |text: &str| {
-            std::fs::create_dir_all(theirs.join("tools")).unwrap();
-            std::fs::write(theirs.join("tools/update.ps1"), text).unwrap();
-            git(&theirs, &["add", "."]);
-            git(&theirs, &["commit", "-m", "x"]);
-        };
-        std::fs::create_dir_all(&theirs).unwrap();
-        git(&theirs, &["init"]);
-        write("throw 'old'");
-        git(dir.path(), &["clone", "theirs", "ours"]);
-        write("param([string]$Exe)\nSet-Content $Exe 'new'");
-        git(&theirs, &["tag", "v7.1.0"]);
-        write("throw 'not released yet'");
-
-        let script = ours.join("tools/update.ps1");
-        std::fs::write(&script, "mine").unwrap();
-        assert!(get(&ours, Some(&exe), [7, 1, 0]).unwrap_err().contains("not committed"));
-        assert_eq!(std::fs::read_to_string(&script).unwrap(), "mine");
-        git(&ours, &["checkout", "."]);
-        assert!(get(&ours, Some(&exe), [7, 2, 0]).unwrap_err().contains("could not be fetched"));
-        assert!(!exe.exists());
-        assert_eq!(get(&ours, Some(&exe), [7, 1, 0]), Ok(()));
-        assert_eq!(std::fs::read_to_string(&exe).unwrap().trim(), "new");
-
-        git(&theirs, &["tag", "v7.2.0"]);
-        assert!(get(&ours, Some(&exe), [7, 2, 0]).unwrap_err().contains("not released yet"), "why the build failed");
-        write("later");
-        git(&theirs, &["tag", "v7.3.0"]);
-        std::fs::write(ours.join("own"), "own").unwrap();
-        git(&ours, &["add", "."]);
-        git(&ours, &["commit", "-m", "own"]);
-        assert!(get(&ours, Some(&exe), [7, 3, 0]).unwrap_err().contains("does not fit"));
-        assert!(ours.join("own").exists());
+        assert!(news.due().is_none(), "not in a picture or a test");
+        news.on = true;
+        assert_eq!(news.due().map(|ask| ask()), Some(Some(Release { version: [7, 1, 0], page: None })));
+        assert!(news.due().is_none(), "not so soon again");
+        news.own = Some(ours.join("target/release/claude-hud.exe"));
+        assert!(!news.can_get(), "built here");
+        news.source = None;
+        assert!(news.can_get());
     }
 
     #[test]
@@ -244,5 +408,14 @@ mod tests {
         let r = latest(&source(&std::env::current_exe().unwrap()).unwrap()).expect("network and the right to read it");
         println!("{r:?}");
         assert!(r.version >= [0, 45, 0] && r.page.unwrap().starts_with("https://github.com/"));
+        // The same without the source, as an app has it that came as an exe: the real one is fetched and takes the place of ours.
+        let new = ask_github().expect("the page can be read by everybody");
+        assert_eq!(new.version, r.version);
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("claude-hud.exe");
+        fs::write(&own, "ours").unwrap();
+        assert_eq!(bring(&own, &new), Ok(()));
+        assert_eq!(sum_of(&own), Some(new.sum));
+        assert_eq!(fs::read(dir.path().join("claude-hud.old.exe")).unwrap(), b"ours");
     }
 }

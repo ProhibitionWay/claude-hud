@@ -5613,12 +5613,19 @@ fn a_released_version_is_told_and_can_be_hidden() {
     w.get_by_label("v99.1.0 is out").click();
     w.run_steps(6);
     w.get_by_label("What is new (GitHub)");
-    // Not a source: it says so, and can be tried again.
+    assert!(w.query_by_label("Get it now!").is_none(), "it is not known where our exe is");
+    // It can't be had: it says so, and can be tried again.
     let dir = tempfile::tempdir().unwrap();
-    w.state_mut().releases.source = Some(dir.path().to_owned());
-    w.get_by_label("Get it now!").click();
-    w.run_steps(2);
+    w.state_mut().releases.own = Some(dir.path().join("claude-hud.exe"));
+    w.run_steps(3);
+    w.state_mut().releases.getting = crate::release::Getting::Busy;
+    w.run_steps(3);
     w.get_by_label("Getting v99.1.0 …");
+    w.state_mut().releases.getting = crate::release::Getting::No;
+    w.run_steps(3);
+    w.get_by_label("v99.1.0 is out").click();
+    w.run_steps(6);
+    w.get_by_label("Get it now!").click();
     let end = Instant::now() + Duration::from_secs(20);
     while w.query_by_label("v99.1.0 did not work").is_none() {
         assert!(Instant::now() < end, "it never ended");
@@ -5638,6 +5645,29 @@ fn a_released_version_is_told_and_can_be_hidden() {
     w.state_mut().releases.latest = Some(crate::release::Release { version: [99, 1, 1], page: None });
     w.run_steps(6);
     w.get_by_label("v99.1.1 is out");
+}
+
+#[test]
+fn commits_of_others_are_told_with_who_and_what() {
+    let mut w = window(no_claude());
+    w.run_steps(6);
+    assert!(w.query_by_label_contains("new commit").is_none());
+    let one = |n: usize| crate::release::Commit {
+        who: "Omi".into(),
+        when: "2 hours ago".into(),
+        what: format!("Change {n}"),
+    };
+    w.state_mut().commits = (1..=14).map(one).collect();
+    w.run_steps(6);
+    w.get_by_label("14 new commits").click();
+    w.run_steps(6);
+    w.get_by_label("Change 12");
+    w.get_by_label("and 2 more");
+    assert!(w.query_by_label("Change 13").is_none());
+    assert_eq!(w.query_all_by_label("Omi, 2 hours ago").count(), 12);
+    w.state_mut().commits.clear();
+    w.run_steps(6);
+    assert!(w.query_by_label_contains("new commit").is_none(), "pulled");
 }
 
 #[derive(Default)]

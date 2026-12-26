@@ -12,7 +12,7 @@ too. **For git, this file wins.** What does not apply to you is listed under "Di
 
 - **What:** a Windows desktop app (GUI) for Claude Code, meant to have every feature of the terminal version.
 - **How:** Rust 2024 (MSVC), egui/eframe. It starts the installed `claude.exe` and talks to it in JSON lines. No web UI.
-- **Repo:** `https://github.com/ProhibitionWay/claude-hud`, private. Main branch: `main`. Versions are tags `vX.Y.Z`.
+- **Repo:** `https://github.com/ProhibitionWay/claude-hud`, public. Main branch: `main`. Versions are tags `vX.Y.Z`.
 - **Read next:** `HANDOFF.md` (state, next steps, where things are), then only what your task needs from `docs/PLAN.md` (design,
   protocol facts) and `docs/PARITY.md` (which feature works where). `.claude/rules/build-debug.md` has lessons about building.
 

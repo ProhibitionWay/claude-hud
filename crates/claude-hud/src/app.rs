@@ -317,6 +317,12 @@ pub struct Start {
     pub updater: Option<Updater>,
     /// Our exe where it was started from: another one there is a new version of the app. `None`: nobody looks.
     pub own: Option<PathBuf>,
+    /// Ask GitHub for new releases and commits.
+    pub news: bool,
+    /// Get a new release without a click.
+    pub self_update: bool,
+    /// Where the source is whose new commits are told.
+    pub code: Option<PathBuf>,
     /// The app goes over into a new version by itself.
     pub renew: bool,
     /// Where the source is that our exe was built from; there `release.rs` asks for newer versions.

@@ -8,7 +8,7 @@ use crate::{
     intro,
     live::{self, Live},
     overview::{self, Row},
-    release::{self, News, Release},
+    release::{self, Commit, Getting, News, Release},
     servers::{Ask, Server},
     settings::{self, Choices, Known, Page},
     setup::{self, Now, Setup, Ways},
@@ -90,6 +90,12 @@ enum Msg {
     Newer,
     /// The newest version of the app that is released.
     Released(Option<Release>),
+    /// Some time has passed: ask again.
+    Again,
+    /// Commits that are on GitHub and not in the source here.
+    Commits(Vec<Commit>),
+    /// What came of "Get it now!".
+    Got(release::Version, Result<(), String>),
     /// What came of the question for admin rights, for the tab with this key.
     Raised(u64, Result<(), String>),
     /// Claude is there, but nobody is signed in.
@@ -407,6 +413,8 @@ pub struct Window {
     pub newer: bool,
     /// Newer versions of its source.
     pub releases: News,
+    /// On GitHub, and not pulled here.
+    pub commits: Vec<Commit>,
     /// The window had the focus in the last frame.
     focused: bool,
     /// The app closes for it, with the choice of the owner about Claude at the end of the app.
@@ -481,6 +489,7 @@ impl Window {
             frames_until_shot: 60,
             newer: false,
             releases: News::new(&base),
+            commits: Vec::new(),
             focused: false,
             renewing: None,
             touched: Instant::now(),
@@ -497,6 +506,9 @@ impl Window {
         }
         if let Some(updater) = updater {
             w.watch_versions(updater);
+        }
+        if w.base.news {
+            w.watch_github();
         }
         w.look_for_claude();
         w.find_projects();
@@ -646,22 +658,97 @@ impl Window {
         });
     }
 
-    /// Asks whether a newer version of the app is released. Without a timer: when the app opens, when its window is chosen
-    /// again, and when another project is.
+    /// Every half hour: the newest release, and commits in the source. It only tells of them.
+    fn watch_github(&self) {
+        let (tx, ctx, code) = (self.tx.clone(), self.ctx.clone(), self.base.code.clone());
+        thread::spawn(move || {
+            let (mut fetched, mut told) = (None::<Instant>, Vec::new());
+            loop {
+                let ask = fetched.is_none_or(|f| f.elapsed() >= release::EVERY);
+                if ask {
+                    fetched = Some(Instant::now());
+                    code.iter().for_each(|c| release::fetch(c));
+                }
+                let now = if ask || !told.is_empty() { code.as_deref().and_then(release::commits) } else { None };
+                let news = now.filter(|now| *now != told);
+                if let Some(now) = &news {
+                    told.clone_from(now);
+                }
+                let messages = ask.then_some(Msg::Again).into_iter().chain(news.map(Msg::Commits));
+                for m in messages {
+                    if tx.send(m).is_err() {
+                        return;
+                    }
+                    ctx.request_repaint();
+                }
+                thread::sleep(release::LOOK);
+            }
+        });
+    }
+
+    /// Commits of others in the source of the app, for who works on it.
+    fn tell_commits(&self, ui: &mut Ui) {
+        const MOST: usize = 12;
+        let count = self.commits.len();
+        if count == 0 {
+            return;
+        }
+        let text = if count == 1 { "1 new commit".to_owned() } else { format!("{count} new commits") };
+        let r = ui.menu_button(RichText::new(text).color(theme::accent()), |ui| {
+            ui.set_max_width(520.0);
+            for c in self.commits.iter().take(MOST) {
+                ui.label(&c.what);
+                ui.label(RichText::new(format!("{}, {}", c.who, c.when)).small().color(theme::dim()));
+            }
+            if count > MOST {
+                ui.label(RichText::new(format!("and {} more", count - MOST)).color(theme::dim()));
+            }
+            ui.separator();
+            ui.label(
+                RichText::new("Nothing was pulled. Tell Claude in the claude-hud project when you want them")
+                    .color(theme::dim()),
+            );
+        });
+        r.response.on_hover_text("On GitHub, but not in the source of Claude HUD on this PC");
+    }
+
+    /// Asks whether a newer version of the app is released: when the app opens, when its window is chosen again, when another
+    /// project is, and every half hour.
     fn ask_news(&mut self) {
-        let Some(source) = self.releases.due() else { return };
+        let Some(ask) = self.releases.due() else { return };
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         thread::spawn(move || {
-            let _ = tx.send(Msg::Released(release::latest(&source)));
+            let _ = tx.send(Msg::Released(ask()));
             ctx.request_repaint();
         });
     }
 
-    /// Only tells it. To bring it in is work for Claude, when the owner wants it.
+    /// Tells it, and brings it in when the owner wants that.
     fn tell_news(&mut self, ui: &mut Ui) {
         let Some(new) = self.releases.shown().cloned() else { return };
         let version = format!("v{}", claude_link::dotted(new.version));
-        let r = ui.menu_button(RichText::new(format!("{version} is out")).color(theme::good()), |ui| {
+        let (text, color, about) = match &self.releases.getting {
+            Getting::Failed(which, why) if *which == new.version => {
+                (format!("{version} did not work"), theme::bad(), format!("The app is as it was. {why}"))
+            }
+            Getting::No | Getting::Failed(..) => {
+                let about = "A newer Claude HUD is released. Nothing changes without a click here";
+                (format!("{version} is out"), theme::good(), about.to_owned())
+            }
+            Getting::Busy => {
+                let about = "It is on its way, which can take some minutes. Go on meanwhile: the app restarts by itself after it";
+                ui.label(RichText::new(format!("Getting {version} …")).color(theme::good())).on_hover_text(about);
+                return;
+            }
+            // From here on it is as with every new exe: "Restart" beside this, or by itself.
+            Getting::Done => return,
+        };
+        let mut get = false;
+        let r = ui.menu_button(RichText::new(text).color(color), |ui| {
+            if self.releases.can_get() {
+                let about = "Gets it from GitHub, then the app restarts. Claude goes on meanwhile";
+                get = ui.button("Get it now!").on_hover_text(about).clicked();
+            }
             if let Some(page) = &new.page
                 && ui.button("What is new (GitHub)").clicked()
             {
@@ -671,9 +758,19 @@ impl Window {
                 self.releases.hidden = Some(new.version);
             }
         });
-        let about =
-            "A newer Claude HUD is released. Nothing changes by itself: tell Claude \"get latest\" when you want it";
         r.response.on_hover_text(about);
+        if get {
+            self.get_release(new.version);
+        }
+    }
+
+    fn get_release(&mut self, version: release::Version) {
+        let Some(work) = self.releases.get(version) else { return };
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        thread::spawn(move || {
+            let _ = tx.send(Msg::Got(version, work()));
+            ctx.request_repaint();
+        });
     }
 
     /// Why the app can't go over into the new version now.
@@ -689,7 +786,9 @@ impl Window {
 
     /// Goes over into the new version if that disturbs nobody and nothing is lost.
     fn renew_by_itself(&mut self) {
-        if !self.newer || self.renewing.is_some() || !self.base.renew {
+        // Who asked for it wants the restart too.
+        let wanted = self.base.renew || self.releases.getting == Getting::Done;
+        if !self.newer || self.renewing.is_some() || !wanted {
             return;
         }
         let quiet = self.touched.elapsed();
@@ -1428,7 +1527,17 @@ impl Window {
                     self.setup.get_or_insert_with(|| Setup::new(Some(self.base.exe.clone()), Ways::default()));
                 }
                 // Without a network what was known stays.
-                Msg::Released(now) => self.releases.latest = now.or(self.releases.latest.take()),
+                Msg::Got(version, done) => {
+                    self.releases.getting = done.map_or_else(|e| Getting::Failed(version, e), |()| Getting::Done);
+                }
+                Msg::Released(now) => {
+                    self.releases.latest = now.or(self.releases.latest.take());
+                    if let Some(version) = self.releases.by_itself().filter(|_| self.base.self_update) {
+                        self.get_release(version);
+                    }
+                }
+                Msg::Again => self.ask_news(),
+                Msg::Commits(now) => self.commits = now,
                 Msg::Raised(key, told) => {
                     let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
                     if let Some(p) = panes.flat_map(|p| &mut p.open).find(|p| p.key == key) {
@@ -1593,6 +1702,7 @@ impl Window {
                         self.pane.overview = !self.pane.overview;
                     }
                     self.tell_news(ui);
+                    self.tell_commits(ui);
                     if self.newer {
                         let why = self.in_the_way();
                         let about = "A new version of Claude HUD is ready. The app closes and opens again; Claude goes on meanwhile";
@@ -2101,6 +2211,13 @@ impl Window {
                             what you selected is in the clipboard, as in a terminal. Ctrl+C works either way.";
                 ui.label(RichText::new(text).color(theme::dim()));
                 ui.separator();
+                if self.releases.source.is_none() {
+                    ui.checkbox(&mut self.base.self_update, "Get new versions of the app by itself");
+                    let text = "From the Releases page on GitHub, checked against its checksum. Off: a new version is only shown at the top, \
+                                with a button to get it.";
+                    ui.label(RichText::new(text).color(theme::dim()));
+                    ui.separator();
+                }
                 let mut marks = !self.shared.no_marks;
                 ui.checkbox(&mut marks, "Show marks for your messages beside the conversation");
                 self.shared.no_marks = !marks;
@@ -2538,6 +2655,7 @@ impl eframe::App for Window {
         storage.set_string("copy_selected", (!self.shared.no_copy).to_string());
         storage.set_string("marks", (!self.shared.no_marks).to_string());
         storage.set_string("renew", self.base.renew.to_string());
+        storage.set_string("self_update", self.base.self_update.to_string());
         storage.set_string("hidden_release", self.releases.written());
         let drafts = if self.renewing.is_some() { self.drafts() } else { Vec::new() };
         let drafts: Vec<Value> = drafts.iter().map(|d| json!([d.0.to_string_lossy(), d.1])).collect();

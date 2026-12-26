@@ -5,6 +5,12 @@ The app goes over into a newer exe by itself, and Claude goes on with what it wa
 
 - **Bring a new version:** `pwsh -File tools/update.ps1` builds it and puts it where the owner's app was started from
   (`target/release/claude-hud.exe`; the running exe gets the name `.old`). `tools/build.ps1` is the build, also for `release.ps1`.
+- **"Get it now!"** in the menu of "v... is out" (`release.rs`, `download`; ProhibitionWay, 2026-12-25): the exe from the Releases page, only from our own repo,
+  checked against GitHub's SHA-256 and tried (`renew::starts`), then it takes the place of ours, which stays as `.old`. By itself with "Get
+  new versions of the app by itself", off at first. Asked every half hour and when the window is used. Not for an exe that was built in its
+  source: that one is only told of the release.
+- **"3 new commits"** at the top (`release.rs`, `commits`): the source around the exe, or in `claude-hud` beside it, is fetched every half hour. Only
+  told, never pulled. No tokens.
 - **Notice** (`claude-link/src/renew.rs`, `Watch`): every 3 s size and time of our own exe's path. Changed and the same twice: tried
   with `--keep` without a pipe name, which ends at once with 0 in every version since the keeper. Only with a keeper (`Start.own`).
 - **When** (`Window::renew_by_itself`): setting "Restart by itself when a new version of the app is there" (on by default; `renew` in the

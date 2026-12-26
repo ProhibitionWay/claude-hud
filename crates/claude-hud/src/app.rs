@@ -2161,9 +2161,11 @@ impl App {
             if chat.auto.rests() && !chat.busy {
                 self.ctx.request_repaint_after(Duration::from_secs(60));
             }
-            due.extend(
-                chat.after_reset().or_else(|| chat.look()).or_else(|| chat.owner_left()).map(|what| (generation, what)),
-            );
+            let what = chat.after_reset().or_else(|| chat.look()).or_else(|| chat.owner_left());
+            due.extend(what.or_else(|| chat.idle_asks()).map(|what| (generation, what)));
+            if chat.auto.asks_when_idle() && !chat.busy {
+                self.ctx.request_repaint_after(Duration::from_secs(1));
+            }
         }
         for (generation, what) in due {
             self.act(generation, what);
@@ -4150,7 +4152,24 @@ impl App {
             let ready =
                 self.session.is_some() && !self.chat.ended && self.chat.asks.is_empty() && self.switching.is_none();
             let r = ui.add_enabled(ready, egui::Button::new(RichText::new("Ask me now").color(theme::accent())));
-            r.on_hover_text(format!("Claude asks them together:\n{all}")).clicked()
+            let now = r.on_hover_text(format!("Claude asks them together:\n{all}")).clicked();
+            let waits = self.chat.auto.asks_when_idle();
+            // Pressed it has the text color of pressed buttons: the accent can't be read on it in every look.
+            let text = RichText::new("Ask me when idle");
+            let button = egui::Button::new(if waits { text } else { text.color(theme::accent()) }).selected(waits);
+            let r = ui.add_enabled(self.session.is_some() && !self.chat.ended, button);
+            let about = if waits {
+                "Claude asks them once it is idle. Click again to take that back"
+            } else {
+                "Claude asks them together once it has finished everything: nothing it works on or runs in the background, \
+                 no open question, no message that waits, no timer of its own, for 10 seconds"
+            };
+            if r.on_hover_text(about).clicked() {
+                self.chat.auto.ask_when_idle(!waits);
+                // It is idle already: the owner is here and does not have to wait.
+                return now || !waits && ready && self.chat.free_to_ask();
+            }
+            now
         });
         if now.inner
             && let Some(text) = self.chat.auto.ask_me(self.chat.busy)

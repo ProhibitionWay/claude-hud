@@ -362,9 +362,31 @@ impl Chat {
         Some(Do::Send(text))
     }
 
+    /// Nothing goes on, as [`Chat::at_rest`], but a server that stays open does not count.
+    pub fn free_to_ask(&self) -> bool {
+        let timer = self.timers.to_come(crate::timed::now());
+        let works = self.busy || self.auto.waits().is_some() || !self.auto.only_stays(&self.tasks);
+        !works && !self.ended && self.asks.is_empty() && self.waiting.is_empty() && !timer
+    }
+
+    /// The owner wants the questions once Claude is idle, and it is. It counts as sent.
+    pub fn idle_asks(&mut self) -> Option<Do> {
+        let rests = self.free_to_ask() && !autorun::used_up(&self.limits);
+        self.auto.idle_left(rests).filter(Duration::is_zero)?;
+        let text = self.auto.ask_now()?;
+        self.busy = true;
+        Some(Do::Send(text))
+    }
+
     /// The owner is back: the questions that waited for that, if Claude can be asked now. Else the end of its turn asks.
     pub fn owner_is_back(&mut self) -> Option<Do> {
-        if !self.auto.owner_is_back() || self.busy || self.ended || !self.asks.is_empty() || !self.waiting.is_empty() {
+        if !self.auto.owner_is_back()
+            || self.auto.asks_when_idle()
+            || self.busy
+            || self.ended
+            || !self.asks.is_empty()
+            || !self.waiting.is_empty()
+        {
             return None;
         }
         let text = self.auto.ask_now()?;

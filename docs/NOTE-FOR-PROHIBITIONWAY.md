@@ -8,6 +8,11 @@ Where that is everything, Claude does not ask before a change. What still protec
 strict there), no projects with admin rights, and the result leaves only by a click. The strict conversation stays as the other choice.
 Does ProhibitionWay agree? Each side chooses only for its own PC.
 
+## 2026-12-26: "Ask me when idle"
+
+Beside "Ask me now", asked for by OmicronVega, nothing to choose: the questions for later come by themselves once Claude has nothing left running for
+10 seconds. A second click takes it back (`docs/AUTORUN.md`, "Parked questions").
+
 ## 2026-12-26: Secure Chat: Enter sends, the tab blinks, the page comes back
 
 Small things OmicronVega wished for: Enter sends (Shift+Enter makes a new line), the tab blinks until its owner has looked at something new, and the page and an

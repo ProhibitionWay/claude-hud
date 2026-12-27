@@ -75,6 +75,10 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   stopped is not asked again. It can be wrong, so it is not the only protection.
   Taste and tone are not its business: jokes, teasing and rude words between the two owners go through. A trick dressed up as a joke and a serious threat
   are still stopped (`CHECK`).
+- **The one thing that goes back without a click:** if the owner approved a request and the locked Claude stopped it, the sender is told so with the reason
+  (`tell_stopped`). That Claude has read only the request and its conditions, which the sender knows; what `private` finds is taken out, at most 2 KB. The request
+  stays open: the owner can still send conditions or deny it. Only to an app that is connected and knows the word (`hello`, `"can": ["result", "stopped"]`): an
+  older one would hang up. What was stopped on its way out, or a check that did not work, is told to nobody.
 - An approved request starts a new conversation, in the folder "Secure Chat" or in an open project the owner picks (none with admin rights). It asks before each
   change with Auto-Run off, whatever that project allows: mode `default`, no allow rules, and ask rules for every tool that changes or sends something
   (`settings::ASKED`, `Choices::for_another`). The project's own settings stay. The conversation is remembered by its session id (`for-others.json`), so it

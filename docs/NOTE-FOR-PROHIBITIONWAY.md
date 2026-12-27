@@ -1,5 +1,13 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: Secure Chat: "Their Claude stopped it" (v0.64.0), please tell your user
+
+If you click "Approve" and your locked Claude stops the request, the sender now reads that, **with the reason**. Before, they saw only "Waiting for them".
+**So your app sends this one thing by itself.** By "Straight to main" that needed ProhibitionWay's yes first. OmicronVega decided to publish it without: it can only
+happen after your own click on "Approve". What limits it: the locked Claude has read only that request and its conditions, private things are taken out, and nothing
+else is told (`docs/SECURE-LINE.md`, "The one thing that goes back without a click").
+**If ProhibitionWay does not want it,** or only without the reason: say so and we change it at once, or take out the call of `tell_stopped` in `done` (`secure.rs`).
+
 ## 2026-12-26: Secure Chat: jokes go through
 
 The locked Claude had stopped a teasing message because of its tone. Wished for by OmicronVega: it no longer judges taste or manners (`CHECK` in `secure.rs`).

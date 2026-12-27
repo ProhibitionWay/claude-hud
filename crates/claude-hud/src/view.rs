@@ -7,6 +7,9 @@ use crate::{
     theme,
 };
 use claude_link::{Ask, keep::NOT_LOADED, request};
+use claude_media::Playing;
+#[cfg(not(test))]
+use claude_media::Sound;
 use eframe::egui::{self, Color32, Frame, Label, RichText, ScrollArea, Stroke, TextEdit, Ui};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use serde_json::Value;
@@ -33,6 +36,8 @@ pub struct Cache {
     made: u64,
     /// The picture that was clicked, over the whole window.
     large: Option<Large>,
+    /// The sound that was played last.
+    sound: Option<(PathBuf, Sound)>,
     /// The owner wants to see pictures that are not in memory.
     pub wants: bool,
 }
@@ -70,23 +75,24 @@ impl Source {
     }
 }
 
-/// A picture of the conversation, as the panel at the right lists it.
+/// A picture or sound of the conversation, as the panel at the right lists it.
 pub enum Asset<'a> {
     /// With its file, if that is known.
     Data(&'a str, Option<PathBuf>),
     File(PathBuf),
+    Sound(PathBuf),
 }
 
 impl Asset<'_> {
     fn path(&self) -> Option<&Path> {
         match self {
             Asset::Data(_, path) => path.as_deref(),
-            Asset::File(path) => Some(path),
+            Asset::File(path) | Asset::Sound(path) => Some(path),
         }
     }
 }
 
-/// All pictures that the chat shows, the oldest first: the owner's, those in results and those Claude has sent.
+/// All pictures that the chat shows, the oldest first: the owner's, those in results and those Claude has sent. Its sounds too.
 pub fn assets(items: &[Item]) -> Vec<Asset<'_>> {
     let mut all = Vec::new();
     for item in items {
@@ -96,7 +102,11 @@ pub fn assets(items: &[Item]) -> Vec<Asset<'_>> {
             }
             Item::Tool(t) => {
                 all.extend(looked_at(t).filter(|p| p.0 != NOT_LOADED).map(|(data, path)| Asset::Data(data, path)));
-                all.extend(chat::sent(t).into_iter().filter(|p| claude_media::is_picture(p)).map(Asset::File));
+                all.extend(chat::sent(t).into_iter().filter_map(|p| match () {
+                    () if claude_media::is_picture(&p) => Some(Asset::File(p)),
+                    () if claude_media::is_sound(&p) => Some(Asset::Sound(p)),
+                    () => None,
+                }));
             }
             _ => {}
         }
@@ -261,7 +271,7 @@ impl Cache {
         Some(())
     }
 
-    /// All pictures of a conversation in one column, the newest at the bottom, where it stays. Only those in sight are made.
+    /// All pictures and sounds of a conversation in one column, the newest at the bottom, where it stays. Only those in sight are made.
     /// `id`: of the conversation, each has its own place in the list.
     pub fn column(&mut self, ui: &mut Ui, all: &[Asset], id: impl egui::AsIdSalt) {
         let mut clicked = None;
@@ -274,6 +284,11 @@ impl Cache {
                 let made = match &all[n] {
                     Asset::Data(data, _) => self.of_data(ui.ctx(), data),
                     Asset::File(path) => self.of_file(ui.ctx(), path),
+                    Asset::Sound(path) => {
+                        let place = egui::Rect::from_center_size(place.center(), egui::Vec2::splat(SMALL.y));
+                        ui.push_id(n, |ui| self.square(ui, place, path));
+                        continue;
+                    }
                 };
                 if let Some(Some(p)) = &made {
                     // What is free beside it is not to be clicked, as in the chat.
@@ -298,9 +313,105 @@ impl Cache {
                     (Source::Data((*d).to_owned(), path.clone()), self.pictures.get(&place(d)).cloned())
                 }
                 Asset::File(p) => (Source::File(p.clone()), self.files.get(p).cloned()),
+                // Left out: there is nothing to see.
+                Asset::Sound(p) => (Source::File(p.clone()), Some(None)),
             });
             self.enlarge(ui.ctx(), group.collect(), n);
         }
+    }
+
+    /// A sound: its name, and the button that plays it, stops it and plays it again.
+    fn square(&mut self, ui: &mut Ui, place: egui::Rect, path: &Path) {
+        let name = path.file_stem().unwrap_or(path.as_os_str()).to_string_lossy().into_owned();
+        let now = self.sound.as_ref().filter(|s| s.0 == path).map(|s| s.1.now());
+        let (at, there) = (if let Some(Playing::At(at)) = now { Some(at) } else { None }, path.is_file());
+        let failed = if let Some(Playing::Failed(why)) = &now { Some(why.as_str()) } else { None };
+        ui.painter().rect(
+            place,
+            4,
+            theme::card(),
+            Stroke::new(1.0, if at.is_some() { theme::accent() } else { theme::line() }),
+            egui::StrokeKind::Inside,
+        );
+        // Below the buttons, which come after it.
+        let r = ui.interact(place, ui.scope_id().with("sound"), egui::Sense::click());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Sound {name}")));
+        r.context_menu(|ui| folder_of(ui, Some(path)));
+        let gone = if there { "" } else { "\nIt is no longer there" };
+        let why = failed.map(|w| format!("\n{w}")).unwrap_or_default();
+        r.on_hover_text(format!("{}{gone}{why}\nRight click for its folder", path.display()));
+
+        let inside = place.shrink(6.0);
+        let color = if failed.is_some() || !there { theme::dim() } else { theme::text() };
+        let font = egui::TextStyle::Small.resolve(ui.style());
+        let mut job = egui::text::LayoutJob::simple(name.clone(), font, color, inside.width());
+        // Names have no spaces.
+        (job.wrap.max_rows, job.wrap.break_anywhere, job.halign) = (3, true, egui::Align::Center);
+        let text = ui.painter().layout_job(job);
+        ui.painter().galley(inside.center_top(), text, color);
+        if failed.is_some() {
+            let small = egui::FontId::proportional(9.0);
+            let at = inside.center_bottom() - egui::vec2(0.0, 26.0);
+            ui.painter().text(at, egui::Align2::CENTER_BOTTOM, "Can't be played", small, theme::warn());
+        }
+
+        let mut buttons = Vec::new();
+        if at.is_some() {
+            buttons.push(("⏹", format!("Stop {name}"), "Stop", false));
+            buttons.push(("⟲", format!("Replay {name}"), "From the start", true));
+        } else if now.is_some() && failed.is_none() {
+            buttons.push(("⟲", format!("Replay {name}"), "Play it again", true));
+        } else {
+            buttons.push(("▶", format!("Play {name}"), "Play", true));
+        }
+        let (size, gap) = (egui::vec2(32.0, 22.0), 6.0);
+        let wide = buttons.len() as f32 * (size.x + gap) - gap;
+        let mut left = inside.center_bottom() - egui::vec2(wide / 2.0, size.y);
+        let mut clicked = None;
+        for (sign, label, about, plays) in buttons {
+            let on = there || !plays;
+            let button = egui::Button::new(RichText::new(sign).color(theme::accent()));
+            let r = ui.push_id(sign, |ui| {
+                let own = egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(left, size));
+                ui.scope_builder(own, |ui| {
+                    ui.spacing_mut().button_padding = egui::Vec2::ZERO;
+                    ui.add_enabled_ui(on, |ui| ui.add_sized(size, button)).inner
+                })
+                .inner
+            });
+            let r = r.inner;
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, on, label.clone()));
+            if r.on_hover_text(about).on_disabled_hover_text("It is no longer there").clicked() {
+                clicked = Some(plays);
+            }
+            left.x += size.x + gap;
+        }
+        if let Some(at) = at {
+            let line = egui::Rect::from_min_size(
+                place.left_bottom() + egui::vec2(4.0, -4.0),
+                egui::vec2((place.width() - 8.0) * at, 2.0),
+            );
+            ui.painter().rect_filled(line, 0, theme::accent());
+        }
+        match clicked {
+            Some(true) => {
+                self.sound = None;
+                let ctx = ui.ctx().clone();
+                self.sound = Some((path.to_owned(), Sound::play(path, move || ctx.request_repaint())));
+            }
+            // It stays the one that was played last: its button plays it again.
+            Some(false) => {
+                if let Some((_, sound)) = &self.sound {
+                    sound.stop();
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// No sound goes on without its button: only one of these may.
+    pub fn only_sounds(&mut self, all: &[Asset]) {
+        self.sound.take_if(|s| !all.iter().any(|a| matches!(a, Asset::Sound(p) if *p == s.0)));
     }
 
     /// The files that Claude has sent: pictures as such, others by name.
@@ -469,7 +580,7 @@ fn folder_of(ui: &mut Ui, path: Option<&Path>) {
     let (there, about) = match path {
         Some(p) if p.is_file() => (true, p.display().to_string()),
         Some(p) if p.parent().is_some_and(Path::is_dir) => {
-            (true, format!("{}\nThe picture is no longer there, only its folder", p.display()))
+            (true, format!("{}\nIt is no longer there, only its folder", p.display()))
         }
         Some(p) => (false, format!("{}\nIt is no longer there", p.display())),
         None => (false, "It was put into the message, so only the picture is known and not its file".into()),
@@ -498,8 +609,39 @@ fn show_in_folder(path: &Path) {
     let _ = std::process::Command::new("explorer.exe").raw_arg(arg).spawn();
 }
 
+/// Tests are not heard.
+#[cfg(test)]
+pub struct Sound;
+
+#[cfg(test)]
+impl Sound {
+    fn play(path: &Path, _: impl Fn() + Send + 'static) -> Sound {
+        PLAYED.with_borrow_mut(|p| p.push(path.to_owned()));
+        PLAYS.set(Some(Playing::At(0.5)));
+        Sound
+    }
+
+    fn stop(&self) {
+        PLAYS.set(Some(Playing::Over));
+    }
+
+    fn now(&self) -> Playing {
+        PLAYS.with_borrow(|p| p.clone().unwrap())
+    }
+}
+
+#[cfg(test)]
+impl Drop for Sound {
+    fn drop(&mut self) {
+        PLAYS.set(None);
+    }
+}
+
 #[cfg(test)]
 thread_local! {
+    /// What was played, and how the last one stands.
+    pub static PLAYED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub static PLAYS: std::cell::RefCell<Option<Playing>> = const { std::cell::RefCell::new(None) };
     /// What Explorer would have been started with.
     pub static SHOWN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }

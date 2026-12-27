@@ -3304,7 +3304,7 @@ impl App {
         }
     }
 
-    /// At the right edge: the pictures of the conversation, or the narrow button that opens them.
+    /// At the right edge: the pictures and sounds of the conversation, or the narrow button that opens them.
     fn assets(&mut self, ui: &mut Ui) {
         /// The conversation keeps at least this.
         const LEAST: f32 = 400.0;
@@ -3317,16 +3317,18 @@ impl App {
         let beside = egui::PanelState::load(ui, id).filter(|_| commands).map_or(0.0, |s| s.size().x);
         let fits = ui.available_width() >= wide + beside + LEAST;
         if !self.assets || !fits {
-            let no = (!fits).then_some("This window is too narrow for the pictures");
+            self.cache.only_sounds(&[]);
+            let no = (!fits).then_some("This window is too narrow for the pictures and sounds");
             // Slim: the bars keep their place beside the message field in a window of 1200 points with the commands.
             let frame = egui::Frame::NONE.inner_margin(egui::Margin::symmetric(2, 3));
             let side = Panel::right("narrow assets").resizable(false).frame(frame);
-            if side.exact_size(18.0).show(ui, |ui| high_button(ui, "◀", "Show the pictures", no)).inner {
+            if side.exact_size(18.0).show(ui, |ui| high_button(ui, "◀", "Show the pictures and sounds", no)).inner {
                 self.assets = true;
             }
             return;
         }
         let all = view::assets(&self.chat.items);
+        self.cache.only_sounds(&all);
         let (mut older, mut pictures) = (None, false);
         let side = Panel::right("assets").resizable(false).frame(frame).exact_size(wide);
         let close = side.show(ui, |ui| {
@@ -3336,7 +3338,9 @@ impl App {
                 |ui| {
                     ui.spacing_mut().button_padding.y = 0.0;
                     let r = ui.add_sized([ui.available_width(), TALL], egui::Button::new("Collapse ▶"));
-                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Collapse the pictures"));
+                    r.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, "Collapse the pictures and sounds")
+                    });
                     r.on_hover_text("Makes this panel a narrow button at the edge").clicked()
                 },
             );
@@ -3358,7 +3362,7 @@ impl App {
                 }
             }
             if all.is_empty() {
-                let text = "The pictures of this conversation show up here, the newest at the bottom.";
+                let text = "The pictures and sounds of this conversation show up here, the newest at the bottom.";
                 ui.label(RichText::new(text).small().color(theme::dim()));
             } else {
                 self.cache.column(ui, &all, ("assets", self.key, self.generation));

@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: Secure Chat: plain messages (v0.66.0), please tell your user
+
+**Enter now sends a message that the other one only reads.** No "Approve", and no Claude does anything with it. For a task there is the button "Ask their Claude"
+beside it, with "Approve" as before. Wished for by OmicronVega. It works once both apps have it: until then everything goes as a request.
+
 ## 2026-12-26: Secure Chat: "Their Claude stopped it" (v0.64.0), please tell your user
 
 If you click "Approve" and your locked Claude stops the request, the sender now reads that, **with the reason**. Before, they saw only "Waiting for them".

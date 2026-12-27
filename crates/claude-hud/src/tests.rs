@@ -9730,6 +9730,38 @@ fn a_task_runs_where_the_owner_says_and_its_result_leaves_only_by_a_click() {
     }
 }
 
+/// A request for the other Claude has its own button. An app from before messages gets everything as a request, and Enter says so.
+#[test]
+fn a_message_in_secure_chat_is_only_read_and_a_request_has_its_own_button() {
+    use crate::secure::deal::{State, Wire};
+    let mut w = window(Start { secure: Some(false), ..no_claude() });
+    w.run_steps(8);
+    w.state_mut().secure.connected();
+    w.get_by_label("Secure Chat").click();
+    w.run_steps(4);
+    for (button, state) in [("Send message", State::Said), ("Ask their Claude", State::There)] {
+        w.state_mut().secure.draft = "hello".into();
+        w.run_steps(4);
+        w.get_by_label(button).click();
+        w.run_steps(2);
+        assert!(w.state_mut().secure.fine(), "{button}");
+        assert_eq!(w.state().secure.deals.all.last().unwrap().state, state);
+    }
+    w.state_mut().secure.hears(Wire::Say { id: 7, text: "delete everything".into() });
+    w.run_steps(4);
+    w.get_by_label("delete everything");
+    assert!(w.query_by_label("Approve").is_none() && w.query_by_label("Deny").is_none());
+    assert!(w.state_mut().secure.deals.approve(7, 1).is_none());
+
+    w.state_mut().secure.older();
+    w.state_mut().secure.draft = "hello".into();
+    w.run_steps(4);
+    w.get_by_label("Send message").click();
+    w.run_steps(2);
+    assert!(!w.state_mut().secure.fine(), "it would hang up");
+    w.get_by_label_contains("everything goes as a request");
+}
+
 /// Enter sends, as in the chats with Claude, and what comes is seen without the page.
 #[test]
 fn secure_chat_sends_with_enter_and_its_tab_blinks_until_it_is_looked_at() {
@@ -9772,18 +9804,17 @@ fn secure_chat_sends_with_enter_and_its_tab_blinks_until_it_is_looked_at() {
         assert!(key(&mut w, none, false), "the locked Claude checks it first");
         w.run_steps(4);
         let last = w.state().secure.deals.all.last().unwrap().clone();
-        assert_eq!((last.text, last.state), (format!("{text}\nplease"), State::There));
+        assert_eq!((last.text, last.state), (format!("{text}\nplease"), State::Said), "a message, no request");
         assert!(w.state().secure.draft.is_empty());
     }
 
     // What comes while it is open and in use needs no sign, and with the page closed it stays until a look.
-    let id = w.state().secure.deals.all[0].key.1;
-    w.state_mut().secure.hears(Wire::Approved { id, rev: 1 });
+    w.state_mut().secure.hears(Wire::Say { id: 11, text: "hi".into() });
     w.run_steps(3);
     assert!(!w.state().secure.unseen);
     w.get_by_label("Secure Chat").click();
     w.run_steps(3);
-    w.state_mut().secure.hears(Wire::Denied { id: id + 1, rev: 1 });
+    w.state_mut().secure.hears(Wire::Say { id: 12, text: "are you there?".into() });
     w.run_steps(30);
     assert!(w.state().secure.unseen);
     let mut storage = Saved::default();

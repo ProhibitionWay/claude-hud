@@ -244,6 +244,8 @@ fn whole(text: &str, agreed: &[String]) -> String {
 /// Something of the owner that leaves once it is checked.
 #[derive(Debug, Clone, PartialEq)]
 enum Out {
+    /// For the other owner to read, and nothing else.
+    Say(String),
     Ask(String),
     Conditions(Key, u32, String),
     Accept(Key, u32),
@@ -261,7 +263,7 @@ enum What {
 impl What {
     fn of(&self) -> Option<Key> {
         match self {
-            What::Send(Out::Ask(_)) => None,
+            What::Send(Out::Ask(_) | Out::Say(_)) => None,
             What::Explain(key, _) | What::Start(key, _) => Some(*key),
             What::Send(
                 Out::Conditions(key, ..) | Out::Accept(key, _) | Out::Change(key, ..) | Out::Result(key, ..),
@@ -462,6 +464,8 @@ pub struct Secure {
     held: bool,
     /// Their app knows results. One from before that would take them for nonsense, and hang up.
     takes_results: bool,
+    /// The same for a message that is no request.
+    takes_messages: bool,
     /// The same for the word that the locked Claude stopped a request.
     takes_stops: bool,
     /// Where the key of the other person is kept.
@@ -546,6 +550,7 @@ impl Secure {
             held: false,
             takes_results: false,
             takes_stops: false,
+            takes_messages: false,
             file,
             on: false,
             line: None,
@@ -701,7 +706,7 @@ impl Secure {
     fn greet(&mut self) {
         if let Some(line) = &self.line {
             line.say(json!({"t": "hello", "run": self.run, "knows": self.their_run, "heard": self.heard,
-                "can": ["result", "stopped"]}));
+                "can": ["result", "stopped", "say"]}));
         }
     }
 
@@ -780,6 +785,7 @@ impl Secure {
                 }
                 let can = |what: &str| v["can"].as_array().is_some_and(|c| c.iter().any(|c| c == what));
                 (self.takes_results, self.takes_stops) = (can("result"), can("stopped"));
+                self.takes_messages = can("say");
                 let known = if v["knows"].as_u64() == Some(self.run) { v["heard"].as_u64()? } else { 0 };
                 self.outbox.retain(|o| o.0 > known);
                 self.there = true;
@@ -858,7 +864,7 @@ impl Secure {
 
     fn hear(&mut self, wire: Wire) {
         // What does not fit is thrown away, and nothing changes.
-        let result = matches!(wire, Wire::Result { .. });
+        let result = matches!(wire, Wire::Result { .. } | Wire::Say { .. });
         if let Ok(key) = self.deals.take(wire) {
             self.fresh += usize::from(result);
             self.is_new();
@@ -924,6 +930,7 @@ impl Secure {
             What::Send(Out::Ask(text)) => {
                 fits(text, MOST).filter(|_| self.side == Side::Practice || self.side == Side::Person && self.there)
             }
+            What::Send(Out::Say(text)) => fits(text, MOST).filter(|_| self.can_say().is_ok()),
             What::Send(Out::Change(key, rev, text)) => {
                 let d = here(key, rev)?;
                 fits(text, MOST).filter(|t| *t != d.text).map(|t| whole(&t, &d.agreed))
@@ -993,7 +1000,7 @@ impl Secure {
 
     fn note_of(&mut self, what: &What, note: Option<(&'static str, String)>) {
         match what {
-            What::Send(Out::Ask(_)) => self.note = note,
+            What::Send(Out::Ask(_) | Out::Say(_)) => self.note = note,
             What::Explain(key, rev) | What::Start(key, rev) => self.desk(*key, *rev).note = note,
             What::Send(
                 Out::Conditions(key, rev, _)
@@ -1028,6 +1035,7 @@ impl Secure {
         }
         let wire = match job.what {
             What::Send(Out::Ask(text)) => self.deals.ask(&text).inspect(|_| self.draft.clear()),
+            What::Send(Out::Say(text)) => self.deals.say(&text).inspect(|_| self.draft.clear()),
             What::Send(Out::Conditions(key, rev, text)) => self.deals.conditions(key.1, rev, &text),
             What::Send(Out::Accept(key, rev)) => self.deals.accept(key.1, rev),
             What::Send(Out::Change(key, rev, text)) => self.deals.change(key.1, rev, &text),
@@ -1096,7 +1104,8 @@ impl Secure {
         (self.deals, self.task, self.note) = (Deals::default(), None, None);
         self.desks.clear();
         self.runs.clear();
-        (self.fresh, self.takes_results, self.takes_stops, self.unseen) = (0, false, false, false);
+        (self.fresh, self.unseen) = (0, false);
+        (self.takes_results, self.takes_stops, self.takes_messages) = (false, false, false);
         self.stopped.clear();
         self.draft.clear();
     }
@@ -1105,7 +1114,13 @@ impl Secure {
     #[cfg(test)]
     pub fn connected(&mut self) {
         (self.side, self.there, self.held) = (Side::Person, true, true);
-        (self.takes_results, self.takes_stops) = (true, true);
+        (self.takes_results, self.takes_stops, self.takes_messages) = (true, true, true);
+    }
+
+    /// As if the other app knew only requests.
+    #[cfg(test)]
+    pub fn older(&mut self) {
+        self.takes_messages = false;
     }
 
     #[cfg(test)]
@@ -1536,6 +1551,7 @@ impl Secure {
 
     fn request(&mut self, ui: &mut Ui, d: &Deal, places: &[Place], clicked: &mut Option<Click>) {
         let mine = d.key.0;
+        let said = d.state == State::Said;
         let (state, color) = match d.state {
             State::Here => ("Waiting for you", theme::warn()),
             State::There => ("Waiting for them", theme::dim()),
@@ -1543,10 +1559,16 @@ impl Secure {
             State::Denied => ("Rejected", theme::bad()),
             State::Withdrawn => ("Withdrawn", theme::dim()),
             State::Over => ("Over", theme::dim()),
+            State::Said => ("", theme::dim()),
         };
         let at = self.desk(d.key, d.rev).at.clone();
         ui.horizontal(|ui| {
-            let who = if mine { "You ask".to_owned() } else { format!("{} asks", self.name()) };
+            let who = match (mine, said) {
+                (true, true) => "You".to_owned(),
+                (true, false) => "You ask their Claude".to_owned(),
+                (false, true) => self.name().to_owned(),
+                (false, false) => format!("{} asks your Claude", self.name()),
+            };
             ui.label(RichText::new(who).color(if mine { theme::accent() } else { theme::strong() }));
             let version = if d.rev > 1 { format!("{at}, version {}", d.rev) } else { at };
             ui.label(small(version));
@@ -1619,6 +1641,17 @@ impl Secure {
             }
         }
         self.answers(ui, d, places, clicked);
+    }
+
+    /// Why no message can go to the other side now.
+    fn can_say(&self) -> Result<(), &'static str> {
+        match self.side {
+            Side::Practice => Ok(()),
+            Side::Person if !self.there => Err("The other app is not connected"),
+            Side::Person if !self.takes_messages => Err("The other app is older and knows only requests for Claude"),
+            Side::Person => Ok(()),
+            _ => Err("Nobody is there"),
+        }
     }
 
     /// Why no result can go to the other side now.
@@ -1825,7 +1858,7 @@ impl Secure {
         let at_work = self.jobs.iter().any(|j| j.what.of().is_none());
         let id = egui::Id::unique("secure draft");
         let area = ScrollArea::vertical().id_salt("secure draft").max_height(150.0);
-        let hint = "Write a request for the other side.";
+        let hint = "Write a message, or something for their Claude to do";
         let enter = area.show(ui, |ui| message(ui, id, &mut self.draft, hint, !at_work)).inner;
         if self.want_focus && !at_work {
             // Until the field has it: in the first frame of the page it does not keep it. Not if the owner writes elsewhere.
@@ -1847,18 +1880,32 @@ impl Secure {
         let empty = self.draft.trim().is_empty();
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let send = egui::Button::new(RichText::new("Check and send").color(theme::accent()));
-                let r = ui.add_enabled(problem.is_none(), send);
-                let r = r.on_hover_text(ENTER).on_disabled_hover_text(problem.clone().unwrap_or_default());
-                if r.clicked() || enter && problem.is_none() {
+                // What Enter sends has the color. To an app that knows no messages that is a request, as ever.
+                let no_message = problem.clone().or_else(|| self.can_say().err().map(str::to_owned));
+                let says = self.can_say().is_ok();
+                let button = |text: &str, enters: bool| {
+                    egui::Button::new(RichText::new(text).color(if enters { theme::accent() } else { theme::text() }))
+                };
+                let r = ui.add_enabled(no_message.is_none(), button("Send message", says));
+                let about = format!("The other person reads it, and no Claude does anything with it. {ENTER}");
+                let r = r.on_hover_text(about).on_disabled_hover_text(no_message.unwrap_or_default());
+                let say = r.clicked() || enter && says && problem.is_none();
+                let r = ui.add_enabled(problem.is_none(), button("Ask their Claude", !says));
+                let about = "A request: their Claude does it, but only if the other person approves";
+                let r = r.on_hover_text(about).on_disabled_hover_text(problem.clone().unwrap_or_default());
+                let ask = r.clicked() || enter && !says && problem.is_none();
+                if say || ask {
                     self.want_focus = true;
-                    *clicked = Some(Click::Give(What::Send(Out::Ask(self.draft.clone()))));
+                    let text = self.draft.clone();
+                    *clicked = Some(Click::Give(What::Send(if ask { Out::Ask(text) } else { Out::Say(text) })));
                 }
                 take_out(ui, &mut self.draft, &self.never);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| match problem.filter(|_| !empty) {
                     Some(why) => ui.label(small(format!("Not sent yet. {why}.")).color(theme::warn())),
-                    None => ui
-                        .label(small("Your Claude checks it first. It starts there only if the other owner approves.")),
+                    None if !says && !away => {
+                        ui.label(small("Their app is older, so everything goes as a request for their Claude."))
+                    }
+                    None => ui.label(small("Your Claude checks it first, for secrets and tricks.")),
                 });
             });
         });

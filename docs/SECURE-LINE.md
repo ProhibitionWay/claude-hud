@@ -75,6 +75,9 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   stopped is not asked again. It can be wrong, so it is not the only protection.
   Taste and tone are not its business: jokes, teasing and rude words between the two owners go through. A trick dressed up as a joke and a serious threat
   are still stopped (`CHECK`).
+- **A message is no request.** Enter sends a message (`Wire::Say`, `State::Said`): the other owner reads it, there is nothing to approve, and no Claude with tools
+  ever gets it. "Ask their Claude" sends a request. Both are checked before they leave. Only an app that knows the word gets a message (`"can"` has `"say"`); to an
+  older one everything goes as a request, as before, and the page says so.
 - **The one thing that goes back without a click:** if the owner approved a request and the locked Claude stopped it, the sender is told so with the reason
   (`tell_stopped`). That Claude has read only the request and its conditions, which the sender knows; what `private` finds is taken out, at most 2 KB. The request
   stays open: the owner can still send conditions or deny it. Only to an app that is connected and knows the word (`hello`, `"can": ["result", "stopped"]`): an

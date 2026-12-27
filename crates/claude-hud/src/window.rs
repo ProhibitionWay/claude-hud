@@ -478,6 +478,7 @@ impl Window {
                 no_hold: base.no_hold,
                 no_copy: base.no_copy,
                 no_marks: base.no_marks,
+                no_todos: base.no_todos,
                 keep: base.keep,
                 ..Shared::default()
             },
@@ -2615,6 +2616,9 @@ impl Window {
                 let text = "A slim strip at the right edge, one mark for each message of yours. The mouse over a mark shows the \
                             message, a click goes there.";
                 switch_off(ui, &mut self.shared.no_marks, "Show marks for your messages beside the conversation", text);
+                let text = "Under the project's name: the open items of its TODO files as short titles, in groups. The app reads the \
+                            files itself, without Claude and without tokens.";
+                switch_off(ui, &mut self.shared.no_todos, "Show the project's TODO list in the side panel", text);
             }
             One::Memory => {
                 ui.label("Keep in memory of each conversation");
@@ -2802,7 +2806,9 @@ impl Window {
         let assets = self.pane.assets;
         // Only the main window has a start.
         let landing = self.coming_down().filter(|_| self.pane.id == ViewportId::ROOT);
+        let open = self.panes().flat_map(|p| &p.open).map(|p| p.cwd.clone()).collect();
         if let Some(app) = self.app_mut() {
+            app.open_with(open);
             app.jarvis_light = landing.map_or(1.0, intro::arrived);
             app.jarvis_on = jarvis;
             app.narrow = narrow;
@@ -3031,6 +3037,7 @@ impl eframe::App for Window {
         storage.set_string("copy_selected", (!self.shared.no_copy).to_string());
         storage.set_string("volume", format!("{:.2}", crate::view::volume()));
         storage.set_string("marks", (!self.shared.no_marks).to_string());
+        storage.set_string("todos", (!self.shared.no_todos).to_string());
         storage.set_string("keep_text", self.shared.keep.text.to_string());
         storage.set_string("keep_pictures", self.shared.keep.pictures.to_string());
         storage.set_string("secure_chat", self.base.secure.is_some().to_string());

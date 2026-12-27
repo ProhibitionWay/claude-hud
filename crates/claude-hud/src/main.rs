@@ -46,6 +46,7 @@ mod tests;
 mod theme;
 mod timed;
 mod timers;
+mod todos;
 mod turns;
 mod vector;
 mod view;
@@ -259,6 +260,7 @@ fn main() -> eframe::Result {
             start.no_hold = text("hold_still") == "false";
             start.no_copy = text("copy_selected") == "false";
             start.no_marks = text("marks") == "false";
+            start.no_todos = text("todos") == "false";
             view::set_volume(text("volume").parse().ok().filter(|v: &f32| v.is_finite()).unwrap_or(1.0));
             let many = |key: &'static str, first: usize| text(key).parse().unwrap_or(first);
             let first = Keep::default();

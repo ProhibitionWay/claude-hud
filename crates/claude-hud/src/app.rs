@@ -26,7 +26,7 @@ use crate::{
     terminal::Terminal,
     theme,
     timed::{self, Choosing, Timed},
-    turns, view,
+    todos, turns, view,
     watch::{self, Watch},
 };
 use claude_link::{
@@ -230,6 +230,8 @@ enum Msg {
     Queue(turns::Queue),
     /// Something of this conversation that was not in memory.
     Older(u64, std::io::Result<Older>),
+    /// The open items of the project's TODO files, and the open projects then.
+    Todos(Vec<PathBuf>, Vec<todos::Group>),
 }
 
 enum Older {
@@ -322,6 +324,8 @@ pub struct Start {
     pub no_copy: bool,
     /// No strip with the messages of the owner beside the conversation.
     pub no_marks: bool,
+    /// No TODO list under the name of the project.
+    pub no_todos: bool,
     /// How much of a conversation stays in memory.
     pub keep: Keep,
     /// Holds the conversations, so that they outlive the window. Without it they end with it.
@@ -391,6 +395,7 @@ impl Start {
             no_hold: self.no_hold,
             no_copy: self.no_copy,
             no_marks: self.no_marks,
+            no_todos: self.no_todos,
             keep: self.keep,
             defaults: self.defaults.clone(),
             store: self.store.clone(),
@@ -420,6 +425,8 @@ pub struct Shared {
     pub no_copy: bool,
     /// No strip with the messages of the owner beside the conversation.
     pub no_marks: bool,
+    /// No TODO list under the name of the project.
+    pub no_todos: bool,
     pub keep: Keep,
     pub hide_refused: bool,
     /// The refused version the owner chose anyway; it stays until the app closes.
@@ -622,6 +629,11 @@ pub struct App {
     /// When the queue was looked at last, and whether that still goes on.
     queue_read: Option<Instant>,
     queue_reads: bool,
+    pub todos: Vec<todos::Group>,
+    /// When they were last read. `true`: they are being read.
+    todos_read: Option<(Instant, bool)>,
+    /// The folders of all open projects.
+    open_now: Vec<PathBuf>,
     jarvis_shown: bool,
     /// Where his orb was drawn, if it was.
     pub jarvis_at: Option<egui::Rect>,
@@ -858,6 +870,9 @@ impl App {
             queue: turns::Queue::default(),
             queue_read: None,
             queue_reads: false,
+            todos: Vec::new(),
+            todos_read: None,
+            open_now: Vec::new(),
             jarvis_shown: false,
             jarvis_at: None,
             jarvis_light: 1.0,
@@ -1147,6 +1162,7 @@ impl App {
             no_hold: self.start.no_hold,
             no_copy: self.start.no_copy,
             no_marks: self.start.no_marks,
+            no_todos: self.start.no_todos,
             keep: self.start.keep,
             hide_refused: self.hide_refused,
             trying: self.trying.clone(),
@@ -1165,6 +1181,7 @@ impl App {
         }
         (self.start.no_hold, self.start.no_copy) = (now.no_hold, now.no_copy);
         (self.start.no_marks, self.start.keep) = (now.no_marks, now.keep);
+        self.start.no_todos = now.no_todos;
         self.start.no_away = now.no_away;
         if now.no_away {
             self.away = None;
@@ -2339,6 +2356,10 @@ impl App {
                 Msg::Everywhere(list) => self.everywhere = list,
                 Msg::Sessions(..) => {}
                 Msg::Modes(modes) => self.modes = modes,
+                Msg::Todos(open, list) => {
+                    self.todos = list;
+                    self.todos_read = (open == self.open_now).then(|| (Instant::now(), false));
+                }
                 Msg::Queue(queue) => (self.queue, self.queue_reads) = (queue, false),
                 Msg::Files(cwd, list) if cwd == self.start.cwd => {
                     self.files = list;
@@ -3401,7 +3422,9 @@ impl App {
         let name = RichText::new(name_of(&self.start.cwd)).heading().strong().color(theme::accent());
         ui.add(egui::Label::new(name).truncate()).on_hover_text(self.start.cwd.to_string_lossy());
         fading_line(ui);
-        match parked::list(ui, &self.parked) {
+        let at_work = parked::list(ui, &self.parked);
+        self.todo_list(ui);
+        match at_work {
             Some(parked::Click::Open(i)) => self.unpark(i),
             Some(parked::Click::End(i)) => {
                 let p = self.parked.remove(i);
@@ -3429,6 +3452,33 @@ impl App {
         };
         let found = self.everywhere.iter().find(|s| s.1.id == id).map(|s| hit(&s.1));
         self.wants_hit = found.map(|h| (h, String::new()));
+    }
+
+    /// What the project has open, from its own files.
+    fn todo_list(&mut self, ui: &mut Ui) {
+        if self.start.no_todos {
+            return;
+        }
+        if self.todos_read.is_none_or(|(at, reads)| !reads && at.elapsed() >= todos::EVERY) {
+            self.todos_read = Some((Instant::now(), true));
+            let (cwd, open) = (self.start.cwd.clone(), self.open_now.clone());
+            self.background(move || {
+                let list = todos::read(&cwd, &open);
+                Msg::Todos(open, list)
+            });
+        }
+        let room = ui.available_height() - ui.spacing().interact_size.y - 8.0;
+        // The conversations below it need their place.
+        let high = if self.start.chat_list { room / 2.0 } else { room };
+        todos::show(ui, &self.todos, self.key, high.max(60.0));
+    }
+
+    /// Projects were opened or closed: another copy of this one may be among them.
+    pub fn open_with(&mut self, open: Vec<PathBuf>) {
+        if self.open_now != open {
+            self.open_now = open;
+            self.todos_read = self.todos_read.filter(|r| r.1);
+        }
     }
 
     /// The saved conversations, newest first: of this project, or of all while the search is about all. Returns the one that was clicked.

@@ -1,5 +1,13 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-27: the project's TODO list in the side panel (v0.74.0)
+
+Under the project's name stand the open items of its own TODO files as short titles, in groups that fold. The mouse over one shows all of it, a click opens the file.
+The app reads and shortens them itself (`todos.rs`): no Claude, no tokens, and it writes nothing. Files: `TODO.md`, `...TODOs.md`, a folder `TODOs`; without any, the open boxes
+(`- [ ]`) in the `.md` files of the project and its `docs`. A project with neither shows nothing. Copies of one repository that are open share one list, and of each file the newest counts.
+Your "to-do list: not wanted" (`docs/PARITY.md`) was about Claude's own list, which is still not there. Off in Settings, Conversations: "Show the project's TODO list in the side panel".
+Asked for by OmicronVega; no new package.
+
 ## 2026-12-27: one settings screen, a tidy side panel, and the Overview is gone (v0.73.0)
 
 All asked for by OmicronVega.

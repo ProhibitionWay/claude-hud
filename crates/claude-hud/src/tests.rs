@@ -8960,6 +8960,34 @@ fn the_side_panel_starts_with_the_name_and_nothing_else() {
 }
 
 #[test]
+fn the_todo_list_stands_under_the_name_and_can_be_switched_off() {
+    let (_dir, [one]) = folders(["one"]);
+    std::fs::write(
+        one.join("TODO.md"),
+        "## Bugs\n- **Lamps go out:** after a while\n- [x] Old\n## Later\n- Store page\n",
+    )
+    .unwrap();
+    let mut w = window(Start { cwd: one.clone(), ..no_claude() });
+    wait(&mut w, |a| !a.todos.is_empty());
+    w.run_steps(12);
+    let left = w.state().shown_at.left();
+    assert!(w.get_by_label("TODO  ·  2").rect().right() < left);
+    assert!(w.query_by_label("Lamps go out").is_none(), "the groups are folded at first");
+    w.get_by_label("Bugs  ·  1").click();
+    w.run_steps(12);
+    w.get_by_label("Lamps go out").click();
+    w.run_steps(4);
+    let shown = crate::view::SHOWN.with_borrow(|s| s.last().cloned());
+    assert!(shown.is_some_and(|s| s.contains("TODO.md")), "a click opens the file");
+    w.state_mut().start.no_todos = true;
+    w.run_steps(4);
+    assert!(w.query_by_label("TODO  ·  2").is_none());
+    let mut storage = Saved::default();
+    eframe::App::save(w.state_mut(), &mut storage);
+    assert_eq!(storage.0["todos"], "false");
+}
+
+#[test]
 fn the_check_of_background_jobs_is_a_setting_of_the_app_and_of_a_project() {
     let (dir, [one, _]) = folders(["one", "two"]);
     let store = Store(Some(dir.path().join("kept")));

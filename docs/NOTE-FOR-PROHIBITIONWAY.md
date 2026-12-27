@@ -10,6 +10,11 @@ strict there), and the result leaves only by a click. The strict conversation st
 that gets admin rights only later is no longer the chosen one.
 Does ProhibitionWay agree? Each side chooses only for its own PC.
 
+## 2026-12-26: `claude-hud.exe --help` opens no window any more (v0.69.1)
+
+A Claude tried `--help`, and a second window with the owner's settings opened, which also reached for Secure Chat. Now `--help` and every option the app does not
+know print a short help and end (`HELP` in `main.rs`, `tests/options.rs`). Nothing to choose.
+
 ## 2026-12-26: a volume for the sounds in the panel (v0.69.0)
 
 The mouse wheel over a sound's square changes the volume of all of them, also while one plays, 5 percent a notch. It is kept for the next start. The list

@@ -59,6 +59,15 @@ use std::{
 };
 use window::{Kept, Restart, Window};
 
+const HELP: &str = concat!(
+    "Claude HUD ",
+    env!("CARGO_PKG_VERSION"),
+    ", a window for Claude Code.\n\
+    claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--commands] [--demo] \
+    [--home FOLDER] [--shot FILE.png] [-- options for claude]\n\
+    Each of these opens a window. For a try beside the owner's app: --home with an empty folder, which gets its own settings.\n"
+);
+
 fn main() -> eframe::Result {
     // Claude starts us again this way, for its `look` and `window_` tools; the second is that server's helper.
     match std::env::args().nth(1).as_deref() {
@@ -155,6 +164,15 @@ fn main() -> eframe::Result {
             "--landing" => start.landing = args.next().and_then(|t| t.parse().ok()),
             "--shot" => start.shot = args.next().map(PathBuf::from),
             "--" => start.extra_args = args.by_ref().collect(),
+            // Else a Claude that tries `--help` opens a second window with the owner's settings and conversations.
+            _ if a.starts_with('-') || a == "/?" => {
+                use std::io::Write;
+                let asked = matches!(a.as_str(), "--help" | "-h" | "/?" | "--version" | "-V");
+                let wrong =
+                    if asked { String::new() } else { format!("There is no option {a}. No window was opened.\n") };
+                let _ = write!(std::io::stdout(), "{wrong}{HELP}");
+                std::process::exit(if asked { 0 } else { 2 });
+            }
             _ => folders.push(PathBuf::from(a)),
         }
     }

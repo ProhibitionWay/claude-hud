@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: "Ask me when idle" also while Claude waits for its turn (v0.67.1)
+
+A Claude that only waits in the queue for its test or build counts as idle for that button (`Auto::nothing_works`). Everywhere else nothing changes.
+Asked for by OmicronVega, nothing to choose.
+
 ## 2026-12-26: the mouse wheel zooms a large picture (v0.67.0)
 
 Click a picture, then turn the wheel: it zooms at the mouse, up to 8 times, and never below the size it opens with. What does not fit is moved by dragging

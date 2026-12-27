@@ -72,7 +72,7 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   - In every mode but Off, collected questions wait while something runs or a timer of Claude's own is set: an open question keeps that from Claude.
   - They are asked too when the owner uses that conversation's window again (`Auto::owner_is_back`), or with "Ask me now".
   - "Ask me when idle" beside it (OmicronVega69420, 2026-12-26) stays pressed, and they are asked by themselves once nothing goes on for 10 seconds
-    (`Chat::idle_asks`; a server that stays open does not count). Until then neither the end of a turn nor the owner's return asks them.
+    (`Chat::idle_asks`; a server that stays open does not count, nor does a command that only waits for the turn in the queue). Until then neither the end of a turn nor the owner's return asks them.
     A second click takes it back; if Claude is idle already they come at once. Only while the app is open.
   - Permission questions and plans are not parked. Who answers from the phone should leave it off.
 - Health check (OmicronVega69420, 2026-12-24): when a turn has ended, something still runs in the background and nothing was heard for 15 minutes,

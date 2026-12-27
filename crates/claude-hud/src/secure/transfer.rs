@@ -1,6 +1,6 @@
 //! Brings the files of a message or a result from one PC to the other, in small pieces between the messages. Before it goes a file is
 //! copied to a folder of the app, and only that copy is looked through and sent, so what is sent is what was checked. The other side asks
-//! for each piece, and looks through the whole file again before it gets its name. Nothing is opened or unpacked.
+//! for each piece, and looks through the whole file again before it gets its name. Nothing is unpacked, and nothing opened by itself.
 
 use super::{
     deal::{Deal, Gift, Key},
@@ -69,11 +69,14 @@ pub enum Now<'a> {
 enum Msg {
     Packed(PathBuf, String, Result<Checked, String>),
     Here(Key, usize, Result<(), String>),
+    View(Result<PathBuf, String>),
 }
 
 pub struct Transfer {
     root: PathBuf,
     pub packs: Vec<Pack>,
+    /// Copies the owner wants to look at, ready to be opened.
+    pub views: Vec<Result<PathBuf, String>>,
     coming: Vec<Coming>,
     wake: Arc<dyn Fn() + Send + Sync>,
     tx: Sender<Msg>,
@@ -86,7 +89,7 @@ const HALF: &str = ".part";
 impl Transfer {
     pub fn new(root: PathBuf, wake: impl Fn() + Send + Sync + 'static) -> Transfer {
         let (tx, rx) = channel();
-        Transfer { root, packs: Vec::new(), coming: Vec::new(), wake: Arc::new(wake), tx, rx }
+        Transfer { root, packs: Vec::new(), views: Vec::new(), coming: Vec::new(), wake: Arc::new(wake), tx, rx }
     }
 
     /// Where the files of this message or result are: the copies that go, or what came.
@@ -110,7 +113,7 @@ impl Transfer {
         for folder in fs::read_dir(&self.root).into_iter().flatten().flatten() {
             let (name, path) = (folder.file_name(), folder.path());
             let name = name.to_string_lossy();
-            let copies = name.starts_with("sent ") || name.starts_with("to send ");
+            let copies = name.starts_with("sent ") || name.starts_with("to send ") || name.starts_with("to view ");
             if copies && !needed.contains(&path) && folder.file_type().is_ok_and(|t| t.is_dir()) {
                 let _ = fs::remove_dir_all(path);
             }
@@ -178,6 +181,18 @@ impl Transfer {
                 let _ = tx.send(Msg::Packed(folder.clone(), name, checked));
                 wake();
             }
+        });
+    }
+
+    /// The owner wants to look at one that is about to go. A program that has it open would hold it here, or change it after it was
+    /// checked, so it gets a copy of its own.
+    pub fn view(&self, of: Option<Key>, name: &str) {
+        let Some(p) = self.pack(of).filter(|p| p.files.iter().any(|f| f.0.name == name)) else { return };
+        let (from, to) = (p.folder.join(name), self.root.join(format!("to view {}", super::any())).join(name));
+        let (tx, wake) = (self.tx.clone(), self.wake.clone());
+        thread::spawn(move || {
+            let _ = tx.send(Msg::View(copy(&from, &to).map(|()| to)));
+            wake();
         });
     }
 
@@ -327,6 +342,7 @@ impl Transfer {
                         Err(why) => p.refused.push(format!("{name}: {why}")),
                     }
                 }
+                Msg::View(copy) => self.views.push(copy),
                 Msg::Here(key, file, result) => {
                     let Some(at) = self.coming.iter().position(|c| (c.key, c.file) == (key, file)) else { continue };
                     match result {

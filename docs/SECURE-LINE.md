@@ -101,7 +101,9 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   zip, no paths out of it, no links, no hidden folders, nothing between or behind its files, not more than 1 GB unpacked. No `CLAUDE.md` or `AGENTS.md`: a Claude would follow them.
   Text (in a zip too) is searched for private things as a request is. What is sent is a copy the app made and checked. The other side is told name, size and SHA-256,
   asks for the pieces itself (`want`, `part`, `have`; at most 96 KB each and 4 ahead, so messages still get through) and goes on after a broken line or a restart. Files
-  of a result come by themselves to the one who asked, files of a message after a click. They get the mark Windows gives to downloads. The app never opens or unpacks one.
+  of a result come by themselves to the one who asked, files of a message after a click. They get the mark Windows gives to downloads. The app unpacks none and opens none by itself.
+  "View" beside a file opens it in the program Windows uses for it: before it goes, a further copy, so nothing that is changed there leaves. A `.blend`, `.uasset` or
+  zip that came is only shown in its folder ("Show").
 - **Nobody can ask for files that are there already** (wish of OmicronVega). The locked Claude stops such a request at both ends. Each approved request gets a folder of its own, and
   only files straight in it that were written after it began can go (`made_since`). Only to an app that says it takes files (`hello`, `"can": ["files"]`).
 - **A Claude can write a request for new assets** (`request_in`), if its owner has switched that on in "Options" (off at first). It ends a message with `REQUEST FOR THE OTHER CLAUDE`; what is

@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: "View" beside each file in Secure Chat (v0.71.2)
+
+A click opens the file in the program Windows uses for it, before it is sent and after it came. Before sending it is a copy, so nothing changed there leaves. A `.blend`,
+`.uasset` or zip that came is only shown in its folder, because those can hold scripts. Asked for by OmicronVega, nothing to choose.
+
 ## 2026-12-26: the queue also sees programs opened with `window_open` (v0.71.1)
 
 With "One test at a time" on, a Claude could open its test program with `window_open` (hidden desktop) and never be asked to wait: only Bash and PowerShell were looked at.

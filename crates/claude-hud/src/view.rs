@@ -634,14 +634,25 @@ fn folder_of(ui: &mut Ui, path: Option<&Path>) {
 
 /// Explorer with the file selected, or only its folder if the file is gone.
 pub fn show_in_folder(path: &Path) {
-    #[cfg(not(test))]
-    use std::os::windows::process::CommandExt;
     let arg = match path.parent() {
         Some(folder) if !path.is_file() => format!("\"{}\"", folder.display()),
         _ => format!("/select,\"{}\"", path.display()),
     };
     // Explorer knows only this way of writing it.
-    let arg = arg.replace('/', "\\").replacen("\\select,", "/select,", 1);
+    explorer(arg.replace('/', "\\").replacen("\\select,", "/select,", 1));
+}
+
+/// The file in the program Windows uses for it, or its folder if it is gone.
+pub fn open(path: &Path) {
+    match path.is_file() {
+        true => explorer(format!("\"{}\"", path.display()).replace('/', "\\")),
+        false => show_in_folder(path),
+    }
+}
+
+fn explorer(arg: String) {
+    #[cfg(not(test))]
+    use std::os::windows::process::CommandExt;
     #[cfg(test)]
     SHOWN.with_borrow_mut(|s| s.push(arg));
     #[cfg(not(test))]

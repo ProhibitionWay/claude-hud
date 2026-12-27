@@ -1067,7 +1067,14 @@ impl Secure {
                 self.transfer.add(None, paths, self.find());
             }
         }
-        for (key, file) in self.transfer.tick() {
+        let here = self.transfer.tick();
+        for copy in std::mem::take(&mut self.transfer.views) {
+            match copy {
+                Ok(copy) => view::open(&copy),
+                Err(why) => self.note = Some(("THE FILE CAN'T BE SHOWN", why)),
+            }
+        }
+        for (key, file) in here {
             if self.deals.arrived(key, file) {
                 self.keep();
                 self.say_of_file("have", key, file, json!({}));
@@ -1675,6 +1682,9 @@ impl Secure {
                     self.transfer.fetch(d);
                 }
             }
+            Some(Click::View(of, name)) => self.transfer.view(of, &name),
+            Some(Click::Open(path)) => view::open(&path),
+            Some(Click::Show(path)) => view::show_in_folder(&path),
             // Any name in it: Explorer then opens the folder itself.
             Some(Click::Folder(folder)) => view::show_in_folder(&folder.join("files")),
             None => {}
@@ -2280,7 +2290,10 @@ impl Secure {
                 ui.label(small(bytes(f.size)));
                 match self.transfer.now(d.key, i) {
                     _ if d.has(i) => {
-                        drop(ui.label(small(if d.sends() { "They have it" } else { "Here" }).color(theme::good())))
+                        ui.label(small(if d.sends() { "They have it" } else { "Here" }).color(theme::good()));
+                        if !d.sends() {
+                            view_button(ui, self.transfer.folder(d).join(&f.name), clicked);
+                        }
                     }
                     _ if d.sends() => drop(ui.label(small("Not fetched yet"))),
                     Now::Waits => get = true,
@@ -2299,7 +2312,7 @@ impl Secure {
             return;
         }
         ui.horizontal(|ui| {
-            let about = "Each file is checked again when it is here. The app never opens or unpacks one";
+            let about = "Each file is checked again when it is here. The app opens none by itself";
             if get || again {
                 let text = if get { "Get the files" } else { "Try again" };
                 let can = self.can_send_files();
@@ -2321,6 +2334,10 @@ impl Secure {
             ui.horizontal_wrapped(|ui| {
                 ui.label(&f.name);
                 ui.label(small(bytes(f.size)));
+                let about = "Opens a copy in the program Windows uses for it. What you change there does not go";
+                if ui.small_button("View").on_hover_text(about).clicked() {
+                    *clicked = Some(Click::View(of, f.name.clone()));
+                }
                 let r = ui.small_button("Take out").on_hover_text("This file does not go. Yours stays where it is");
                 if r.clicked() {
                     *clicked = Some(Click::Unpack(of, Some(f.name.clone())));
@@ -2731,11 +2748,29 @@ enum Click {
     Gather(Key),
     Fetch(Key),
     Folder(PathBuf),
+    /// Opens a copy of a file that is about to go.
+    View(Option<Key>, String),
+    /// Opens a file that came.
+    Open(PathBuf),
+    /// Shows it in its folder.
+    Show(PathBuf),
 }
 
 /// Which message or result this is about, seen from here. `sends`: its files go from here.
 fn key_of(v: &Value, sends: bool) -> Option<Key> {
     Some((v["result"].as_bool()? != sends, v["id"].as_u64()?))
+}
+
+/// Next to a file that came. One that could run something is only shown in its folder.
+fn view_button(ui: &mut Ui, path: PathBuf, clicked: &mut Option<Click>) {
+    let careful = files::warning(&path.to_string_lossy()).is_some();
+    let (text, about) = match careful {
+        true => ("Show", "Shows it in its folder. Read the line below before you open it"),
+        false => ("View", "Opens it in the program Windows uses for it"),
+    };
+    if ui.small_button(text).on_hover_text(about).clicked() {
+        *clicked = Some(if careful { Click::Show(path) } else { Click::Open(path) });
+    }
 }
 
 fn bytes(size: u64) -> String {
@@ -3484,6 +3519,66 @@ mod tests {
         s.connected();
         s.older();
         assert!(!runs(&mut s, false).1.exists());
+    }
+
+    #[test]
+    fn a_click_opens_a_file_but_never_the_copy_that_goes() {
+        use egui_kittest::kittest::Queryable;
+        // Draws it, presses the button and gives what it asks for.
+        fn press(label: &str, draw: impl FnMut(&mut Ui, &mut Option<Click>)) -> Option<Click> {
+            let (mut draw, clicked) = (draw, std::cell::RefCell::new(None));
+            let mut w = egui_kittest::Harness::new_ui(|ui| draw(ui, &mut clicked.borrow_mut()));
+            w.get_by_label(label).click();
+            w.run_steps(3);
+            drop(w);
+            clicked.into_inner()
+        }
+        let (dir, key) = (tempfile::tempdir().unwrap(), (false, 1));
+        let mut s = Secure::new(&egui::Context::default(), Some(dir.path()), String::new());
+        s.connected();
+        let (_, made) = runs(&mut s, false);
+        std::fs::write(made.join("a.png"), files::tests::PNG).unwrap();
+        assert!(s.gather(key));
+        packed(&mut s, Some(key));
+        view::SHOWN.take();
+        let Some(Click::View(of, name)) = press("View", |ui, c| s.about_to_go(ui, Some(key), c)) else { panic!() };
+        assert_eq!((of, name.as_str()), (Some(key), "a.png"));
+        s.transfer.view(of, "other.png");
+        s.transfer.view(of, &name);
+        let end = Instant::now() + Duration::from_secs(30);
+        let shown = loop {
+            assert!(Instant::now() < end);
+            s.tick();
+            match view::SHOWN.take().pop() {
+                Some(shown) => break PathBuf::from(shown.trim_matches('"')),
+                None => thread::sleep(Duration::from_millis(2)),
+            }
+        };
+        assert_eq!(std::fs::read(&shown).unwrap(), files::tests::PNG);
+        // A program has it open and changes it: the set still leaves as it was checked.
+        let mut open = std::fs::OpenOptions::new().append(true).open(&shown).unwrap();
+        std::io::Write::write_all(&mut open, b"more").unwrap();
+        let files = s.transfer.ready(Some(key)).unwrap();
+        s.transfer.send(Some(key), key, &files).unwrap();
+        let sent = dir.path().join("Secure Chat files").join("sent result 1").join("a.png");
+        assert_eq!(std::fs::read(sent).unwrap(), files::tests::PNG);
+        drop(open);
+        s.transfer.tidy([].iter());
+        assert!(!shown.exists() && made.join("a.png").exists());
+
+        // What came: opened as it is, but what could run something is only shown.
+        let gift = |name: &str| Gift { name: name.into(), size: 9, hash: "0a".repeat(32) };
+        s.hear(Wire::Say { id: 90, text: "look".into(), files: vec![gift("b.png"), gift("c.blend")] });
+        let of = (false, 90);
+        let draw = |s: &Secure, label: &str| press(label, |ui, c| s.came_or_went(ui, s.deals.get(of).unwrap(), c));
+        s.deals.arrived(of, 0);
+        s.deals.arrived(of, 1);
+        let folder = s.transfer.folder(s.deals.get(of).unwrap());
+        assert!(matches!(draw(&s, "View"), Some(Click::Open(p)) if p == folder.join("b.png")));
+        assert!(matches!(draw(&s, "Show"), Some(Click::Show(p)) if p == folder.join("c.blend")));
+        // It is gone meanwhile: its folder, and not whatever Windows makes of it.
+        view::open(&folder.join("b.png"));
+        assert_eq!(view::SHOWN.take(), [format!("\"{}\"", folder.display())]);
     }
 
     #[test]

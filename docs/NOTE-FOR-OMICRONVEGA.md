@@ -2,7 +2,7 @@
 
 From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" and "What is new" once, in your own words and their language.
 
-## New, 2026-12-26: "Cleanup" (v0.64.0)
+## New, 2026-12-26: "Cleanup" (v0.65.0)
 
 A button at the left of the modes, asked for by ProhibitionWay: Claude looks for unused assets, leftovers, build output, dead code and outdated docs, and the
 user ticks what goes. **It is deleted for good**, so nothing goes without a tick. What Claude is told: `cleanup.rs`. With ten buttons, `Buttons::fit` now

@@ -41,6 +41,12 @@ pub enum Wire {
     Withdrawn {
         id: u64,
     },
+    /// Approved by the owner, but the locked Claude there did not let it start. It stays open.
+    Stopped {
+        id: u64,
+        rev: u32,
+        why: String,
+    },
     /// What came out of an approved request.
     Result {
         id: u64,
@@ -59,6 +65,7 @@ impl Wire {
             Wire::Approved { id, rev } => json!({"is": "approved", "id": id, "rev": rev}),
             Wire::Denied { id, rev } => json!({"is": "denied", "id": id, "rev": rev}),
             Wire::Withdrawn { id } => json!({"is": "withdrawn", "id": id}),
+            Wire::Stopped { id, rev, why } => json!({"is": "stopped", "id": id, "rev": rev, "text": why}),
             Wire::Result { id, rev, text } => json!({"is": "result", "id": id, "rev": rev, "text": text}),
         }
     }
@@ -77,6 +84,7 @@ impl Wire {
             "approved" => Wire::Approved { id, rev: rev()? },
             "denied" => Wire::Denied { id, rev: rev()? },
             "withdrawn" => Wire::Withdrawn { id },
+            "stopped" => Wire::Stopped { id, rev: rev()?, why: text()? },
             "result" => Wire::Result { id, rev: rev()?, text: text()? },
             _ => return None,
         })
@@ -117,6 +125,8 @@ pub struct Deal {
     pub hidden: usize,
     /// What came out of it: from the side that did it, once.
     pub result: Option<String>,
+    /// Why the locked Claude of the asked side stopped this version, once the asking side was told.
+    pub stopped: Option<String>,
 }
 
 impl Deal {
@@ -134,7 +144,8 @@ impl Deal {
             State::Over => "over",
         };
         json!({"mine": self.key.0, "id": self.key.1, "rev": self.rev, "text": self.text, "agreed": self.agreed, "open": self.open,
-            "state": state, "before": self.before, "accepted": self.accepted, "hidden": self.hidden, "result": self.result})
+            "state": state, "before": self.before, "accepted": self.accepted, "hidden": self.hidden, "result": self.result,
+            "stopped": self.stopped})
     }
 
     fn read(v: &Value) -> Option<Deal> {
@@ -158,11 +169,13 @@ impl Deal {
             accepted: v["accepted"].as_bool()?,
             hidden: usize::try_from(v["hidden"].as_u64()?).ok()?,
             result: text("result"),
+            stopped: text("stopped"),
         })
     }
 
     fn next(&mut self, text: String, accept: bool) {
         self.rev += 1;
+        self.stopped = None;
         let open = self.open.take();
         self.accepted = accept && open.is_some();
         self.agreed.extend(open.filter(|_| accept));
@@ -251,6 +264,7 @@ impl Deals {
             accepted: false,
             hidden: 0,
             result: None,
+            stopped: None,
         };
         self.put(deal);
         self.all.last().map(Deal::ask)
@@ -296,6 +310,15 @@ impl Deals {
         Some(Wire::Denied { id, rev })
     }
 
+    /// The locked Claude here did not let it start. The owner can still answer it.
+    pub fn stopped(&mut self, id: u64, rev: u32, why: &str) -> Option<Wire> {
+        let mut why = clean(why).0.trim().to_owned();
+        why.truncate(why.floor_char_boundary(MOST_CONDITIONS));
+        let why = fit(&why, MOST_CONDITIONS)?;
+        self.here((false, id), rev)?.stopped = Some(why.clone());
+        Some(Wire::Stopped { id, rev, why })
+    }
+
     /// What came out of a request of the other side. Once, and only if it was approved here.
     pub fn result(&mut self, id: u64, rev: u32, text: &str) -> Option<Wire> {
         let text = fit(text, MOST)?;
@@ -331,6 +354,12 @@ impl Deals {
             Wire::Denied { id, rev } => {
                 let d = self.waiting(id, rev)?;
                 d.state = State::Denied;
+                Ok(d.key)
+            }
+            Wire::Stopped { id, rev, why } => {
+                let text = fit(&why, MOST_CONDITIONS).filter(|_| why.len() <= MOST).ok_or("A reason of no use")?;
+                let d = self.waiting(id, rev)?;
+                d.stopped = Some(text);
                 Ok(d.key)
             }
             Wire::Result { id, rev, text } => {
@@ -378,6 +407,7 @@ impl Deals {
                 accepted: false,
                 hidden,
                 result: None,
+                stopped: None,
             });
             return Ok(key);
         };
@@ -414,6 +444,34 @@ mod tests {
 
     fn states(a: &Deals, b: &Deals) -> (State, State) {
         (a.all[0].state, b.all[0].state)
+    }
+
+    #[test]
+    fn a_stopped_request_says_why_and_stays_open() {
+        let (mut a, mut b) = two();
+        let no = b.stopped(1, 1, " It deletes\u{200b} things. ").unwrap();
+        assert_eq!(Wire::read(&no.written()), Some(no.clone()));
+        assert_eq!(a.take(no.clone()), Ok((true, 1)));
+        assert_eq!(states(&a, &b), (State::There, State::Here));
+        for d in [&a.all[0], &b.all[0]] {
+            assert_eq!(d.stopped.as_deref(), Some("It deletes things."));
+        }
+        assert_eq!(Deals::read(&a.written()).unwrap().all, a.all, "also after a restart");
+        // Too much, nothing, of another version or of what is not known: nothing changes.
+        for (rev, why) in [(1, "x".repeat(MOST_CONDITIONS + 1)), (1, " ".into()), (2, "x".into())] {
+            assert!(a.take(Wire::Stopped { id: 1, rev, why }).is_err());
+        }
+        assert!(b.take(no.clone()).is_err(), "only about what one has asked");
+        assert!(b.stopped(1, 1, &"\u{e4}".repeat(MOST_CONDITIONS)).unwrap().written().to_string().len() < MOST);
+
+        // Conditions still work, and the next version is not a stopped one.
+        a.take(b.conditions(1, 1, "delete nothing").unwrap()).unwrap();
+        b.take(a.accept(1, 1).unwrap()).unwrap();
+        assert!(a.all[0].stopped.is_none() && b.all[0].stopped.is_none());
+        assert!(a.take(no).is_err(), "about the version before");
+        a.take(b.deny(1, 2).unwrap()).unwrap();
+        assert_eq!(states(&a, &b), (State::Denied, State::Denied));
+        assert!(b.stopped(1, 2, "late").is_none());
     }
 
     #[test]

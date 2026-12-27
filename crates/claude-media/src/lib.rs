@@ -6,6 +6,7 @@ mod code;
 mod desk;
 mod look;
 mod server;
+mod sound;
 mod video;
 mod voice;
 
@@ -14,6 +15,7 @@ pub use code::Code;
 pub use desk::{Desk, helper as desk_helper};
 pub use look::{Look, Seen, look};
 pub use server::serve;
+pub use sound::{Playing, Sound, is_sound};
 pub use video::Video;
 pub use voice::{Heard, Problem, Voice};
 

@@ -1647,10 +1647,105 @@ fn the_side_panel_collapses_to_a_high_button() {
 
 /// The pictures in the panel at the right, from top to bottom.
 fn listed<'a>(w: &'a Harness<'static, Window>) -> Vec<egui_kittest::Node<'a>> {
-    let left = w.get_by_label("Collapse the pictures").rect().left() - 1.0;
+    let left = w.get_by_label("Collapse the pictures and sounds").rect().left() - 1.0;
     let mut all: Vec<_> = w.query_all_by_label("Picture").filter(|p| p.rect().left() >= left).collect();
     all.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
     all
+}
+
+#[test]
+fn sounds_claude_sends_stand_in_the_panel_and_can_be_played_stopped_and_played_again() {
+    use crate::{
+        theme::Look,
+        view::{PLAYED, PLAYS, SHOWN},
+    };
+    use claude_media::Playing;
+    let dir = tempfile::tempdir().unwrap();
+    let [one, picture, two, gone] =
+        ["Laser_short.wav", "a.png", "A_very_long_name_of_a_sound_that_goes_on_and_on_and_on_Death_12.mp3", "gone.wav"]
+            .map(|n| dir.path().join(n));
+    for sound in [&one, &two] {
+        std::fs::write(sound, "x").unwrap();
+    }
+    crate::app::save_png(&picture, &egui::ColorImage::filled([400, 200], egui::Color32::RED)).unwrap();
+    for look in Look::ALL.map(|l| l.0) {
+        let (_dir, mut w) = talk(&[], look);
+        w.set_size(egui::vec2(1400.0, 1000.0));
+        w.state_mut().pane.assets = true;
+        let files = [&one, &picture, &two, &gone];
+        let sent: Vec<String> = files.iter().map(|p| format!("  {} → file_uuid: x", p.display())).collect();
+        let call = json!([{"type":"tool_use","id":"s","name":"SendUserFile","input":{"files":files}}]);
+        let result = json!([{"type":"tool_result","tool_use_id":"s","content":sent.join("\n")}]);
+        w.state_mut().event(Event::parse(&saved("a", None, "assistant", call)));
+        w.state_mut().event(Event::parse(&saved("r", None, "user", result)));
+        w.run_steps(20);
+        let long = two.file_stem().unwrap().to_str().unwrap();
+        let place = |w: &Harness<'static, Window>, name: &str| w.get_by_label(&format!("Sound {name}")).rect();
+        let first = place(&w, "Laser_short");
+        assert_eq!(first.size(), egui::vec2(96.0, 96.0), "{look:?}");
+        assert!(first.bottom() < place(&w, long).top() && place(&w, long).bottom() < place(&w, "gone").top());
+
+        // Play, stop, play again, and from the start in the middle of it.
+        PLAYED.take();
+        let press = |w: &mut Harness<'static, Window>, label: &str| {
+            let r = w.get_by_label(label).rect();
+            assert!(
+                first.x_range().contains(r.left()) && first.x_range().contains(r.right()),
+                "{look:?} {label}: {r:?}"
+            );
+            w.get_by_label(label).click();
+            w.run_steps(6);
+        };
+        let below = place(&w, long);
+        press(&mut w, "Play Laser_short");
+        assert!(w.query_by_label("Play Laser_short").is_none());
+        assert_eq!(place(&w, long), below, "{look:?}: two buttons move nothing");
+        press(&mut w, "Stop Laser_short");
+        assert_eq!(PLAYS.take(), Some(Playing::Over));
+        PLAYS.set(Some(Playing::Over));
+        w.run_steps(3);
+        press(&mut w, "Replay Laser_short");
+        press(&mut w, "Replay Laser_short");
+        assert_eq!(PLAYED.take(), [one.clone(), one.clone(), one.clone()], "{look:?}");
+        // Another one: the first can be played as at first.
+        press(&mut w, &format!("Play {long}"));
+        w.get_by_label("Play Laser_short");
+        assert!(w.query_by_label("Stop Laser_short").is_none());
+        // One that is gone can't be, nor one that Windows does not know.
+        press(&mut w, "Play gone");
+        assert_eq!(PLAYED.take(), std::slice::from_ref(&two), "{look:?}");
+        PLAYS.set(Some(Playing::Failed("no".into())));
+        w.run_steps(3);
+        w.get_by_label(&format!("Play {long}"));
+
+        // The menu of the pictures, which know nothing of the sounds beside them.
+        SHOWN.take();
+        w.event(egui::Event::PointerMoved(first.left_top() + egui::vec2(10.0, 50.0)));
+        for pressed in [true, false] {
+            let (button, modifiers) = (egui::PointerButton::Secondary, egui::Modifiers::NONE);
+            let pos = first.left_top() + egui::vec2(10.0, 50.0);
+            w.event(egui::Event::PointerButton { pos, button, pressed, modifiers });
+        }
+        w.run_steps(6);
+        w.get_by_label("Open its folder").click();
+        w.run_steps(6);
+        assert_eq!(SHOWN.take(), [format!("/select,\"{}\"", one.display())], "{look:?}");
+        listed(&w)[0].click();
+        w.run_steps(6);
+        w.get_by_label("Large picture");
+        assert!(w.query_by_label_contains(" of ").is_none(), "{look:?}: the only one");
+        w.key_press(egui::Key::Escape);
+        w.run_steps(12);
+
+        // Without the panel there is no button to stop it.
+        press(&mut w, "Play Laser_short");
+        assert!(PLAYS.take().is_some());
+        PLAYS.set(Some(Playing::At(0.5)));
+        w.get_by_label("Collapse the pictures and sounds").click();
+        w.run_steps(6);
+        assert_eq!(PLAYS.take(), None, "{look:?}");
+    }
+    crate::theme::apply(&egui::Context::default(), Default::default());
 }
 
 #[test]
@@ -1677,7 +1772,7 @@ fn the_panel_at_the_right_lists_all_pictures_the_newest_at_the_bottom() {
         w.set_size(egui::vec2(1400.0, 1000.0));
         w.state_mut().pane.assets = true;
         w.run_steps(12);
-        w.get_by_label_contains("The pictures of this conversation show up here");
+        w.get_by_label_contains("The pictures and sounds of this conversation show up here");
         let mine = json!([image(0), {"type":"text","text":"Look at this"}]);
         w.state_mut().event(Event::parse(&saved("u", None, "user", mine)));
         let sent: Vec<String> = files[2..].iter().map(|p| format!("  {} → file_uuid: x", p.display())).collect();
@@ -1733,7 +1828,7 @@ fn the_panel_at_the_right_lists_all_pictures_the_newest_at_the_bottom() {
         w.run_steps(30);
         let last = listed(&w).last().unwrap().rect();
         assert!(last.width() < last.height(), "{look:?}: the newest {last:?}");
-        assert!(last.bottom() <= w.get_by_label("Collapse the pictures").rect().top(), "{look:?}: {last:?}");
+        assert!(last.bottom() <= w.get_by_label("Collapse the pictures and sounds").rect().top(), "{look:?}: {last:?}");
         w.event(egui::Event::PointerMoved(last.center()));
         let (unit, source) = (egui::MouseWheelUnit::Point, egui::MouseWheelSource::Unknown);
         let modifiers = egui::Modifiers::NONE;
@@ -1756,15 +1851,15 @@ fn the_panel_with_the_pictures_collapses_to_a_high_button() {
         eframe::App::save(w.state_mut(), &mut kept);
         kept.0["assets"].clone()
     };
-    let r = w.get_by_label("Show the pictures").rect();
+    let r = w.get_by_label("Show the pictures and sounds").rect();
     assert!(r.width() < 30.0 && r.height() > 600.0 && r.right() > 1190.0, "{r}");
     assert_eq!(kept(&mut w), "false");
-    w.get_by_label("Show the pictures").click();
+    w.get_by_label("Show the pictures and sounds").click();
     w.run_steps(12);
-    assert!(w.get_by_label("Collapse the pictures").rect().right() > 1180.0);
+    assert!(w.get_by_label("Collapse the pictures and sounds").rect().right() > 1180.0);
     w.get_by_label("one").click();
     w.run_steps(12);
-    w.get_by_label("Collapse the pictures");
+    w.get_by_label("Collapse the pictures and sounds");
     assert_eq!(kept(&mut w), "true", "in all tabs, and at the next start");
 
     // Too narrow for it, by itself or with the commands: the conversation goes first. It comes back with the room.
@@ -1772,18 +1867,18 @@ fn the_panel_with_the_pictures_collapses_to_a_high_button() {
         w.state_mut().start.commands = commands;
         w.set_size(egui::vec2(width, 800.0));
         w.run_steps(12);
-        assert!(w.query_by_label("Collapse the pictures").is_none(), "{width}");
-        w.get_by_label("Show the pictures").click();
+        assert!(w.query_by_label("Collapse the pictures and sounds").is_none(), "{width}");
+        w.get_by_label("Show the pictures and sounds").click();
         w.run_steps(12);
-        assert!(w.query_by_label("Collapse the pictures").is_none(), "{width}");
+        assert!(w.query_by_label("Collapse the pictures and sounds").is_none(), "{width}");
         w.state_mut().start.commands = false;
         w.set_size(egui::vec2(1200.0, 800.0));
         w.run_steps(12);
-        w.get_by_label("Collapse the pictures");
+        w.get_by_label("Collapse the pictures and sounds");
     }
-    w.get_by_label("Collapse the pictures").click();
+    w.get_by_label("Collapse the pictures and sounds").click();
     w.run_steps(12);
-    assert_eq!(w.get_by_label("Show the pictures").rect(), r, "as before");
+    assert_eq!(w.get_by_label("Show the pictures and sounds").rect(), r, "as before");
     assert_eq!(kept(&mut w), "false");
 }
 
@@ -5824,7 +5919,8 @@ fn auto_run_goes_on_by_itself_after_a_new_version_but_only_where_it_was_at_work(
         if goes_on {
             wait(&mut w, |a| !answers(&a.chat).is_empty());
             let told = notes(&w.state().chat).iter().filter(|n| n.starts_with("The app went over")).count();
-            assert_eq!((told, w.state().chat.auto.stands()), (1, false), "{what}");
+            // Not `stands`: this Claude does nothing, so after three rounds it is paused, and rightly.
+            assert_eq!((told, w.state().chat.auto.reopened), (1, false), "{what}");
         } else {
             let until = Instant::now() + Duration::from_millis(1200);
             while Instant::now() < until {

@@ -10,6 +10,12 @@ strict there), and the result leaves only by a click. The strict conversation st
 that gets admin rights only later is no longer the chosen one.
 Does ProhibitionWay agree? Each side chooses only for its own PC.
 
+## 2026-12-26: sounds in the panel with the pictures (v0.68.0)
+
+A sound that Claude sends (`SendUserFile`) stands in the panel at the right as a square with its name and a button to play, stop and replay it. One at a time;
+collapsing the panel stops it. Windows' own player plays it (`claude-media/src/sound.rs`): no new package, only more features of `windows`. One that Claude only makes
+and does not send is not shown. Asked for by OmicronVega, nothing to choose.
+
 ## 2026-12-26: "Ask me when idle" also while Claude waits for its turn (v0.67.1)
 
 A Claude that only waits in the queue for its test or build counts as idle for that button (`Auto::nothing_works`). Everywhere else nothing changes.

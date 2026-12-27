@@ -18,7 +18,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | `@` for MCP resources | Missing | - | the protocol does not list them |
 | Paste, drop, pick a picture | Native | T L | longest side 1568 px; a file copied in Explorer can't be pasted, drop it |
 | Pictures in the chat | Native | T | the owner's and those in results; larger under the mouse, a click shows one large, where the mouse wheel zooms and dragging moves it |
-| All pictures of a conversation in a list | Native | T | a panel at the right, collapsed at first; the newest at the bottom, click and menu as in the chat |
+| All pictures of a conversation in a list | Native | T | a panel at the right, collapsed at first; the newest at the bottom, click and menu as in the chat. Sounds that Claude sends (`SendUserFile`) stand among them as squares with a button to play, stop and replay (`Cache::square`, `sound.rs`) |
 | PDF | Native | - | mention it with `@` |
 | `!command` | Native | T L | runs in PowerShell; Claude gets the result with the next message, not at once |
 | Messages while Claude works | Native | T L | above the field, grey until Claude reads them; Up or Edit takes one back (`cancel_async_message`), Enter or Send now stops the step (`interrupt` with `send_now`) |

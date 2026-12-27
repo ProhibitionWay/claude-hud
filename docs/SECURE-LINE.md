@@ -75,13 +75,16 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   stopped is not asked again. It can be wrong, so it is not the only protection.
   Taste and tone are not its business: jokes, teasing and rude words between the two owners go through. A trick dressed up as a joke and a serious threat
   are still stopped (`CHECK`).
+- **A message is no request.** Enter sends a message (`Wire::Say`, `State::Said`): the other owner reads it, there is nothing to approve, and no Claude with tools
+  ever gets it. "Ask their Claude" sends a request. Both are checked before they leave. Only an app that knows the word gets a message (`"can"` has `"say"`); to an
+  older one everything goes as a request, as before, and the page says so.
 - **The one thing that goes back without a click:** if the owner approved a request and the locked Claude stopped it, the sender is told so with the reason
   (`tell_stopped`). That Claude has read only the request and its conditions, which the sender knows; what `private` finds is taken out, at most 2 KB. The request
   stays open: the owner can still send conditions or deny it. Only to an app that is connected and knows the word (`hello`, `"can": ["result", "stopped"]`): an
   older one would hang up. What was stopped on its way out, or a check that did not work, is told to nobody.
-- The owner says where an approved request runs. **In a chat that is open** (one button for each, none with admin rights): it goes there as a message of the owner,
+- The owner says where an approved request runs. **In a chat that is open** (one button for each; those with admin rights stand apart, below a red warning): it goes there as a message of the owner,
   with what that chat is allowed, so where everything is allowed Claude does not ask. The page says so above "Approve", and the locked Claude is told to be strict.
-  Later requests go there too, also after a restart, until the owner changes it, closes that tab or ends Secure Chat. Other work can go on in that chat, so the
+  Later requests go there too, also after a restart, until the owner changes it, closes that tab, switches admin rights on there or ends Secure Chat. Other work can go on in that chat, so the
   result is found by a number of six digits in its line (`order`, `numbered_result`), and lines for the app (`AUTO-RUN`, `ASK LATER`) are cut off.
 - **Or in a new conversation,** in the folder "Secure Chat" or in an open project (none with admin rights). It asks before each
   change with Auto-Run off, whatever that project allows: mode `default`, no allow rules, and ask rules for every tool that changes or sends something

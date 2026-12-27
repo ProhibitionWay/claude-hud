@@ -1022,7 +1022,7 @@ impl Window {
         }
     }
 
-    /// The open projects a task of somebody else can run in. Not with admin rights.
+    /// The open projects a task of somebody else can run in. With admin rights only in the open chat, and only if the owner says so.
     fn places(&self) -> Vec<Place> {
         let ours = self.base.store.0.as_deref().map(|d| plain(d) + "\\").unwrap_or_default();
         let fits = |p: &&Project| !p.blank() && (ours.is_empty() || !plain(&p.cwd).starts_with(&ours));
@@ -1035,7 +1035,7 @@ impl Window {
     pub fn start_task(&mut self, task: &Task) -> Result<String, String> {
         if let Some(folder) = &task.folder {
             let places = self.places();
-            let place = places.into_iter().find(|p| !p.admin && same(&p.folder, folder));
+            let place = places.into_iter().find(|p| (!p.admin || task.open && task.admin) && same(&p.folder, folder));
             let name = place.ok_or("The project is not open any more, or has admin rights now.")?.name;
             if task.open {
                 self.hand_over(task, folder)?;
@@ -1066,8 +1066,11 @@ impl Window {
 
     fn hand_over_here(&mut self, task: &Task, at: usize) -> Result<(), String> {
         let p = &self.pane.open[at];
-        if p.admin {
-            return Err("This project has admin rights. A task of somebody else does not get them.".into());
+        if p.admin && !task.admin {
+            return Err("This project has admin rights now. Choose again where the request runs.".into());
+        }
+        if p.raise.is_some() {
+            return Err("This project is not open as admin yet. Open it first.".into());
         }
         if p.app.is_none() && p.after.iter().any(|t| !t.is_finished()) {
             return Err("Claude is just ending there. Try again in a moment.".into());

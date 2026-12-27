@@ -74,6 +74,9 @@ const STARTS: &str = "The other person sent this request, and your user has appr
 /// Added to that for a chat with the rights of the owner.
 const UNASKED: &str =
     " That Claude may be allowed to change files and run commands without asking your user again, so be strict.";
+/// And for one with admin rights.
+const AS_ADMIN: &str = " It also has administrator rights on this computer. STOP whatever would weaken Windows, its protection or its \
+    accounts, or touches system files, unless the request says exactly what and why.";
 const EXPLAINS: &str = "The other person sent this request. Your user has not answered it yet.";
 
 /// Characters that a reader does not see but Claude does, or that turn the order of a text around.
@@ -248,6 +251,8 @@ fn whole(text: &str, agreed: &[String]) -> String {
 /// Something of the owner that leaves once it is checked.
 #[derive(Debug, Clone, PartialEq)]
 enum Out {
+    /// For the other owner to read, and nothing else.
+    Say(String),
     Ask(String),
     Conditions(Key, u32, String),
     Accept(Key, u32),
@@ -265,7 +270,7 @@ enum What {
 impl What {
     fn of(&self) -> Option<Key> {
         match self {
-            What::Send(Out::Ask(_)) => None,
+            What::Send(Out::Ask(_) | Out::Say(_)) => None,
             What::Explain(key, _) | What::Start(key, _) => Some(*key),
             What::Send(
                 Out::Conditions(key, ..) | Out::Accept(key, _) | Out::Change(key, ..) | Out::Result(key, ..),
@@ -304,6 +309,8 @@ struct Desk {
     folder: Option<PathBuf>,
     /// In the chat that is open there, not in a new conversation.
     open: bool,
+    /// And the owner knows that it has admin rights.
+    admin: bool,
     answer: Option<Answer>,
     /// The check said no, or something went wrong: a title and why.
     note: Option<(&'static str, String)>,
@@ -320,6 +327,8 @@ pub struct Task {
     pub folder: Option<PathBuf>,
     /// It goes into the chat that is open there, with what the owner allows in it.
     pub open: bool,
+    /// The owner chose that chat although it has admin rights.
+    pub admin: bool,
     /// By this its conversation is known, and later its result. In an open chat it is the number in the line above the result.
     pub mark: u64,
 }
@@ -328,7 +337,7 @@ pub struct Task {
 pub struct Place {
     pub name: String,
     pub folder: PathBuf,
-    /// It has admin rights, and a task of somebody else does not get them.
+    /// It has admin rights. A task of somebody else gets them only in the chat that is open there, if the owner chooses it.
     pub admin: bool,
 }
 
@@ -352,7 +361,7 @@ const RUNS: usize = 50;
 #[cfg(test)]
 impl Task {
     pub fn of(text: &str) -> Task {
-        Task { id: 1, rev: 1, text: text.into(), practice: true, folder: None, open: false, mark: any() }
+        Task { id: 1, rev: 1, text: text.into(), practice: true, folder: None, open: false, admin: false, mark: any() }
     }
 }
 
@@ -463,6 +472,8 @@ pub struct Secure {
     runs: Vec<Run>,
     /// The project whose open chat does the requests, until the owner chooses another one, closes it or ends Secure Chat.
     pub chat: Option<PathBuf>,
+    /// The owner chose it with its admin rights. Without this it is no longer the one once it has them.
+    chat_admin: bool,
     /// So many results have come that the owner has not seen yet.
     fresh: usize,
     /// Something new came, and the owner has not looked at the page since. Its tab blinks.
@@ -476,6 +487,8 @@ pub struct Secure {
     held: bool,
     /// Their app knows results. One from before that would take them for nonsense, and hang up.
     takes_results: bool,
+    /// The same for a message that is no request.
+    takes_messages: bool,
     /// The same for the word that the locked Claude stopped a request.
     takes_stops: bool,
     /// Where the key of the other person is kept.
@@ -553,6 +566,7 @@ impl Secure {
             task: None,
             runs,
             chat: peer.as_ref().and_then(|_| kept["chat"].as_str().map(PathBuf::from)),
+            chat_admin: peer.is_some() && kept["chat_admin"] == true,
             fresh: 0,
             unseen: peer.is_some() && kept["unseen"] == true,
             sign: false,
@@ -561,6 +575,7 @@ impl Secure {
             held: false,
             takes_results: false,
             takes_stops: false,
+            takes_messages: false,
             file,
             on: false,
             line: None,
@@ -621,7 +636,8 @@ impl Secure {
                 "deals": self.deals.written(), "runs": self.runs.iter().map(Run::written).collect::<Vec<_>>()})
         });
         let all = json!({"talk": talk, "peer": self.peer.as_ref().map(Peer::written), "who": self.who, "address": self.address, "port": self.port,
-            "draft": self.draft, "unseen": self.unseen, "chat": self.chat.as_ref().map(|c| c.to_string_lossy())});
+            "draft": self.draft, "unseen": self.unseen, "chat": self.chat.as_ref().map(|c| c.to_string_lossy()),
+            "chat_admin": self.chat_admin});
         let hidden = claude_link::secret::hide(all.to_string().as_bytes());
         let kept = hidden.ok_or_else(|| "Windows could not encrypt it".to_owned()).and_then(|b| {
             if let Some(folder) = self.file.parent() {
@@ -646,10 +662,14 @@ impl Secure {
 
     /// These are open now. The chat for the requests is no longer one if its project was closed.
     pub fn open_now(&mut self, places: &[Place]) {
-        if self.chat.as_ref().is_some_and(|c| !places.iter().any(|p| !p.admin && p.folder == *c)) {
-            self.chat = None;
+        if self.chat.is_some() && !places.iter().any(|p| self.is_chosen(p)) {
+            (self.chat, self.chat_admin) = (None, false);
             self.save();
         }
+    }
+
+    fn is_chosen(&self, p: &Place) -> bool {
+        self.chat.as_ref() == Some(&p.folder) && (!p.admin || self.chat_admin)
     }
 
     /// Something came from the other side that the owner has not seen.
@@ -726,7 +746,7 @@ impl Secure {
     fn greet(&mut self) {
         if let Some(line) = &self.line {
             line.say(json!({"t": "hello", "run": self.run, "knows": self.their_run, "heard": self.heard,
-                "can": ["result", "stopped"]}));
+                "can": ["result", "stopped", "say"]}));
         }
     }
 
@@ -805,6 +825,7 @@ impl Secure {
                 }
                 let can = |what: &str| v["can"].as_array().is_some_and(|c| c.iter().any(|c| c == what));
                 (self.takes_results, self.takes_stops) = (can("result"), can("stopped"));
+                self.takes_messages = can("say");
                 let known = if v["knows"].as_u64() == Some(self.run) { v["heard"].as_u64()? } else { 0 };
                 self.outbox.retain(|o| o.0 > known);
                 self.there = true;
@@ -883,7 +904,7 @@ impl Secure {
 
     fn hear(&mut self, wire: Wire) {
         // What does not fit is thrown away, and nothing changes.
-        let result = matches!(wire, Wire::Result { .. });
+        let result = matches!(wire, Wire::Result { .. } | Wire::Say { .. });
         if let Ok(key) = self.deals.take(wire) {
             self.fresh += usize::from(result);
             self.is_new();
@@ -949,6 +970,7 @@ impl Secure {
             What::Send(Out::Ask(text)) => {
                 fits(text, MOST).filter(|_| self.side == Side::Practice || self.side == Side::Person && self.there)
             }
+            What::Send(Out::Say(text)) => fits(text, MOST).filter(|_| self.can_say().is_ok()),
             What::Send(Out::Change(key, rev, text)) => {
                 let d = here(key, rev)?;
                 fits(text, MOST).filter(|t| *t != d.text).map(|t| whole(&t, &d.agreed))
@@ -989,13 +1011,17 @@ impl Secure {
             What::Send(_) => (CHECK, LEAVES),
             What::Start(..) => (CHECK, STARTS),
         };
-        let unasked = match what {
-            What::Start(key, rev) => self.desk(key, rev).open,
-            _ => false,
+        let (unasked, admin) = match what {
+            What::Start(key, rev) => {
+                let desk = self.desk(key, rev);
+                (desk.open, desk.open && desk.admin)
+            }
+            _ => (false, false),
         };
         self.last_job += 1;
         let (id, stop) = (self.last_job, Arc::new(AtomicBool::new(false)));
-        let words = marked(&format!("{before}{}", if unasked { UNASKED } else { "" }), &text);
+        let more = if unasked { UNASKED } else { "" };
+        let words = marked(&format!("{before}{more}{}", if admin { AS_ADMIN } else { "" }), &text);
         self.jobs.push(Job { id, what, text, stop: stop.clone() });
         #[cfg(test)]
         if self.held {
@@ -1022,7 +1048,7 @@ impl Secure {
 
     fn note_of(&mut self, what: &What, note: Option<(&'static str, String)>) {
         match what {
-            What::Send(Out::Ask(_)) => self.note = note,
+            What::Send(Out::Ask(_) | Out::Say(_)) => self.note = note,
             What::Explain(key, rev) | What::Start(key, rev) => self.desk(*key, *rev).note = note,
             What::Send(
                 Out::Conditions(key, rev, _)
@@ -1057,6 +1083,7 @@ impl Secure {
         }
         let wire = match job.what {
             What::Send(Out::Ask(text)) => self.deals.ask(&text).inspect(|_| self.draft.clear()),
+            What::Send(Out::Say(text)) => self.deals.say(&text).inspect(|_| self.draft.clear()),
             What::Send(Out::Conditions(key, rev, text)) => self.deals.conditions(key.1, rev, &text),
             What::Send(Out::Accept(key, rev)) => self.deals.accept(key.1, rev),
             What::Send(Out::Change(key, rev, text)) => self.deals.change(key.1, rev, &text),
@@ -1066,9 +1093,10 @@ impl Secure {
                 let desk = self.desk(key, rev);
                 let folder = desk.folder.clone().filter(|_| !practice);
                 let open = desk.open && folder.is_some();
+                let admin = desk.admin && open;
                 let mark = if open { self.number_for_result() } else { any() };
                 let text = order(&job.text, open.then_some(mark));
-                self.task = Some(Task { id: key.1, rev, text, practice, folder, open, mark });
+                self.task = Some(Task { id: key.1, rev, text, practice, folder, open, admin, mark });
                 None
             }
             What::Explain(..) => None,
@@ -1108,6 +1136,7 @@ impl Secure {
                     });
                     if !task.practice {
                         self.chat = task.folder.clone().filter(|_| task.open);
+                        self.chat_admin = task.admin;
                     }
                     let old = self.runs.len().saturating_sub(RUNS);
                     self.runs.drain(..old);
@@ -1148,8 +1177,9 @@ impl Secure {
         (self.deals, self.task, self.note) = (Deals::default(), None, None);
         self.desks.clear();
         self.runs.clear();
-        self.chat = None;
-        (self.fresh, self.takes_results, self.takes_stops, self.unseen) = (0, false, false, false);
+        (self.chat, self.chat_admin) = (None, false);
+        (self.fresh, self.unseen) = (0, false);
+        (self.takes_results, self.takes_stops, self.takes_messages) = (false, false, false);
         self.stopped.clear();
         self.draft.clear();
     }
@@ -1158,7 +1188,13 @@ impl Secure {
     #[cfg(test)]
     pub fn connected(&mut self) {
         (self.side, self.there, self.held) = (Side::Person, true, true);
-        (self.takes_results, self.takes_stops) = (true, true);
+        (self.takes_results, self.takes_stops, self.takes_messages) = (true, true, true);
+    }
+
+    /// As if the other app knew only requests.
+    #[cfg(test)]
+    pub fn older(&mut self) {
+        self.takes_messages = false;
     }
 
     #[cfg(test)]
@@ -1589,6 +1625,7 @@ impl Secure {
 
     fn request(&mut self, ui: &mut Ui, d: &Deal, places: &[Place], clicked: &mut Option<Click>) {
         let mine = d.key.0;
+        let said = d.state == State::Said;
         let (state, color) = match d.state {
             State::Here => ("Waiting for you", theme::warn()),
             State::There => ("Waiting for them", theme::dim()),
@@ -1596,10 +1633,16 @@ impl Secure {
             State::Denied => ("Rejected", theme::bad()),
             State::Withdrawn => ("Withdrawn", theme::dim()),
             State::Over => ("Over", theme::dim()),
+            State::Said => ("", theme::dim()),
         };
         let at = self.desk(d.key, d.rev).at.clone();
         ui.horizontal(|ui| {
-            let who = if mine { "You ask".to_owned() } else { format!("{} asks", self.name()) };
+            let who = match (mine, said) {
+                (true, true) => "You".to_owned(),
+                (true, false) => "You ask their Claude".to_owned(),
+                (false, true) => self.name().to_owned(),
+                (false, false) => format!("{} asks your Claude", self.name()),
+            };
             ui.label(RichText::new(who).color(if mine { theme::accent() } else { theme::strong() }));
             let version = if d.rev > 1 { format!("{at}, version {}", d.rev) } else { at };
             ui.label(small(version));
@@ -1680,6 +1723,17 @@ impl Secure {
         self.answers(ui, d, places, clicked);
     }
 
+    /// Why no message can go to the other side now.
+    fn can_say(&self) -> Result<(), &'static str> {
+        match self.side {
+            Side::Practice => Ok(()),
+            Side::Person if !self.there => Err("The other app is not connected"),
+            Side::Person if !self.takes_messages => Err("The other app is older and knows only requests for Claude"),
+            Side::Person => Ok(()),
+            _ => Err("Nobody is there"),
+        }
+    }
+
     /// Why no result can go to the other side now.
     fn can_send_result(&self) -> Result<(), &'static str> {
         match self.side {
@@ -1752,7 +1806,7 @@ impl Secure {
         let is_stopped = self.reading(&What::Start(key, rev)).is_some_and(|t| self.stopped.iter().any(|s| s.0 == t));
         let never = self.never.clone();
         let practice = self.side == Side::Practice;
-        let chat = places.iter().find(|p| !practice && !p.admin && self.chat.as_ref() == Some(&p.folder));
+        let chat = places.iter().find(|p| !practice && self.is_chosen(p));
         let desk = self.desk(key, rev);
         if let Some(answer) = &desk.answer {
             let mut take = None;
@@ -1816,21 +1870,35 @@ impl Secure {
                 ui.label("In the folder \"Secure Chat practice\". With a real person you can also choose one of your open chats.");
                 ui.label(small("It starts in a new conversation that asks you before each change."));
                 if ui.button(RichText::new("Check and start").color(theme::good())).clicked() {
-                    to = Some((None, false));
+                    to = Some((None, false, false));
                 }
             } else {
-                let fits: Vec<_> = places.iter().filter(|p| !p.admin).collect();
+                let (admin, fits): (Vec<_>, Vec<_>) = places.iter().partition(|p| p.admin);
                 if !fits.is_empty() {
                     ui.label(small("In a chat you have open:"));
                     ui.horizontal_wrapped(|ui| {
                         for p in &fits {
                             let r = ui.button(RichText::new(format!("In {}", p.name)).color(theme::good()));
                             if r.on_hover_text(p.folder.to_string_lossy()).clicked() {
-                                to = Some((Some(p.folder.clone()), true));
+                                to = Some((Some(p.folder.clone()), true, false));
                             }
                         }
                     });
                     ui.label(small(RIGHTS).color(theme::warn()));
+                }
+                if !admin.is_empty() {
+                    ui.add_space(4.0);
+                    ui.label(small(ADMIN).color(theme::bad()));
+                    ui.horizontal_wrapped(|ui| {
+                        for p in &admin {
+                            let r = ui.button(RichText::new(format!("In {}, as admin", p.name)).color(theme::admin()));
+                            if r.on_hover_text(p.folder.to_string_lossy()).clicked() {
+                                to = Some((Some(p.folder.clone()), true, true));
+                            }
+                        }
+                    });
+                }
+                if !places.is_empty() {
                     ui.label(small(
                         "Later requests run there too, until you change that, close the chat or end Secure Chat.",
                     ));
@@ -1841,19 +1909,15 @@ impl Secure {
                 ));
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("In the folder \"Secure Chat\"").clicked() {
-                        to = Some((None, false));
+                        to = Some((None, false, false));
                     }
                     for p in &fits {
                         let r = ui.button(format!("New in {}", p.name));
                         if r.on_hover_text(p.folder.to_string_lossy()).clicked() {
-                            to = Some((Some(p.folder.clone()), false));
+                            to = Some((Some(p.folder.clone()), false, false));
                         }
                     }
                 });
-                let admin: Vec<_> = places.iter().filter(|p| p.admin).map(|p| p.name.as_str()).collect();
-                if !admin.is_empty() {
-                    ui.label(small(format!("Not possible in {}: admin rights are on there.", admin.join(", "))));
-                }
             }
             ui.add_space(4.0);
             ui.label(small("Your locked Claude checks the request first. If it stops it, the sender is told why. No result goes back unless you send it."));
@@ -1861,7 +1925,7 @@ impl Secure {
                 desk.place = false;
             }
             if let Some(to) = to {
-                ((desk.folder, desk.open), desk.place) = (to, false);
+                ((desk.folder, desk.open, desk.admin), desk.place) = (to, false);
                 *clicked = Some(Click::Give(What::Start(key, rev)));
             }
             return;
@@ -1873,6 +1937,9 @@ impl Secure {
                 desk.place = ui.small_button("Change").clicked();
             });
             ui.label(small(RIGHTS).color(theme::warn()));
+            if p.admin {
+                ui.label(small(ADMIN).color(theme::bad()));
+            }
         }
         ui.horizontal_wrapped(|ui| {
             if mine {
@@ -1892,7 +1959,7 @@ impl Secure {
             if yes.on_disabled_hover_text("Your Claude stopped this version of the request").clicked() {
                 match chat {
                     Some(p) => {
-                        (desk.folder, desk.open) = (Some(p.folder.clone()), true);
+                        (desk.folder, desk.open, desk.admin) = (Some(p.folder.clone()), true, p.admin);
                         *clicked = Some(Click::Give(What::Start(key, rev)));
                     }
                     None => desk.place = true,
@@ -1921,7 +1988,7 @@ impl Secure {
         let at_work = self.jobs.iter().any(|j| j.what.of().is_none());
         let id = egui::Id::unique("secure draft");
         let area = ScrollArea::vertical().id_salt("secure draft").max_height(150.0);
-        let hint = "Write a request for the other side.";
+        let hint = "Write a message, or something for their Claude to do";
         let enter = area.show(ui, |ui| message(ui, id, &mut self.draft, hint, !at_work)).inner;
         if self.want_focus && !at_work {
             // Until the field has it: in the first frame of the page it does not keep it. Not if the owner writes elsewhere.
@@ -1943,18 +2010,32 @@ impl Secure {
         let empty = self.draft.trim().is_empty();
         ui.horizontal(|ui| {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let send = egui::Button::new(RichText::new("Check and send").color(theme::accent()));
-                let r = ui.add_enabled(problem.is_none(), send);
-                let r = r.on_hover_text(ENTER).on_disabled_hover_text(problem.clone().unwrap_or_default());
-                if r.clicked() || enter && problem.is_none() {
+                // What Enter sends has the color. To an app that knows no messages that is a request, as ever.
+                let no_message = problem.clone().or_else(|| self.can_say().err().map(str::to_owned));
+                let says = self.can_say().is_ok();
+                let button = |text: &str, enters: bool| {
+                    egui::Button::new(RichText::new(text).color(if enters { theme::accent() } else { theme::text() }))
+                };
+                let r = ui.add_enabled(no_message.is_none(), button("Send message", says));
+                let about = format!("The other person reads it, and no Claude does anything with it. {ENTER}");
+                let r = r.on_hover_text(about).on_disabled_hover_text(no_message.unwrap_or_default());
+                let say = r.clicked() || enter && says && problem.is_none();
+                let r = ui.add_enabled(problem.is_none(), button("Ask their Claude", !says));
+                let about = "A request: their Claude does it, but only if the other person approves";
+                let r = r.on_hover_text(about).on_disabled_hover_text(problem.clone().unwrap_or_default());
+                let ask = r.clicked() || enter && !says && problem.is_none();
+                if say || ask {
                     self.want_focus = true;
-                    *clicked = Some(Click::Give(What::Send(Out::Ask(self.draft.clone()))));
+                    let text = self.draft.clone();
+                    *clicked = Some(Click::Give(What::Send(if ask { Out::Ask(text) } else { Out::Say(text) })));
                 }
                 take_out(ui, &mut self.draft, &self.never);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| match problem.filter(|_| !empty) {
                     Some(why) => ui.label(small(format!("Not sent yet. {why}.")).color(theme::warn())),
-                    None => ui
-                        .label(small("Your Claude checks it first. It starts there only if the other owner approves.")),
+                    None if !says && !away => {
+                        ui.label(small("Their app is older, so everything goes as a request for their Claude."))
+                    }
+                    None => ui.label(small("Your Claude checks it first, for secrets and tricks.")),
                 });
             });
         });
@@ -1993,6 +2074,7 @@ enum Click {
     Withdraw(Key),
 }
 
+const ADMIN: &str = "With admin rights: a request that runs here can change anything on this PC, Windows too.";
 const RIGHTS: &str = "What you allow Claude there counts for the request too: where you allow everything, it does not ask you \
     first. The request stays in that chat.";
 

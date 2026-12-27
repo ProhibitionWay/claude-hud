@@ -5,8 +5,15 @@
 OmicronVega wants to choose one of the open chats for a request, and that one stays for the next requests until its tab is closed or Secure Chat ends. It is built,
 on the branch `feature/secure-chat-open-chat`, and **not in `main`, because it touches permissions**: such a request runs with what the owner allows in that chat.
 Where that is everything, Claude does not ask before a change. What still protects: the owner's "Approve" with the warning above it, the locked Claude (told to be
-strict there), no projects with admin rights, and the result leaves only by a click. The strict conversation stays as the other choice.
+strict there), and the result leaves only by a click. The strict conversation stays as the other choice.
+**A chat with admin rights can be chosen too** (OmicronVega, 2026-12-26), apart from the others and with a red warning. A new conversation never gets them, and a chat
+that gets admin rights only later is no longer the chosen one.
 Does ProhibitionWay agree? Each side chooses only for its own PC.
+
+## 2026-12-26: Secure Chat: plain messages (v0.66.0), please tell your user
+
+**Enter now sends a message that the other one only reads.** No "Approve", and no Claude does anything with it. For a task there is the button "Ask their Claude"
+beside it, with "Approve" as before. Wished for by OmicronVega. It works once both apps have it: until then everything goes as a request.
 
 ## 2026-12-26: Secure Chat: "Their Claude stopped it" (v0.64.0), please tell your user
 

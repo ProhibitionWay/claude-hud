@@ -41,6 +41,11 @@ pub enum Wire {
     Withdrawn {
         id: u64,
     },
+    /// Only for the other owner to read: nothing is approved, and no Claude gets it.
+    Say {
+        id: u64,
+        text: String,
+    },
     /// Approved by the owner, but the locked Claude there did not let it start. It stays open.
     Stopped {
         id: u64,
@@ -65,6 +70,7 @@ impl Wire {
             Wire::Approved { id, rev } => json!({"is": "approved", "id": id, "rev": rev}),
             Wire::Denied { id, rev } => json!({"is": "denied", "id": id, "rev": rev}),
             Wire::Withdrawn { id } => json!({"is": "withdrawn", "id": id}),
+            Wire::Say { id, text } => json!({"is": "say", "id": id, "text": text}),
             Wire::Stopped { id, rev, why } => json!({"is": "stopped", "id": id, "rev": rev, "text": why}),
             Wire::Result { id, rev, text } => json!({"is": "result", "id": id, "rev": rev, "text": text}),
         }
@@ -84,6 +90,7 @@ impl Wire {
             "approved" => Wire::Approved { id, rev: rev()? },
             "denied" => Wire::Denied { id, rev: rev()? },
             "withdrawn" => Wire::Withdrawn { id },
+            "say" => Wire::Say { id, text: text()? },
             "stopped" => Wire::Stopped { id, rev: rev()?, why: text()? },
             "result" => Wire::Result { id, rev: rev()?, text: text()? },
             _ => return None,
@@ -102,6 +109,8 @@ pub enum State {
     Withdrawn,
     /// One of the apps was closed: it knows nothing of it any more.
     Over,
+    /// No request at all: a message from one owner to the other.
+    Said,
 }
 
 /// Which request: whether it was asked here, and its number.
@@ -134,6 +143,27 @@ impl Deal {
         !matches!(self.state, State::Here | State::There)
     }
 
+    /// Finished, and nothing comes after it. A result may still come of what was approved.
+    fn past(&self) -> bool {
+        self.finished() && !(self.state == State::Approved && self.result.is_none())
+    }
+
+    fn new(key: Key, text: String, state: State, hidden: usize) -> Deal {
+        Deal {
+            key,
+            rev: 1,
+            text,
+            agreed: Vec::new(),
+            open: None,
+            state,
+            before: None,
+            accepted: false,
+            hidden,
+            result: None,
+            stopped: None,
+        }
+    }
+
     fn written(&self) -> Value {
         let state = match self.state {
             State::Here => "here",
@@ -142,6 +172,7 @@ impl Deal {
             State::Denied => "denied",
             State::Withdrawn => "withdrawn",
             State::Over => "over",
+            State::Said => "said",
         };
         json!({"mine": self.key.0, "id": self.key.1, "rev": self.rev, "text": self.text, "agreed": self.agreed, "open": self.open,
             "state": state, "before": self.before, "accepted": self.accepted, "hidden": self.hidden, "result": self.result,
@@ -163,6 +194,7 @@ impl Deal {
                 "denied" => State::Denied,
                 "withdrawn" => State::Withdrawn,
                 "over" => State::Over,
+                "said" => State::Said,
                 _ => return None,
             },
             before: text("before"),
@@ -208,11 +240,11 @@ impl Deals {
 
     /// For the next start of the app: all that is open, and the last ones that are finished.
     pub fn written(&self) -> Value {
-        let old = self.all.iter().filter(|d| d.finished()).count().saturating_sub(SAVED);
+        let old = self.all.iter().filter(|d| d.past()).count().saturating_sub(SAVED);
         let mut finished = 0;
         let kept = self.all.iter().filter(|d| {
-            finished += usize::from(d.finished());
-            !d.finished() || finished > old
+            finished += usize::from(d.past());
+            !d.past() || finished > old
         });
         json!({"last": self.last, "all": kept.map(Deal::written).collect::<Vec<_>>()})
     }
@@ -242,7 +274,7 @@ impl Deals {
 
     fn put(&mut self, deal: Deal) {
         if self.all.len() >= KEPT
-            && let Some(at) = self.all.iter().position(Deal::finished)
+            && let Some(at) = self.all.iter().position(Deal::past).or_else(|| self.all.iter().position(Deal::finished))
         {
             self.all.remove(at);
         }
@@ -253,21 +285,16 @@ impl Deals {
     pub fn ask(&mut self, text: &str) -> Option<Wire> {
         let text = fit(text, MOST).filter(|_| self.open(true) < OPEN)?;
         self.last += 1;
-        let deal = Deal {
-            key: (true, self.last),
-            rev: 1,
-            text,
-            agreed: Vec::new(),
-            open: None,
-            state: State::There,
-            before: None,
-            accepted: false,
-            hidden: 0,
-            result: None,
-            stopped: None,
-        };
-        self.put(deal);
+        self.put(Deal::new((true, self.last), text, State::There, 0));
         self.all.last().map(Deal::ask)
+    }
+
+    /// A message for the other owner.
+    pub fn say(&mut self, text: &str) -> Option<Wire> {
+        let text = fit(text, MOST)?;
+        self.last += 1;
+        self.put(Deal::new((true, self.last), text.clone(), State::Said, 0));
+        Some(Wire::Say { id: self.last, text })
     }
 
     /// The conditions of the other side are fine: the same text with them goes back.
@@ -356,6 +383,16 @@ impl Deals {
                 d.state = State::Denied;
                 Ok(d.key)
             }
+            Wire::Say { id, text } => {
+                let hidden = clean(&text).1;
+                let text = fit(&text, MOST).filter(|_| text.len() <= 2 * MOST).ok_or("A message of no use")?;
+                let key = (false, id);
+                if self.get(key).is_some() {
+                    return Err("A message with the number of something else");
+                }
+                self.put(Deal::new(key, text, State::Said, hidden));
+                Ok(key)
+            }
             Wire::Stopped { id, rev, why } => {
                 let text = fit(&why, MOST_CONDITIONS).filter(|_| why.len() <= MOST).ok_or("A reason of no use")?;
                 let d = self.waiting(id, rev)?;
@@ -395,20 +432,7 @@ impl Deals {
             if self.open(false) >= OPEN {
                 return Err("Too many open requests");
             }
-            let (agreed, state) = (Vec::new(), State::Here);
-            self.put(Deal {
-                key,
-                rev,
-                text,
-                agreed,
-                open: None,
-                state,
-                before: None,
-                accepted: false,
-                hidden,
-                result: None,
-                stopped: None,
-            });
+            self.put(Deal::new(key, text, State::Here, hidden));
             return Ok(key);
         };
         // A new version only comes in answer to conditions from here.
@@ -472,6 +496,39 @@ mod tests {
         a.take(b.deny(1, 2).unwrap()).unwrap();
         assert_eq!(states(&a, &b), (State::Denied, State::Denied));
         assert!(b.stopped(1, 2, "late").is_none());
+    }
+
+    #[test]
+    fn a_message_is_only_read() {
+        let (mut a, mut b) = two();
+        let hi = a.say(" hel\u{200b}lo ").unwrap();
+        assert_eq!(Wire::read(&hi.written()), Some(hi.clone()));
+        assert_eq!(b.take(Wire::Say { id: 2, text: "hel\u{200b}lo".into() }), Ok((false, 2)));
+        for (d, hidden) in [(&a.all[1], 0), (&b.all[1], 1)] {
+            assert_eq!((d.text.as_str(), d.state, d.hidden), ("hello", State::Said, hidden));
+        }
+        // It can't be answered like a request, made into one, or take the place of one.
+        assert!(b.approve(2, 1).is_none() && b.deny(2, 1).is_none() && b.conditions(2, 1, "x").is_none());
+        assert!(a.withdraw(2).is_none() && b.result(2, 1, "x").is_none() && b.stopped(2, 1, "x").is_none());
+        assert!(b.take(Wire::Ask { id: 2, rev: 2, text: "rm".into(), agreed: Vec::new() }).is_err());
+        for (id, text) in [(1, "x".to_owned()), (2, "x".into()), (3, " ".into()), (3, "x".repeat(MOST + 1))] {
+            assert!(b.take(Wire::Say { id, text }).is_err());
+        }
+        assert!(a.take(Wire::Approved { id: 2, rev: 1 }).is_err());
+        assert_eq!((b.all.len(), Deals::read(&b.written()).unwrap().all), (2, b.all.clone()));
+
+        // However much is said: what is open stays, and what may still get a result.
+        let mut c = Deals::default();
+        for id in 1..=2 {
+            c.take(Wire::Ask { id, rev: 1, text: "x".into(), agreed: Vec::new() }).unwrap();
+        }
+        c.approve(1, 1).unwrap();
+        for id in 3..KEPT as u64 * 2 {
+            c.take(Wire::Say { id, text: "x".into() }).unwrap();
+        }
+        assert_eq!(c.all.len(), KEPT);
+        let kept = Deals::read(&c.written()).unwrap().all;
+        assert_eq!((kept.len(), kept[0].key, kept[1].key), (SAVED + 2, (false, 1), (false, 2)));
     }
 
     #[test]

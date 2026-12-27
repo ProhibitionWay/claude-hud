@@ -695,6 +695,36 @@ impl Window {
         self.ask_news();
     }
 
+    /// The button with the arrows: looks for a new version and brings it in.
+    fn check_and_get(&mut self) {
+        if !self.newer {
+            self.releases.check_and_get();
+            return self.ask_news();
+        }
+        // It is here already, only the restart is missing.
+        match self.in_the_way() {
+            None => self.renew(),
+            Some(why) => {
+                self.releases.getting = Getting::Done;
+                self.releases.say(format!("The new version is here. The app restarts later: {why}"));
+            }
+        }
+    }
+
+    /// What a press of that button came to, for some seconds.
+    fn tell_answer(&mut self, ui: &mut Ui) {
+        const STAYS: Duration = Duration::from_secs(8);
+        let Some((since, text)) = &self.releases.answer else { return };
+        match STAYS.checked_sub(since.elapsed()) {
+            Some(left) => {
+                ui.ctx().request_repaint_after(left);
+                let short = text.split_once(": ").map_or(text.as_str(), |t| t.0);
+                ui.label(RichText::new(short).color(theme::dim())).on_hover_text(text);
+            }
+            None => self.releases.answer = None,
+        }
+    }
+
     /// Asks whether a newer version of the app is released: when the app opens, when its window is chosen again, when another
     /// project is, and as often as it is set, never more often.
     fn ask_news(&mut self) {
@@ -1635,7 +1665,8 @@ impl Window {
                 }
                 Msg::Released(now) => {
                     self.releases.told(now);
-                    if let Some(version) = self.releases.by_itself().filter(|_| self.base.self_update) {
+                    let by_itself = self.releases.by_itself().filter(|_| self.base.self_update);
+                    if let Some(version) = self.releases.pressed().or(by_itself) {
                         self.get_release(version);
                     }
                 }
@@ -1815,6 +1846,10 @@ impl Window {
                         ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
                         self.focus();
                     }
+                    if update_button(ui, self.releases.works()).clicked() && !self.releases.works() {
+                        self.check_and_get();
+                    }
+                    self.tell_answer(ui);
                     self.tell_news(ui);
                     if self.newer {
                         let why = self.in_the_way();
@@ -2979,6 +3014,35 @@ fn secure_tab(ui: &mut Ui, on: bool, waiting: usize, new: bool) -> egui::Respons
     paint.galley(egui::pos2(rect.left() + 28.0, rect.center().y - text.size().y / 2.0), text, color);
     let about = if new { "Something new has come" } else { "Requests between you and one person you know" };
     r.on_hover_text(about)
+}
+
+/// Two arrows that chase each other in a circle, and do so while it `works`.
+fn update_button(ui: &mut Ui, works: bool) -> egui::Response {
+    const NAME: &str = "Check for updates";
+    let (rect, r) = ui.allocate_exact_size(vec2(TAB.y, TAB.y), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, NAME));
+    let style = if r.hovered() { ui.visuals().widgets.hovered } else { ui.visuals().widgets.inactive };
+    let paint = ui.painter();
+    paint.rect(rect, style.corner_radius, style.bg_fill, style.bg_stroke, egui::StrokeKind::Inside);
+    let turn = if works { ui.input(|i| i.time * 0.8).fract() as f32 } else { 0.0 };
+    if works {
+        ui.ctx().request_repaint_after(Duration::from_millis(33));
+    }
+    let color = if works { theme::accent() } else { ui.visuals().text_color() };
+    let at = |r: f32, turn: f32| crate::vector::on_circle(rect.center(), r, turn);
+    const R: f32 = 6.5;
+    for start in [turn + 0.04, turn + 0.54] {
+        let end = start + 0.29;
+        let line = (0..=12).map(|i| at(R, start + (end - start) * i as f32 / 12.0)).collect();
+        paint.line(line, Stroke::new(1.6, color));
+        let head = vec![at(R - 3.4, end), at(R + 3.4, end), at(R + 0.4, end + 0.13)];
+        paint.add(egui::Shape::convex_polygon(head, color, Stroke::NONE));
+    }
+    r.on_hover_text(if works {
+        "Looking for a new version, or getting it. The app restarts by itself after it"
+    } else {
+        "Look for a new version of Claude HUD, and install it if there is one. The app then restarts; Claude goes on meanwhile"
+    })
 }
 
 fn hand(paint: &egui::Painter, at: Pos2, size: f32, color: egui::Color32) {

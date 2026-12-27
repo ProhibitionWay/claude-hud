@@ -1,5 +1,11 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: a button that looks for an update and installs it (v0.71.0)
+
+Left of "Secure Chat" are two arrows that chase each other (`update_button` in `window.rs`). A press asks GitHub, and if there is a new version, gets it, checks it and
+restarts into it, also where "Get new versions of the app by itself" is off. The arrows turn meanwhile; if there is nothing, it says so for some seconds. An app built from
+source with changes of its own is still never replaced. Asked for by OmicronVega, nothing to choose.
+
 ## 2026-12-26: a Claude can write a question about Claude HUD (v0.70.1)
 
 With the tick "Your Claudes may write requests" in the options of Secure Chat (off at first), a Claude that works on this app can also write a question for the other

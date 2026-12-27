@@ -43,6 +43,10 @@ pub struct News {
     pub latest: Option<Release>,
     /// The owner does not want to see this one, nor those before it.
     pub hidden: Option<Version>,
+    /// The button at the top: what is found now is installed too.
+    install: bool,
+    /// What a press of it came to, if there is nothing to install, and since when that stands there.
+    pub answer: Option<(Instant, String)>,
 }
 
 /// How far "Check now" is.
@@ -113,6 +117,45 @@ impl News {
         if self.on {
             (self.asked, self.hidden, self.check) = (None, None, Check::Busy);
         }
+    }
+
+    /// The owner wants the newest one now, if there is one.
+    pub fn check_and_get(&mut self) {
+        self.check_now();
+        (self.install, self.answer) = (self.on, None);
+    }
+
+    /// Whether something is on its way that the owner pressed for.
+    pub fn works(&self) -> bool {
+        self.install || self.getting == Getting::Busy
+    }
+
+    /// The one to get after a press of the button, once GitHub has said something. Also one that failed before.
+    pub fn pressed(&mut self) -> Option<Version> {
+        if !std::mem::take(&mut self.install) {
+            return None;
+        }
+        let version = self.shown().map(|r| r.version);
+        if version.is_some() && self.can_get() {
+            return version;
+        }
+        let text = match version {
+            _ if matches!(self.getting, Getting::Busy | Getting::Done) => return None,
+            Some(v) if self.source.is_some() => {
+                format!(
+                    "v{} can't be installed yet: its exe is not there, or your source has changes that are not in it",
+                    dotted(v)
+                )
+            }
+            Some(v) => format!("v{} can't be installed: it is not known where this app is", dotted(v)),
+            None => self.found()?,
+        };
+        self.say(text);
+        None
+    }
+
+    pub fn say(&mut self, text: String) {
+        self.answer = Some((Instant::now(), text));
     }
 
     /// What GitHub said, or that it did not.
@@ -413,6 +456,34 @@ mod tests {
         let mut off = News::default();
         off.check_now();
         assert_eq!(off.check, Check::No);
+    }
+
+    #[test]
+    fn a_press_of_the_button_gets_what_is_there_or_says_why_not() {
+        let new = |holds| Some(Release { version: [999, 0, 0], holds, ..Release::default() });
+        let press = |news: &mut News, now| {
+            news.check_and_get();
+            assert!(news.works());
+            news.told(now);
+            let get = news.pressed();
+            assert!(!news.works() && news.pressed().is_none(), "one press, one time");
+            (get, news.answer.take().map(|a| a.1).unwrap_or_default())
+        };
+        let mut news = News { on: true, own: Some("claude-hud.exe".into()), ..News::default() };
+        assert!(press(&mut news, None).1.contains("did not answer"));
+        let old = Some(Release { version: [0, 0, 1], ..Release::default() });
+        assert!(press(&mut news, old).1.contains("the newest version"));
+        (news.hidden, news.getting) = (Some([999, 0, 0]), Getting::Failed([999, 0, 0], "why".into()));
+        let got = (Some([999, 0, 0]), String::new());
+        assert_eq!(press(&mut news, new(false)), got, "also one that was hidden or failed");
+        // What the owner changed in the source is never replaced, not by a press either.
+        news.source = Some("source".into());
+        let (get, why) = press(&mut news, new(false));
+        assert!(get.is_none() && why.contains("your source"), "{why}");
+        assert_eq!(press(&mut news, new(true)), got);
+        // Without a press nothing is installed.
+        news.told(new(true));
+        assert!(news.pressed().is_none());
     }
 
     /// Asks the real GitHub.

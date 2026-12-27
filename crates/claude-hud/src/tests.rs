@@ -6077,6 +6077,34 @@ fn a_released_version_is_told_and_can_be_hidden() {
     w.get_by_label("v99.1.1 is out");
 }
 
+#[test]
+fn the_button_with_the_arrows_looks_for_a_version_and_gets_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { news: true, secure: Some(false), ..no_claude() });
+    let until = |w: &mut Harness<'static, Window>, text: &str| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while w.query_by_label(text).is_none() {
+            assert!(Instant::now() < end, "never: {text}");
+            std::thread::sleep(Duration::from_millis(20));
+            w.run_steps(1);
+        }
+    };
+    w.run_steps(6);
+    let (button, chat) = (w.get_by_label("Check for updates").rect(), w.get_by_label("Secure Chat").rect());
+    assert!(button.right() <= chat.left() && chat.left() - button.right() < 20.0, "just left of it");
+    // A test does not reach the internet.
+    w.get_by_label("Check for updates").click();
+    until(&mut w, "GitHub did not answer. Is the internet there?");
+    // One is there: a press is enough, although new versions are not to come by themselves.
+    let new = crate::release::Release { version: [99, 1, 0], page: None, holds: false };
+    w.state_mut().releases.latest = Some(new);
+    w.state_mut().releases.own = Some(dir.path().join("claude-hud.exe"));
+    w.run_steps(6);
+    w.get_by_label("v99.1.0 is out");
+    w.get_by_label("Check for updates").click();
+    until(&mut w, "v99.1.0 did not work");
+}
+
 #[derive(Default)]
 struct Saved(std::collections::HashMap<String, String>);
 

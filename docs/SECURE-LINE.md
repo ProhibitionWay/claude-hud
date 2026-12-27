@@ -73,6 +73,8 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   said yes. Then a new secret is kept with DPAPI (`secure.bin`), and the invitation is worth nothing.
 - A locked Claude checks each text before it leaves, and the whole request again before it starts. Only `VERDICT: OK` as the first line lets it through; what was
   stopped is not asked again. It can be wrong, so it is not the only protection.
+  Taste and tone are not its business: jokes, teasing and rude words between the two owners go through. A trick dressed up as a joke and a serious threat
+  are still stopped (`CHECK`).
 - The owner says where an approved request runs. **In a chat that is open** (one button for each, none with admin rights): it goes there as a message of the owner,
   with what that chat is allowed, so where everything is allowed Claude does not ask. The page says so above "Approve", and the locked Claude is told to be strict.
   Later requests go there too, also after a restart, until the owner changes it, closes that tab or ends Secure Chat. Other work can go on in that chat, so the

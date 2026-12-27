@@ -8,6 +8,12 @@ Where that is everything, Claude does not ask before a change. What still protec
 strict there), no projects with admin rights, and the result leaves only by a click. The strict conversation stays as the other choice.
 Does ProhibitionWay agree? Each side chooses only for its own PC.
 
+## 2026-12-26: Secure Chat: jokes go through
+
+The locked Claude had stopped a teasing message because of its tone. Wished for by OmicronVega: it no longer judges taste or manners (`CHECK` in `secure.rs`).
+Secrets, tricks (also dressed up as a joke) and serious threats are still stopped. Each app checks what it sends itself, so your own jokes need this version too.
+Tried on the real Claude with the test `live_the_locked_claude_tells_a_trick_from_a_task`.
+
 ## 2026-12-26: long notes in the questions of Claude
 
 "Something else" grows with what one writes there: Enter goes on or sends as before, Shift+Enter makes a new line. In the chat the whole answer stands (v0.62.1).

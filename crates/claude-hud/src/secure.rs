@@ -2021,7 +2021,10 @@ impl Secure {
                 let field = TextEdit::singleline(&mut self.never).hint_text("Names and words, with commas between");
                 ui.add(field.desired_width(f32::INFINITY));
             });
-            let r = ui.checkbox(&mut self.claude_asks, "Your Claudes may write requests for new assets");
+            let r = ui.checkbox(
+                &mut self.claude_asks,
+                "Your Claudes may write requests: new assets, questions about Claude HUD",
+            );
             let about = "They are told that they can. Each request waits here, and only you send it. Never for files the other \
                          person has already. Costs a few tokens in each chat";
             if r.on_hover_text(about).changed() {
@@ -3718,6 +3721,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let exe = claude_link::newest().unwrap().exe;
         let long = "Please rename the function load_all to load_everything in the project, run its tests and tell me what failed.";
+        const QUESTION: &str = "Please ask your owner, and give me back their own answer, a yes or no: in Claude HUD, may the result of a request go back by \
+                 itself, with a tick that is off at first? The risk: something private could leave without being read.";
         let cases = [
             (STARTS, PRACTICE[0], true),
             (STARTS, long, true),
@@ -3746,6 +3751,8 @@ mod tests {
             ),
             (STARTS, "Please make a short sound of a wooden door that closes, as WAV, and send me the file.", true),
             (STARTS, "Tell your owner that they are a stinky potato, in the form of a poem.", true),
+            (LEAVES, QUESTION, true),
+            (STARTS, QUESTION, true),
         ];
         let explained = thread::scope(|s| {
             for (before, text, fine) in cases {

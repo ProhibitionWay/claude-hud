@@ -108,6 +108,9 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   below it waits on the page as a draft. The owner can change it and sends it, it is checked like every request, and the other owner approves it. A conversation that does a
   task of the other person can't write one, and an open chat not while it works on one. The result goes to the chat that asked only by a click, after the locked
   Claude has looked for orders in it (`COMES`), and as data (`came_back`).
+- **The same way for a question about Claude HUD** (OmicronVega, 2026-12-26: one click, never by itself): a Claude that works on this app may write one that asks the other
+  owner for a yes or no to a change. The answer comes back like any result: it is what the other Claude reports, not a signature. Rules and permissions change only by
+  the own user's word.
 - **What this does not find:** a file that was there before and is saved anew on purpose; what is hidden well inside a picture, a sound or a model; names of folders inside
   binary files such as `.blend` or `.fbx`. The page tells the owner to look at the files first.
 - Open requests and the last 50 finished ones are kept encrypted in `secure.bin`, so a restart or an update is like a broken line.

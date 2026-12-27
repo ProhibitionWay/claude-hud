@@ -10082,7 +10082,7 @@ fn a_request_that_claude_wrote_waits_for_the_owner_and_its_result_goes_back_to_t
     assert!(w.query_by_label("Check and send this request").is_none(), "off at first");
     w.get_by_label("Options").click();
     w.run_steps(4);
-    w.get_by_label("Your Claudes may write requests for new assets").click();
+    w.get_by_label("Your Claudes may write requests: new assets, questions about Claude HUD").click();
     w.run_steps(4);
     says(&mut w, "Make a sound of a door.");
     assert!(w.state().secure.deals.all.is_empty(), "nothing leaves by itself");

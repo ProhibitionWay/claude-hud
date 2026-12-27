@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: a Claude can write a question about Claude HUD (v0.70.1)
+
+With the tick "Your Claudes may write requests" in the options of Secure Chat (off at first), a Claude that works on this app can also write a question for the other
+owner: a yes or no to a change. It waits on the page, and only its user sends it. So questions like the ones below can come that way. Nothing to choose.
+
 ## 2026-12-26: Secure Chat: files, requests in an open chat, results by themselves (v0.70.0)
 
 **Released before ProhibitionWay's yes, on OmicronVega's word.** By `docs/COLLABORATING.md` this needed the question first, because it touches permissions and sends data.

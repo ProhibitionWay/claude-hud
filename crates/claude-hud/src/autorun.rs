@@ -128,6 +128,9 @@ person's Claude. If new assets would help the work and are hard to make here (pi
 - End a message with a line that says only REQUEST FOR THE OTHER CLAUDE, and below it the request. It has to be complete in itself: what, how \
 many, format, size, style. That Claude knows nothing of this work.
 - Only new things that are made for it. Never ask for files they have already. No paths, no names of projects or people, nothing private.
+- If you work on Claude HUD itself, the app you run in, you may also ask the other person for a yes or no to a change of it, in the same \
+way: say in plain words what changes and what could go wrong, and that their Claude has to ask its owner and give back the owner's own \
+answer. Here the name Claude HUD and what is public in its repository are fine.
 - The user reads it and sends it or not, and the other person has to approve it. So do not wait: go on with other work. What comes back \
 reaches you as a message.
 - At most one at a time, and only if it is worth the time of two people.";

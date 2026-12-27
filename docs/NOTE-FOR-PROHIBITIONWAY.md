@@ -1,5 +1,12 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: a second question before it goes to `main`: "Their Claude stopped it"
+
+If you click "Approve" and your locked Claude stops the request, the sender sees only "Waiting for them". OmicronVega wants the sender to be told, **with the
+reason**. Built on the same branch (`feature/secure-chat-open-chat`), **not in `main`, because then your app sends something by itself**, without a click of yours.
+What limits it: the locked Claude has read only that request, private things are taken out, and only this one case is told (`docs/SECURE-LINE.md`,
+"The one thing that goes back without a click"). Does ProhibitionWay agree, or only without the reason? It works once both apps have it.
+
 ## 2026-12-26: a question before it goes to `main`: requests in an open chat
 
 OmicronVega wants to choose one of the open chats for a request, and that one stays for the next requests until its tab is closed or Secure Chat ends. It is built,

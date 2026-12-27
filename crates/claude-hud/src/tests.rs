@@ -7259,6 +7259,25 @@ fn saved_questions_are_asked_once_claude_is_idle_if_the_owner_wants_that() {
     chat.auto.idle_before(60);
     assert!(!chat.auto.asks_when_idle() && asks(&mut chat).is_none());
 
+    // Waiting for its turn in the queue is doing nothing, but what runs beside it counts.
+    for (about, idle) in [(crate::turns::WAITING, true), (crate::turns::MEANWHILE, true), ("build", false)] {
+        let mut chat = left_alone();
+        chat.auto.park = Park::Always;
+        happens(&mut chat, &later("Red?"));
+        let task = |id: &str, about: &str| json!({"task_id":id,"task_type":"local_bash","description":about});
+        let tasks = json!([task("a", crate::turns::MEANWHILE), task("b", about)]);
+        happens(&mut chat, &json!({"type":"system","subtype":"background_tasks_changed","tasks":tasks}));
+        assert_eq!(chat.tasks.len(), 2);
+        chat.busy = true;
+        chat.auto.ask_when_idle(true);
+        chat.auto.idle_before(11);
+        assert_eq!(asks(&mut chat), None, "still at work");
+        chat.busy = false;
+        assert_eq!(asks(&mut chat), None, "just stopped");
+        chat.auto.idle_before(11);
+        assert_eq!(asks(&mut chat).is_some(), idle, "{about}");
+    }
+
     // Else the end of a turn asks, also while something still runs.
     for wanted in [false, true] {
         let mut chat = auto(Mode::Compact);

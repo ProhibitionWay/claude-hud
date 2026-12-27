@@ -10,6 +10,11 @@ strict there), and the result leaves only by a click. The strict conversation st
 that gets admin rights only later is no longer the chosen one.
 Does ProhibitionWay agree? Each side chooses only for its own PC.
 
+## 2026-12-26: "Ask me when idle" also while Claude waits for its turn (v0.67.1)
+
+A Claude that only waits in the queue for its test or build counts as idle for that button (`Auto::nothing_works`). Everywhere else nothing changes.
+Asked for by OmicronVega, nothing to choose.
+
 ## 2026-12-26: the mouse wheel zooms a large picture (v0.67.0)
 
 Click a picture, then turn the wheel: it zooms at the mouse, up to 8 times, and never below the size it opens with. What does not fit is moved by dragging

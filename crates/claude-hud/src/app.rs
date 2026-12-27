@@ -4203,8 +4203,8 @@ impl App {
             let about = if waits {
                 "Claude asks them once it is idle. Click again to take that back"
             } else {
-                "Claude asks them together once it has finished everything: nothing it works on or runs in the background, \
-                 no open question, no message that waits, no timer of its own, for 10 seconds"
+                "Claude asks them together once it has finished everything: nothing it works on or runs in the background \
+                 (waiting for its turn in the queue does not count), no open question, no message that waits, no timer of its own, for 10 seconds"
             };
             if r.on_hover_text(about).clicked() {
                 self.chat.auto.ask_when_idle(!waits);

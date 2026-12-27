@@ -704,9 +704,9 @@ impl Auto {
         Some(REST.saturating_sub(self.idle_since.get_or_insert_with(Instant::now).elapsed()))
     }
 
-    /// A server that stays open is nothing to wait for.
-    pub fn only_stays(&self, tasks: &[Task]) -> bool {
-        tasks.iter().all(|t| self.stays.contains(&t.id))
+    /// A server that stays open is nothing to wait for, and while only the turn in the queue is waited for, nothing is done.
+    pub fn nothing_works(&self, tasks: &[Task]) -> bool {
+        tasks.iter().all(|t| self.stays.contains(&t.id) || t.about.starts_with(crate::turns::WAITING))
     }
 
     #[cfg(test)]

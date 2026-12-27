@@ -23,7 +23,7 @@ pub fn judge_with(make: fn(&Value) -> Judge) {
 
 const EVENTS: [(&str, &str); 6] = [
     ("UserPromptSubmit", ""),
-    ("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit|AskUserQuestion|Bash|PowerShell"),
+    ("PreToolUse", "Edit|Write|MultiEdit|NotebookEdit|AskUserQuestion|Bash|PowerShell|mcp__hud__window_open"),
     ("PostToolUse", "Edit|Write|Bash|PowerShell"),
     ("PostToolUseFailure", ""),
     ("Stop", ""),

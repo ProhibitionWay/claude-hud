@@ -580,6 +580,53 @@ fn a_command_that_starts_a_test_or_a_build_is_known() {
 }
 
 #[test]
+fn a_program_opened_on_the_hidden_desktop_counts_like_a_command() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("run.bat"), "@echo off\r\nset A=1\r\ntarget\\debug\\host.exe > a.log 2>&1\r\n").unwrap();
+    fs::write(dir.path().join("loop.bat"), "for %%c in (1 2) do (\r\n  @target\\host.exe\r\n)\r\n").unwrap();
+    fs::write(dir.path().join("stop.bat"), "taskkill /im host.exe\r\necho host.exe\r\n").unwrap();
+    let also = Also::read("host, cargo test");
+    let opens = |program: &str, args: &[&str]| {
+        let input = json!({"tool_name": OPENS, "cwd": dir.path(), "tool_input": {"program": program, "args": args}});
+        let (line, folder) = given(&input, Path::new("C:/other")).unwrap();
+        starts(&line, &folder, &also)
+    };
+    let full = dir.path().join("run.bat").to_string_lossy().into_owned();
+    for (program, args) in [
+        ("cmd.exe", vec!["/c", &full]),
+        ("cmd.exe", vec!["/c", "run.bat"]),
+        ("cmd", vec!["/c", "loop.bat"]),
+        ("C:\\Windows\\System32\\cmd.exe", vec!["/c", "target\\host.exe > a.log"]),
+        ("pwsh", vec!["-NoProfile", "-Command", "cargo test -p a"]),
+        ("C:\\my games\\host.exe", vec!["-x"]),
+        ("target/debug/host.exe", vec![]),
+        ("C:\\UE\\UnrealEditor.exe", vec!["a.uproject", "-game"]),
+    ] {
+        assert!(opens(program, &args).is_some(), "{program} {args:?}");
+    }
+    for (program, args) in [
+        ("cmd.exe", vec!["/c", "stop.bat"]),
+        ("notepad.exe", vec!["host.exe"]),
+        ("cmd.exe", vec![]),
+        ("charmap", vec![]),
+    ] {
+        assert_eq!(opens(program, &args), None, "{program} {args:?}");
+    }
+}
+
+#[test]
+fn a_command_that_many_projects_have_is_only_that_of_one_that_just_started_something() {
+    let now = 10_000_000;
+    let state = json!({"projects": {A: {"also": "host, cargo test"}, B: {"also": ""}}, "history": [[A, now - 5000], [B, now - 100]]});
+    let is = |name: &str, line: &str, born: u64| {
+        busy(&state, &[Program { pid: 1, name: name.into(), line: line.into(), born }], now, 0).into_keys().next()
+    };
+    assert_eq!(is("host.exe", "target\\debug\\host.exe", now - 50).as_deref(), Some(A), "nobody else has that");
+    assert_eq!(is("cargo.exe", "cargo.exe test", now - 50), None, "that of another project, which does not take part");
+    assert_eq!(is("cargo.exe", "cargo.exe test", now - 4990).as_deref(), Some(A));
+}
+
+#[test]
 fn programs_belong_to_a_project() {
     let now = 10_000_000;
     let state = json!({"projects": {A: {"also": "Dedicated"}, B: {"also": ""}, "c:\\one": {"also": ""}}, "also": "cargo build",

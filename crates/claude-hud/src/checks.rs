@@ -874,7 +874,7 @@ impl Judge {
                 }
             }
         }
-        if checks.turns == Some(true) && ["Bash", "PowerShell"].contains(&tool) {
+        if checks.turns == Some(true) && ["Bash", "PowerShell", turns::OPENS].contains(&tool) {
             return self.takes_turn(input, tool, session, checks);
         }
         if let Some(inside) = inside.as_ref().filter(|_| ["Edit", "Write", "MultiEdit"].contains(&tool)) {
@@ -938,14 +938,13 @@ impl Judge {
 
     /// A command that starts a test or a build, while another project is at one, has to wait.
     fn takes_turn(&self, input: &Value, tool: &str, session: &str, checks: &Checks) -> Option<Value> {
-        let command = input["tool_input"]["command"].as_str()?;
-        let folder = input["cwd"].as_str().map_or_else(|| self.project.clone(), PathBuf::from);
+        let (command, folder) = turns::given(input, &self.project)?;
         let all = self.store.defaults().unwrap_or_default().checks.turns_also;
         let note = turns::stopped(&self.store, &self.project, tool, session);
         if note.is_some() {
             self.log("TURN stopped", session, "the owner let another project go first");
         }
-        let start = turns::before(&self.store, &self.project, command, &folder, (&checks.turns_also, &all));
+        let start = turns::before(&self.store, &self.project, &command, &folder, (&checks.turns_also, &all));
         match start.as_ref().map(|s| (&s.what, &s.wait, &s.long)) {
             Some((what, Some(why), _)) => self.log("TURN waits", session, &format!("{what}: {why}")),
             Some((what, None, Some(_))) => self.log("TURN too long", session, what),

@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: the queue also sees programs opened with `window_open` (v0.71.1)
+
+With "One test at a time" on, a Claude could open its test program with `window_open` (hidden desktop) and never be asked to wait: only Bash and PowerShell were looked at.
+Now that counts like a command, and so does a batch file that runs a program named under "Tests and builds". Only for who has the check on. Nothing to choose.
+
 ## 2026-12-26: a button that looks for an update and installs it (v0.71.0)
 
 Left of "Secure Chat" are two arrows that chase each other (`update_button` in `window.rs`). A press asks GitHub, and if there is a new version, gets it, checks it and

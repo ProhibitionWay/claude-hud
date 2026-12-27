@@ -49,6 +49,8 @@ pub const MEANWHILE: &str = "Waiting for the turn, other work meanwhile";
 /// The limit for a test is told again after so long: a conversation forgets.
 const TOLD: u64 = 2 * 3600;
 type Within = (Option<String>, Option<String>, Option<String>);
+/// The tool that opens a program on the hidden desktop: a test can be started with it too.
+pub const OPENS: &str = "mcp__hud__window_open";
 pub const OTHER: &str = "a program that is no project's";
 
 fn regex(text: &str) -> Regex {
@@ -192,6 +194,12 @@ impl Also {
         Also::has(&self.no, name, "")
     }
 
+    /// Named by itself, not as the beginning of a command such as `cargo test`.
+    fn names_alone(&self, name: &str) -> bool {
+        let name = stem(name).to_lowercase();
+        self.yes.iter().any(|words| words.len() == 1 && like(&words[0], &name))
+    }
+
     fn names(&self, name: &str) -> bool {
         let name = stem(name).to_lowercase();
         self.yes.iter().any(|words| like(&words[0], &name))
@@ -323,6 +331,10 @@ fn script_holds(file: &Path, name: &str, also: &Also, depth: u8, seen: &mut Hash
     if ENGINE.is_match(&text) && PLAYS.is_match(&text) && (batch || CALLS.is_match(&text)) {
         return Some(Kind::Auto);
     }
+    // A batch file runs a program by its bare name.
+    if batch && let Some(kind) = text.lines().find_map(|l| counted_line(l.trim_start_matches([' ', '\t', '@']), also)) {
+        return Some(kind);
+    }
     let builds = BUILDER.is_match(&text) && text.lines().any(|l| TARGET.is_match(l) && !quick(l));
     let folder = file.parent().unwrap_or(file).to_owned();
     let mut known = variables(&text);
@@ -336,6 +348,46 @@ fn script_holds(file: &Path, name: &str, also: &Also, depth: u8, seen: &mut Hash
     // One that builds and then tests is a test.
     let inside = paths.iter().filter_map(|p| script_starts(p, also, depth + 1, seen)).max();
     inside.max(builds.then_some(Kind::Compile))
+}
+
+/// The name of what a command runs, and what stands behind it.
+fn name_and_rest(bare: &str) -> (&str, &str) {
+    let bare = bare.trim();
+    let quoted = bare.strip_prefix('"').and_then(|b| b.split_once('"'));
+    let (name, rest) = quoted.or_else(|| bare.split_once(char::is_whitespace)).unwrap_or((bare, ""));
+    (name.trim_matches(['"', '\'']), rest)
+}
+
+fn counted_line(line: &str, also: &Also) -> Option<Kind> {
+    let (name, rest) = name_and_rest(line);
+    // `cargo build`: the word behind it tells more.
+    let kind = || Kind::named(rest.split_whitespace().next().filter(|w| COMPILE_WORD.is_match(w)).unwrap_or(name));
+    (!name.is_empty() && also.counts(name, rest)).then(kind)
+}
+
+/// What a tool is about to run, as a command, and in which folder. `given`: what the hook is told.
+pub fn given(given: &Value, project: &Path) -> Option<(String, PathBuf)> {
+    let input = &given["tool_input"];
+    let folder = given["cwd"].as_str().map_or_else(|| project.to_owned(), PathBuf::from);
+    if given["tool_name"] != OPENS {
+        return Some((input["command"].as_str()?.to_owned(), folder));
+    }
+    let folder = input["folder"].as_str().map_or(folder, PathBuf::from);
+    let args: Vec<&str> = input["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let quoted = |one: &str| if one.contains(' ') { format!("\"{one}\"") } else { one.to_owned() };
+    let line = |all: &[&str]| all.iter().map(|a| quoted(a)).collect::<Vec<_>>().join(" ");
+    let program = input["program"].as_str()?;
+    if !SHELL.is_match(program.rsplit(['/', '\\']).next().unwrap_or(program)) {
+        return Some((format!("& {} {}", quoted(program), line(&args)), folder));
+    }
+    // A shell with a script, or with a command as text: that is what runs.
+    let script =
+        |a: &&str| SCRIPT.find(a).is_some_and(|m| m.start() == 0 && m.end() == a.len()) || full(a, &folder).is_file();
+    let command = match args.iter().position(script) {
+        Some(at) => format!("& {}", line(&args[at..])),
+        None => args.iter().skip_while(|a| a.starts_with(['/', '-'])).copied().collect::<Vec<_>>().join(" "),
+    };
+    Some((command, folder))
 }
 
 /// The script or program that makes this command a test or a build.
@@ -354,12 +406,8 @@ fn starts(command: &str, folder: &Path, also: &Also) -> Option<(String, Kind)> {
         }
         let part = &*SETS.replace(part, "");
         let bare = LEAD.replace(part, "");
-        let (name, rest) = bare.trim().split_once(char::is_whitespace).unwrap_or((bare.trim(), ""));
-        let name = name.trim_matches(['"', '\'']);
-        if !name.is_empty() && also.counts(name, rest) {
-            // `cargo build`: the word behind it tells more.
-            let kind = Kind::named(rest.split_whitespace().next().filter(|w| COMPILE_WORD.is_match(w)).unwrap_or(name));
-            return Some((stem(name).to_owned(), kind));
+        if let Some(kind) = counted_line(&bare, also) {
+            return Some((stem(name_and_rest(&bare).0).to_owned(), kind));
         }
         if !RUNS.is_match(part) {
             continue;
@@ -467,7 +515,13 @@ fn owned(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Vec<(
         };
         let shell = SHELL.is_match(&p.name);
         let folder = owner(&p.line);
-        let own: Vec<_> = projects.iter().filter(|a| a.1.counts(&p.name, rest) && !a.1.never(&p.name)).collect();
+        // Many projects have a `cargo test`: without a folder in it, it is that of a project that has just started something.
+        let started = |project: &str| {
+            let mut all = state["history"].as_array().into_iter().flatten();
+            all.any(|h| h[0] == project && h[1].as_u64().is_some_and(|at| at <= p.born + 2 && p.born <= at + SOON))
+        };
+        let own = projects.iter().filter(|a| a.1.counts(&p.name, rest) && !a.1.never(&p.name));
+        let own: Vec<_> = own.filter(|a| folder.is_some() || a.1.names_alone(&p.name) || started(a.0)).collect();
         let counts = if ENGINE.is_match(&p.name) {
             HEAVY.is_match(&p.line) || PLAYS.is_match(&p.line) && !COMMANDLET.is_match(&p.line)
         } else if BUILDER.is_match(&p.name) || p.name.eq_ignore_ascii_case("dotnet.exe") && BUILDER.is_match(&p.line) {
@@ -1277,11 +1331,10 @@ pub fn hook(home: PathBuf, project: &Path, given: &Value) -> Option<Value> {
     if own.turns.or(defaults.turns) != Some(true) {
         return None;
     }
-    let folder = given["cwd"].as_str().map_or(project, Path::new);
-    let line = given["tool_input"]["command"].as_str()?;
+    let (line, folder) = self::given(given, project)?;
     let tool = given["tool_name"].as_str().unwrap_or("Bash");
     let note = stopped(&store, project, tool, given["session_id"].as_str().unwrap_or_default());
-    let start = before(&store, project, line, folder, (&own.turns_also, &defaults.turns_also));
+    let start = before(&store, project, &line, &folder, (&own.turns_also, &defaults.turns_also));
     let (held, why) = joined(note, start.and_then(|s| answer(&store, project, tool, &s)))?;
     if !held {
         return Some(json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": why}}));

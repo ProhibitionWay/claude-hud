@@ -338,6 +338,9 @@ fn one_test_at_a_time_is_off_until_it_is_chosen_and_then_projects_wait() {
                 why.contains("other is at work") && why.contains("--wait-turn") && why.contains(turns::WAITING),
                 "{why}"
             );
+            let opened = json!({"program": "cmd.exe", "args": ["/c", "run-tests-of-mine --all"]});
+            assert!(refused(&ask(uses("mcp__hud__window_open", opened))).is_some(), "not past the queue either");
+            assert_eq!(refused(&ask(uses("mcp__hud__window_open", json!({"program": "notepad.exe"})))), None);
             assert_eq!(refused(&ask(uses("Bash", json!({"command": "git status"})))), None);
             let told = ask(says("hello"))["hookSpecificOutput"]["additionalContext"].to_string();
             assert!(told.contains("[Taking turns]"), "{told}");

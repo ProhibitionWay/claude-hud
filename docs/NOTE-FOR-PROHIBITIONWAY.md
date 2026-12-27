@@ -9,6 +9,8 @@ strict there), and the result leaves only by a click. The strict conversation st
 **A chat with admin rights can be chosen too** (OmicronVega, 2026-12-26), apart from the others and with a red warning. A new conversation never gets them, and a chat
 that gets admin rights only later is no longer the chosen one.
 Does ProhibitionWay agree? Each side chooses only for its own PC.
+**And results can go back by themselves** (OmicronVega, 2026-12-26): a tick above "Approve", off at first. Then the result of an approved request leaves without the owner
+reading it, after a stricter check by the locked Claude (`docs/SECURE-LINE.md`, "Or by itself"). Only on that branch too, because it sends something by itself. Does ProhibitionWay want that choice as well?
 
 ## 2026-12-26: `claude-hud.exe --help` opens no window any more (v0.69.1)
 

@@ -9905,7 +9905,7 @@ fn live_a_task_from_secure_chat_asks_and_writes_a_result() {
     };
     let mut w = window(start());
     let words = "Look at p.png with the tool mcp__hud__look, then use the Write tool to create a.txt with the name of its colour.";
-    let mut task = Task::of(&crate::secure::order(words, None));
+    let mut task = Task::of(&crate::secure::order(words, None, false));
     task.folder = Some(one.clone());
     w.state_mut().start_task(&task).unwrap();
     wait(&mut w, |a| a.chat.task == Some(task.mark) && a.chat.busy);
@@ -9986,6 +9986,46 @@ fn a_task_runs_where_the_owner_says_and_its_result_leaves_only_by_a_click() {
         assert!(w.query_by_label("The result, not sent yet").is_none());
         assert_eq!(w.state().secure.waiting(), 0);
     }
+}
+
+#[test]
+fn a_result_goes_back_by_itself_if_the_owner_ticked_that() {
+    use crate::secure::deal::Wire;
+    let (dir, [one]) = folders(["one"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = window(Start { exe: answering(dir.path()), cwd: one, store, secure: Some(true), ..Start::default() });
+    w.run_steps(8);
+    w.state_mut().pane.secure = true;
+    w.state_mut().secure.connected();
+    let fine = |w: &mut Harness<'static, Window>| {
+        for _ in 0..10 {
+            w.step();
+            if w.state_mut().secure.fine() {
+                return;
+            }
+        }
+        panic!("no check");
+    };
+    w.state_mut().secure.deals.take(Wire::Ask { id: 1, rev: 1, text: "a task".into(), agreed: Vec::new() }).unwrap();
+    w.run_steps(4);
+    assert!(!w.state().secure.by_itself, "off at first");
+    for what in ["Send the result back by itself", "Approve"] {
+        w.get_by_label(what).click();
+        w.run_steps(4);
+    }
+    w.get_by_label("The result goes back by itself, after a check. You don't read it first.");
+    let before = w.state().chat.task;
+    w.get_by_label("New in one").click();
+    fine(&mut w);
+    wait(&mut w, |a| a.chat.task != before && answers(&a.chat).len() == 1 && !a.chat.busy);
+    let end = json!({"type":"result","subtype":"success","is_error":false,"result":"Done.\n\nRESULT FOR THE SENDER\nIt works."});
+    w.state_mut().event(Event::parse(&end.to_string()));
+    fine(&mut w);
+    w.state_mut().pane.secure = true;
+    w.run_steps(4);
+    assert_eq!(w.state().secure.deals.get((false, 1)).unwrap().result.as_deref(), Some("It works."));
+    w.get_by_label("The result, sent by itself after the check:");
+    assert_eq!(w.state().secure.waiting(), 0);
 }
 
 /// A request for the other Claude has its own button. An app from before messages gets everything as a request, and Enter says so.

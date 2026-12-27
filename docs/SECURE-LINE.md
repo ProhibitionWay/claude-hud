@@ -92,7 +92,9 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   (`settings::ASKED`, `Choices::for_another`). The project's own settings stay. The conversation is remembered by its session id (`for-others.json`), so it
   is as strict after a restart. Reading files of the project is not asked for.
 - Results: Claude ends its reply with `RESULT FOR THE SENDER`. What is below it waits on the page until the owner has read it and clicks "Check and send the
-  result"; the locked Claude checks it too. Once for each request, and only to an app that says it can take one (`hello`, `"can": ["result"]`).
+  result"; the locked Claude checks it too. **Or by itself** (`send_results`): with the tick "Send the result back by itself" above "Approve", off at first, for requests
+  approved from then on. The locked Claude is told that the owner has not read it and is stricter (`UNREAD`). What it stops, what `private` finds and what the owner
+  changed waits for the owner as before. The Claude that writes it knows too that nobody reads it first (`order`). Ending the chat switches it off. Once for each request, and only to an app that says it can take one (`hello`, `"can": ["result"]`).
 - Open requests and the last 50 finished ones are kept encrypted in `secure.bin`, so a restart or an update is like a broken line.
 - The chat stays until one of the owners disconnects: after a restart or a broken line the apps find each other again by themselves. The page opens again if it
   was open, and what was written but not sent is kept in `secure.bin` too.

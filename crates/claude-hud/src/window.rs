@@ -2744,6 +2744,7 @@ impl eframe::App for Window {
             self.secure.open_now(&places);
         }
         self.secure.tick();
+        self.secure.send_results(&self.base.exe);
         if std::mem::take(&mut self.secure.sign) {
             self.shared.notify.give(ctx, ViewportId::ROOT);
         }

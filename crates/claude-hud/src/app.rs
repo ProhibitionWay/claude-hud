@@ -533,8 +533,9 @@ pub struct App {
     pub timing: Option<Choosing>,
     /// When one that is due was last tried.
     timed_tried: Option<Instant>,
-    /// Since when nothing goes on in the conversations that a message waits for, by their numbers.
-    pub at_rest: HashMap<u64, Instant>,
+    /// Since when nothing goes on in the conversations that a message waits for, by their numbers. `true`: for what came through
+    /// Secure Chat, which does not wait for a server that stays open or for a turn in the queue.
+    pub at_rest: HashMap<(u64, bool), Instant>,
     /// The saved conversation that is being read for the screen, and those read to go on behind it.
     opening: Option<String>,
     reading: Vec<String>,
@@ -659,6 +660,8 @@ pub struct App {
     task: Option<u64>,
     /// What Claude says came out of such tasks.
     pub results: Vec<(u64, String)>,
+    /// What came through Secure Chat and waited here: whether Claude has it now, or the owner took it out.
+    pub moved: Vec<((bool, u64), bool)>,
     /// Claude may write requests for the other person in Secure Chat, and has written these.
     pub may_ask: bool,
     pub requests: Vec<String>,
@@ -880,6 +883,7 @@ impl App {
             for_others: start.store.for_others(),
             task: None,
             results: Vec::new(),
+            moved: Vec::new(),
             may_ask: false,
             requests: Vec::new(),
             start,
@@ -2941,18 +2945,22 @@ impl App {
             to: self.opening.clone().or_else(|| self.chat.session_id.clone()),
             title: if self.chat.items.is_empty() { String::new() } else { self.chat.title() },
             here: Some(self.generation),
-            problem: None,
+            ..Timed::default()
         });
         self.keep_timed();
     }
 
-    /// A task of somebody else for the conversation on screen, as if the owner had written it there. What they are writing stays.
-    pub fn take_in(&mut self, text: String) {
+    /// A task of somebody else for the conversation on screen, as if the owner had written it there "When idle". What they are
+    /// writing stays.
+    pub fn take_in(&mut self, task: &crate::secure::Task) {
         self.timed_id += 1;
         self.timed.push(Timed {
             id: self.timed_id,
             at: timed::now(),
-            text,
+            idle: true,
+            text: task.text.clone(),
+            of: Some(task.key),
+            about: task.about.clone(),
             to: self.opening.clone().or_else(|| self.chat.session_id.clone()),
             title: if self.chat.items.is_empty() { String::new() } else { self.chat.title() },
             here: Some(self.generation),
@@ -2990,6 +2998,7 @@ impl App {
             self.ctx.request_repaint();
         } else {
             let m = self.timed.remove(i);
+            self.moved.extend(m.of.map(|of| (of, false)));
             if let Some(timed::Click::Edit(_)) = click {
                 let now = timed::now();
                 let time = if m.at > now { timed::written(m.at, now) } else { String::new() };
@@ -3046,7 +3055,8 @@ impl App {
                         Ok(false) => {}
                         Ok(true) => {
                             // The next one waits until this one is done.
-                            m.here.map(|here| self.at_rest.remove(&here));
+                            self.at_rest.retain(|at, _| Some(at.0) != m.here);
+                            self.moved.extend(m.of.map(|of| (of, true)));
                             self.timed.retain(|t| t.id != m.id);
                             changed = true;
                         }
@@ -3065,10 +3075,13 @@ impl App {
 
     /// Notes since when nothing goes on where a message waits for that.
     fn see_rest(&mut self) {
-        let wanted: Vec<u64> = self.timed.iter().filter(|m| m.idle).filter_map(|m| m.here).collect();
-        let here = std::iter::once((self.generation, &self.chat));
-        let open = here.chain(self.parked.iter().map(|p| (p.generation, &p.chat)));
-        let rests: Vec<u64> = open.filter(|o| wanted.contains(&o.0) && o.1.at_rest()).map(|o| o.0).collect();
+        let wanted = self.timed.iter().filter(|m| m.idle).filter_map(|m| Some((m.here?, m.of.is_some())));
+        let rests = |(at, secure): &(u64, bool)| {
+            let here = std::iter::once((self.generation, &self.chat));
+            let mut open = here.chain(self.parked.iter().map(|p| (p.generation, &p.chat)));
+            open.any(|o| o.0 == *at && (o.1.at_rest() || *secure && o.1.free_to_ask()))
+        };
+        let rests: Vec<_> = wanted.filter(rests).collect();
         self.at_rest.retain(|g, _| rests.contains(g));
         for g in rests {
             self.at_rest.entry(g).or_insert_with(Instant::now);
@@ -3078,7 +3091,8 @@ impl App {
     /// Long enough, so that it is no gap between two steps. A conversation that is not open has to be opened first.
     fn rests_for(&self, m: &Timed) -> bool {
         const REST: Duration = Duration::from_secs(10);
-        m.here.is_none_or(|here| self.at_rest.get(&here).is_some_and(|since| since.elapsed() >= REST))
+        let since = |here| self.at_rest.get(&(here, m.of.is_some()));
+        m.here.is_none_or(|here| since(here).is_some_and(|since| since.elapsed() >= REST))
     }
 
     /// `false`: not yet, its conversation is on its way.

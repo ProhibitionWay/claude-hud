@@ -1083,7 +1083,7 @@ impl Window {
         self.begin_task(task, cwd).map(|()| String::new())
     }
 
-    /// Into the chat that is open in this project, in whatever window. What is on screen stays there.
+    /// Into the chat that is open in this project, in whatever window, where it waits until Claude is idle. What is on screen stays there.
     fn hand_over(&mut self, task: &Task, folder: &Path) -> Result<(), String> {
         let find = |p: &Pane| p.open.iter().position(|p| same(&p.cwd, folder));
         if let Some(at) = find(&self.pane) {
@@ -1110,7 +1110,7 @@ impl Window {
         if app.claude_in_terminal() {
             return Err("Claude is open in the terminal of this project. Go back to the chat there first.".into());
         }
-        app.take_in(task.text.clone());
+        app.take_in(task);
         Ok(())
     }
 
@@ -2761,7 +2761,7 @@ impl eframe::App for Window {
                 w.set_title();
             });
         }
-        let (mut results, mut requests) = (Vec::new(), Vec::new());
+        let (mut results, mut requests, mut moved) = (Vec::new(), Vec::new(), Vec::new());
         let may_ask = self.base.secure.is_some() && self.secure.may_ask();
         for pane in std::iter::once(&mut self.pane).chain(&mut self.others) {
             for p in &mut pane.open {
@@ -2769,6 +2769,7 @@ impl eframe::App for Window {
                 if let Some(app) = &mut p.app {
                     app.may_ask = may_ask;
                     app.logic(ctx, pane.id);
+                    moved.append(&mut app.moved);
                     results.append(&mut app.results);
                     requests.extend(app.requests.drain(..).map(|text| (from.clone(), text)));
                     app.news &= pane.active != Some(p.key) || pane.secure;
@@ -2777,6 +2778,7 @@ impl eframe::App for Window {
         }
         self.wake_timed();
         self.secure.switch(self.base.secure.is_some());
+        moved.into_iter().for_each(|(key, sent)| self.secure.moved(key, sent));
         results.into_iter().for_each(|(task, text)| self.secure.result(task, text));
         requests.into_iter().for_each(|((name, folder), text)| self.secure.wants_to_ask(name, folder, text));
         if self.secure.chat.is_some() {

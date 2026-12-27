@@ -85,6 +85,9 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   older one would hang up. What was stopped on its way out, or a check that did not work, is told to nobody.
 - The owner says where an approved request runs. **In a chat that is open** (one button for each; those with admin rights stand apart, below a red warning): it goes there as a message of the owner,
   with what that chat is allowed, so where everything is allowed Claude does not ask. The page says so above "Approve", and the locked Claude is told to be strict.
+  It never breaks into work there (wish of OmicronVega): it waits in the list above the message field as "When Claude is idle" (`App::take_in`, `Timed::of`) until nothing has
+  gone on for 10 seconds; a server that stays open and the wait for a turn do not count. The owner can send it at once or delete it, but not edit it. If they delete it, a text
+  that it was not done stands ready as the result, and leaves only by their click. If the project is closed before, it stays there as "Not sent".
   Later requests go there too, also after a restart, until the owner changes it, closes that tab, switches admin rights on there or ends Secure Chat. Other work can go on in that chat, so the
   result is found by a number of six digits in its line (`order`, `numbered_result`), and lines for the app (`AUTO-RUN`, `ASK LATER`) are cut off.
 - **Or in a new conversation,** in the folder "Secure Chat" or in an open project (none with admin rights). It asks before each
@@ -109,7 +112,7 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
 - **A Claude can write a request for new assets** (`request_in`), if its owner has switched that on in "Options" (off at first). It ends a message with `REQUEST FOR THE OTHER CLAUDE`; what is
   below it waits on the page as a draft. The owner can change it and sends it, it is checked like every request, and the other owner approves it. A conversation that does a
   task of the other person can't write one, and an open chat not while it works on one. The result goes to the chat that asked only by a click, after the locked
-  Claude has looked for orders in it (`COMES`), and as data (`came_back`).
+  Claude has looked for orders in it (`COMES`), and as data (`came_back`). There it waits until Claude is idle, too.
 - **The same way for a question about Claude HUD** (OmicronVega, 2026-12-26: one click, never by itself): a Claude that works on this app may write one that asks the other
   owner for a yes or no to a change. The answer comes back like any result: it is what the other Claude reports, not a signature. Rules and permissions change only by
   the own user's word.

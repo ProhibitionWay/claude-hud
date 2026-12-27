@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: a request for an open chat waits until Claude is idle (v0.71.4)
+
+An approved request no longer goes straight into the work of an open chat. It waits above the message field there as "When Claude is idle", with "Send now" and "Delete", and
+so does a result that comes back to the chat that asked. A request with a conversation of its own starts at once, as before. Asked for by OmicronVega, nothing to choose.
+
 ## 2026-12-26: the queue knows whose `cargo test` it is (v0.71.3)
 
 A project that names `cargo test` under "Tests and builds" could be shown as at work, and hold the others up, because of a `cargo test` in another folder. Now the

@@ -10125,7 +10125,14 @@ fn a_request_that_claude_wrote_waits_for_the_owner_and_its_result_goes_back_to_t
     w.get_by_label("Give it to Claude in one").click();
     w.run_steps(4);
     assert!(w.state_mut().secure.fine());
-    until(&mut w, "the chat has it", |w| w.query_by_label("Claude in one has it.").is_some());
+    until(&mut w, "it waits", |w| w.query_by_label("It waits in one until Claude is idle there.").is_some());
+    let has = (0..600).any(|_| {
+        rested(&mut w);
+        w.step();
+        std::thread::sleep(Duration::from_millis(20));
+        w.query_by_label("Claude in one has it.").is_some()
+    });
+    assert!(has, "the chat has it");
 }
 
 /// Enter sends, as in the chats with Claude, and what comes is seen without the page.
@@ -10206,6 +10213,80 @@ fn secure_chat_sends_with_enter_and_its_tab_blinks_until_it_is_looked_at() {
     w.get_by_label_contains("can change anything on this PC");
 }
 
+/// As if nothing had gone on for long enough wherever a message waits for that.
+fn rested(w: &mut Harness<'static, Window>) {
+    let apps = w.state_mut().pane.open.iter_mut().filter_map(|p| p.app.as_mut());
+    apps.for_each(|a| a.at_rest.values_mut().for_each(|at| *at -= Duration::from_secs(10)));
+}
+
+/// A request for an open chat never breaks into work there, and the owner can still take it out.
+#[test]
+fn a_request_for_an_open_chat_waits_until_claude_is_idle() {
+    use crate::secure::deal::Wire;
+    let (dir, [one]) = folders(["one"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let cwd = one.clone();
+    let mut w =
+        window(Start { exe: answering(dir.path()), cwd, store: store.clone(), secure: Some(true), ..Start::default() });
+    w.run_steps(8);
+    w.state_mut().say("my own work".into());
+    wait(&mut w, |a| answers(&a.chat).len() == 1 && !a.chat.busy);
+    w.state_mut().secure.connected();
+    let approve = |w: &mut Harness<'static, Window>, id: u64| {
+        w.state_mut().pane.secure = true;
+        w.state_mut().secure.hears(Wire::Ask { id, rev: 1, text: format!("task {id}"), agreed: Vec::new() });
+        w.run_steps(4);
+        w.get_by_label("Approve").click();
+        w.run_steps(4);
+        if w.query_by_label("In one").is_some() {
+            w.get_by_label("In one").click();
+        }
+        assert!((0..10).any(|_| {
+            w.step();
+            w.state_mut().secure.fine()
+        }));
+        w.run_steps(4);
+    };
+    let later = |w: &mut Harness<'static, Window>| {
+        rested(w);
+        std::thread::sleep(Duration::from_millis(1100));
+        w.run_steps(4);
+    };
+    w.state_mut().app_mut().unwrap().chat.busy = true;
+    approve(&mut w, 1);
+    later(&mut w);
+    let app = |w: &Harness<'static, Window>| w.state().pane.open[0].app.as_ref().unwrap().timed.clone();
+    assert!(app(&w).len() == 1 && app(&w)[0].idle && app(&w)[0].of == Some((false, 1)));
+    assert_eq!(crate::timed::read(&store, &one)[0].of, Some((false, 1)), "also after a restart");
+    w.get_by_label_contains("It waits above the message field of your chat \"one\"");
+
+    // Seen in the chat, and taken out there. The sender hears of it only by the owner.
+    w.state_mut().pane.secure = false;
+    w.run_steps(4);
+    w.get_by_label("When Claude is idle");
+    w.get_by_label_contains("Request from Secure Chat: task 1");
+    assert!(w.query_by_label("Edit").is_none(), "what was agreed on stays as it is");
+    w.get_by_label("Delete").click();
+    w.run_steps(4);
+    assert!(app(&w).is_empty() && w.state().secure.waiting() == 1);
+    w.state_mut().pane.secure = true;
+    w.run_steps(4);
+    w.get_by_label_contains("The sender does not know that yet.");
+    w.get_by_label("Don't send").click();
+    w.run_steps(4);
+
+    // Once Claude is idle, but not in the gap between two steps.
+    approve(&mut w, 2);
+    w.state_mut().app_mut().unwrap().chat.busy = false;
+    w.run_steps(4);
+    std::thread::sleep(Duration::from_millis(1100));
+    w.run_steps(4);
+    assert_eq!(app(&w).len(), 1);
+    later(&mut w);
+    assert!(app(&w).is_empty());
+    w.get_by_label("It runs in your chat \"one\", and the sender was told.");
+}
+
 /// The owner picks a chat that is open. It stays the one for the next requests until its tab is closed.
 #[test]
 fn a_request_runs_in_the_open_chat_the_owner_chose_and_so_do_the_next_ones() {
@@ -10247,6 +10328,7 @@ fn a_request_runs_in_the_open_chat_the_owner_chose_and_so_do_the_next_ones() {
         let at = app(&w);
         let done = id as usize + 1;
         for _ in 0..600 {
+            rested(&mut w);
             w.step();
             let chat = &w.state().pane.open[at].app.as_ref().unwrap().chat;
             if answers(chat).len() == done && !chat.busy {
@@ -10296,6 +10378,7 @@ fn a_request_runs_in_the_open_chat_the_owner_chose_and_so_do_the_next_ones() {
     assert!(w.query_by_label("In two").is_none() && w.query_by_label("New in two").is_none());
     check(&mut w, "In two, as admin");
     let there = |w: &mut Harness<'static, Window>| {
+        rested(w);
         w.step();
         std::thread::sleep(Duration::from_millis(20));
         let app = w.state().pane.open[at].app.as_ref();

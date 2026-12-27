@@ -37,6 +37,10 @@ pub struct Timed {
     pub here: Option<u64>,
     /// Why it was not sent. Then it waits for the owner.
     pub problem: Option<String>,
+    /// It came through Secure Chat: whether the request was ours, and its number.
+    pub of: Option<(bool, u64)>,
+    /// What the list says in place of the text, which begins with words of the app then.
+    pub about: String,
 }
 
 pub fn now() -> u64 {
@@ -64,6 +68,8 @@ pub fn read(store: &Store, project: &Path) -> Vec<Timed> {
             to: m["to"].as_str().map(str::to_owned),
             title: m["title"].as_str().unwrap_or_default().to_owned(),
             problem: m["problem"].as_str().map(str::to_owned),
+            of: m["of"][0].as_bool().zip(m["of"][1].as_u64()),
+            about: m["about"].as_str().unwrap_or_default().to_owned(),
             ..Timed::default()
         })
     };
@@ -81,7 +87,8 @@ pub fn write(store: &Store, project: &Path, all: &[Timed]) -> io::Result<()> {
     let one = |m: &Timed| {
         // One with a time is judged by that time at the next start.
         let problem = m.problem.as_ref().filter(|_| m.idle);
-        json!({"at": m.at, "idle": m.idle, "text": m.text, "pictures": m.pictures, "to": m.to, "title": m.title, "problem": problem})
+        json!({"at": m.at, "idle": m.idle, "text": m.text, "pictures": m.pictures, "to": m.to, "title": m.title, "problem": problem,
+            "of": m.of, "about": m.about})
     };
     let all: Vec<Value> = all.iter().map(one).collect();
     Store::write(file, &json!({"folder": project.to_string_lossy(), "messages": all}))
@@ -248,11 +255,17 @@ pub fn list(ui: &mut Ui, all: &[Timed], here: u64) -> Option<Click> {
             ui.push_id(("timed", m.id), |ui| {
                 let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
                 ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
-                    if ui.small_button("Delete").on_hover_text("It is not sent").clicked() {
+                    let about = match m.of {
+                        Some((false, _)) => "Claude does not get it. In Secure Chat you can then tell the sender",
+                        Some((true, _)) => "Claude does not get it. In Secure Chat you can give it again",
+                        None => "It is not sent",
+                    };
+                    if ui.small_button("Delete").on_hover_text(about).clicked() {
                         click = Some(Click::Delete(m.id));
                     }
                     let about = "Back into the message field, to change the text or the time";
-                    if ui.small_button("Edit").on_hover_text(about).clicked() {
+                    // What both owners agreed on and a locked Claude has read stays as it is.
+                    if m.of.is_none() && ui.small_button("Edit").on_hover_text(about).clicked() {
                         click = Some(Click::Edit(m.id));
                     }
                     if ui.small_button("Send now").on_hover_text("Does not wait for the time").clicked() {
@@ -280,7 +293,11 @@ fn line(ui: &mut Ui, m: &Timed, here: u64, now: u64) {
         "" => "a new conversation".to_owned(),
         title => format!("“{title}”"),
     });
-    let mut text = m.text.lines().next().unwrap_or_default().to_owned();
+    let mut text = match m.of {
+        Some((false, _)) => format!("Request from Secure Chat: {}", m.about),
+        Some((true, _)) => format!("Answer from Secure Chat: {}", m.about),
+        None => m.text.lines().next().unwrap_or_default().to_owned(),
+    };
     match m.pictures.len() {
         0 => {}
         1 => text += " (1 picture)",

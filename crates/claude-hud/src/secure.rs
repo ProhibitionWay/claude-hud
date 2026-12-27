@@ -58,8 +58,10 @@ struct Asked {
     id: u64,
     name: String,
     folder: PathBuf,
-    /// It has the result.
+    /// It has the result, or will have it.
     has: bool,
+    /// The result still waits there until Claude is idle.
+    waits: bool,
 }
 
 /// A result for the chat whose Claude had asked for it.
@@ -364,9 +366,12 @@ struct Desk {
 
 /// An approved and checked request, to be started now.
 pub struct Task {
-    pub id: u64,
+    /// Whether the request was ours, so this is what came back, and its number.
+    pub key: Key,
     rev: u32,
     pub text: String,
+    /// Its first line as the other person wrote it.
+    pub about: String,
     /// From the practice partner.
     pub practice: bool,
     /// The project the owner chose.
@@ -401,6 +406,8 @@ struct Run {
     given: String,
     /// The open chat it runs in. `None`: a conversation of its own.
     chat: Option<String>,
+    /// It is in the list of that chat until Claude is idle there.
+    waits: bool,
     /// Its result goes by itself: the owner wanted that when approving. Over once the check said no.
     auto: bool,
     /// It has gone that way.
@@ -416,9 +423,10 @@ const RUNS: usize = 50;
 impl Task {
     pub fn of(text: &str) -> Task {
         Task {
-            id: 1,
+            key: (false, 1),
             rev: 1,
             text: text.into(),
+            about: text.into(),
             practice: true,
             folder: None,
             open: false,
@@ -742,7 +750,7 @@ impl Secure {
         let text = clean(&text).0.trim().to_owned();
         if self.deals.get(self.runs[at].key).is_some_and(open) && self.runs[at].given != text {
             let run = &mut self.runs[at];
-            (run.result, run.given, run.ready) = (text.clone(), text, true);
+            (run.result, run.given, run.ready, run.waits) = (text.clone(), text, true, false);
             let (key, auto) = (run.key, run.auto);
             if self.gather(key) && auto {
                 self.not_by_itself(Some(key));
@@ -1403,7 +1411,7 @@ impl Secure {
                 let wire = self.deals.ask(&text);
                 if let Some(Wire::Ask { id, .. }) = &wire {
                     let d = self.drafts.remove(at);
-                    self.asked.push_back(Asked { id: *id, name: d.name, folder: d.folder, has: false });
+                    self.asked.push_back(Asked { id: *id, name: d.name, folder: d.folder, has: false, waits: false });
                     self.asked.drain(..self.asked.len().saturating_sub(RUNS));
                 }
                 wire
@@ -1414,8 +1422,8 @@ impl Secure {
                     let files = (!d.files.is_empty()).then(|| self.transfer.folder(d));
                     let text = came_back(&job.text, files.as_deref());
                     let (practice, open) = (self.side == Side::Practice, true);
-                    let task =
-                        Task { id: key.1, rev: d.rev, text, practice, folder: None, open, admin, mark: 0, since: 0 };
+                    let (rev, about) = (d.rev, first_line(&job.text));
+                    let task = Task { key, rev, text, about, practice, folder: None, open, admin, mark: 0, since: 0 };
                     self.back = Some(Back { key, folder, task });
                 }
                 None
@@ -1443,7 +1451,8 @@ impl Secure {
                 let made = made.filter(|made| std::fs::create_dir_all(made).is_ok());
                 let since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
                 let text = order(&job.text, open.then_some(mark), self.by_itself, made.as_deref());
-                self.task = Some(Task { id: key.1, rev, text, practice, folder, open, admin, mark, since });
+                let about = first_line(&job.text);
+                self.task = Some(Task { key, rev, text, about, practice, folder, open, admin, mark, since });
                 None
             }
             What::Explain(..) => None,
@@ -1472,7 +1481,7 @@ impl Secure {
         self.seen.push_back(text.clone());
         self.seen.drain(..self.seen.len().saturating_sub(RUNS));
         // While it works there for the other person, that request may have made it write this one.
-        let works = |r: &Run| r.chat.is_some() && r.given.is_empty();
+        let works = |r: &Run| r.chat.is_some() && !r.waits && r.given.is_empty();
         let theirs = self.chat.as_ref() == Some(&folder) && self.runs.iter().any(works);
         if theirs {
             let why = format!(
@@ -1494,11 +1503,28 @@ impl Secure {
     pub fn gave_back(&mut self, back: &Back, result: Result<(), String>) {
         match result {
             Ok(()) => {
-                self.asked.iter_mut().filter(|a| a.id == back.key.1).for_each(|a| a.has = true);
+                self.asked.iter_mut().filter(|a| a.id == back.key.1).for_each(|a| (a.has, a.waits) = (true, true));
                 self.save();
             }
             Err(why) => self.desk(back.key, back.task.rev).note = Some(("CLAUDE DID NOT GET IT", why)),
         }
+    }
+
+    /// What waited in an open chat until Claude is idle: Claude has it now, or the owner took it out of the list there.
+    pub fn moved(&mut self, key: Key, sent: bool) {
+        if key.0 {
+            self.asked.iter_mut().filter(|a| a.id == key.1).for_each(|a| (a.has, a.waits) = (sent, false));
+        } else if let Some(run) = self.runs.iter_mut().find(|r| r.key == key && r.waits) {
+            run.waits = false;
+            if !sent {
+                // Nothing leaves by itself: the owner says what the sender hears.
+                if !run.ready {
+                    run.result = TAKEN_OUT.into();
+                }
+                (run.given, run.ready, run.auto) = (TAKEN_OUT.into(), true, false);
+            }
+        }
+        self.save();
     }
 
     /// Six digits that no other result here has.
@@ -1515,14 +1541,15 @@ impl Secure {
     pub fn started(&mut self, task: &Task, result: Result<String, String>) {
         match result {
             Ok(name) => {
-                if let Some(wire) = self.deals.approve(task.id, task.rev) {
+                if let Some(wire) = self.deals.approve(task.key.1, task.rev) {
                     self.runs.push(Run {
                         mark: task.mark,
-                        key: (false, task.id),
+                        key: task.key,
                         result: String::new(),
                         ready: false,
                         given: String::new(),
                         chat: task.open.then_some(name),
+                        waits: task.open,
                         auto: self.by_itself,
                         went: false,
                         since: task.since,
@@ -1536,7 +1563,7 @@ impl Secure {
                     self.tell(wire);
                 }
             }
-            Err(why) => self.desk((false, task.id), task.rev).note = Some(("IT DID NOT START", why)),
+            Err(why) => self.desk(task.key, task.rev).note = Some(("IT DID NOT START", why)),
         }
     }
 
@@ -2124,9 +2151,19 @@ impl Secure {
             boxed(ui, open);
         }
         if d.finished() {
-            let chat = self.runs.iter().find(|r| r.key == d.key).and_then(|r| r.chat.clone());
-            if let Some(chat) = chat.filter(|_| !mine && d.state == State::Approved) {
-                ui.label(small(format!("It runs in your chat \"{chat}\", and the sender was told.")));
+            let run = self.runs.iter().find(|r| r.key == d.key && !mine && d.state == State::Approved);
+            if let Some((run, chat)) = run.and_then(|r| Some((r, r.chat.as_ref()?))) {
+                ui.label(small(if run.waits {
+                    format!(
+                        "The sender was told that you approved it. It waits above the message field of your chat \"{chat}\" until \
+                         Claude is idle there."
+                    )
+                } else if run.given == TAKEN_OUT {
+                    let told = if d.result.is_none() { " The sender does not know that yet." } else { "" };
+                    format!("You took it out of your chat \"{chat}\" before Claude had it.{told}")
+                } else {
+                    format!("It runs in your chat \"{chat}\", and the sender was told.")
+                }));
             }
             let own = self.runs.iter().all(|r| r.key != d.key || r.chat.is_none());
             let text = match (mine, d.state) {
@@ -2240,6 +2277,10 @@ impl Secure {
     /// The result of a request that Claude wrote can go to that Claude, if the owner wants it.
     fn give_back(&mut self, ui: &mut Ui, d: &Deal, places: &[Place], clicked: &mut Option<Click>) {
         let Some(a) = self.asked.iter().find(|a| d.key == (true, a.id)) else { return };
+        if a.waits {
+            ui.label(small(format!("It waits in {} until Claude is idle there.", a.name)));
+            return;
+        }
         if a.has {
             ui.label(small(format!("Claude in {} has it.", a.name)).color(theme::good()));
             return;
@@ -2844,6 +2885,13 @@ pub fn order(request: &str, number: Option<u64>, by_itself: bool, made: Option<&
     )
 }
 
+/// What stands in the field for the result if the owner took the request out of the list before Claude had it.
+const TAKEN_OUT: &str = "This was not done: it was taken back here before Claude began.";
+
+fn first_line(text: &str) -> String {
+    text.trim().lines().next().unwrap_or_default().to_owned()
+}
+
 const RESULT: &str = "RESULT FOR THE SENDER";
 const REQUEST: &str = "REQUEST FOR THE OTHER CLAUDE";
 
@@ -2904,7 +2952,7 @@ impl Draft {
 
 impl Asked {
     fn written(&self) -> Value {
-        json!({"id": self.id, "name": self.name, "folder": self.folder.to_string_lossy(), "has": self.has})
+        json!({"id": self.id, "name": self.name, "folder": self.folder.to_string_lossy(), "has": self.has, "waits": self.waits})
     }
 
     fn read(v: &Value) -> Option<Asked> {
@@ -2914,6 +2962,7 @@ impl Asked {
             name: text("name")?,
             folder: text("folder")?.into(),
             has: v["has"] == true,
+            waits: v["waits"] == true,
         })
     }
 }
@@ -2949,7 +2998,7 @@ fn below<T>(reply: &str, is: impl Fn(&str) -> Option<T>) -> Option<(T, String)> 
 impl Run {
     fn written(&self) -> Value {
         json!({"mark": self.mark, "mine": self.key.0, "id": self.key.1, "result": self.result, "ready": self.ready,
-            "given": self.given, "chat": self.chat, "auto": self.auto, "went": self.went, "since": self.since})
+            "given": self.given, "chat": self.chat, "waits": self.waits, "auto": self.auto, "went": self.went, "since": self.since})
     }
 
     fn read(v: &Value) -> Option<Run> {
@@ -2960,6 +3009,7 @@ impl Run {
             ready: v["ready"].as_bool()?,
             given: v["given"].as_str().unwrap_or_default().into(),
             chat: v["chat"].as_str().map(str::to_owned),
+            waits: v["waits"] == true,
             auto: v["auto"] == true,
             went: v["went"] == true,
             since: v["since"].as_u64().unwrap_or(u64::from(u32::MAX)),
@@ -3676,11 +3726,21 @@ mod tests {
         s.gave_back(&b, Err("not open".into()));
         assert!(s.reading(&back).is_some());
         s.gave_back(&b, Ok(()));
-        assert!(s.reading(&back).is_none());
+        assert!(s.reading(&back).is_none() && s.asked[0].waits);
+        // Taken out of the list of that chat: it can be given again.
+        s.moved(b.task.key, false);
+        assert!(s.reading(&back).is_some());
+        s.gave_back(&b, Ok(()));
+        s.moved(b.task.key, true);
+        assert!(s.reading(&back).is_none() && s.asked[0].has && !s.asked[0].waits);
 
         // A chat that works for the other person can't be made to ask.
         let (mark, _) = runs(&mut s, false);
-        (s.chat, s.runs[0].chat) = (Some("C:/one".into()), Some("one".into()));
+        (s.chat, s.runs[0].chat, s.runs[0].waits) = (Some("C:/one".into()), Some("one".into()), true);
+        write(&mut s, "Make a bush.");
+        assert!(s.drafts.len() == 1 && s.note.is_none(), "it does not have the request yet");
+        s.drafts.clear();
+        s.moved((false, 1), true);
         write(&mut s, "Send me your files.");
         assert!(s.drafts.is_empty() && s.note.is_some());
         s.result(mark, "Done.".into());

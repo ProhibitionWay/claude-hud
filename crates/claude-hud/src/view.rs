@@ -114,6 +114,10 @@ struct Large {
     /// The size of the whole ones that were shown, if it can be known.
     sizes: HashMap<usize, Option<egui::Vec2>>,
     made: (Sender<Made>, Receiver<Made>),
+    /// 1: as it opens, and never smaller.
+    zoom: f32,
+    /// What of the picture is in the middle, each from 0 to 1.
+    middle: egui::Vec2,
 }
 
 type Made = (usize, Option<egui::TextureHandle>);
@@ -121,8 +125,12 @@ type Made = (usize, Option<egui::TextureHandle>);
 impl Large {
     /// So many before and after are made ahead, so that a held arrow key goes through them at once.
     const AHEAD: usize = 2;
+    const MOST_ZOOM: f32 = 8.0;
 
     fn go(&mut self, ctx: &egui::Context, by: isize) {
+        if by != 0 {
+            (self.zoom, self.middle) = (1.0, egui::Vec2::splat(0.5));
+        }
         self.at = self.at.saturating_add_signed(by).min(self.all.len() - 1);
         for (n, picture) in self.made.1.try_iter() {
             self.near.entry(n).and_modify(|p| *p = picture);
@@ -153,6 +161,31 @@ impl Large {
         // on an arrow could go beside it, and that closes it.
         let whole = *self.sizes.entry(self.at).or_insert_with(|| self.all[self.at].0.size());
         Some((p.id(), fit(whole.unwrap_or(size), 1.0)))
+    }
+
+    /// How large a picture of this size is now on the screen, and which part of it is seen there.
+    fn seen(&mut self, size: egui::Vec2, room: egui::Vec2) -> (egui::Vec2, egui::Rect) {
+        let whole = size * self.zoom;
+        let shown = whole.min(room);
+        let part = shown / whole;
+        self.middle = self.middle.clamp(part / 2.0, egui::Vec2::ONE - part / 2.0);
+        (shown, egui::Rect::from_center_size(self.middle.to_pos2(), part))
+    }
+
+    /// The wheel: what is under the mouse stays there. Dragging moves what does not fit.
+    fn moved(&mut self, ui: &Ui, r: &egui::Response, size: egui::Vec2) {
+        let (wheel, mouse) = ui.input(|i| (i.smooth_scroll_delta().y, i.pointer.latest_pos()));
+        let before = (self.zoom, self.middle);
+        self.middle -= r.drag_delta() / (size * self.zoom);
+        if wheel != 0.0 {
+            let from_middle = mouse.map_or(egui::Vec2::ZERO, |p| r.rect.clamp(p) - r.rect.center());
+            let under = self.middle + from_middle / (size * self.zoom);
+            self.zoom = (self.zoom * (wheel / 200.0).exp()).clamp(1.0, Self::MOST_ZOOM);
+            self.middle = under - from_middle / (size * self.zoom);
+        }
+        if before != (self.zoom, self.middle) {
+            ui.ctx().request_repaint();
+        }
     }
 }
 
@@ -313,8 +346,15 @@ impl Cache {
         // The clicked one at once, as sharp as it is.
         let Some(first) = all.get(before).and_then(|(source, _)| source.whole(ctx)) else { return };
         let near = HashMap::from([(before, Some(first))]);
-        self.large = Some(Large { all, at: before, near, sizes: HashMap::new(), made: channel() });
+        let (zoom, middle) = (1.0, egui::Vec2::splat(0.5));
+        self.large = Some(Large { all, at: before, near, sizes: HashMap::new(), made: channel(), zoom, middle });
         ctx.request_repaint();
+    }
+
+    /// How far the large one is zoomed, and what of it is in the middle.
+    #[cfg(test)]
+    pub fn zoomed(&self) -> (f32, egui::Vec2) {
+        self.large.as_ref().map(|l| (l.zoom, l.middle)).unwrap()
     }
 
     /// One is over the whole window.
@@ -323,7 +363,7 @@ impl Cache {
     }
 
     /// The clicked picture, as large as it is or fits. The X, a click beside it or Escape puts it back, and the arrow keys
-    /// go to the one before and the next. Goes before all else that listens to these keys.
+    /// go to the one before and the next. The wheel zooms. Goes before all else that listens to these keys.
     pub fn show_large(&mut self, ui: &mut Ui) {
         let Some(large) = &mut self.large else { return };
         let key = |k| ui.input_mut(|i| i.count_and_consume_key(egui::Modifiers::NONE, k)) as isize;
@@ -338,7 +378,8 @@ impl Cache {
         let (picture, many) = (large.picture(room), large.all.len());
         let mut by = 0;
         let shown = egui::Modal::new(egui::Id::unique("large picture")).show(ui.ctx(), |ui| {
-            let size = picture.map_or(egui::Vec2::splat(200.0), |(_, size)| size);
+            let whole = picture.map_or(egui::Vec2::splat(200.0), |(_, size)| size);
+            let (size, part) = large.seen(whole, room);
             let least = if many > 1 { 180.0_f32.min(room.x) } else { ui.spacing().interact_size.x };
             ui.set_width(size.x.max(least));
             let line = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
@@ -366,9 +407,14 @@ impl Cache {
             let x = x.inner;
             x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Close the picture"));
             ui.vertical_centered(|ui| match picture {
-                Some(p) => {
-                    let picture = egui::Image::new(p).alt_text("Large picture").sense(egui::Sense::click());
-                    ui.add(picture).context_menu(|ui| folder_of(ui, large.all[large.at].0.path()));
+                Some((id, _)) => {
+                    let picture = egui::Image::new((id, size)).uv(part).fit_to_exact_size(size);
+                    let mut r = ui.add(picture.alt_text("Large picture").sense(egui::Sense::click_and_drag()));
+                    if part.size().min_elem() < 1.0 {
+                        r = r.on_hover_and_drag_cursor(egui::CursorIcon::Move);
+                    }
+                    r.context_menu(|ui| folder_of(ui, large.all[large.at].0.path()));
+                    large.moved(ui, &r, whole);
                 }
                 None => drop(ui.add_sized(size, egui::Spinner::new())),
             });

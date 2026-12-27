@@ -2399,6 +2399,86 @@ fn an_answered_question_is_there_once_with_its_answer() {
 }
 
 #[test]
+fn the_wheel_zooms_a_large_picture_and_never_below_its_first_size() {
+    use crate::theme::Look;
+    let dir = tempfile::tempdir().unwrap();
+    let names: Vec<_> = (0..2).map(|n| dir.path().join(format!("{n}.png"))).collect();
+    for path in &names {
+        crate::app::save_png(path, &egui::ColorImage::filled([400, 200], egui::Color32::RED)).unwrap();
+    }
+    for look in Look::ALL.map(|l| l.0) {
+        let mut w = window(Start { look, ..no_claude() });
+        w.set_size(egui::vec2(1200.0, 900.0));
+        w.state_mut().chat = Chat::default();
+        let call = json!([{"type":"tool_use","id":"s","name":"SendUserFile","input":{"files":names}}]);
+        w.state_mut().event(Event::parse(&saved("a", None, "assistant", call)));
+        let sent: Vec<String> = names.iter().map(|p| format!("  {} → file_uuid: x", p.display())).collect();
+        let result = json!([{"type":"tool_result","tool_use_id":"s","content":sent.join("\n")}]);
+        w.state_mut().event(Event::parse(&saved("r", None, "user", result)));
+        w.run_steps(20);
+        w.get_all_by_label("Picture").next().unwrap().click();
+        w.run_steps(12);
+        let rect = |w: &Harness<'static, Window>| w.get_by_label("Large picture").rect();
+        let wheel = |w: &mut Harness<'static, Window>, at: egui::Pos2, by: f32| {
+            w.event(egui::Event::PointerMoved(at));
+            let (unit, source) = (egui::MouseWheelUnit::Point, egui::MouseWheelSource::Wheel);
+            let (delta, phase, modifiers) = (egui::vec2(0.0, by), egui::TouchPhase::Move, egui::Modifiers::NONE);
+            w.event(egui::Event::MouseWheel { unit, source, delta, phase, modifiers });
+            w.run_steps(30);
+        };
+        let first = rect(&w);
+        wheel(&mut w, first.center(), -500.0);
+        assert_eq!((rect(&w), w.state().cache.zoomed().0), (first, 1.0), "{look:?}: not smaller than it opens");
+
+        wheel(&mut w, first.center(), 100.0);
+        let larger = rect(&w);
+        assert!(larger.width() > first.width() * 1.3, "{look:?}: {larger:?}");
+        assert!((larger.aspect_ratio() - 2.0).abs() < 0.02, "{look:?}: {larger:?}");
+
+        // Larger than the window: it stays in it, and what is under the mouse stays there.
+        wheel(&mut w, first.center(), 200.0);
+        let (at, under) =
+            (rect(&w).center() + egui::vec2(200.0, 50.0), |w: &Harness<'static, Window>, at: egui::Pos2| {
+                let (zoom, middle) = w.state().cache.zoomed();
+                middle + (at - rect(w).center()) / (first.size() * zoom)
+            });
+        let before = under(&w, at);
+        wheel(&mut w, at, 60.0);
+        assert!(w.ctx.content_rect().contains_rect(rect(&w)), "{look:?}");
+        assert!((under(&w, at) - before).length() < 0.01, "{look:?}: {before:?} {:?}", under(&w, at));
+
+        // Dragged to the right one sees more of its left, but never beyond its edge, and it does not close.
+        let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+        let middle = w.state().cache.zoomed().1;
+        for far in [60.0, 5000.0] {
+            let from = rect(&w).center();
+            w.event(egui::Event::PointerButton { pos: from, button, pressed: true, modifiers });
+            w.event(egui::Event::PointerMoved(from));
+            w.run_steps(2);
+            let to = from + egui::vec2(far, 0.0);
+            w.event(egui::Event::PointerMoved(to));
+            w.run_steps(2);
+            w.event(egui::Event::PointerButton { pos: to, button, pressed: false, modifiers });
+            w.run_steps(4);
+            let (zoom, now) = w.state().cache.zoomed();
+            let left = now.x - rect(&w).width() / (first.width() * zoom) / 2.0;
+            assert!(now.x < middle.x && left > -0.001, "{look:?}: {now:?}, left {left}");
+        }
+
+        wheel(&mut w, first.center(), 50000.0);
+        assert!(w.state().cache.zoomed().0 <= 8.0, "{look:?}");
+        // The next one opens as ever, and so does this one after all the way back.
+        w.key_press(egui::Key::ArrowRight);
+        w.run_steps(12);
+        assert_eq!((rect(&w), w.state().cache.zoomed().0), (first, 1.0), "{look:?}");
+        wheel(&mut w, first.center(), 300.0);
+        wheel(&mut w, first.center(), -5000.0);
+        assert_eq!((rect(&w), w.state().cache.zoomed().0), (first, 1.0), "{look:?}");
+    }
+    crate::theme::apply(&egui::Context::default(), Default::default());
+}
+
+#[test]
 fn the_arrow_keys_go_through_the_pictures_of_a_message() {
     use crate::theme::Look;
     let dir = tempfile::tempdir().unwrap();

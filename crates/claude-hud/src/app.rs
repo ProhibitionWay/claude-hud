@@ -553,7 +553,7 @@ pub struct App {
     /// Where the conversation is on the screen.
     pub shown_at: egui::Rect,
     draft: view::Draft,
-    cache: view::Cache,
+    pub cache: view::Cache,
     /// Height of each unit as in `drawn`, by its first item, so what is out of sight needs no drawing.
     pub heights: HashMap<usize, f32>,
     /// The width, and whether it is the look of the terminal.

@@ -17,7 +17,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | `@agent-Name` | Native | T | in the `@` menu; Claude notes it as `agent_mention` (tried by hand over the protocol) |
 | `@` for MCP resources | Missing | - | the protocol does not list them |
 | Paste, drop, pick a picture | Native | T L | longest side 1568 px; a file copied in Explorer can't be pasted, drop it |
-| Pictures in the chat | Native | T | the owner's and those in results; larger under the mouse, a click shows one large |
+| Pictures in the chat | Native | T | the owner's and those in results; larger under the mouse, a click shows one large, where the mouse wheel zooms and dragging moves it |
 | All pictures of a conversation in a list | Native | T | a panel at the right, collapsed at first; the newest at the bottom, click and menu as in the chat |
 | PDF | Native | - | mention it with `@` |
 | `!command` | Native | T L | runs in PowerShell; Claude gets the result with the next message, not at once |

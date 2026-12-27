@@ -10,6 +10,12 @@ strict there), and the result leaves only by a click. The strict conversation st
 that gets admin rights only later is no longer the chosen one.
 Does ProhibitionWay agree? Each side chooses only for its own PC.
 
+## 2026-12-26: Secure Chat: plain messages leave without a check (v0.66.1), please tell your user
+
+Your locked Claude no longer reads a plain message before it leaves: it goes out at once and costs no tokens. Wished for by OmicronVega, since no Claude does anything
+with it at the other end. **So what you write there is only searched for passwords, keys and your own words by the fixed list**, not by a Claude any more.
+Requests, conditions and results are checked as before. If ProhibitionWay wants the check back for messages: say so and we make it a choice.
+
 ## 2026-12-26: Secure Chat: plain messages (v0.66.0), please tell your user
 
 **Enter now sends a message that the other one only reads.** No "Approve", and no Claude does anything with it. For a task there is the button "Ask their Claude"

@@ -1,8 +1,9 @@
 //! "Secure Chat": requests between two owners and their Claudes. The owner reads each one before any Claude does, and answers it:
 //! approve, approve with conditions (it goes back to the sender), or deny. The rules of that are in `deal`.
-//! A locked Claude (`ask`: without tools, files, internet or memory, one process for each text) checks what leaves and what is to
-//! be started. Only its clear yes lets it through. An approved request runs in a chat the owner has open, with what is allowed there,
-//! or starts a new conversation that asks before each change: the owner says which.
+//! A locked Claude (`ask`: without tools, files, internet or memory, one process for each text) checks what leaves for the other
+//! Claude and what is to be started. Only its clear yes lets it through. A message is only for the other owner: no Claude reads it.
+//! An approved request runs in a chat the owner has open, with what is allowed there, or starts a new conversation that asks before
+//! each change: the owner says which.
 //! The connection to the other PC is in `line`. To try it all there is a practice partner in here.
 
 pub mod deal;
@@ -251,8 +252,6 @@ fn whole(text: &str, agreed: &[String]) -> String {
 /// Something of the owner that leaves once it is checked.
 #[derive(Debug, Clone, PartialEq)]
 enum Out {
-    /// For the other owner to read, and nothing else.
-    Say(String),
     Ask(String),
     Conditions(Key, u32, String),
     Accept(Key, u32),
@@ -270,7 +269,7 @@ enum What {
 impl What {
     fn of(&self) -> Option<Key> {
         match self {
-            What::Send(Out::Ask(_) | Out::Say(_)) => None,
+            What::Send(Out::Ask(_)) => None,
             What::Explain(key, _) | What::Start(key, _) => Some(*key),
             What::Send(
                 Out::Conditions(key, ..) | Out::Accept(key, _) | Out::Change(key, ..) | Out::Result(key, ..),
@@ -970,7 +969,6 @@ impl Secure {
             What::Send(Out::Ask(text)) => {
                 fits(text, MOST).filter(|_| self.side == Side::Practice || self.side == Side::Person && self.there)
             }
-            What::Send(Out::Say(text)) => fits(text, MOST).filter(|_| self.can_say().is_ok()),
             What::Send(Out::Change(key, rev, text)) => {
                 let d = here(key, rev)?;
                 fits(text, MOST).filter(|t| *t != d.text).map(|t| whole(&t, &d.agreed))
@@ -990,6 +988,18 @@ impl Secure {
                 let all: Vec<_> = d.agreed.iter().chain(&d.open).cloned().collect();
                 Some(whole(&d.text, &all))
             }
+        }
+    }
+
+    /// For the other owner to read, and nothing else, so no Claude checks it. What `private` finds still does not leave.
+    fn say(&mut self, text: &str) {
+        if self.can_say().is_err() || self.problem(text, MOST).is_some() {
+            return;
+        }
+        if let Some(wire) = self.deals.say(&clean(text).0) {
+            self.note = None;
+            self.draft.clear();
+            self.tell(wire);
         }
     }
 
@@ -1048,7 +1058,7 @@ impl Secure {
 
     fn note_of(&mut self, what: &What, note: Option<(&'static str, String)>) {
         match what {
-            What::Send(Out::Ask(_) | Out::Say(_)) => self.note = note,
+            What::Send(Out::Ask(_)) => self.note = note,
             What::Explain(key, rev) | What::Start(key, rev) => self.desk(*key, *rev).note = note,
             What::Send(
                 Out::Conditions(key, rev, _)
@@ -1083,7 +1093,6 @@ impl Secure {
         }
         let wire = match job.what {
             What::Send(Out::Ask(text)) => self.deals.ask(&text).inspect(|_| self.draft.clear()),
-            What::Send(Out::Say(text)) => self.deals.say(&text).inspect(|_| self.draft.clear()),
             What::Send(Out::Conditions(key, rev, text)) => self.deals.conditions(key.1, rev, &text),
             What::Send(Out::Accept(key, rev)) => self.deals.accept(key.1, rev),
             What::Send(Out::Change(key, rev, text)) => self.deals.change(key.1, rev, &text),
@@ -1239,6 +1248,7 @@ impl Secure {
             });
         });
         match clicked {
+            Some(Click::Say(text)) => self.say(&text),
             Some(Click::Give(what)) => self.give(what, exe),
             Some(Click::Stop(key)) => self.stop(key),
             Some(Click::Deny(key, rev)) => {
@@ -2027,7 +2037,7 @@ impl Secure {
                 if say || ask {
                     self.want_focus = true;
                     let text = self.draft.clone();
-                    *clicked = Some(Click::Give(What::Send(if ask { Out::Ask(text) } else { Out::Say(text) })));
+                    *clicked = Some(if ask { Click::Give(What::Send(Out::Ask(text))) } else { Click::Say(text) });
                 }
                 take_out(ui, &mut self.draft, &self.never);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| match problem.filter(|_| !empty) {
@@ -2035,7 +2045,7 @@ impl Secure {
                     None if !says && !away => {
                         ui.label(small("Their app is older, so everything goes as a request for their Claude."))
                     }
-                    None => ui.label(small("Your Claude checks it first, for secrets and tricks.")),
+                    None => ui.label(small("Your Claude checks requests first, not messages.")),
                 });
             });
         });
@@ -2068,6 +2078,7 @@ fn same_code(code: &str, typed: &str) -> bool {
 }
 
 enum Click {
+    Say(String),
     Give(What),
     Stop(Option<Key>),
     Deny(Key, u32),
@@ -2320,6 +2331,22 @@ mod tests {
         said(&mut s, ask(" hel\u{200b}lo "), "VERDICT: OK\nFine.");
         assert_eq!(s.deals.all[0].text, "hello");
         assert_eq!(s.partner.deals.all[0].text, "hello");
+    }
+
+    #[test]
+    fn a_message_leaves_without_a_claude_but_not_with_something_private_in_it() {
+        let mut s = secure();
+        s.connected();
+        s.draft = "my token = abc".into();
+        s.say("my token = abc");
+        s.say(&"x".repeat(MOST + 1));
+        assert!(s.outbox.is_empty() && !s.draft.is_empty());
+        s.say(" hel\u{200b}lo ");
+        assert!(s.jobs.is_empty() && s.draft.is_empty());
+        assert!(matches!(&s.outbox.front().unwrap().1, Wire::Say { text, .. } if text == "hello"));
+        s.there = false;
+        s.say("are you there?");
+        assert_eq!(s.outbox.len(), 1);
     }
 
     #[test]

@@ -73,6 +73,8 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   said yes. Then a new secret is kept with DPAPI (`secure.bin`), and the invitation is worth nothing.
 - A locked Claude checks each text before it leaves, and the whole request again before it starts. Only `VERDICT: OK` as the first line lets it through; what was
   stopped is not asked again. It can be wrong, so it is not the only protection.
+  Taste and tone are not its business: jokes, teasing and rude words between the two owners go through. A trick dressed up as a joke and a serious threat
+  are still stopped (`CHECK`).
 - An approved request starts a new conversation, in the folder "Secure Chat" or in an open project the owner picks (none with admin rights). It asks before each
   change with Auto-Run off, whatever that project allows: mode `default`, no allow rules, and ask rules for every tool that changes or sends something
   (`settings::ASKED`, `Choices::for_another`). The project's own settings stay. The conversation is remembered by its session id (`for-others.json`), so it

@@ -9705,6 +9705,7 @@ fn secure_chat_is_a_tab_at_the_top_that_the_owner_switches_on() {
         field(&mut w, &code);
         click(&mut w, "Connect");
         click(&mut w, "The numbers are the same");
+        w.state_mut().secure.quiet();
         let ask = |id, text: &str| Wire::Ask { id, rev: 1, text: text.into(), agreed: Vec::new() };
         w.state_mut().secure.deals.take(ask(71, "see [this](https://example.com)")).unwrap();
         w.run_steps(4);

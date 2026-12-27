@@ -95,6 +95,21 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   result"; the locked Claude checks it too. **Or by itself** (`send_results`): with the tick "Send the result back by itself" above "Approve", off at first, for requests
   approved from then on. The locked Claude is told that the owner has not read it and is stricter (`UNREAD`). What it stops, what `private` finds and what the owner
   changed waits for the owner as before. The Claude that writes it knows too that nobody reads it first (`order`). Ending the chat switches it off. Once for each request, and only to an app that says it can take one (`hello`, `"can": ["result"]`).
+- **Files** go with a message or a result (`secure/files.rs` what may go, `secure/transfer.rs` the way). Each set leaves only by a click of its owner, never by itself, also
+  with the tick above. At most 20 files and 500 MB. Pictures, sounds, videos, 3D models, txt, md, json, csv, `.blend`, `.uasset` and zip; no programs, scripts, svg, rar, 7z.
+  Both ends look at each file: a plain name, first bytes that fit the ending, text that is text. A zip is looked through as a whole: nothing encrypted, no zip in a
+  zip, no paths out of it, no links, no hidden folders, nothing between or behind its files, not more than 1 GB unpacked. No `CLAUDE.md` or `AGENTS.md`: a Claude would follow them.
+  Text (in a zip too) is searched for private things as a request is. What is sent is a copy the app made and checked. The other side is told name, size and SHA-256,
+  asks for the pieces itself (`want`, `part`, `have`; at most 96 KB each and 4 ahead, so messages still get through) and goes on after a broken line or a restart. Files
+  of a result come by themselves to the one who asked, files of a message after a click. They get the mark Windows gives to downloads. The app never opens or unpacks one.
+- **Nobody can ask for files that are there already** (wish of OmicronVega). The locked Claude stops such a request at both ends. Each approved request gets a folder of its own, and
+  only files straight in it that were written after it began can go (`made_since`). Only to an app that says it takes files (`hello`, `"can": ["files"]`).
+- **A Claude can write a request for new assets** (`request_in`), if its owner has switched that on in "Options" (off at first). It ends a message with `REQUEST FOR THE OTHER CLAUDE`; what is
+  below it waits on the page as a draft. The owner can change it and sends it, it is checked like every request, and the other owner approves it. A conversation that does a
+  task of the other person can't write one, and an open chat not while it works on one. The result goes to the chat that asked only by a click, after the locked
+  Claude has looked for orders in it (`COMES`), and as data (`came_back`).
+- **What this does not find:** a file that was there before and is saved anew on purpose; what is hidden well inside a picture, a sound or a model; names of folders inside
+  binary files such as `.blend` or `.fbx`. The page tells the owner to look at the files first.
 - Open requests and the last 50 finished ones are kept encrypted in `secure.bin`, so a restart or an update is like a broken line.
 - The chat stays until one of the owners disconnects: after a restart or a broken line the apps find each other again by themselves. The page opens again if it
   was open, and what was written but not sent is kept in `secure.bin` too.
@@ -104,5 +119,5 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
 **Seen:** two copies of the app on one PC, from the invitation to "Allow Write?". Tests: broken line, restarted app, wrong invitation, one in between.
 The real Claude (2.1.358, Haiku) in a project with `bypassPermissions` and allow rules asked before `Write` and before an MCP tool, and again before `Write`
 after the conversation was resumed.
-**Not seen yet:** two homes. **Not built:** a process of its own for the network. Results never go back by themselves, on purpose.
+**Not seen yet:** two homes. **Not built:** a process of its own for the network. Files between two homes have not been seen either.
 **It does not help** if a PC is already taken over, or if the owners skip the comparison by voice.

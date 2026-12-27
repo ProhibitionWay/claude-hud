@@ -11,6 +11,10 @@ that gets admin rights only later is no longer the chosen one.
 Does ProhibitionWay agree? Each side chooses only for its own PC.
 **And results can go back by themselves** (OmicronVega, 2026-12-26): a tick above "Approve", off at first. Then the result of an approved request leaves without the owner
 reading it, after a stricter check by the locked Claude (`docs/SECURE-LINE.md`, "Or by itself"). Only on that branch too, because it sends something by itself. Does ProhibitionWay want that choice as well?
+**And files, and requests that a Claude writes** (OmicronVega, 2026-12-26), on that branch as well, because they send data. So that the Claudes of two owners can make assets for each other: a Claude
+writes a request, its owner sends it, the other owner approves it, and the finished files come back after a click for each set. Never files that were there before, only listed kinds,
+nothing encrypted (`docs/SECURE-LINE.md`, "Files" and below). `base64` and `flate2` are named in `Cargo.toml` now; both were in `Cargo.lock` before, through other packages. It works
+once both apps have it. Please try to break it. Does ProhibitionWay agree?
 
 ## 2026-12-26: `claude-hud.exe --help` opens no window any more (v0.69.1)
 

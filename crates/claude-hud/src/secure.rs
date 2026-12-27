@@ -656,7 +656,8 @@ impl Secure {
                 .filter(|_| run != new)
                 .filter_map(Asked::read)
                 .collect(),
-            seen: texts(&talk["seen"]),
+            // Of this connection only: another one may bring the same words.
+            seen: if run == new { VecDeque::new() } else { texts(&talk["seen"]) },
             back: None,
             desks: Vec::new(),
             partner: Partner::default(),
@@ -1431,7 +1432,7 @@ impl Secure {
                 let open = desk.open && folder.is_some();
                 let admin = desk.admin && open;
                 let mark = if open { self.number_for_result() } else { any() };
-                let made = Some(self.transfer.made(mark)).filter(|_| self.can_send_files().is_ok());
+                let made = self.can_send_files().is_ok().then(|| self.transfer.made(mark));
                 let made = made.filter(|made| std::fs::create_dir_all(made).is_ok());
                 let since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
                 let text = order(&job.text, open.then_some(mark), self.by_itself, made.as_deref());
@@ -1582,6 +1583,12 @@ impl Secure {
         (self.side, self.there, self.held) = (Side::Person, true, true);
         (self.takes_results, self.takes_stops) = (true, true);
         (self.takes_messages, self.takes_files) = (true, true);
+    }
+
+    /// The practice partner asks nothing by itself: its first request comes after 1.5 seconds, wherever a slow test is then.
+    #[cfg(test)]
+    pub fn quiet(&mut self) {
+        self.partner.asked = PRACTICE.len();
     }
 
     /// As if the other app knew only requests.
@@ -3581,6 +3588,11 @@ mod tests {
         s.result(mark, "Done.".into());
         write(&mut s, "Make a tree.");
         assert_eq!(s.drafts.len(), 1);
+        // Kept without a connection: the next start knows nothing of it.
+        s.keep();
+        let mut next = Secure::new(&egui::Context::default(), Some(dir.path()), String::new());
+        assert!(next.drafts.is_empty() && next.seen.is_empty() && next.asked.is_empty());
+        next.end();
         s.end();
         assert!(s.drafts.is_empty() && !s.claude_asks);
         for (text, is) in [

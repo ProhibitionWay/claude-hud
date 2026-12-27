@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-27: conversations go on sooner after the 5-hour limit (v0.72.1)
+
+What the usage limit stopped goes on 10 seconds after the reset instead of a minute. If the limit still holds at that moment, the app tries again after 30 seconds, then 1, 2,
+4 and 5 minutes; before, such a conversation stood still until its owner wrote. Asked for by OmicronVega, nothing to choose (`autorun.rs`, `docs/AUTORUN.md`).
+
 ## 2026-12-27: a strong sign when a Play-Test starts (v0.72.0)
 
 When a Claude opens a game for its owner to try, a large notice with the project's name stands on top of all windows, the taskbar button flashes and a sound plays.

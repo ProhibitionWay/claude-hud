@@ -4285,6 +4285,35 @@ fn what_the_usage_limit_stopped_goes_on_after_the_reset() {
         chat.busy = false;
         assert_eq!(chat.after_reset(), None, "once");
     }
+    // Soon after the reset, not a minute later.
+    let mut chat = auto(Mode::Compact);
+    happens(&mut chat, &used_up(now + 100));
+    happens(&mut chat, &failed);
+    assert!(chat.auto.waits().unwrap() <= Duration::from_secs(115), "{:?}", chat.auto.waits());
+    // The limit still holds: tried again a few times, further and further apart, also by a keeper. Then the owner is needed.
+    let mut chat = auto(Mode::Compact);
+    happens(&mut chat, &used_up(now - 2));
+    let mut last = Duration::ZERO;
+    for _ in 0..5 {
+        assert_eq!(happens(&mut chat, &failed), None);
+        chat.auto = Auto::read(&chat.auto.written());
+        let wait = chat.auto.waits().expect("tried again");
+        assert!(wait > last && !chat.auto.needs(), "{wait:?} after {last:?}");
+        last = wait;
+        chat.auto.later();
+        assert!(matches!(chat.after_reset(), Some(Do::Send(_))));
+    }
+    happens(&mut chat, &failed);
+    assert!(chat.auto.waits().is_none() && chat.auto.needs());
+    // It worked in between: the next failure counts from the start.
+    reply(&mut chat, 1000, false, "Goes on.");
+    happens(&mut chat, &failed);
+    assert!(chat.auto.waits().is_some_and(|w| w <= Duration::from_secs(30)));
+    // Long after the reset it has another cause.
+    let mut chat = auto(Mode::Compact);
+    happens(&mut chat, &used_up(now - 1000));
+    happens(&mut chat, &failed);
+    assert_eq!(chat.auto.waits(), None);
     // The owner was faster, the owner stopped it, another error, the limit of the week, no auto mode: nothing by itself.
     let mut chat = Chat::default();
     happens(&mut chat, &used_up(now + 60));

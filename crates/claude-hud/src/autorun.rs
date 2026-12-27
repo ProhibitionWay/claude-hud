@@ -19,8 +19,12 @@ const NUDGE: Duration = Duration::from_secs(600);
 const EMPTY_ROUNDS: u8 = 3;
 /// After the usage limit resets, in seconds: it starts so much later, and only if the reset is not further away than this. The
 /// 5-hour limit is meant; one for the week leaves the owner time to think again.
-const AFTER_RESET: u64 = 60;
+const AFTER_RESET: u64 = 10;
 const FARTHEST_RESET: u64 = 6 * 3600;
+/// The limit can still hold a little after its reset. Then it is tried again after so many seconds, one after the other, and a failure
+/// later than `STILL_HOLDS` after the reset has another cause.
+const TRY_AGAIN: [u64; 5] = [30, 60, 120, 240, 300];
+const STILL_HOLDS: u64 = 15 * 60;
 /// The last line of a reply that ends or pauses the work.
 const DONE: &str = "AUTO-RUN DONE";
 const WAITING: &str = "AUTO-RUN WAITING";
@@ -404,6 +408,8 @@ pub struct Auto {
     reset: Option<u64>,
     /// It goes on by itself then.
     resume_at: Option<u64>,
+    /// So often it failed again right after the reset.
+    tries: u8,
     /// Went on after a reset, and what was stopped is not finished yet: questions that can wait do. With the commands that ran
     /// already then, such as a server: only what Claude started since is part of the job.
     returned: Option<Vec<String>>,
@@ -463,6 +469,7 @@ impl Default for Auto {
             nudged: None,
             reset: None,
             resume_at: None,
+            tries: 0,
             returned: None,
             reopened: false,
         }
@@ -509,7 +516,7 @@ impl Auto {
         });
         // One `json!` can't hold more.
         let away = json!({"park": self.park.written(), "short_rounds": self.short_rounds, "kept_back": self.kept_back, "sent_on": self.sent_on, "meanwhile": self.meanwhile, "rests": self.rests,
-            "asking": self.asking, "when_idle": self.when_idle});
+            "asking": self.asking, "when_idle": self.when_idle, "tries": self.tries});
         if let (Some(all), Value::Object(away)) = (all.as_object_mut(), away) {
             all.extend(away);
         }
@@ -571,6 +578,7 @@ impl Auto {
             window: v["window"].as_u64(),
             reset: v["reset"].as_u64(),
             resume_at: v["resume_at"].as_u64(),
+            tries: small("tries").unwrap_or_default(),
             returned: v["returned"]
                 .as_array()
                 .map(|all| all.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect()),
@@ -847,7 +855,7 @@ impl Auto {
         self.empty_rounds = 0;
         self.sent_back = false;
         self.refused = false;
-        self.resume_at = None;
+        (self.resume_at, self.tries) = (None, 0);
         self.returned = None;
         self.reopened = false;
         (self.look_at, self.looks, self.looking) = (None, 0, false);
@@ -1019,15 +1027,23 @@ impl Auto {
                 // The owner knows of a turn they stopped.
                 self.needs = *moment == Moment::Failed;
                 let now = seconds();
-                let reset = self.reset.filter(|r| (now..now + FARTHEST_RESET).contains(r));
-                if let Some(reset) = reset.filter(|_| *moment == Moment::Failed && self.mode != Mode::Off) {
+                let reset = self.reset.filter(|_| *moment == Moment::Failed && self.mode != Mode::Off);
+                if let Some(reset) = reset.filter(|r| (now..now + FARTHEST_RESET).contains(r)) {
+                    self.tries = 0;
                     self.resume_at = Some(reset + AFTER_RESET);
                     let wait = time(Duration::from_secs(reset + AFTER_RESET - now));
                     return hold(&format!("It goes on by itself once the usage limit has reset, in {wait}."));
                 }
+                let again = TRY_AGAIN.get(usize::from(self.tries));
+                if let Some(pause) = again.filter(|_| reset.is_some_and(|r| (r..r + STILL_HOLDS).contains(&now))) {
+                    self.tries += 1;
+                    self.resume_at = Some(now + pause);
+                    return hold(&format!("The usage limit still holds. It is tried again in {pause} seconds."));
+                }
                 None
             }
             Moment::Ended(text) => {
+                self.tries = 0;
                 let looked = std::mem::take(&mut self.looking);
                 let step = self.ended(text, tasks, plan_used_up, looked);
                 self.plan_look(text, tasks, looked, step.is_none() && !plan_used_up);

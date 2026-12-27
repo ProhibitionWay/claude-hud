@@ -27,8 +27,8 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 3. **Built, in `main` since v0.23.0:**
    - Mode, "Get it done" and the limit come from the settings of the project (owner, 2026-12-23), so `auto.json` was left out in the merge.
    - An Auto-Run conversation that is opened again, was stopped or paused shows **Continue** next to Send and does nothing before.
-   - A conversation the usage limit stopped goes on one minute after the reset, in every mode but Off. Finished ones, and Auto-Run ones
-     that wait for an answer, do not. A reset more than 6 hours away (the limit of the week) is left to the owner.
+   - A conversation the usage limit stopped goes on 10 seconds after the reset (a minute until v0.72.0), in every mode but Off. If the limit
+     still holds then, it is tried again after 30 s, 1, 2, 4 and 5 min (`TRY_AGAIN`). Finished ones, and Auto-Run ones that wait for an answer, do not go on. A reset more than 6 hours away (the limit of the week) is left to the owner.
    - The tab: a yellow ring until the reset; its hover text names the mode, how full it is, or what it waits for.
    - The cross of the app: since `docs/KEEPER.md` the conversations go on without the window (a setting), so it asks only if a `!command` runs.
 

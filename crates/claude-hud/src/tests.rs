@@ -1696,8 +1696,10 @@ fn sounds_claude_sends_stand_in_the_panel_and_can_be_played_stopped_and_played_a
             w.get_by_label(label).click();
             w.run_steps(6);
         };
+        let below = place(&w, long);
         press(&mut w, "Play Laser_short");
         assert!(w.query_by_label("Play Laser_short").is_none());
+        assert_eq!(place(&w, long), below, "{look:?}: two buttons move nothing");
         press(&mut w, "Stop Laser_short");
         assert_eq!(PLAYS.take(), Some(Playing::Over));
         PLAYS.set(Some(Playing::Over));
@@ -1711,7 +1713,7 @@ fn sounds_claude_sends_stand_in_the_panel_and_can_be_played_stopped_and_played_a
         assert!(w.query_by_label("Stop Laser_short").is_none());
         // One that is gone can't be, nor one that Windows does not know.
         press(&mut w, "Play gone");
-        assert_eq!(PLAYED.take(), [two.clone()], "{look:?}");
+        assert_eq!(PLAYED.take(), std::slice::from_ref(&two), "{look:?}");
         PLAYS.set(Some(Playing::Failed("no".into())));
         w.run_steps(3);
         w.get_by_label(&format!("Play {long}"));
@@ -5917,7 +5919,8 @@ fn auto_run_goes_on_by_itself_after_a_new_version_but_only_where_it_was_at_work(
         if goes_on {
             wait(&mut w, |a| !answers(&a.chat).is_empty());
             let told = notes(&w.state().chat).iter().filter(|n| n.starts_with("The app went over")).count();
-            assert_eq!((told, w.state().chat.auto.stands()), (1, false), "{what}");
+            // Not `stands`: this Claude does nothing, so after three rounds it is paused, and rightly.
+            assert_eq!((told, w.state().chat.auto.reopened), (1, false), "{what}");
         } else {
             let until = Instant::now() + Duration::from_millis(1200);
             while Instant::now() < until {

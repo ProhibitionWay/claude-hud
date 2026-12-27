@@ -368,10 +368,12 @@ impl Cache {
         let wide = buttons.len() as f32 * (size.x + gap) - gap;
         let mut left = inside.center_bottom() - egui::vec2(wide / 2.0, size.y);
         let mut clicked = None;
+        // They take no room in the column: else those below would move with the number of buttons.
+        let mut over = ui.new_child(egui::UiBuilder::new().max_rect(place));
         for (sign, label, about, plays) in buttons {
             let on = there || !plays;
             let button = egui::Button::new(RichText::new(sign).color(theme::accent()));
-            let r = ui.push_id(sign, |ui| {
+            let r = over.push_id(sign, |ui| {
                 let own = egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(left, size));
                 ui.scope_builder(own, |ui| {
                     ui.spacing_mut().button_padding = egui::Vec2::ZERO;

@@ -71,12 +71,13 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
 - `Noise_XKpsk0_25519_ChaChaPoly_SHA256`: the first message can be read only with that secret, so a stranger gets no answer. That the port is open can be seen.
 - Then a number of 12 digits, from both ends, compared by voice. Somebody with a stolen invitation makes two different numbers. Nothing counts before both owners
   said yes. Then a new secret is kept with DPAPI (`secure.bin`), and the invitation is worth nothing.
-- A locked Claude checks each text before it leaves, and the whole request again before it starts. Only `VERDICT: OK` as the first line lets it through; what was
+- A locked Claude checks each request, its conditions and its result before they leave, and the whole request again before it starts. Only `VERDICT: OK` as the first line lets it through; what was
   stopped is not asked again. It can be wrong, so it is not the only protection.
   Taste and tone are not its business: jokes, teasing and rude words between the two owners go through. A trick dressed up as a joke and a serious threat
   are still stopped (`CHECK`).
 - **A message is no request.** Enter sends a message (`Wire::Say`, `State::Said`): the other owner reads it, there is nothing to approve, and no Claude with tools
-  ever gets it. "Ask their Claude" sends a request. Both are checked before they leave. Only an app that knows the word gets a message (`"can"` has `"say"`); to an
+  ever gets it. "Ask their Claude" sends a request. A message leaves at once: no Claude checks it (wish of OmicronVega), only
+  the list of private things (`private`), without a Claude. A request is checked as ever. Only an app that knows the word gets a message (`"can"` has `"say"`); to an
   older one everything goes as a request, as before, and the page says so.
 - **The one thing that goes back without a click:** if the owner approved a request and the locked Claude stopped it, the sender is told so with the reason
   (`tell_stopped`). That Claude has read only the request and its conditions, which the sender knows; what `private` finds is taken out, at most 2 KB. The request

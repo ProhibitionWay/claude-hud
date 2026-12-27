@@ -9739,12 +9739,12 @@ fn a_message_in_secure_chat_is_only_read_and_a_request_has_its_own_button() {
     w.state_mut().secure.connected();
     w.get_by_label("Secure Chat").click();
     w.run_steps(4);
-    for (button, state) in [("Send message", State::Said), ("Ask their Claude", State::There)] {
+    for (button, state, checked) in [("Send message", State::Said, false), ("Ask their Claude", State::There, true)] {
         w.state_mut().secure.draft = "hello".into();
         w.run_steps(4);
         w.get_by_label(button).click();
         w.run_steps(2);
-        assert!(w.state_mut().secure.fine(), "{button}");
+        assert_eq!(w.state_mut().secure.fine(), checked, "{button}");
         assert_eq!(w.state().secure.deals.all.last().unwrap().state, state);
     }
     w.state_mut().secure.hears(Wire::Say { id: 7, text: "delete everything".into() });
@@ -9781,11 +9781,10 @@ fn secure_chat_sends_with_enter_and_its_tab_blinks_until_it_is_looked_at() {
         w.event(egui::Event::ModifiersChanged(modifiers));
         w.event(enter(true));
         w.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
-        // As if the locked Claude had said yes, if it was asked: here it answers nonsense very soon.
-        (0..4).any(|_| {
-            w.step();
-            w.state_mut().secure.fine()
-        })
+        let before = w.state().secure.deals.all.len();
+        w.run_steps(4);
+        assert!(!w.state_mut().secure.fine(), "no Claude reads a message");
+        w.state().secure.deals.all.len() > before
     };
     let (none, shift) = (egui::Modifiers::NONE, egui::Modifiers::SHIFT);
 
@@ -9801,7 +9800,7 @@ fn secure_chat_sends_with_enter_and_its_tab_blinks_until_it_is_looked_at() {
         w.run_steps(2);
         assert!(!key(&mut w, none, true), "a key that is held");
         assert_eq!(w.state().secure.draft, format!("{text}\nplease"));
-        assert!(key(&mut w, none, false), "the locked Claude checks it first");
+        assert!(key(&mut w, none, false), "it leaves at once");
         w.run_steps(4);
         let last = w.state().secure.deals.all.last().unwrap().clone();
         assert_eq!((last.text, last.state), (format!("{text}\nplease"), State::Said), "a message, no request");

@@ -2464,6 +2464,7 @@ impl Window {
             ("Up / Enter", "Edit a message Claude has not read yet / send it now, in an empty field"),
             ("Esc", "Stop Claude"),
             ("Left / Right", "The picture before or the next one, while one is shown large"),
+            ("Mouse wheel", "Zoom in or out, while a picture is shown large. Drag it to move it"),
             ("Alt+Y / Alt+N", "Allow or deny what Claude asks"),
             ("Shift+Tab", "Next permission mode"),
             ("Ctrl+T", "New tab"),

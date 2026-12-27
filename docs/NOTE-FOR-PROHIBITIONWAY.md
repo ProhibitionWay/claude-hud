@@ -1,20 +1,23 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
-## 2026-12-26: a question before it goes to `main`: requests in an open chat
+## 2026-12-26: Secure Chat: files, requests in an open chat, results by themselves (v0.70.0)
 
-OmicronVega wants to choose one of the open chats for a request, and that one stays for the next requests until its tab is closed or Secure Chat ends. It is built,
-on the branch `feature/secure-chat-open-chat`, and **not in `main`, because it touches permissions**: such a request runs with what the owner allows in that chat.
-Where that is everything, Claude does not ask before a change. What still protects: the owner's "Approve" with the warning above it, the locked Claude (told to be
-strict there), and the result leaves only by a click. The strict conversation stays as the other choice.
-**A chat with admin rights can be chosen too** (OmicronVega, 2026-12-26), apart from the others and with a red warning. A new conversation never gets them, and a chat
-that gets admin rights only later is no longer the chosen one.
-Does ProhibitionWay agree? Each side chooses only for its own PC.
-**And results can go back by themselves** (OmicronVega, 2026-12-26): a tick above "Approve", off at first. Then the result of an approved request leaves without the owner
-reading it, after a stricter check by the locked Claude (`docs/SECURE-LINE.md`, "Or by itself"). Only on that branch too, because it sends something by itself. Does ProhibitionWay want that choice as well?
-**And files, and requests that a Claude writes** (OmicronVega, 2026-12-26), on that branch as well, because they send data. So that the Claudes of two owners can make assets for each other: a Claude
-writes a request, its owner sends it, the other owner approves it, and the finished files come back after a click for each set. Never files that were there before, only listed kinds,
-nothing encrypted (`docs/SECURE-LINE.md`, "Files" and below). `base64` and `flate2` are named in `Cargo.toml` now; both were in `Cargo.lock` before, through other packages. It works
-once both apps have it. Please try to break it. Does ProhibitionWay agree?
+**Released before ProhibitionWay's yes, on OmicronVega's word.** By `docs/COLLABORATING.md` this needed the question first, because it touches permissions and sends data.
+So please show ProhibitionWay the three points below soon. A no to one of them: write it into `docs/NOTE-FOR-OMICRONVEGA.md`, and it comes out again with the next version.
+Each side chooses only for its own PC.
+
+1. **A request can run in one of the open chats**, which stays the place for the next requests until its tab is closed or Secure Chat ends. It runs with what the owner
+   allows in that chat; where that is everything, Claude does not ask before a change. What protects: the owner's "Approve" with the warning above it, and the locked
+   Claude (told to be strict there). The strict conversation stays as the other choice. A chat with admin rights can be chosen too, apart from the others and with a
+   red warning. A new conversation never gets them, and a chat that gets admin rights only later is no longer the chosen one.
+2. **Results can go back by themselves:** a tick above "Approve", off at first. Then the result of an approved request leaves without the owner reading it, after a
+   stricter check by the locked Claude (`docs/SECURE-LINE.md`, "Or by itself").
+3. **Files, and requests that a Claude writes** (the second is a tick in the options, off at first), so that the Claudes of two owners can make assets for each other: a
+   Claude writes a request, its owner sends it, the other owner approves it, and the finished files come back after a click for each set. Never files that were there
+   before, only listed kinds, nothing encrypted (`docs/SECURE-LINE.md`, "Files" and below). `base64` and `flate2` are named in `Cargo.toml` now; both were in `Cargo.lock`
+   before, through other packages.
+
+"Add files" is grey until both apps have this version. Tested between two apps on one PC, not yet between two homes. Please try to break it.
 
 ## 2026-12-26: `claude-hud.exe --help` opens no window any more (v0.69.1)
 

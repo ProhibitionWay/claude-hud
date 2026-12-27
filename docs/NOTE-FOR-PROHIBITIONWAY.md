@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: the queue knows whose `cargo test` it is (v0.71.3)
+
+A project that names `cargo test` under "Tests and builds" could be shown as at work, and hold the others up, because of a `cargo test` in another folder. Now the
+folder the program runs in decides (`folder_of` in `job.rs`, only read for programs that a project names). Nothing to choose.
+
 ## 2026-12-26: "View" beside each file in Secure Chat (v0.71.2)
 
 A click opens the file in the program Windows uses for it, before it is sent and after it came. Before sending it is a copy, so nothing changed there leaves. A `.blend`,

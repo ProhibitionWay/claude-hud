@@ -515,13 +515,16 @@ fn owned(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Vec<(
         };
         let shell = SHELL.is_match(&p.name);
         let folder = owner(&p.line);
-        // Many projects have a `cargo test`: without a folder in it, it is that of a project that has just started something.
+        // Many projects have a `cargo test`: without a folder in it, it is that of the project whose folder it runs in. If that is
+        // not known, that of one that has just started something.
+        let within = p.folder.as_deref().map(owner);
         let started = |project: &str| {
             let mut all = state["history"].as_array().into_iter().flatten();
             all.any(|h| h[0] == project && h[1].as_u64().is_some_and(|at| at <= p.born + 2 && p.born <= at + SOON))
         };
+        let fits = |project: &String| within.as_ref().map_or_else(|| started(project), |w| w.as_ref() == Some(project));
         let own = projects.iter().filter(|a| a.1.counts(&p.name, rest) && !a.1.never(&p.name));
-        let own: Vec<_> = own.filter(|a| folder.is_some() || a.1.names_alone(&p.name) || started(a.0)).collect();
+        let own: Vec<_> = own.filter(|a| folder.is_some() || a.1.names_alone(&p.name) || fits(a.0)).collect();
         let counts = if ENGINE.is_match(&p.name) {
             HEAVY.is_match(&p.line) || PLAYS.is_match(&p.line) && !COMMANDLET.is_match(&p.line)
         } else if BUILDER.is_match(&p.name) || p.name.eq_ignore_ascii_case("dotnet.exe") && BUILDER.is_match(&p.line) {
@@ -559,7 +562,7 @@ fn owned(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Vec<(
             let near = all.filter(|h| h[1].as_u64().is_some_and(|at| at <= p.born + 2 && p.born <= at + SOON));
             near.max_by_key(|h| h[1].as_u64()).and_then(|h| h[0].as_str().map(str::to_owned))
         };
-        let whose = whose.or(folder).or_else(only).or_else(before).unwrap_or_else(|| OTHER.into());
+        let whose = whose.or(folder).or_else(only).or(within.flatten()).or_else(before).unwrap_or_else(|| OTHER.into());
         found.push((whose, Work { what, since: p.born, kind }, p.pid));
     }
     found
@@ -594,7 +597,15 @@ fn candidates(state: &Value) -> Vec<Program> {
             || also.iter().any(|a| a.names(name))
     };
     // The tests must not depend on what this PC does right now.
-    if cfg!(test) { Vec::new() } else { claude_link::programs(counts) }
+    if cfg!(test) {
+        return Vec::new();
+    }
+    let mut all = claude_link::programs(counts);
+    // Only of those that somebody names: it is read from the program itself.
+    for p in all.iter_mut().filter(|p| also.iter().any(|a| a.names(&p.name))) {
+        p.folder = claude_link::folder_of(p.pid);
+    }
+    all
 }
 
 /// Keeps how long the runs take. A run is what a project started last, or a program nobody told of; it ends when nothing of it is seen.

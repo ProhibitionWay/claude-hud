@@ -619,11 +619,23 @@ fn a_command_that_many_projects_have_is_only_that_of_one_that_just_started_somet
     let now = 10_000_000;
     let state = json!({"projects": {A: {"also": "host, cargo test"}, B: {"also": ""}}, "history": [[A, now - 5000], [B, now - 100]]});
     let is = |name: &str, line: &str, born: u64| {
-        busy(&state, &[Program { pid: 1, name: name.into(), line: line.into(), born }], now, 0).into_keys().next()
+        busy(&state, &[Program { pid: 1, name: name.into(), line: line.into(), born, folder: None }], now, 0)
+            .into_keys()
+            .next()
     };
     assert_eq!(is("host.exe", "target\\debug\\host.exe", now - 50).as_deref(), Some(A), "nobody else has that");
     assert_eq!(is("cargo.exe", "cargo.exe test", now - 50), None, "that of another project, which does not take part");
     assert_eq!(is("cargo.exe", "cargo.exe test", now - 4990).as_deref(), Some(A));
+    // The folder it runs in tells it for certain, whoever started something before.
+    let runs_in = |name: &str, folder: &str, born: u64| {
+        let p = Program { pid: 1, name: name.into(), line: format!("{name} test"), born, folder: Some(folder.into()) };
+        busy(&state, &[p], now, 0).into_keys().next()
+    };
+    assert_eq!(runs_in("cargo.exe", "C:\\One\\Game\\", now - 50).as_deref(), Some(A));
+    assert_eq!(runs_in("cargo.exe", "C:\\One\\Game\\tools", now - 50).as_deref(), Some(A));
+    assert_eq!(runs_in("cargo.exe", B, now - 4990), None, "right after a test of A, but in the folder of B");
+    assert_eq!(runs_in("cargo.exe", "D:\\else", now - 4990), None, "in no project's folder");
+    assert_eq!(runs_in("host.exe", "D:\\else", now - 50).as_deref(), Some(A), "nobody else has that");
 }
 
 #[test]
@@ -632,7 +644,7 @@ fn programs_belong_to_a_project() {
     let state = json!({"projects": {A: {"also": "Dedicated"}, B: {"also": ""}, "c:\\one": {"also": ""}}, "also": "cargo build",
         "started": {A: {"at": 1, "what": "check.ps1"}}, "history": [[A, now - 5000], [B, now - 100]]});
     let seen = |name: &str, line: &str, born: u64, untouched: u64| {
-        let all = [Program { pid: 1, name: name.into(), line: line.into(), born }];
+        let all = [Program { pid: 1, name: name.into(), line: line.into(), born, folder: None }];
         busy(&state, &all, now, untouched).into_keys().next()
     };
     let is = |name: &str, line: &str| seen(name, line, now - 50, 0);

@@ -7,8 +7,11 @@
 
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{io, mem::size_of, os::windows::io::AsRawHandle, ptr::null};
-use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
+use windows_sys::Wdk::System::Threading::{
+    NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
+};
 use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, UNICODE_STRING};
+use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
@@ -18,7 +21,7 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Threading::{
     GetProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-    PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject,
+    PROCESS_TERMINATE, PROCESS_VM_READ, TerminateProcess, WaitForSingleObject,
 };
 
 /// From 1601, where Windows counts from, to 1970, in seconds.
@@ -133,6 +136,8 @@ pub struct Program {
     pub line: String,
     /// When it was started, in seconds since 1970.
     pub born: u64,
+    /// The folder it runs in, if somebody asked for it with [`folder_of`].
+    pub folder: Option<String>,
 }
 
 /// The programs with a name that is wanted.
@@ -145,7 +150,8 @@ pub fn programs(wanted: impl Fn(&str) -> bool) -> Vec<Program> {
         let process = Process::look(e.th32ProcessID);
         let born = process.as_ref().and_then(|p| created(p.0)).unwrap_or_default();
         let line = process.and_then(|p| command_line(p.0)).unwrap_or_default();
-        Some(Program { pid: e.th32ProcessID, name, line, born: (born / 10_000_000).saturating_sub(EPOCH) })
+        let born = (born / 10_000_000).saturating_sub(EPOCH);
+        Some(Program { pid: e.th32ProcessID, name, line, born, folder: None })
     });
     all.collect()
 }
@@ -222,6 +228,47 @@ fn command_line(process: HANDLE) -> Option<String> {
         }
         buffer = vec![0; needed as usize / 8 + 64];
     }
+    None
+}
+
+/// The folder a program runs in. Windows has no question for that: it stands in the program's own memory, at the same place in every
+/// 64-bit Windows (`PEB`, its `ProcessParameters`, their `CurrentDirectory`). `None`: it may not be read, or it is gone.
+#[cfg(target_pointer_width = "64")]
+pub fn folder_of(pid: u32) -> Option<String> {
+    let process = Process::with(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, pid)?;
+    let read = |from: usize, to: &mut [u16]| {
+        let size = size_of_val(to);
+        let mut got = 0;
+        // SAFETY: `to` has room for `size` bytes, and any bits are a `u16`. A bad address only makes the call fail.
+        let ok = unsafe { ReadProcessMemory(process.0, from as *const _, to.as_mut_ptr().cast(), size, &mut got) } != 0;
+        (ok && got == size).then_some(())
+    };
+    let pointer = |from: usize| {
+        let mut p = [0_u16; 4];
+        read(from, &mut p)?;
+        Some(p.iter().rev().fold(0, |all, part| all << 16 | usize::from(*part))).filter(|p| *p != 0)
+    };
+    // `PROCESS_BASIC_INFORMATION`: the second of its six is the address of the `PEB`.
+    let mut about = [0_usize; 6];
+    let size = size_of_val(&about) as u32;
+    // SAFETY: the place is as large as we say.
+    let status = unsafe {
+        let to = about.as_mut_ptr().cast();
+        NtQueryInformationProcess(process.0, ProcessBasicInformation, to, size, std::ptr::null_mut())
+    };
+    if status < 0 || about[1] == 0 {
+        return None;
+    }
+    let folder = pointer(about[1] + 0x20)? + 0x38;
+    let mut length = [0_u16];
+    read(folder, &mut length)?;
+    let mut text = vec![0_u16; usize::from(length[0]) / 2];
+    read(pointer(folder + 8)?, &mut text)?;
+    Some(String::from_utf16_lossy(&text)).filter(|t| !t.is_empty())
+}
+
+#[cfg(not(target_pointer_width = "64"))]
+pub fn folder_of(_: u32) -> Option<String> {
     None
 }
 
@@ -350,6 +397,30 @@ impl Family {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_a_program_runs_in_is_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Größe 1");
+        std::fs::create_dir(&folder).unwrap();
+        let args = ["/c", "ping", "-n", "40", "127.0.0.1"];
+        let mut command = std::process::Command::new("cmd");
+        let mut child = command.args(args).current_dir(&folder).stdout(std::process::Stdio::null()).spawn().unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        let found = loop {
+            // In its first moments it may not have that memory yet.
+            match folder_of(child.id()) {
+                Some(found) => break found,
+                None => assert!(Instant::now() < until),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        end(&[child.id()], |_, _| false);
+        let _ = child.wait();
+        let same = |p: &std::path::Path| std::fs::canonicalize(p).unwrap();
+        assert_eq!(same(std::path::Path::new(&found)), same(&folder));
+        assert_eq!(folder_of(child.id()), None, "it is gone");
+    }
 
     #[test]
     fn a_program_is_ended_with_what_started_it() {

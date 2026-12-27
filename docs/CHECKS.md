@@ -20,9 +20,9 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
   `RunUAT`), cooking, compiling all Blueprints. Also inside scripts, which are read up to three deep. Project files are free.
 - **Other tools** are named in the settings, "Tests and builds": scripts, programs or the beginning of a command (`cargo build`,
   `run-tests.ps1`, `MyGame*`). With a minus before it: never counts. A program named in a project's own settings is that project's; one of a command that many have
-  (`cargo test`) only if its folder says so or that project started something in the 10 minutes before. A batch file that runs a named program counts too.
+  (`cargo test`) only if its command names the project's folder or it runs in it (`folder_of`); if that can't be read, if that project started something in the 10 minutes before. A batch file that runs a named program counts too.
 - **Also with `window_open`**, the tool for programs on the hidden desktop (`turns::given`): what it opens is looked at like a command. In conversations whose keeper is new.
-- **Whose program it is:** by the folder in its command, then by who names it, then by who started something in the 10 minutes before.
+- **Whose program it is:** by the folder in its command, then by who names it, then by the folder it runs in, then by who started something in the 10 minutes before.
   If nobody fits, all projects wait for it.
 - **The turn:** first come, first served; one project at a time, or as many as the owner allows (below). A project keeps it while something of it runs. 15 seconds without a test end it (tests have gaps), or none if
   the project itself is waiting again; then it

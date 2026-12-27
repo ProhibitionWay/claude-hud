@@ -2,6 +2,12 @@
 
 From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" and "What is new" once, in your own words and their language.
 
+## New, 2026-12-26: "Cleanup" (v0.64.0)
+
+A button at the left of the modes, asked for by ProhibitionWay: Claude looks for unused assets, leftovers, build output, dead code and outdated docs, and the
+user ticks what goes. **It is deleted for good**, so nothing goes without a tick. What Claude is told: `cleanup.rs`. With ten buttons, `Buttons::fit` now
+takes a little less room around the texts before the row leaves its place beside the bars; your "half at most" still holds. A mention is enough.
+
 ## New, 2026-12-26: release with EVERY update, this is your job now
 
 ProhibitionWay gives your user and you the right to publish releases, and asks for one **with every update that changes the app**. Their app then gets it with "Get it

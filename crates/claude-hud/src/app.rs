@@ -6,7 +6,7 @@ use crate::{
     away::{self, Seen},
     changes::{self, Click},
     chat::{self, Chat, Detail, Do, Item, Shell, Waiting},
-    checks, clawd,
+    checks, clawd, cleanup,
     commands::{self, Action},
     find::{self, Find, Scope},
     gauges,
@@ -69,7 +69,9 @@ const SPACE: f32 = 6.0;
 /// What that line takes itself.
 const APART: f32 = 2.0;
 /// The place of "Stop" among the buttons, and of "Continue".
-const STOP: usize = autorun::Mode::ALL.len() + 1;
+const STOP: usize = MODES + autorun::Mode::ALL.len() + 1;
+/// The place of the first mode: left of them is "Cleanup".
+const MODES: usize = 1;
 
 /// From the line above the message field down to the buttons: the same in both looks, so that all beside it is too.
 fn above_buttons(rows: &[gauges::Row], short: bool) -> f32 {
@@ -79,9 +81,9 @@ fn above_buttons(rows: &[gauges::Row], short: bool) -> f32 {
 /// The buttons under the message field: of one height, and with the same room around each text and between them.
 struct Buttons {
     font: egui::FontId,
-    /// The modes, "Get it done", "Stop", the timer, the microphone, "Add file", "Send".
+    /// "Cleanup", the modes, "Get it done", "Stop", the timer, the microphone, "Add file", "Send".
     places: Vec<egui::Rect>,
-    /// Where a line is between two groups: the modes, "Get it done", and what belongs to the message.
+    /// Where a line is between two groups: "Cleanup", the modes, "Get it done", and what belongs to the message.
     apart: Vec<egui::Pos2>,
 }
 
@@ -90,7 +92,10 @@ impl Buttons {
     /// is in the place of "Stop".
     fn new(ui: &Ui, at: egui::Pos2, room: f32, many: bool, stop: &str) -> Buttons {
         let modes = autorun::Mode::ALL.iter().map(|m| m.name());
-        let names: Vec<&str> = modes.chain([HELPERS, stop, "⏰", "🎤", "Add file", "Send"]).collect();
+        let names: Vec<&str> = std::iter::once(cleanup::NAME)
+            .chain(modes)
+            .chain([HELPERS, stop, "⏰", "🎤", "Add file", "Send"])
+            .collect();
         let small = egui::TextStyle::Small.resolve(ui.style());
         let sized = |scale: f32| {
             let font = egui::FontId::new(small.size * scale, small.family.clone());
@@ -98,7 +103,7 @@ impl Buttons {
             (names.iter().map(|t| wide(t)).collect::<Vec<f32>>(), font.clone())
         };
         // Left of it is a line.
-        let first = |n: usize| n == STOP - 1 || n == STOP;
+        let first = |n: usize| [MODES, STOP - 1, STOP].contains(&n);
         // The room left and right of each text, if these stand in one line.
         let pad = |wide: &[f32], some: &std::ops::Range<usize>| {
             let lines = some.clone().skip(1).filter(|n| first(*n)).count() as f32;
@@ -142,11 +147,11 @@ impl Buttons {
     fn fit(ui: &Ui, room: f32) -> Option<f32> {
         let new = Buttons::new(ui, egui::Pos2::ZERO, room, true, "Continue");
         let small = egui::TextStyle::Small.resolve(ui.style());
-        let text = ui.painter().layout_no_wrap("Off".into(), small.clone(), theme::text()).size().x;
+        let text = ui.painter().layout_no_wrap(cleanup::NAME.into(), small.clone(), theme::text()).size().x;
         let spare = new.places[0].width() - text - 18.0;
-        let fits = new.font.size == small.size && new.places[STOP].top() == new.places[0].top() && spare >= 0.0;
-        // Each of them has as much to spare.
-        fits.then(|| (room - spare * new.places.len() as f32).ceil())
+        let fits = new.font.size == small.size && new.places[STOP].top() == new.places[0].top();
+        // Each of them has as much to spare. With less than ample room they take all of it, and stay beside the bars.
+        fits.then(|| (room - spare.max(0.0) * new.places.len() as f32).ceil())
     }
 
     fn lines(&self, ui: &mut Ui) {
@@ -584,6 +589,8 @@ pub struct App {
     buttons_at: f32,
     /// The owner is asked whether to switch "Get it done" on.
     sure: bool,
+    /// The owner is asked whether Claude should look for what can go.
+    cleaning: bool,
     /// Left edge of these.
     buttons_left: f32,
     /// Lower edge of these.
@@ -810,6 +817,7 @@ impl App {
             jarvis_on: false,
             buttons_at: 0.0,
             sure: false,
+            cleaning: false,
             buttons_left: 0.0,
             buttons_end: 0.0,
             narrow: false,
@@ -3776,8 +3784,8 @@ impl App {
         let now = self.wants_in(self.chat.task);
         let (was, helpers) = (now.auto.unwrap_or_default(), now.agents.unwrap_or_default());
         let (mut mode, mut agents) = (was, helpers);
-        for n in 0..STOP {
-            let Some(one) = autorun::Mode::ALL.get(n).copied() else {
+        for n in MODES..STOP {
+            let Some(one) = autorun::Mode::ALL.get(n - MODES).copied() else {
                 let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
                 let r = look.show(ui, n, HELPERS, None, helpers);
                 r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, helpers, HELPERS));
@@ -3876,6 +3884,9 @@ impl App {
             still.on_disabled_hover_text("Claude is not at work");
         }
         if look.places[0].is_positive() {
+            if look.show(ui, 0, cleanup::NAME, None, false).on_hover_text(cleanup::ABOUT).clicked() {
+                self.cleaning = true;
+            }
             self.by_itself(ui, &look);
         }
         let bottom = look.places.iter().filter(|p| p.is_positive()).map(|p| p.bottom()).fold(top + TALL, f32::max);
@@ -3910,6 +3921,37 @@ impl App {
         if yes || no {
             self.sure = false;
             self.want_focus = true;
+        }
+    }
+
+    /// Before Claude is sent to look for what can go.
+    fn ask_to_clean(&mut self, ui: &mut Ui) {
+        if !self.cleaning {
+            return;
+        }
+        let mut no = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let mut yes = false;
+        let window = egui::Window::new("Clean up this project?").collapsible(false).resizable(false);
+        window.anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
+            ui.set_max_width(420.0);
+            ui.label(
+                "Claude looks for unused assets, temporary leftovers, build output, dead code and outdated docs in this \
+                 project, and shows you a list. Only what you tick there is deleted.",
+            );
+            let hard = "It is deleted for good. What is not in git can't be brought back.";
+            ui.label(RichText::new(hard).color(theme::warn()));
+            ui.label("In a large project the search can use a good part of your plan.");
+            ui.horizontal(|ui| {
+                yes = ui.button("Look for files").clicked();
+                no |= ui.button("Cancel").clicked();
+            });
+        });
+        if yes || no {
+            self.cleaning = false;
+            self.want_focus = true;
+        }
+        if yes {
+            self.say(cleanup::SAID.into());
         }
     }
 
@@ -4895,6 +4937,7 @@ impl App {
         }
         // Before the message field, which would take Escape to stop Claude.
         self.ask_if_sure(ui);
+        self.ask_to_clean(ui);
         self.shortcuts(ui);
         self.refused(ui);
         self.commands(ui);
@@ -4984,7 +5027,7 @@ fn command_of(text: &str) -> Option<&str> {
 }
 
 /// Puts a message of the owner in the conversation and gives it as Claude takes it. `waits`: Claude is at work and reads it later.
-fn compose(chat: &mut Chat, text: String, pictures: Vec<Picture>, waits: bool) -> Value {
+pub fn compose(chat: &mut Chat, text: String, pictures: Vec<Picture>, waits: bool) -> Value {
     let command = command_of(&text);
     let mut shells = if command.is_some() { Vec::new() } else { chat.take_shells() };
     chat.auto.spoken();
@@ -4993,6 +5036,7 @@ fn compose(chat: &mut Chat, text: String, pictures: Vec<Picture>, waits: bool) -
     }
     let full = match command {
         Some("compact") => autorun::compact(text.strip_prefix("/compact").unwrap_or_default()),
+        _ if text == cleanup::SAID => cleanup::task(),
         _ => text.clone(),
     };
     let mut message = request::user_content(attach::content(&full, &pictures, &shells));

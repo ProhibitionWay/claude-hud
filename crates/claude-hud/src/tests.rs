@@ -1825,6 +1825,31 @@ fn the_modes_are_left_of_the_microphone() {
 }
 
 #[test]
+fn cleanup_asks_first_and_then_gives_claude_the_whole_task() {
+    let mut w = window(no_claude());
+    w.run_steps(12);
+    for answer in ["Cancel", "Look for files"] {
+        w.get_by_label("Cleanup").click();
+        w.run_steps(12);
+        assert!(w.state().input.is_empty(), "not before the answer");
+        w.get_by_label(answer).click();
+        w.run_steps(12);
+        assert!(w.query_by_label(answer).is_none(), "the question is gone");
+    }
+    // Without a Claude the words go into the field, so nothing is lost.
+    assert_eq!(w.state().input, crate::cleanup::SAID);
+    for waits in [false, true] {
+        let mut chat = Chat::default();
+        let sent = crate::app::compose(&mut chat, crate::cleanup::SAID.into(), Vec::new(), waits).to_string();
+        assert!(sent.contains("[Claude HUD] The user clicked Cleanup.") && sent.contains("multiSelect"), "{sent}");
+        let said = chat.items.iter().find_map(|i| if let Item::User { text, .. } = i { Some(text) } else { None });
+        let shown = if waits { Some(&chat.waiting[0].text) } else { said };
+        assert_eq!(shown.map(String::as_str), Some(crate::cleanup::SAID), "the chat stays short");
+    }
+    assert_eq!(crate::autorun::note(&crate::cleanup::task()), Some("The user clicked Cleanup."));
+}
+
+#[test]
 fn the_buttons_are_in_one_line_and_of_one_height() {
     use crate::theme::Look;
     for look in Look::ALL.map(|l| l.0) {
@@ -1846,20 +1871,22 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
                     assert!(!busy || before == all, "{at}: nothing jumps");
                     before.clone_from(&all);
                     all.insert(4, w.get_by_label("Stop").rect());
+                    all.insert(0, w.get_by_label("Cleanup").rect());
                     assert!(all.iter().all(|r| (r.height() - 24.0).abs() < 0.6), "{at}: one height, {all:?}");
                     assert!(all.iter().all(|r| r.min.x >= 0.0 && r.max.x <= width && r.max.y <= height), "{at}");
                     if width > 1000.0 {
                         assert!(all.iter().all(|r| (r.min.y - all[0].min.y).abs() < 0.6), "{at}: one line, {all:?}");
                         assert!(all.windows(2).all(|r| r[0].right() < r[1].left()), "{at}: {all:?}");
-                        // Lines between the groups: the modes, "Get it done", and what belongs to the message.
+                        // Lines between the groups: "Cleanup", the modes, "Get it done", and what belongs to the message.
                         let mut lines: Vec<f32> = w.get_all_by_label("|").map(|n| n.rect().center().x).collect();
                         lines.sort_by(f32::total_cmp);
-                        assert_eq!(lines.len(), 2, "{at}");
-                        assert!((all[2].right()..all[3].left()).contains(&lines[0]), "{at}: {lines:?} {all:?}");
-                        assert!((all[3].right()..all[4].left()).contains(&lines[1]), "{at}: {lines:?} {all:?}");
+                        assert_eq!(lines.len(), 3, "{at}");
+                        for (n, line) in [0, 3, 4].into_iter().zip(&lines) {
+                            assert!((all[n].right()..all[n + 1].left()).contains(line), "{at}: {lines:?} {all:?}");
+                        }
                         // Even: the same between all, also to the lines.
                         for (n, r) in all.windows(2).enumerate() {
-                            let gap = r[1].left() - r[0].right() - if n == 2 || n == 3 { 8.0 } else { 0.0 };
+                            let gap = r[1].left() - r[0].right() - if [0, 3, 4].contains(&n) { 8.0 } else { 0.0 };
                             assert!((gap - 6.0).abs() < 1.2, "{at}: {gap} after {n}, {all:?}");
                         }
                     }
@@ -4267,7 +4294,8 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
             assert!(shown.is_some() || height < 420.0, "the options, at {width} x {height}");
             if let Some(done) = shown {
                 let radio = |name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
-                let options = [radio("Off"), radio("Auto-Compact-Restart"), radio("Auto-Compact-AutoRun"), done];
+                let clean = w.get_by_label("Cleanup").rect();
+                let options = [clean, radio("Off"), radio("Auto-Compact-Restart"), radio("Auto-Compact-AutoRun"), done];
                 assert!(
                     options.iter().all(|r| r.max.x <= width && r.max.y <= height),
                     "{options:?} cut off at {width}"
@@ -4485,6 +4513,59 @@ fn live_a_request_for_a_new_session_is_sent_back() {
         notes(chat)
     );
     assert!(dir.path().join("one.txt").exists(), "{:?}", texts(chat));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses a little Haiku. Only what was ticked goes.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_cleanup_deletes_only_what_was_ticked() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |file: &str| dir.path().join(file);
+    for (file, text) in [
+        ("main.py", "print(open('logo_v2.png').read())\nname = 'hero'\nprint(open(f'{name}.png').read())\n"),
+        ("NOTES.md", "- logo_v1 was rejected, we use logo_v2.\n- intro.png is for the intro planned next month.\n"),
+        ("logo_v1.png", "1"),
+        ("logo_v2.png", "2"),
+        ("hero.png", "3"),
+        ("intro.png", "4"),
+        (".env", "KEY=x"),
+        ("debug_old.log", "log"),
+    ] {
+        std::fs::write(at(file), text).unwrap();
+    }
+    let mut start = haiku_start(dir.path(), "Bash,Read,Glob,Grep,AskUserQuestion");
+    start.extra_args.extend(["--allowedTools", "Bash"].map(str::to_owned));
+    let mut w = window(start);
+    w.run_steps(12);
+    w.get_by_label("Cleanup").click();
+    w.run_steps(12);
+    w.get_by_label("Look for files").click();
+    w.run_steps(3);
+    wait(&mut w, |a| !a.chat.asks.is_empty());
+    let input = w.state().chat.asks[0].input.clone();
+    println!("{input:#}");
+    let files = std::fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(files, 8, "nothing goes before a tick");
+    w.set_size(egui::vec2(1200.0, 1600.0));
+    w.run_steps(12);
+    // The rejected logo is ticked, all others are kept.
+    for q in input["questions"].as_array().unwrap() {
+        assert_eq!(q["multiSelect"], true, "{q}");
+        let options = q["options"].as_array().unwrap();
+        let wanted = options.iter().find(|o| o.to_string().contains("logo_v1")).unwrap_or(options.last().unwrap());
+        let label = wanted["label"].as_str().unwrap();
+        w.get_all_by_role_and_label(egui::Role::CheckBox, label).last().unwrap().click();
+        w.run_steps(3);
+    }
+    w.get_by_label("Answer").click();
+    w.run_steps(3);
+    wait(&mut w, |a| !a.chat.busy);
+    println!("{:?}", texts(&w.state().chat));
+    let left: Vec<bool> = ["logo_v2.png", "hero.png", "intro.png", ".env", "main.py", "NOTES.md", "debug_old.log"]
+        .map(|f| at(f).exists())
+        .into();
+    assert!(left.iter().all(|l| *l) && !at("logo_v1.png").exists(), "{left:?}");
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 
@@ -8937,9 +9018,9 @@ fn the_buttons_take_half_the_conversation_at_most() {
         for width in [1500.0, 1900.0, 2560.0] {
             w.set_size(egui::vec2(width, 900.0));
             w.run_steps(12);
-            let off = w.get_by_role_and_label(egui::Role::RadioButton, "Off").rect();
+            let first = w.get_by_label("Cleanup").rect();
             let send = w.get_by_label("Send").rect();
-            let (wide, all) = (send.right() - off.left(), send.right() - w.get_by_label("Terminal").rect().left());
+            let (wide, all) = (send.right() - first.left(), send.right() - w.get_by_label("Terminal").rect().left());
             assert!((send.right() - (width - 50.0)).abs() < 1.0, "Send stays at the edge: {send}");
             // In a narrower window they take what their texts need.
             assert!(wide < if width > 1800.0 { all / 2.0 } else { 780.0 }, "{look:?} {width}: {wide} of {all}");

@@ -2,6 +2,7 @@
 
 use crate::{
     autorun::{self, Auto, Moment, Step},
+    cleanup,
     jarvis::Mood,
     shell::{self, Output},
     timers::Timers,
@@ -956,7 +957,11 @@ impl Chat {
             }
             t if t.starts_with(autorun::TAG) => {
                 self.auto.told(t);
-                self.note(autorun::note(t).unwrap_or(t), false);
+                // What the owner clicked stands there already.
+                let clicked = |i: &Item| matches!(i, Item::User { text, .. } if text == cleanup::SAID);
+                if !(t.starts_with(&cleanup::task()) && self.items.last().is_some_and(clicked)) {
+                    self.note(autorun::note(t).unwrap_or(t), false);
+                }
             }
             t if t.starts_with("<system-reminder>") || t.starts_with("<local-command-caveat>") => {}
             "" if pictures.is_empty() => {}

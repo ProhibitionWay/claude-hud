@@ -10,6 +10,7 @@ mod changes;
 mod chat;
 mod checks;
 mod clawd;
+mod cleanup;
 mod commands;
 mod face;
 mod find;

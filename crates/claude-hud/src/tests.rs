@@ -1749,6 +1749,62 @@ fn sounds_claude_sends_stand_in_the_panel_and_can_be_played_stopped_and_played_a
 }
 
 #[test]
+fn the_wheel_over_a_sound_changes_the_volume_of_all_and_does_not_move_the_list() {
+    use crate::view::{set_volume, volume};
+    let dir = tempfile::tempdir().unwrap();
+    let (_dir, mut w) = talk(&[], crate::theme::Look::Jarvis);
+    w.set_size(egui::vec2(1400.0, 1000.0));
+    w.state_mut().pane.assets = true;
+    let mut files: Vec<PathBuf> = (0..20).map(|n| dir.path().join(format!("s{n}.wav"))).collect();
+    files.push(dir.path().join("a.png"));
+    for f in &files {
+        std::fs::write(f, "x").unwrap();
+    }
+    crate::app::save_png(&files[20], &egui::ColorImage::filled([400, 200], egui::Color32::RED)).unwrap();
+    let sent: Vec<String> = files.iter().map(|p| format!("  {} → file_uuid: x", p.display())).collect();
+    let call = json!([{"type":"tool_use","id":"s","name":"SendUserFile","input":{"files":files}}]);
+    let result = json!([{"type":"tool_result","tool_use_id":"s","content":sent.join("\n")}]);
+    w.state_mut().event(Event::parse(&saved("a", None, "assistant", call)));
+    w.state_mut().event(Event::parse(&saved("r", None, "user", result)));
+    w.run_steps(30);
+    let wheel = |w: &mut Harness<'static, Window>, at: egui::Pos2, by: f32| {
+        w.event(egui::Event::PointerMoved(at));
+        w.run_steps(2);
+        let (unit, source) = (egui::MouseWheelUnit::Point, egui::MouseWheelSource::Wheel);
+        let (delta, phase, modifiers) = (egui::vec2(0.0, by), egui::TouchPhase::Move, egui::Modifiers::NONE);
+        w.event(egui::Event::MouseWheel { unit, source, delta, phase, modifiers });
+        w.run_steps(30);
+    };
+    let kept = |w: &mut Harness<'static, Window>| {
+        let mut kept = Saved::default();
+        eframe::App::save(w.state_mut(), &mut kept);
+        kept.0["volume"].clone()
+    };
+    set_volume(1.0);
+    let last = w.get_by_label("Sound s19").rect();
+    wheel(&mut w, last.center_top() + egui::vec2(0.0, 40.0), -400.0);
+    assert!((volume() - 0.5).abs() < 0.01, "{}", volume());
+    assert_eq!((w.get_by_label("Sound s19").rect(), kept(&mut w).as_str()), (last, "0.50"));
+    // Also over its button, and not beyond the ends.
+    let button = w.get_by_label("Play s19").rect().center();
+    wheel(&mut w, button, -5000.0);
+    assert_eq!((volume(), w.get_by_label("Sound s19").rect()), (0.0, last));
+    wheel(&mut w, button, 5000.0);
+    assert_eq!((volume(), w.get_by_label("Sound s19").rect()), (1.0, last));
+
+    // Over the picture and beside a square the list moves, and what comes under the mouse then does not take the wheel.
+    set_volume(0.5);
+    let picture = listed(&w).last().unwrap().rect().center();
+    wheel(&mut w, picture, 700.0);
+    assert!(w.query_by_label("Sound s19").is_none_or(|s| s.rect().top() > last.top() + 300.0));
+    assert_eq!(volume(), 0.5, "the list was moved");
+    let before = w.get_by_label("Sound s12").rect();
+    wheel(&mut w, egui::pos2(before.left() - 20.0, before.center().y), 100.0);
+    assert!(w.get_by_label("Sound s12").rect().top() > before.top() + 50.0);
+    assert_eq!(volume(), 0.5, "beside it");
+}
+
+#[test]
 fn the_panel_at_the_right_lists_all_pictures_the_newest_at_the_bottom() {
     use crate::{theme::Look, view::SHOWN};
     let dir = tempfile::tempdir().unwrap();
@@ -9721,7 +9777,15 @@ fn a_task_from_secure_chat_starts_a_conversation_that_asks_first() {
     store.keep_project(&one, &free).unwrap();
     let start = |cwd: &Path| Start { exe: exe.clone(), cwd: cwd.into(), store: store.clone(), ..Start::default() };
     let started = |id: &str| {
-        let line = std::fs::read_to_string(dir.path().join(format!("started-{id}"))).expect(id);
+        // It may still be writing it.
+        let (path, end) = (dir.path().join(format!("started-{id}")), Instant::now() + Duration::from_secs(5));
+        let line = loop {
+            match std::fs::read_to_string(&path) {
+                Ok(line) if line.ends_with('\n') => break line,
+                other => assert!(Instant::now() < end, "{id}: {other:?}"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
         line.replace(['"', '\\'], "")
     };
     let asks = |line: &str| {

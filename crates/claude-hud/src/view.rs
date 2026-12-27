@@ -10,6 +10,8 @@ use claude_link::{Ask, keep::NOT_LOADED, request};
 use claude_media::Playing;
 #[cfg(not(test))]
 use claude_media::Sound;
+#[cfg(not(test))]
+pub use claude_media::{set_volume, volume};
 use eframe::egui::{self, Color32, Frame, Label, RichText, ScrollArea, Stroke, TextEdit, Ui};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use serde_json::Value;
@@ -38,6 +40,9 @@ pub struct Cache {
     large: Option<Large>,
     /// The sound that was played last.
     sound: Option<(PathBuf, Sound)>,
+    /// When the wheel last moved the list, and when it last changed the volume.
+    rolled: Option<f64>,
+    louder: Option<f64>,
     /// The owner wants to see pictures that are not in memory.
     pub wants: bool,
 }
@@ -275,6 +280,7 @@ impl Cache {
     /// `id`: of the conversation, each has its own place in the list.
     pub fn column(&mut self, ui: &mut Ui, all: &[Asset], id: impl egui::AsIdSalt) {
         let mut clicked = None;
+        let (wheel, time) = ui.input(|i| (i.smooth_scroll_delta().y, i.time));
         let area = ScrollArea::vertical().id_salt(id).auto_shrink(false).stick_to_bottom(true);
         area.show_rows(ui, SMALL.y, all.len(), |ui, seen| {
             for n in seen {
@@ -307,6 +313,9 @@ impl Cache {
                 }
             }
         });
+        if wheel != 0.0 && self.louder != Some(time) {
+            self.rolled = Some(time);
+        }
         if let Some(n) = clicked {
             let group = all.iter().map(|a| match a {
                 Asset::Data(d, path) => {
@@ -337,9 +346,16 @@ impl Cache {
         let r = ui.interact(place, ui.scope_id().with("sound"), egui::Sense::click());
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Sound {name}")));
         r.context_menu(|ui| folder_of(ui, Some(path)));
+        let under = r.contains_pointer();
+        if under {
+            self.wheel(ui);
+        }
         let gone = if there { "" } else { "\nIt is no longer there" };
         let why = failed.map(|w| format!("\n{w}")).unwrap_or_default();
-        r.on_hover_text(format!("{}{gone}{why}\nRight click for its folder", path.display()));
+        r.on_hover_text(format!(
+            "{}{gone}{why}\nMouse wheel: volume of all sounds\nRight click for its folder",
+            path.display()
+        ));
 
         let inside = place.shrink(6.0);
         let color = if failed.is_some() || !there { theme::dim() } else { theme::text() };
@@ -349,10 +365,14 @@ impl Cache {
         (job.wrap.max_rows, job.wrap.break_anywhere, job.halign) = (3, true, egui::Align::Center);
         let text = ui.painter().layout_job(job);
         ui.painter().galley(inside.center_top(), text, color);
-        if failed.is_some() {
+        let line = match failed {
+            Some(_) => Some(("Can't be played".to_owned(), theme::warn())),
+            None => under.then(|| (format!("Volume {:.0}%", volume() * 100.0), theme::text())),
+        };
+        if let Some((line, color)) = line {
             let small = egui::FontId::proportional(9.0);
             let at = inside.center_bottom() - egui::vec2(0.0, 26.0);
-            ui.painter().text(at, egui::Align2::CENTER_BOTTOM, "Can't be played", small, theme::warn());
+            ui.painter().text(at, egui::Align2::CENTER_BOTTOM, line, small, color);
         }
 
         let mut buttons = Vec::new();
@@ -409,6 +429,23 @@ impl Cache {
             }
             None => {}
         }
+    }
+
+    /// The wheel over a square: the volume of all sounds. The list around it stands still, but not if it was just moved and
+    /// brought the square under the mouse.
+    fn wheel(&mut self, ui: &Ui) {
+        /// Of the list, until a square takes the wheel.
+        const REST: f64 = 0.4;
+        /// One notch is 40 points, and 5 percent.
+        const WHOLE: f32 = 800.0;
+        let (by, time) = ui.input(|i| (i.smooth_scroll_delta().y, i.time));
+        if by == 0.0 || self.rolled.is_some_and(|t| time - t < REST) {
+            return;
+        }
+        set_volume(volume() + by / WHOLE);
+        self.louder = Some(time);
+        ui.input_mut(|i| i.smooth_scroll_delta.y = 0.0);
+        ui.ctx().request_repaint();
     }
 
     /// No sound goes on without its button: only one of these may.
@@ -611,6 +648,16 @@ fn show_in_folder(path: &Path) {
     let _ = std::process::Command::new("explorer.exe").raw_arg(arg).spawn();
 }
 
+#[cfg(test)]
+pub fn volume() -> f32 {
+    VOLUME.get()
+}
+
+#[cfg(test)]
+pub fn set_volume(to: f32) {
+    VOLUME.set(to.clamp(0.0, 1.0));
+}
+
 /// Tests are not heard.
 #[cfg(test)]
 pub struct Sound;
@@ -644,6 +691,7 @@ thread_local! {
     /// What was played, and how the last one stands.
     pub static PLAYED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
     pub static PLAYS: std::cell::RefCell<Option<Playing>> = const { std::cell::RefCell::new(None) };
+    pub static VOLUME: std::cell::Cell<f32> = const { std::cell::Cell::new(1.0) };
     /// What Explorer would have been started with.
     pub static SHOWN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }

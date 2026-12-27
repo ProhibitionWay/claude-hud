@@ -696,11 +696,13 @@ name = "claude-hud"
 version = "0.69.1"
 dependencies = [
  "alacritty_terminal",
+ "base64",
  "claude-link",
  "claude-media",
  "eframe",
  "egui_commonmark",
  "egui_kittest",
+ "flate2",
  "getrandom 0.4.4",
  "png",
  "regex",

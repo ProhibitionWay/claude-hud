@@ -7,6 +7,7 @@
 //! The connection to the other PC is in `line`. To try it all there is a practice partner in here.
 
 pub mod deal;
+pub mod files;
 pub mod line;
 
 use crate::{theme, view};

@@ -636,6 +636,12 @@ fn a_command_that_many_projects_have_is_only_that_of_one_that_just_started_somet
     assert_eq!(runs_in("cargo.exe", B, now - 4990), None, "right after a test of A, but in the folder of B");
     assert_eq!(runs_in("cargo.exe", "D:\\else", now - 4990), None, "in no project's folder");
     assert_eq!(runs_in("host.exe", "D:\\else", now - 50).as_deref(), Some(A), "nobody else has that");
+    let kind = |name: &str| {
+        let line = format!("{name} test");
+        let p = Program { pid: 1, name: name.into(), line, born: now - 50, folder: Some("C:\\One\\Game".into()) };
+        busy(&state, &[p], now, 0)[A].kind
+    };
+    assert_eq!((kind("host.exe"), kind("cargo.exe")), (Kind::Play, Kind::Auto), "nobody plays with a tool");
 }
 
 #[test]

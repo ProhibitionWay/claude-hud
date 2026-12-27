@@ -1,6 +1,7 @@
 //! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--commands] [--demo] [--home FOLDER] [--shot FILE.png] [-- options for claude]`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod alert;
 mod alone;
 mod app;
 mod attach;
@@ -280,12 +281,14 @@ fn main() -> eframe::Result {
             start.jarvis = cc.storage.and_then(|s| s.get_string("jarvis")).as_deref() != Some("false") || start.demo;
             let notify = cc.storage.and_then(|s| s.get_string("notify"));
             start.notify = notify.map(|n| notify::Notify::read(&n)).unwrap_or_default();
+            let play_alert = text("play_alert");
             start.chat_list = cc.storage.and_then(|s| s.get_string("chat_list")).as_deref() == Some("true");
             start.commands |= cc.storage.and_then(|s| s.get_string("commands")).as_deref() == Some("true");
             // Saved with the settings: a debug run would leave its red boxes to the release build.
             cc.egui_ctx.options_mut(|o| o.warn_on_id_clash = cfg!(debug_assertions));
             let host = host_here.clone();
-            let window = Window::new(&cc.egui_ctx, start, restart, last, folders);
+            let mut window = Window::new(&cc.egui_ctx, start, restart, last, folders);
+            window.alert.wishes = alert::Wishes::read(&play_alert);
             if let (Some(host), Ok(exe)) = (host, std::env::current_exe()) {
                 host.here(exe, to_icon, Arc::new(AtomicBool::new(true)), window.worn.clone(), window.on_click());
             }

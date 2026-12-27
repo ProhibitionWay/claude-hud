@@ -50,6 +50,18 @@ fn strength() -> f64 {
     f64::from(volume()).powi(2)
 }
 
+/// A sign of the app itself, from a wave file in memory, with a volume of its own from 0 to 1. What else plays goes on.
+pub fn signal(wave: Vec<u8>, volume: f32) {
+    thread::spawn(move || {
+        let (done, over) = channel();
+        let strength = f64::from(volume.clamp(0.0, 1.0)).powi(2);
+        if let Ok(player) = player(&wave, "audio/wav", strength, done) {
+            let _ = over.recv_timeout(Duration::from_secs(15));
+            let _ = player.Close();
+        }
+    });
+}
+
 /// Told by the name, like Windows does.
 pub fn is_sound(path: &Path) -> bool {
     kind(path).is_some()

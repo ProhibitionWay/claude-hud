@@ -95,6 +95,7 @@ patterns! {
     CALLS = r"Start-Process|subprocess|(?m:^\s*&)";
     AUTOMATIC = r"Automation|RunTests|-ExecCmds|-unattended|-nullrhi";
     PLAY_NAME = r"manual|play-?test|^watch|^play([^e]|$)";
+    TOOL = r"^(cargo|rustc|dotnet|node|npm|python|py|pytest|go|java|ctest)$";
     COMPILE_NAME = r"build|compile|package|cook|publish";
     // `R=C:/Game` before a command, and `$r = "C:/Game"`: only a text.
     SETS = r#"^\s*(\w+=("[^"]*"|'[^']*'|[^\s"'&(]*)(\s+|$))+|^\s*\$\w+\s*=\s*("[^"]*"|'[^']*')\s*$"#;
@@ -504,8 +505,8 @@ fn owned(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Vec<(
             continue;
         }
         let mut what = stem(&p.name).to_owned();
-        // A program that nothing tells more about was opened to be tried.
-        let mut kind = if AUTOMATIC.is_match(&p.line) { Kind::Auto } else { Kind::Play };
+        // A program that nothing tells more about was opened to be tried, but nobody plays with a tool.
+        let mut kind = if AUTOMATIC.is_match(&p.line) || TOOL.is_match(&what) { Kind::Auto } else { Kind::Play };
         let mut whose = None;
         // What stands behind the program itself.
         let line = p.line.trim_start();
@@ -1221,6 +1222,17 @@ pub fn look(store: &Store) -> Queue {
         found
     });
     Queue { live, ..found.unwrap_or_default() }
+}
+
+/// The Play-Tests of projects that run or just start. Takes a moment.
+pub fn plays(store: &Store) -> Vec<Row> {
+    // Nobody ever took a turn: nothing to ask Windows for.
+    if projects(store).is_empty() {
+        return Vec::new();
+    }
+    let mut all = look(store).at_work;
+    all.retain(|r| r.kind == Some(Kind::Play) && r.project != OTHER);
+    all
 }
 
 /// What a command starts and, if it has to wait, why.

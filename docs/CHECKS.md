@@ -37,6 +37,10 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - **Kinds:** each line says Auto-Test, Play-Test (a game opened for the owner to try) or Compile. By the name of the script, else by what is in
   it: one that builds and then tests is a test. Without runs of the same task, the estimate is that of
   the project's other tasks of its kind. A project that waits without having said for what waits as an Auto-Test and shows "Auto-Test?"; the text under the mouse names its last task.
+- **The sign for a Play-Test** (`alert.rs`, `turns::plays`; Settings of the app, below the signs for a question): a notice on top of all windows, the taskbar and a
+  sound, each with a switch; the sound has a choice of three and a volume of its own, 50% at first. For runs that the list calls Play-Test, once for each, looked for every 5 seconds, also
+  while the window is minimized (`RequestPaintWhileHidden`: without it the notice would not be drawn). It takes no focus, not even when it is clicked (`place::on_top`). Not for one that began
+  over a minute ago, a second start within 30 seconds, or a program of no project. A tool such as `cargo` that nobody announced is an Auto-Test.
 - **The order** (`live.rs`, `queue.json`; Settings of the app, LIVE QUEUE): first come, first served, unless a project has a priority or Play-Tests
   go first. Waiting projects are moved with the arrows, by dragging or with a right click; that holds until the priorities are changed. A
   longest turn: after it, a project can't start its next task while others wait. Nothing that runs is stopped, except by the owner:

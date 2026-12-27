@@ -2385,6 +2385,46 @@ fn a_sign_comes_only_when_wanted_and_the_window_is_not_in_use() {
 }
 
 #[test]
+fn the_sign_for_a_play_test_can_be_chosen_and_tried_in_the_settings() {
+    use egui::{UserAttentionType::Critical, ViewportCommand, ViewportId};
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
+    w.set_size(egui::vec2(1200.0, 1400.0));
+    w.run_steps(12);
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("PLAY-TEST STARTING").is_none());
+    let flashes = |w: &Harness<'static, Window>| {
+        let commands = &w.output().viewport_output[&ViewportId::ROOT].commands;
+        commands.contains(&ViewportCommand::RequestUserAttention(Critical))
+    };
+    let try_it = |w: &mut Harness<'static, Window>| {
+        w.get_by_label("Try it").click();
+        (0..6).fold(false, |flashed, _| {
+            w.step();
+            flashed | flashes(w)
+        })
+    };
+    assert!(try_it(&mut w), "the taskbar too");
+    assert_eq!(w.state().alert.sounds, 1);
+    w.get_by_label("Example project");
+    w.get_by_label("Got it").click();
+    w.run_steps(4);
+    assert!(w.query_by_label("PLAY-TEST STARTING").is_none());
+
+    w.get_by_label("Show a large notice on top of all windows").click();
+    w.get_by_label("Flash in the taskbar until I use the window").click();
+    w.get_by_label("Bell").click();
+    w.run_steps(4);
+    assert!(!try_it(&mut w));
+    assert!(w.query_by_label("PLAY-TEST STARTING").is_none());
+    assert_eq!(w.state().alert.sounds, 2);
+    let mut kept = Saved::default();
+    eframe::App::save(w.state_mut(), &mut kept);
+    assert_eq!(kept.0["play_alert"], "stay sound Bell 0.50");
+}
+
+#[test]
 fn the_icon_is_round_and_bright_in_the_middle() {
     for size in [16, 256] {
         let i = icon::drawn(size, true, "jarvis");
@@ -6665,12 +6705,15 @@ fn the_conversation_stands_still_while_text_is_selected_and_it_is_copied() {
         let (_dir, mut w) = talk(&all, crate::theme::Look::Jarvis);
         if !on {
             w.state_mut().pane.settings = true;
+            // All of the page is in view.
+            w.set_size(egui::vec2(1200.0, 1400.0));
             w.run_steps(12);
             w.get_by_label("Hold the conversation still while you select text").click();
             w.run_steps(2);
             w.get_by_label("Copy selected text by itself").click();
             w.run_steps(2);
             w.state_mut().pane.settings = false;
+            w.set_size(egui::vec2(1200.0, 800.0));
             w.run_steps(12);
         }
         let mut kept = Saved::default();

@@ -1,5 +1,11 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-27: a strong sign when a Play-Test starts (v0.72.0)
+
+When a Claude opens a game for its owner to try, a large notice with the project's name stands on top of all windows, the taskbar button flashes and a sound plays.
+Only for who has "One test at a time" on in a project. In Settings of the app: a switch for each, three sounds, a volume of its own (50% at first), and "Try it". It takes no focus.
+Asked for by OmicronVega. New: `alert.rs`; no new package.
+
 ## 2026-12-26: a request for an open chat waits until Claude is idle (v0.71.4)
 
 An approved request no longer goes straight into the work of an open chat. It waits above the message field there as "When Claude is idle", with "Send now" and "Delete", and

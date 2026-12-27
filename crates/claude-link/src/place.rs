@@ -11,11 +11,11 @@ use windows_sys::Win32::{
     System::Threading::GetCurrentThreadId,
     UI::Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetFocus},
     UI::WindowsAndMessaging::{
-        EnumThreadWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetForegroundWindow, GetSystemMetrics, GetWindowLongW,
-        GetWindowRect, GetWindowTextW, ICON_BIG, ICON_SMALL, IsIconic, IsZoomed, LWA_ALPHA, SM_CXICON, SM_CXSMICON,
-        SW_SHOWMINNOACTIVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
+        EnumThreadWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetCursorPos, GetForegroundWindow, GetSystemMetrics,
+        GetWindowLongW, GetWindowRect, GetWindowTextW, ICON_BIG, ICON_SMALL, IsIconic, IsZoomed, LWA_ALPHA, SM_CXICON,
+        SM_CXSMICON, SW_SHOWMINNOACTIVE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SendMessageW,
         SetLayeredWindowAttributes, SetWindowLongW, SetWindowPos, ShowWindow, WM_SETICON, WS_EX_LAYERED,
-        WindowFromPoint,
+        WS_EX_NOACTIVATE, WindowFromPoint,
     },
 };
 
@@ -101,13 +101,41 @@ pub fn place(window: Handle, to: Area) {
     }
 }
 
-/// A quarter of the screen with this point, held at the point, and all of it on that screen. The taskbar is left free.
-pub fn quarter(x: i32, y: i32) -> Option<Area> {
+/// The screen with this point, without the taskbar.
+fn screen(x: i32, y: i32) -> Option<Area> {
     let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     // SAFETY: the size is set, as Windows asks.
     let ok = unsafe { GetMonitorInfoW(MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST), &mut info) } != 0;
-    let all = Area::from(info.rcWork);
-    ok.then(|| Area { width: all.width / 2, height: all.height / 2, ..all }.held(x, y).inside(all))
+    ok.then(|| info.rcWork.into())
+}
+
+/// The screen with the mouse, without the taskbar.
+pub fn screen_in_use() -> Option<Area> {
+    let mut at = POINT::default();
+    // SAFETY: only asks. While the screen is locked Windows does not tell it: then it is the main screen, which begins at 0, 0.
+    unsafe { GetCursorPos(&raw mut at) };
+    screen(at.x, at.y)
+}
+
+/// Puts the window in the middle at the top of this screen, in its size. From then on a click on it leaves the focus where it is.
+pub fn on_top(window: Handle, screen: Area) {
+    let Some(size) = seen(window) else { return };
+    let hwnd = window as HWND;
+    // SAFETY: only changes a window of ours.
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+        if style & WS_EX_NOACTIVATE as i32 == 0 {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_NOACTIVATE as i32);
+        }
+    }
+    let (x, y) = (screen.x + (screen.width - size.width) / 2, screen.y + screen.height / 20);
+    place(window, Area { x, y, ..size });
+}
+
+/// A quarter of the screen with this point, held at the point, and all of it on that screen. The taskbar is left free.
+pub fn quarter(x: i32, y: i32) -> Option<Area> {
+    let all = screen(x, y)?;
+    Some(Area { width: all.width / 2, height: all.height / 2, ..all }.held(x, y).inside(all))
 }
 
 /// The window on top at this point. One that lets clicks through does not count.

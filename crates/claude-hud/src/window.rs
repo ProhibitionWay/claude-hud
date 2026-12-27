@@ -2,6 +2,7 @@
 //! Every project is an `App` with its own Claude, conversations, message and terminal. It goes on while another is on screen.
 
 use crate::{
+    alert::{Alert, Wishes},
     app::{App, Shared, Sign, Start, name_of, save_png},
     attach::Picture,
     history::{self, Hit},
@@ -417,6 +418,8 @@ pub struct Window {
     looking: bool,
     not_kept: Option<String>,
     live: Option<LiveChoice>,
+    /// The sign for a Play-Test.
+    pub alert: Alert,
     pub secure: Secure,
     frames_until_shot: u32,
     /// A new version of the app is ready to go over into.
@@ -495,6 +498,7 @@ impl Window {
             looking: false,
             not_kept: None,
             live: None,
+            alert: Alert::new(Wishes::default()),
             secure: Secure::new(ctx, base.store.0.as_deref(), base.never_send.clone()),
             frames_until_shot: 60,
             newer: false,
@@ -1224,6 +1228,20 @@ impl Window {
         self.wake_timed_here();
         for i in 0..self.others.len() {
             self.within(i, Window::wake_timed_here);
+        }
+    }
+
+    fn tell_of_play_tests(&mut self) {
+        // Not for a picture.
+        if self.base.shot.is_some() {
+            return;
+        }
+        for project in self.alert.tick(&self.ctx, &self.base.store) {
+            let with = |p: &&Pane| p.open.iter().any(|p| plain(&p.cwd) == project);
+            let id = self.others.iter().find(with).map_or(ViewportId::ROOT, |p| p.id);
+            // Until that window is used.
+            let flash = ViewportCommand::RequestUserAttention(egui::UserAttentionType::Critical);
+            self.ctx.send_viewport_cmd_to(id, flash);
         }
     }
 
@@ -2325,6 +2343,8 @@ impl Window {
             ScrollArea::vertical().id_salt("app settings").auto_shrink(false).show(ui, |ui| {
                 self.shared.notify.settings(ui);
                 ui.separator();
+                self.alert.settings(ui);
+                ui.separator();
                 ui.label("When the app starts, open");
                 for (restart, _, name) in Restart::ALL {
                     ui.radio_value(&mut self.restart, restart, name);
@@ -2777,6 +2797,7 @@ impl eframe::App for Window {
             }
         }
         self.wake_timed();
+        self.tell_of_play_tests();
         self.secure.switch(self.base.secure.is_some());
         moved.into_iter().for_each(|(key, sent)| self.secure.moved(key, sent));
         results.into_iter().for_each(|(task, text)| self.secure.result(task, text));
@@ -2840,6 +2861,7 @@ impl eframe::App for Window {
             ui.ctx().request_repaint();
         }
         self.draw_others();
+        self.alert.show(&self.ctx);
         self.shoot();
     }
 
@@ -2855,6 +2877,7 @@ impl eframe::App for Window {
             storage.set_string("place", place.to_string_lossy().into_owned());
         }
         storage.set_string("notify", self.shared.notify.written());
+        storage.set_string("play_alert", self.alert.wishes.written());
         storage.set_string("keep_running", (!self.renewing.unwrap_or(self.shared.stop_on_close)).to_string());
         storage.set_string("suggestions", (!self.shared.no_suggestions).to_string());
         storage.set_string("away", (!self.shared.no_away).to_string());

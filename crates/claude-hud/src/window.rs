@@ -2726,12 +2726,16 @@ impl eframe::App for Window {
                 w.set_title();
             });
         }
-        let mut results = Vec::new();
+        let (mut results, mut requests) = (Vec::new(), Vec::new());
+        let may_ask = self.base.secure.is_some() && self.secure.may_ask();
         for pane in std::iter::once(&mut self.pane).chain(&mut self.others) {
             for p in &mut pane.open {
+                let from = (p.name(), p.cwd.clone());
                 if let Some(app) = &mut p.app {
+                    app.may_ask = may_ask;
                     app.logic(ctx, pane.id);
                     results.append(&mut app.results);
+                    requests.extend(app.requests.drain(..).map(|text| (from.clone(), text)));
                     app.news &= pane.active != Some(p.key) || pane.secure;
                 }
             }
@@ -2739,6 +2743,7 @@ impl eframe::App for Window {
         self.wake_timed();
         self.secure.switch(self.base.secure.is_some());
         results.into_iter().for_each(|(task, text)| self.secure.result(task, text));
+        requests.into_iter().for_each(|((name, folder), text)| self.secure.wants_to_ask(name, folder, text));
         if self.secure.chat.is_some() {
             let places = self.places();
             self.secure.open_now(&places);
@@ -2751,6 +2756,10 @@ impl eframe::App for Window {
         if let Some(task) = self.secure.task() {
             let result = self.start_task(&task);
             self.secure.started(&task, result);
+        }
+        if let Some(back) = self.secure.back() {
+            let result = self.hand_over(&back.task, &back.folder);
+            self.secure.gave_back(&back, result);
         }
         self.sync();
         self.tell_admin();

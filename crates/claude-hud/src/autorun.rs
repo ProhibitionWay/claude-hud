@@ -122,6 +122,16 @@ exact paths, which rules to read, what not to touch, and what proof to report.
 - The project's own rules still hold, for the agents too.";
 const AGENTS_OFF: &str = "Get it done is OFF: agents already running may finish; from now on only the project's own rules decide \
     about agents.";
+/// `secure::REQUEST` is the line.
+const REQUESTS: &str = "The user is connected with another person who uses Claude too (Secure Chat), and lets you write requests for that \
+person's Claude. If new assets would help the work and are hard to make here (pictures, sounds, 3D models, text for them), you may ask for them:
+- End a message with a line that says only REQUEST FOR THE OTHER CLAUDE, and below it the request. It has to be complete in itself: what, how \
+many, format, size, style. That Claude knows nothing of this work.
+- Only new things that are made for it. Never ask for files they have already. No paths, no names of projects or people, nothing private.
+- The user reads it and sends it or not, and the other person has to approve it. So do not wait: go on with other work. What comes back \
+reaches you as a message.
+- At most one at a time, and only if it is worth the time of two people.";
+const REQUESTS_OFF: &str = "Requests for the other person's Claude are switched off: write none.";
 const MORE_AGENTS: &str = "Get it done is on, and you are about to wait with fewer than two agents at work. Can anything else be \
     worked on at the same time (next steps, reviews, docs, checks that need no build)? Start agents on it now. If not, say so in one \
     line and end your turn.";
@@ -313,6 +323,8 @@ pub struct Auto {
     pub wanted: u64,
     /// "Get it done".
     pub agents: bool,
+    /// Claude may write requests for the Claude of the other person in Secure Chat.
+    pub requests: bool,
     /// After a reset of the usage limit the questions that can wait do so, in either mode.
     pub hold_compact: bool,
     pub hold_run: bool,
@@ -348,6 +360,7 @@ pub struct Auto {
     told_compacts: bool,
     told_run: bool,
     told_agents: bool,
+    told_requests: bool,
     told_ask: bool,
     /// Questions that could wait, until Claude is told to ask them.
     later: Vec<String>,
@@ -401,6 +414,7 @@ impl Default for Auto {
             mode: Mode::default(),
             wanted: LIMIT,
             agents: false,
+            requests: false,
             hold_compact: true,
             hold_run: true,
             park: Park::Off,
@@ -421,6 +435,7 @@ impl Default for Auto {
             told_compacts: false,
             told_run: false,
             told_agents: false,
+            told_requests: false,
             told_ask: false,
             later: Vec::new(),
             when_idle: false,
@@ -466,7 +481,7 @@ impl Auto {
             "looking": self.looking,
             "told_compacts": self.told_compacts,
             "told_run": self.told_run,
-            "told_agents": self.told_agents,
+            "told_agents": self.told_agents, "told_requests": self.told_requests,
             "told_ask": self.told_ask,
             "later": self.later,
             "present": self.present,
@@ -530,6 +545,9 @@ impl Auto {
             told_compacts: on("told_compacts"),
             told_run: on("told_run"),
             told_agents: on("told_agents"),
+            // Said again to the window each time it looks.
+            requests: on("told_requests"),
+            told_requests: on("told_requests"),
             told_ask: on("told_ask"),
             later: v["later"].as_array().into_iter().flatten().filter_map(|q| q.as_str().map(str::to_owned)).collect(),
             present: on("present"),
@@ -592,6 +610,7 @@ impl Auto {
             mode: self.mode,
             wanted: self.wanted,
             agents: self.agents,
+            requests: self.requests,
             window: self.window,
             hold_compact: self.hold_compact,
             hold_run: self.hold_run,
@@ -648,6 +667,7 @@ impl Auto {
                 self.told_filling = false;
                 self.told_run &= !self.mode.runs();
                 self.told_agents &= !self.agents;
+                self.told_requests &= !self.requests;
                 self.told_ask &= self.mode == Mode::Off;
             }
             Event::RateLimit(v) => {
@@ -943,6 +963,9 @@ impl Auto {
         }
         if std::mem::replace(&mut self.told_agents, self.agents) != self.agents {
             news.push(if self.agents { AGENTS } else { AGENTS_OFF }.to_owned());
+        }
+        if std::mem::replace(&mut self.told_requests, self.requests) != self.requests {
+            news.push(if self.requests { REQUESTS } else { REQUESTS_OFF }.to_owned());
         }
         (!news.is_empty()).then(|| format!("{TAG} {}", news.join("\n\n")))
     }

@@ -10060,6 +10060,45 @@ fn a_message_in_secure_chat_is_only_read_and_a_request_has_its_own_button() {
     w.get_by_label_contains("everything goes as a request");
 }
 
+/// Claude writes a request for the other Claude: it waits on the page, and what comes back reaches that chat by a click.
+#[test]
+fn a_request_that_claude_wrote_waits_for_the_owner_and_its_result_goes_back_to_that_chat() {
+    use crate::secure::deal::Wire;
+    let (dir, [one]) = folders(["one"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = window(Start { exe: answering(dir.path()), cwd: one, store, secure: Some(false), ..Start::default() });
+    w.run_steps(8);
+    w.state_mut().secure.connected();
+    let says = |w: &mut Harness<'static, Window>, text: &str| {
+        let text = format!("I need one.\nREQUEST FOR THE OTHER CLAUDE\n{text}");
+        let v = serde_json::json!({"type": "assistant", "message": {"id": "m0", "content": [{"type": "text", "text": text}]}});
+        w.state_mut().app_mut().unwrap().event(Event::parse(&v.to_string()));
+        w.run_steps(4);
+    };
+    w.get_by_label("Secure Chat").click();
+    w.run_steps(4);
+    says(&mut w, "Make a door sound.");
+    assert!(w.query_by_label("Check and send this request").is_none(), "off at first");
+    w.get_by_label("Options").click();
+    w.run_steps(4);
+    w.get_by_label("Your Claudes may write requests for new assets").click();
+    w.run_steps(4);
+    says(&mut w, "Make a sound of a door.");
+    assert!(w.state().secure.deals.all.is_empty(), "nothing leaves by itself");
+    w.get_by_label("Check and send this request").click();
+    w.run_steps(4);
+    assert!(w.state_mut().secure.fine(), "the locked Claude reads it");
+    w.run_steps(4);
+    let id = w.state().secure.deals.all[0].key.1;
+    w.state_mut().secure.hears(Wire::Approved { id, rev: 1 });
+    w.state_mut().secure.hears(Wire::Result { id, rev: 1, text: "It creaks.".into(), files: vec![] });
+    w.run_steps(4);
+    w.get_by_label("Give it to Claude in one").click();
+    w.run_steps(4);
+    assert!(w.state_mut().secure.fine());
+    until(&mut w, "the chat has it", |w| w.query_by_label("Claude in one has it.").is_some());
+}
+
 /// Enter sends, as in the chats with Claude, and what comes is seen without the page.
 #[test]
 fn secure_chat_sends_with_enter_and_its_tab_blinks_until_it_is_looked_at() {

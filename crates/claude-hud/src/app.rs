@@ -659,6 +659,9 @@ pub struct App {
     task: Option<u64>,
     /// What Claude says came out of such tasks.
     pub results: Vec<(u64, String)>,
+    /// Claude may write requests for the other person in Secure Chat, and has written these.
+    pub may_ask: bool,
+    pub requests: Vec<String>,
 }
 
 const FOR_ANOTHER: &str = "This conversation does a task that came through Secure Chat. So Claude asks here before each change and does \
@@ -681,6 +684,17 @@ fn result_of(chat: &Chat, event: &Event) -> Option<(u64, String)> {
             _ => None,
         }),
         Event::TurnEnd(t) => Some((chat.task?, crate::secure::result_in(t.text.as_ref().filter(|_| !t.is_error)?)?)),
+        _ => None,
+    }
+}
+
+/// What Claude wants to ask the other person's Claude. Never from a conversation that works for that person.
+fn request_of(chat: &Chat, event: &Event) -> Option<String> {
+    match event {
+        Event::Assistant { blocks, parent: None, .. } if chat.task.is_none() => blocks.iter().find_map(|b| match b {
+            claude_link::Block::Text(text) => crate::secure::request_in(text),
+            _ => None,
+        }),
         _ => None,
     }
 }
@@ -866,6 +880,8 @@ impl App {
             for_others: start.store.for_others(),
             task: None,
             results: Vec::new(),
+            may_ask: false,
+            requests: Vec::new(),
             start,
         };
         app.start.detail = app.wants().detail.unwrap_or_default();
@@ -2240,6 +2256,7 @@ impl App {
                     let parked = self.parked.iter_mut().find(|p| p.generation == g);
                     if let Some(p) = &parked {
                         self.results.extend(result_of(&p.chat, &event));
+                        self.requests.extend(request_of(&p.chat, &event).filter(|_| self.may_ask));
                     }
                     let (what, stopped) = parked.map_or((None, true), |p| (p.apply(*event), p.chat.stopped()));
                     let goes_on = what.is_some();
@@ -2431,6 +2448,7 @@ impl App {
         }
         let moment = Moment::of(&event);
         self.results.extend(result_of(&self.chat, &event));
+        self.requests.extend(request_of(&self.chat, &event).filter(|_| self.may_ask));
         self.chat.apply(event);
         // Only with a process there is somebody to tell.
         let what = self.session.is_some().then(|| self.chat.steer(&moment)).flatten();
@@ -4912,6 +4930,7 @@ impl App {
 impl App {
     /// Runs also while the project or the window is not on screen.
     pub fn logic(&mut self, ctx: &egui::Context, window: egui::ViewportId) {
+        self.chat.auto.requests = self.may_ask && self.chat.task.is_none();
         self.receive();
         self.shell_again();
         self.time();

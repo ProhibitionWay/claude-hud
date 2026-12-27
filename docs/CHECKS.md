@@ -1,6 +1,6 @@
 # Checks of Claude's work
 
-On in every project, except "One test at a time", which is off until it is switched on. Each can be switched off for one project (Project settings, CHECKS) or for all (Settings, defaults for projects).
+On in every project, except "One test at a time", which is off until it is switched on. Each can be switched off for one project (Settings, "Project settings", Checks) or for all ("Global settings", Checks).
 A switch counts at once, also in a conversation at work.
 
 | Check | What it does |

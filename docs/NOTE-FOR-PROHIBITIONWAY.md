@@ -1,5 +1,16 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-27: one settings screen, a tidy side panel, and the Overview is gone (v0.73.0)
+
+All asked for by OmicronVega.
+
+- **Settings** has a menu of groups on the left, parts that fold, and a search (Ctrl+F while it is open). At the top: "Global settings" (the app, and the defaults for projects) or
+  "Project settings" with a list of the open projects. Ctrl+, opens the project's own, as before. New: `screen.rs`; `settings::show` draws one part of either.
+- **Admin** is no longer a button: right click on the tab, "Admin". It asks and restarts as before.
+- **Gone from the side panel**, each with another way: "Project settings" (Ctrl+, or Settings), "Search conversations" (Ctrl+F), "New chat" (Ctrl+N), and the path (point at the project's name).
+- **Taken away: the Overview** (button, list of all conversations, Ctrl+Shift+O, `overview.rs`). The signs on the tabs, "Needs you" in the window title and the list of background conversations in each
+  project stay. **If you or ProhibitionWay used it, say so and it comes back**: it was a file of its own, last in v0.72.1.
+
 ## 2026-12-27: conversations go on sooner after the 5-hour limit (v0.72.1)
 
 What the usage limit stopped goes on 10 seconds after the reset instead of a minute. If the limit still holds at that moment, the app tries again after 30 seconds, then 1, 2,

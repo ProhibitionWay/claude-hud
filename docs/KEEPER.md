@@ -30,12 +30,12 @@ close a tab." Branch `feature/chats-survive`, made on v0.23.0, in `main` since v
 ## Projects with admin rights
 
 Asked for by OmicronVega69420 (2026-12-23). Their choices: a tab in the same window, and after a restart it waits for a click.
-The owner of the app (same day): no question at each opening, but a switch per project, off at first, under "Project settings".
+The owner of the app (same day): no question at each opening, but a switch per project, off at first. Since v0.73.0 it is in the right click of the tab (asked for by OmicronVega).
 
 - Windows gives rights to a program, not to a tab. So there is a second keeper with admin rights (`Host::admin`, the pipe's name ends in
   `-admin`), and only what runs in projects opened as admin is in it. The app itself never has them. If the app was started as admin,
   all projects are, and nothing is asked.
-- The switch is "Admin" under "Project settings" (`App::rights`), blue when off and orange when on, kept with the project's settings (`Choices::admin`).
+- The switch is "Admin" in the menu that a right click on the tab opens (`Window::switch_rights`), kept with the project's settings (`Choices::admin`).
   `Window::switch_now` ends what runs and goes on with the conversation in the other keeper; if something is at work it asks first.
 - Opening such a project (`Window::open_by_hand`) or turning the switch on has Windows
   ask (`Host::raise`, verb `runas`); a second project needs no new question while that keeper runs. It ends 10 seconds after the last

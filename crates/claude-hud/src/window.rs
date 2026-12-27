@@ -8,7 +8,6 @@ use crate::{
     history::{self, Hit},
     intro,
     live::{self, Live},
-    overview::{self, Row},
     release::{self, Getting, News, Release},
     screen::{self, One},
     secure::{Place, Secure, Task},
@@ -287,8 +286,6 @@ pub struct Pane {
     /// The tab on screen has to be in sight.
     reveal: bool,
     keys: bool,
-    /// The list of all conversations is open.
-    pub overview: bool,
     pub settings: bool,
     /// Where in them.
     pub place: screen::Place,
@@ -331,7 +328,6 @@ impl Pane {
             want_focus: true,
             reveal: false,
             keys: false,
-            overview: false,
             settings: false,
             place: screen::Place::default(),
             jarvis: false,
@@ -1805,10 +1801,6 @@ impl Window {
             self.pane.keys = !self.pane.keys;
             self.focus();
         }
-        if key(both, Key::O) || self.pane.overview && key(Modifiers::NONE, Key::Escape) {
-            self.pane.overview = !self.pane.overview;
-            self.focus();
-        }
         // An open dropdown takes Escape for itself.
         if self.pane.settings
             && !self.page.sure
@@ -1885,17 +1877,6 @@ impl Window {
                     }
                     if ui.button("Keys").on_hover_text("Keyboard shortcuts (Ctrl+/)").clicked() {
                         self.pane.keys = !self.pane.keys;
-                    }
-                    let rows = self.rows();
-                    let asks = rows.iter().filter(|r| r.sign == Sign::Asks).count();
-                    let text = if asks > 0 { format!("Overview ({asks})") } else { "Overview".into() };
-                    let text = RichText::new(text);
-                    let text = if asks > 0 { text.color(theme::warn()) } else { text };
-                    let r = ui.button(text);
-                    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Overview"));
-                    let about = "All conversations of all tabs, those that need you first (Ctrl+Shift+O)";
-                    if r.on_hover_text(about).clicked() {
-                        self.pane.overview = !self.pane.overview;
                     }
                     let (waiting, new) = (self.secure.waiting(), self.secure.unseen);
                     if self.base.secure.is_some() && secure_tab(ui, self.pane.secure, waiting, new).clicked() {
@@ -2685,32 +2666,6 @@ impl Window {
         }
     }
 
-    /// The conversations of all tabs in all windows, the most urgent first.
-    pub fn rows(&self) -> Vec<Row> {
-        let of = |p: &Project| {
-            let (tab, project) = (p.key, p.name());
-            let rows = p.app.iter().flat_map(App::overview).collect::<Vec<_>>();
-            rows.into_iter().map(move |r| Row { tab, project: project.clone(), ..r })
-        };
-        let mut rows: Vec<Row> = self.panes().flat_map(|p| &p.open).flat_map(of).collect();
-        overview::sort(&mut rows);
-        rows
-    }
-
-    fn overview(&mut self, ui: &mut Ui) {
-        if !self.pane.overview {
-            return;
-        }
-        let rows = self.rows();
-        let window = egui::Window::new("Overview").open(&mut self.pane.overview).collapsible(false).resizable(false);
-        let window = window.anchor(Align2::RIGHT_TOP, vec2(-8.0, STRIP + 6.0));
-        let click = window.show(ui.ctx(), |ui| overview::list(ui, &rows)).and_then(|r| r.inner.flatten());
-        if let Some(row) = click.map(|i| &rows[i]) {
-            self.pane.overview = false;
-            self.go_to(row.tab, row.generation);
-        }
-    }
-
     /// Shows a conversation that the search found, at the place that has the text.
     pub fn open_hit(&mut self, hit: Hit, text: String) {
         let here = self.panes().flat_map(|p| &p.open).find(|p| p.app.as_ref().is_some_and(|a| a.has(&hit.id)));
@@ -2737,24 +2692,6 @@ impl Window {
         }
     }
 
-    /// Shows a conversation, in whatever window its tab is.
-    pub fn go_to(&mut self, tab: u64, generation: u64) {
-        let act = |w: &mut Window| {
-            w.go(tab);
-            if let Some(app) = w.app_mut() {
-                app.bring(generation);
-            }
-        };
-        if self.at(tab).is_some() {
-            return act(self);
-        }
-        let Some(i) = self.others.iter().position(|p| p.at(tab).is_some()) else { return };
-        self.within(i, act);
-        let id = self.others[i].id;
-        self.ctx.send_viewport_cmd_to(id, ViewportCommand::Minimized(false));
-        self.ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
-    }
-
     fn key_list(&mut self, ui: &mut Ui) {
         const KEYS: &[(&str, &str)] = &[
             ("Enter", "Send"),
@@ -2775,7 +2712,6 @@ impl Window {
             ("Drag a tab out", "Its own window. Drop it on the tabs of another to put it there"),
             ("Ctrl+Tab", "Next project, with Shift the one before"),
             ("Ctrl+1 to 8 / 9", "This project / the last one"),
-            ("Ctrl+Shift+O", "All conversations of all tabs"),
             ("Ctrl+N", "New chat"),
             ("Alt+Up / Down", "The conversation above or below"),
             ("Ctrl+F", "Search in this chat, the project or all projects"),
@@ -2852,7 +2788,6 @@ impl Window {
         self.shortcuts(ui);
         self.strip(ui);
         self.key_list(ui);
-        self.overview(ui);
         self.settings(ui);
         self.ask_to_close(ui);
         self.ask_to_leave(ui);

@@ -25,7 +25,6 @@ mod live;
 mod marks;
 mod notify;
 mod options;
-mod overview;
 mod parked;
 mod plain;
 mod queue;

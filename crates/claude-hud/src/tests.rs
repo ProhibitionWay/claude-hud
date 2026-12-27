@@ -7432,54 +7432,15 @@ fn measure_drawing_a_long_conversation() {
 }
 
 #[test]
-fn the_overview_shows_all_conversations_and_leads_there() {
-    let (_dir, [one, two, three]) = folders(["one", "two", "three"]);
-    let make = move |cc: &mut eframe::CreationContext<'_>| {
-        Window::new(&cc.egui_ctx, no_claude(), Restart::Nothing, Kept::default(), vec![one, two, three])
-    };
-    let mut w = Harness::builder().with_size([1200.0, 800.0]).build_eframe(make);
-    w.run_steps(12);
-    let keys: Vec<u64> = w.state().pane.open.iter().map(|p| p.key).collect();
-    let said = |text: &str| Item::User { text: text.into(), pictures: Vec::new(), uuid: None };
-    // The first works, with a second conversation beside it that asks; the second is quiet with a question for later.
+fn a_conversation_in_the_background_that_asks_shows_on_the_tab() {
+    let (_dir, mut w) = talk(&["Ready."], crate::theme::Look::Terminal);
     let ask = json!({"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion",
         "input":{"questions":[{"question":"Red or blue?","options":[]}]}}});
-    let mut asks = Chat { items: vec![said("Paint it")], ..Chat::default() };
+    let mut asks = Chat::default();
     asks.apply(Event::parse(&ask.to_string()));
-    w.state_mut().go(keys[0]);
-    w.state_mut().chat = Chat { items: vec![said("Build it")], busy: true, ..Chat::default() };
+    assert!(w.state().sign() != Sign::Asks);
     w.state_mut().parked.push(crate::parked::Parked { generation: 900, chat: asks, ..Default::default() });
-    w.state_mut().go(keys[1]);
-    w.state_mut().chat = Chat { items: vec![said("Read it")], ..Chat::default() };
-    let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"ASK LATER: Wide or narrow?"}]}});
-    w.state_mut().chat.apply(Event::parse(&later.to_string()));
-    w.state_mut().news = false;
-    w.state_mut().go(keys[2]);
-    w.state_mut().chat = Chat::default();
-    let rows: Vec<String> =
-        w.state().rows().iter().map(|r| format!("{} {} | {}", r.project, r.title, r.what)).collect();
-    assert_eq!(rows.len(), 3, "an empty conversation is none: {rows:?}");
-    assert_eq!(rows[0], "one Paint it | Red or blue?");
-    assert!(rows[1].starts_with("one Build it | "), "{rows:?}");
-    assert_eq!(rows[2], "two Read it | Nothing is going on  ·  1 question for later");
-
-    w.get_by_label("Overview").click();
-    w.run_steps(4);
-    w.get_by_role_and_label(egui::Role::Button, "one: Paint it").click();
-    w.run_steps(4);
-    assert!(!w.state().pane.overview && on_screen(&w).ends_with("one"));
-    assert_eq!(w.state().chat.title(), "Paint it");
-
-    // In another window too.
-    w.state_mut().detach(keys[1], None);
-    w.run_steps(4);
-    w.key_press_modifiers(egui::Modifiers::CTRL | egui::Modifiers::SHIFT, egui::Key::O);
-    w.run_steps(4);
-    assert!(w.state().pane.overview && w.state().rows().len() == 2);
-    let other = w.state().rows()[1].clone();
-    w.state_mut().go_to(other.tab, other.generation);
-    let sent = &w.state().others[0];
-    assert!(sent.apps().next().unwrap().chat.title() == "Read it");
+    assert!(w.state().sign() == Sign::Asks);
 }
 
 #[test]
@@ -8791,16 +8752,15 @@ fn a_tab_needs_the_owner_only_when_nothing_goes_on_without_them() {
     };
     chat.apply(task(json!([{"task_id":"b","task_type":"local_bash","description":"build"}])));
     assert_eq!(reply(&mut chat, 1000, false, "The tests run.\nAUTO-RUN WAITING"), None);
-    let sign = |chat: &Chat| crate::overview::Row::of(1, chat, None, true);
-    assert!(sign(&chat).sign != Sign::Asks, "it is woken when the build ends");
+    assert!(!chat.needs_owner(), "it is woken when the build ends");
     chat.apply(task(json!([])));
-    assert_eq!((sign(&chat).sign, sign(&chat).what.as_str()), (Sign::Asks, "Goes on only after a word from you"));
+    assert!(chat.needs_owner(), "it goes on only after a word from the owner");
     let again = Chat { auto: Auto::read(&chat.auto.written()), ..Chat::default() };
     assert!(again.needs_owner(), "a window that comes back knows it too");
     chat.auto.spoken();
     assert!(!chat.needs_owner());
     assert_eq!(reply(&mut chat, 1000, false, "All done.\nAUTO-RUN DONE"), None);
-    assert!(sign(&chat).sign == Sign::Done);
+    assert!(!chat.needs_owner());
 }
 
 fn runs(chat: &mut Chat, ids: &[&str]) {

@@ -15,7 +15,6 @@ use crate::{
     marks,
     notify::Notify,
     options,
-    overview::Row,
     parked::{self, Base, Parked},
     plain, queue,
     rewind::{self, Choice, Files, Rewind},
@@ -1195,33 +1194,6 @@ impl App {
             () if self.news => Sign::Done,
             () if self.command_runs() => Sign::Shell,
             () => Sign::Quiet,
-        }
-    }
-
-    /// The conversations of this project that are open, for the list of all tabs.
-    pub fn overview(&self) -> Vec<Row> {
-        let saved = |c: &Chat| self.sessions.iter().find(|s| Some(&s.id) == c.session_id.as_ref());
-        let row =
-            |generation, chat: &Chat, done| Row::of(generation, chat, saved(chat).map(|s| s.title.as_str()), done);
-        let mut rows = Vec::new();
-        if matches!(self.tab, Tab::Open(_)) {
-            let mut here = row(self.generation, &self.chat, self.news);
-            here.what = "In the terminal".into();
-            if self.tab_busy {
-                here.sign = Sign::Working;
-            }
-            rows.push(here);
-        } else if !self.chat.items.is_empty() || self.chat.busy {
-            rows.push(row(self.generation, &self.chat, self.news));
-        }
-        rows.extend(self.parked.iter().map(|p| row(p.generation, &p.chat, true)));
-        rows
-    }
-
-    /// Shows this conversation, if it is still here.
-    pub fn bring(&mut self, generation: u64) {
-        if let Some(i) = self.parked.iter().position(|p| p.generation == generation) {
-            self.unpark(i);
         }
     }
 

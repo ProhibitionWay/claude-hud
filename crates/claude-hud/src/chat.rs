@@ -267,6 +267,11 @@ impl Chat {
         text
     }
 
+    /// The first thing the owner said, as the name of the conversation.
+    pub fn title(&self) -> String {
+        self.said_first().unwrap_or_else(|| "Conversation".into())
+    }
+
     /// The first thing the owner said.
     pub fn said_first(&self) -> Option<String> {
         let said = |i: &Item| match i {

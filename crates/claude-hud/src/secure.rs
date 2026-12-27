@@ -1856,7 +1856,7 @@ impl Secure {
                 }
             }
             ui.add_space(4.0);
-            ui.label(small("Your locked Claude checks the request first. Nothing goes back unless you send it."));
+            ui.label(small("Your locked Claude checks the request first. If it stops it, the sender is told why. No result goes back unless you send it."));
             if ui.button("Back").clicked() {
                 desk.place = false;
             }

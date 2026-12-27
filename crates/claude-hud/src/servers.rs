@@ -174,7 +174,7 @@ pub fn show(ui: &mut Ui, pane: &Pane, choices: &mut Choices, defaults: Option<&C
                 ask = Some(Ask::Tab);
             }
         } else {
-            let text = "Servers are added and signed in to on the Project settings page of a project.";
+            let text = "Servers are added and signed in to under Project settings.";
             ui.label(RichText::new(text).small().color(theme::dim()));
         }
     });

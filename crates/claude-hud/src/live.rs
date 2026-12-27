@@ -198,7 +198,7 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
 
 /// One line with a number to type or to drag.
 fn minutes(ui: &mut Ui, name: &str, about: &str, value: &mut u64) {
-    let label = ui.label(name).on_hover_text(about);
+    let label = ui.label(settings::name(ui, name)).on_hover_text(about);
     let number = egui::DragValue::new(value).range(0..=600).speed(0.2).update_while_editing(false);
     let shown = number
         .custom_formatter(|n, _| if n < 1.0 { "No limit".into() } else { format!("{n:.0} min") })
@@ -223,7 +223,7 @@ fn choose<T: Known>(
     all: &[(String, String, String)],
     key: impl Fn(&T) -> String,
 ) {
-    ui.label(name).on_hover_text(about);
+    ui.label(settings::name(ui, name)).on_hover_text(about);
     pick(ui, name, 260.0, value, all, key);
     ui.end_row();
 }

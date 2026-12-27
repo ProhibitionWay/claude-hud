@@ -1,5 +1,6 @@
 //! Signs that Claude needs the owner or is done, when the window is not the one in use. They never take the focus.
 
+use crate::settings;
 use claude_link::{Event, TurnEnd};
 use eframe::egui::{self, UserAttentionType, ViewportCommand, ViewportId};
 
@@ -60,11 +61,12 @@ impl Notify {
     }
 
     pub fn settings(&mut self, ui: &mut egui::Ui) {
-        ui.label("When this window is not in use, give a sign if Claude");
-        ui.checkbox(&mut self.asks, "asks something");
-        ui.checkbox(&mut self.done, "is done and nothing goes on by itself");
+        ui.label("Give a sign while the window is not in use, if Claude");
+        ui.checkbox(&mut self.asks, settings::name(ui, "asks something"));
+        ui.checkbox(&mut self.done, settings::name(ui, "is done and nothing goes on by itself"));
+        ui.add_space(6.0);
         ui.label("The sign");
-        ui.checkbox(&mut self.flash, "Flash in the taskbar");
-        ui.checkbox(&mut self.sound, "Sound");
+        ui.checkbox(&mut self.flash, settings::name(ui, "Flash in the taskbar"));
+        ui.checkbox(&mut self.sound, settings::name(ui, "Sound"));
     }
 }

@@ -381,7 +381,6 @@ impl Start {
             remote: self.remote,
             tools: self.tools.clone(),
             terminal: self.terminal.take(),
-            page: std::mem::take(&mut self.page),
             demo: std::mem::take(&mut self.demo),
             terminal_commands: self.terminal_commands.clone(),
             commands: self.commands,
@@ -490,7 +489,7 @@ pub struct App {
     modes: Vec<String>,
     /// The settings of this project.
     pub mine: Choices,
-    /// They are on screen, in place of the conversation.
+    /// They are on screen, in the settings of the window.
     pub page: Option<Page>,
     /// The skills there are, once the settings were on screen.
     skills: Vec<Skill>,
@@ -615,8 +614,8 @@ pub struct App {
     /// A conversation from the search that is to be shown, wherever it is.
     /// With the text that is searched for. Empty: it was in the list of chats.
     pub wants_hit: Option<(Hit, String)>,
-    /// The switch for admin rights was clicked. The window does it, as all of this starts again.
-    pub wants_rights: bool,
+    /// The permission rules are to be on screen. The window has the settings.
+    pub wants_rules: bool,
     /// There is no Claude to start: the window helps to get one.
     pub wants_claude: bool,
     /// He is on screen: a low window has no room for him.
@@ -712,7 +711,7 @@ fn before(cwd: &std::path::Path, about: &Value, keep: Keep) -> Chat {
     chat.read_waiting(&about["waiting"]);
     // A keeper from before v0.49, see `Mode::read`.
     if about["took_over"] == true {
-        chat.note("A fresh conversation took over. The old one is in the chat list (Search Conversations).", false);
+        chat.note("A fresh conversation took over. The old one is in the chat list (Ctrl+F).", false);
     }
     chat
 }
@@ -855,7 +854,7 @@ impl App {
             watch: None,
             find: None,
             wants_hit: None,
-            wants_rights: false,
+            wants_rules: false,
             wants_claude: false,
             queue: turns::Queue::default(),
             queue_read: None,
@@ -918,9 +917,6 @@ impl App {
         }
         for file in files {
             app.add(file);
-        }
-        if app.start.page {
-            app.toggle_page();
         }
         if let Some(command) = app.start.terminal.take() {
             app.toggle_terminal();
@@ -1569,7 +1565,7 @@ impl App {
 
     /// Shows a conversation from the search, at the place that has the text. `comes`: it is being opened already.
     pub fn show_hit(&mut self, hit: Hit, text: String, comes: bool) {
-        (self.page, self.changes) = (None, None);
+        self.changes = None;
         if !(comes && !self.coming_back) && self.chat.session_id.as_deref() != Some(&hit.id) {
             self.resume(hit.id, hit.file);
         }
@@ -1581,7 +1577,6 @@ impl App {
     /// Shows or hides the changes in the project.
     pub fn toggle_changes(&mut self) {
         self.want_focus = true;
-        self.page = None;
         self.changes = if self.changes.is_some() { None } else { Some(changes::View::default()) };
         self.read_changes();
     }
@@ -2657,24 +2652,14 @@ impl App {
         self.choose(Choices { effort: Some(level), ..self.mine.clone() });
     }
 
-    /// Shows or hides the settings of the project.
-    pub fn toggle_page(&mut self) {
-        self.want_focus = true;
-        if self.page.take().is_none() {
-            self.changes = None;
+    /// The settings of this project are on screen, or not any more.
+    pub fn show_page(&mut self, on: bool) {
+        if !on {
+            self.page = None;
+        } else if self.page.is_none() {
             let looked = checks::Looked::at(&self.start.store, &self.start.cwd);
             self.page = Some(Page::of(looked));
             self.read_known();
-        }
-    }
-
-    /// `/permissions`: the rules are on the page with the settings.
-    fn open_rules(&mut self) {
-        if self.page.is_none() {
-            self.toggle_page();
-        }
-        if let Some(page) = &mut self.page {
-            page.show_rules = true;
         }
     }
 
@@ -2718,39 +2703,32 @@ impl App {
         }
     }
 
-    /// `false`: they are not open.
-    fn show_page(&mut self, ui: &mut Ui) -> bool {
+    /// The settings of this project. `draw` gets what is chosen here and the defaults of the app. `true`: they are to be closed, for
+    /// Claude's own screen is open now.
+    pub fn settings(
+        &mut self,
+        ui: &mut Ui,
+        draw: impl FnOnce(&mut Ui, &mut Page, &mut Choices, &Choices) -> Option<settings::Click>,
+    ) -> bool {
         let Some(mut page) = self.page.take() else { return false };
-        let mut look = false;
+        let (mut look, mut close) = (false, false);
         let mut mine = self.mine.clone();
-        // An open dropdown takes Escape for itself.
-        let mut close =
-            !egui::Popup::is_any_open(ui.ctx()) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("PROJECT SETTINGS").color(theme::accent()));
-            close |= ui.button("Back to chat").on_hover_text("Ctrl+,").clicked();
-            // Rules are typed by hand and may protect something: they go one by one.
-            let plain = Choices {
-                rules: mine.rules.clone(),
-                admin: mine.admin,
-                name: mine.name.clone(),
-                titled: mine.titled,
-                ..Choices::default()
-            };
-            let button = ui.add_enabled(mine != plain, egui::Button::new("Use the app's defaults"));
-            if button.on_hover_text("The permission rules of this project stay").clicked() {
-                mine = plain;
-            }
-        });
-        let text = format!(
-            "Only for {}. What you don't choose here follows the defaults under Settings, at the top right.",
-            name_of(&self.start.cwd)
-        );
-        ui.label(RichText::new(text).color(theme::dim()));
-        ui.add_space(8.0);
+        // Rules are typed by hand and may protect something: they go one by one.
+        let plain = Choices {
+            rules: mine.rules.clone(),
+            admin: mine.admin,
+            name: mine.name.clone(),
+            titled: mine.titled,
+            ..Choices::default()
+        };
+        let button = ui.add_enabled(mine != plain, egui::Button::new("Use the app's defaults"));
+        if button.on_hover_text("For all of this project. Its permission rules stay").clicked() {
+            mine = plain;
+        }
+        ui.add_space(4.0);
+        page.servers.seen = false;
         page.refused.clone_from(&self.refused_rules);
-        let area = ScrollArea::vertical().id_salt(("project settings", self.key)).auto_shrink(false);
-        let click = area.show(ui, |ui| settings::show(ui, &mut page, &mut mine, Some(&self.start.defaults))).inner;
+        let click = draw(ui, &mut page, &mut mine, &self.start.defaults);
         match click {
             Some(settings::Click::Look) => {
                 page.known = None;
@@ -2789,11 +2767,7 @@ impl App {
         if mine != self.mine {
             self.choose(mine);
         }
-        if close {
-            self.page = None;
-            self.want_focus = true;
-        }
-        true
+        close
     }
 
     fn commands(&mut self, ui: &mut Ui) {
@@ -2826,7 +2800,7 @@ impl App {
                 self.background(move || Msg::Worktree(options::worktree(&cwd, &name)));
             }
             Some(Action::Terminal(text)) if text == "/diff" => self.toggle_changes(),
-            Some(Action::Terminal(text)) if text == "/permissions" => self.open_rules(),
+            Some(Action::Terminal(text)) if text == "/permissions" => self.wants_rules = true,
             Some(Action::Terminal(text)) => self.open_tab(Some(text)),
             Some(Action::Model(value)) => self.set_model(value),
             Some(Action::Effort(level)) => self.set_effort(level),
@@ -2861,7 +2835,8 @@ impl App {
         }
         if text == "/permissions" {
             self.pictures.extend(pictures);
-            return self.open_rules();
+            self.wants_rules = true;
+            return;
         }
         if command_of(&text).is_some_and(|c| self.in_terminal_only(c)) {
             self.pictures = pictures;
@@ -3452,21 +3427,8 @@ impl App {
         self.queue(ui);
         ui.add_space(6.0);
         let name = RichText::new(name_of(&self.start.cwd)).heading().strong().color(theme::accent());
-        ui.add(egui::Label::new(name).truncate());
-        let path = self.start.cwd.to_string_lossy();
-        ui.add(egui::Label::new(RichText::new(&*path).small().color(theme::dim())).truncate()).on_hover_text(&*path);
-        let new = egui::Button::new(RichText::new("New chat").color(theme::accent()));
-        let r = ui.add_sized([ui.available_width(), 28.0], new);
-        let new = r.on_hover_text("Ctrl+N. Work that is going on here continues").clicked();
-        let settings = egui::Button::new("Project settings").selected(self.page.is_some());
-        let settings = ui
-            .add_enabled_ui(matches!(self.tab, Tab::Closed), |ui| ui.add_sized([ui.available_width(), 28.0], settings));
-        let about = "Model, effort, permissions, detail, context limit and skills, only for this project (Ctrl+,)";
-        if settings.inner.on_hover_text(about).clicked() {
-            self.toggle_page();
-        }
-        self.rights(ui);
-        ui.add_space(4.0);
+        ui.add(egui::Label::new(name).truncate()).on_hover_text(self.start.cwd.to_string_lossy());
+        fading_line(ui);
         match parked::list(ui, &self.parked) {
             Some(parked::Click::Open(i)) => self.unpark(i),
             Some(parked::Click::End(i)) => {
@@ -3475,16 +3437,7 @@ impl App {
             }
             None => {}
         }
-        let open = self.find.is_some();
-        let search = egui::Button::new("Search Conversations").selected(open);
-        let search = ui.add_sized([ui.available_width(), 28.0], search);
-        if search.on_hover_text("In this chat, in the project or in all projects (Ctrl+F)").clicked() {
-            if open { self.find = None } else { self.search() }
-        }
         let open = if self.start.chat_list { self.chat_list(ui) } else { None };
-        if new {
-            return self.new_chat();
-        }
         let Some((cwd, id, file)) = open else { return };
         // What is searched for would cover it.
         self.find.iter_mut().for_each(|f| f.text.clear());
@@ -3551,29 +3504,6 @@ impl App {
             }
         });
         open
-    }
-
-    /// The switch for admin rights, under "Project settings".
-    fn rights(&mut self, ui: &mut Ui) {
-        if self.start.admin.is_none() {
-            return;
-        }
-        let on = self.start.host.as_ref().is_some_and(|h| h.admin);
-        let (color, about) = if on {
-            (theme::admin(), "Admin rights are on for this project. A click turns them off and starts Claude again")
-        } else {
-            let about = "Admin rights for Claude and the terminal of this project. Windows asks you first, and Claude starts \
-                         again.\nThey can then change everything on this computer, and while such a project is open, \
-                         other programs of yours could use these rights too";
-            (theme::accent(), about)
-        };
-        let mut button = egui::Button::new(RichText::new("Admin").color(color));
-        if on {
-            button = button.stroke(egui::Stroke::new(1.0, color));
-        }
-        let r = ui.add_sized([ui.available_width(), 28.0], button);
-        r.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, "Admin"));
-        self.wants_rights |= r.on_hover_text(about).clicked();
     }
 
     /// What was not sent yet, to be given to the one that takes our place.
@@ -3697,10 +3627,6 @@ impl App {
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Collapse"));
         if r.on_hover_text("Makes this panel a narrow button at the edge").clicked() {
             self.narrow = true;
-            // Its button goes away with the panel.
-            if self.page.is_some() {
-                self.toggle_page();
-            }
         }
         if terminal {
             self.toggle_terminal();
@@ -4072,7 +3998,7 @@ impl App {
             _ => (format!("phone: {state}"), theme::dim()),
         };
         let about = "Remote Control: this conversation is in the Claude app on your phone, under Code. \
-                     On and off: Project settings";
+                     On and off: Project settings (Ctrl+,)";
         let about = if why.is_empty() { about.to_owned() } else { format!("{about}\n{why}") };
         ui.label(RichText::new(text).small().color(color)).on_hover_text(about);
     }
@@ -4888,10 +4814,6 @@ impl App {
             self.want_focus = true;
         }
         let changes = key(ctrl, Key::D);
-        if key(ctrl, Key::Comma) && matches!(self.tab, Tab::Closed) {
-            self.toggle_page();
-            return;
-        }
         if key(ctrl, Key::End) {
             self.to_end = true;
         }
@@ -5037,7 +4959,7 @@ impl App {
             }
             self.passing(ui);
             egui::CentralPanel::default().show(ui, |ui| {
-                if !self.show_found(ui) && !self.show_changes(ui) && !self.show_page(ui) {
+                if !self.show_found(ui) && !self.show_changes(ui) {
                     self.conversation(ui);
                 }
             });
@@ -5065,6 +4987,26 @@ fn shortened(ui: &Ui, hint: &str, end: &str, wide: f32, lines: usize) -> String 
     let cut = |n: usize| format!("{}…{end}", hint[..ends[n]].trim_end());
     let most = ends.partition_point(|at| fits(&format!("{}…{end}", hint[..*at].trim_end())));
     cut(most.saturating_sub(1).min(ends.len() - 1))
+}
+
+/// Under the name of the project: a bright line that fades out to the right. A terminal has only plain ones.
+fn fading_line(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 9.0), egui::Sense::hover());
+    let bar = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), 2.0));
+    if theme::terminal() {
+        ui.painter().rect_filled(bar.with_max_y(bar.min.y + 1.0), 0.0, theme::accent());
+        return;
+    }
+    let (from, to) = (theme::accent(), egui::Color32::TRANSPARENT);
+    let mut mesh = egui::Mesh::default();
+    for (at, color) in
+        [(bar.left_top(), from), (bar.right_top(), to), (bar.right_bottom(), to), (bar.left_bottom(), from)]
+    {
+        mesh.colored_vertex(at, color);
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    ui.painter().add(mesh);
 }
 
 /// A collapsed panel: one button as high as the window. `no`: why it can't be opened now. Gives whether it was clicked.

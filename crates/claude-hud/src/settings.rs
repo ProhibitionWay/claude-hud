@@ -629,8 +629,6 @@ pub struct Page {
     pub asking: bool,
     /// Rules of ours that Claude can't read.
     pub refused: Vec<String>,
-    /// Unfolds the rules, once.
-    pub show_rules: bool,
     pub servers: servers::Pane,
     /// What the checks have to show of this project.
     pub looked: Option<checks::Looked>,
@@ -657,11 +655,131 @@ pub enum Click {
     Servers(servers::Ask),
 }
 
+/// What the defaults and a project have in common, one entry of the menu each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Part {
+    Claude,
+    Alone,
+    Checks,
+    Rules,
+    Servers,
+    Skills,
+}
+
+impl Part {
+    /// The auto mode and "Get it done" of a project are at its message field. Only their defaults are in the settings.
+    pub fn name(self, project: bool) -> &'static str {
+        match self {
+            Part::Claude => "Model and mode",
+            Part::Alone if project => "Context and jobs",
+            Part::Alone => "Working by itself",
+            Part::Checks => "Checks",
+            Part::Rules => "Permission rules",
+            Part::Servers => "MCP servers",
+            Part::Skills => "Skills",
+        }
+    }
+
+    /// Above it, with what can be said in a few words. `defaults`: those of the app, if the choices belong to a project.
+    pub fn title(self, page: &Page, choices: &Choices, defaults: Option<&Choices>) -> String {
+        let now = defaults.map_or_else(|| choices.clone(), |d| choices.over(d));
+        let known = page.known.as_ref().and_then(|k| k.as_ref().ok());
+        match self {
+            Part::Checks => checks::title(page.looked.as_ref(), &now.checks),
+            Part::Rules => {
+                let others = defaults.map_or(0, |d| d.rules.len());
+                let files = known.map_or(0, |k| k.rules.iter().map(|r| r.1.len()).sum());
+                let mut title = format!("PERMISSION RULES  ·  {}", choices.rules.len() + others + files);
+                if !page.refused.is_empty() {
+                    title += &format!("  ·  {} can't be read", page.refused.len());
+                }
+                title
+            }
+            Part::Servers => servers::title(&page.servers, choices, defaults),
+            Part::Skills => match known {
+                Some(known) => format!("SKILLS  ·  {}", summary(&known.skills, |s| now.on(s))),
+                None => "SKILLS".into(),
+            },
+            _ => self.name(defaults.is_some()).to_uppercase(),
+        }
+    }
+}
+
+/// What is typed in the search of the settings, for `name`.
+pub fn seek(ui: &Ui, typed: &str) {
+    ui.data_mut(|d| d.insert_temp(egui::Id::unique("settings search"), typed.to_lowercase()));
+}
+
+/// The name of a setting. The search makes it stand out.
+pub fn name(ui: &Ui, name: &str) -> RichText {
+    let typed = ui.data(|d| d.get_temp::<String>(egui::Id::unique("settings search"))).unwrap_or_default();
+    let low = name.to_lowercase();
+    let text = RichText::new(name);
+    if typed.split_whitespace().any(|word| low.contains(word)) { text.color(theme::accent()).strong() } else { text }
+}
+
 /// The context limits to choose from, in thousand tokens.
 const STEPS: [u64; 11] = [100, 150, 200, 250, 300, 400, 500, 600, 700, 800, 1000];
 
-/// Draws the choices. `defaults`: those of the app, if these belong to a project.
-pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&Choices>) -> Option<Click> {
+/// Draws one part of the choices. `defaults`: those of the app, if these belong to a project.
+pub fn show(
+    ui: &mut Ui,
+    part: Part,
+    page: &mut Page,
+    choices: &mut Choices,
+    defaults: Option<&Choices>,
+) -> Option<Click> {
+    match part {
+        Part::Claude => return claude(ui, page, choices, defaults),
+        Part::Alone => alone(ui, page, choices, defaults),
+        Part::Checks => {
+            checks::show(ui, page.looked.as_mut(), &mut choices.checks, defaults.map(|d| &d.checks));
+        }
+        Part::Rules => {
+            let ours = defaults.map(|d| ("the app's defaults".to_owned(), d.rules.clone()));
+            let files = page.known.iter().flatten().flat_map(|k| k.rules.iter().cloned());
+            let others: Vec<_> = ours.into_iter().chain(files).collect();
+            let in_project = defaults.is_some();
+            let files = rules::show(ui, &mut page.rule, &mut choices.rules, &others, &page.refused, in_project);
+            return files.then_some(Click::Rules);
+        }
+        Part::Servers => {
+            page.servers.seen = true;
+            return servers::show(ui, &page.servers, choices, defaults).map(Click::Servers);
+        }
+        Part::Skills => return reading(ui, page).or_else(|| skill_list(ui, page, choices, defaults)),
+    }
+    None
+}
+
+/// While Claude is asked what there is, or if that failed.
+fn reading(ui: &mut Ui, page: &Page) -> Option<Click> {
+    match &page.known {
+        None => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Asking Claude which there are…").color(theme::dim()));
+            });
+            None
+        }
+        Some(Err(e)) => {
+            ui.label(RichText::new(format!("What Claude offers could not be read: {e}")).color(theme::bad()));
+            ui.button("Try again").clicked().then_some(Click::Look)
+        }
+        Some(Ok(_)) => None,
+    }
+}
+
+/// What counts if nothing is chosen.
+fn open(defaults: Option<&Choices>, value: Option<String>) -> String {
+    match (defaults, value) {
+        (Some(_), Some(v)) => format!("App default: {v}"),
+        (Some(_), None) => "App default".into(),
+        (None, _) => "As Claude is set up".into(),
+    }
+}
+
+fn claude(ui: &mut Ui, page: &Page, choices: &mut Choices, defaults: Option<&Choices>) -> Option<Click> {
     let empty = Known::default();
     let known = page.known.as_ref().and_then(|k| k.as_ref().ok()).unwrap_or(&empty);
     let now = defaults.map_or_else(|| choices.clone(), |d| choices.over(d));
@@ -669,12 +787,7 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
         let model = known.models.iter().find(|m| m["value"] == id);
         model.and_then(|m| m["displayName"].as_str()).unwrap_or(id).to_owned()
     };
-    // What counts if nothing is chosen here.
-    let open = |value: Option<String>| match (defaults, value) {
-        (Some(_), Some(v)) => format!("App default: {v}"),
-        (Some(_), None) => "App default".into(),
-        (None, _) => "As Claude is set up".into(),
-    };
+    let open = |value| open(defaults, value);
     let models = known.models.iter().filter_map(|m| {
         let id = m["value"].as_str()?;
         Some((id.to_owned(), title(id), m["description"].as_str().unwrap_or_default().to_owned()))
@@ -718,10 +831,12 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
     if now.mode.as_deref() == Some("bypassPermissions") {
         ui.label(RichText::new("In this mode Claude does everything without asking you.").color(theme::warn()));
     }
-    ui.add_space(10.0);
-    // The auto mode and "Get it done" of a project are at its message field. Here are only their defaults.
-    let title = if defaults.is_some() { "CONTEXT AND BACKGROUND JOBS" } else { "WORKING BY ITSELF" };
-    ui.label(RichText::new(title).color(theme::accent()));
+    reading(ui, page)
+}
+
+fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&Choices>) {
+    let now = defaults.map_or_else(|| choices.clone(), |d| choices.over(d));
+    let open = |value| open(defaults, value);
     egui::Grid::new("by itself").num_columns(2).min_col_width(115.0).spacing([24.0, 8.0]).show(ui, |ui| {
         let modes: Vec<_> = Mode::ALL.iter().map(|m| (m.key().into(), m.name().into(), m.about().into())).collect();
         if defaults.is_none() {
@@ -806,48 +921,10 @@ pub fn show(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Optio
         }
         page.sure = !yes && !no;
     }
-    ui.add_space(10.0);
-    let title = checks::title(page.looked.as_ref(), &now.checks);
-    section(ui, "checks", title, None, |ui| {
-        checks::show(ui, page.looked.as_mut(), &mut choices.checks, defaults.map(|d| &d.checks));
-    });
-    ui.add_space(10.0);
-    let ours = defaults.map(|d| ("the app's defaults".to_owned(), d.rules.clone()));
-    let others: Vec<_> = ours.into_iter().chain(known.rules.iter().cloned()).collect();
-    let in_project = defaults.is_some();
-    let count = others.iter().map(|o| o.1.len()).sum::<usize>() + choices.rules.len();
-    let mut title = format!("PERMISSION RULES  ·  {count}");
-    if !page.refused.is_empty() {
-        title += &format!("  ·  {} can't be read", page.refused.len());
-    }
-    let open = std::mem::take(&mut page.show_rules).then_some(true);
-    let files = section(ui, "rules", title, open, |ui| {
-        rules::show(ui, &mut page.rule, &mut choices.rules, &others, &page.refused, in_project)
-    });
-    let files = files.unwrap_or_default();
-    ui.add_space(10.0);
-    let title = servers::title(&page.servers, choices, defaults);
-    let ask = section(ui, "servers", title, None, |ui| servers::show(ui, &page.servers, choices, defaults));
-    page.servers.seen = ask.is_some();
-    ui.add_space(10.0);
-    let click = skills(ui, page, choices, defaults).or(files.then_some(Click::Rules));
-    click.or(ask.flatten().map(Click::Servers))
 }
 
 pub fn on_off(on: bool) -> &'static str {
     if on { "On" } else { "Off" }
-}
-
-/// A long part of the page: closed until it is wanted.
-pub fn section<R>(
-    ui: &mut Ui,
-    id: &str,
-    title: String,
-    open: Option<bool>,
-    body: impl FnOnce(&mut Ui) -> R,
-) -> Option<R> {
-    let title = RichText::new(title).color(theme::accent());
-    egui::CollapsingHeader::new(title).id_salt(id).open(open).show_unindented(ui, body).body_returned
 }
 
 /// One line with a dropdown. `options`: value, what is shown, what it is about.
@@ -859,7 +936,7 @@ pub fn pick(
     options: &[(String, String, String)],
     none: &str,
 ) {
-    let label = ui.label(name);
+    let label = ui.label(self::name(ui, name));
     if !about.is_empty() {
         label.on_hover_text(about);
     }
@@ -874,30 +951,10 @@ pub fn pick(
         }
     });
     r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, name));
+    if !about.is_empty() {
+        r.response.on_hover_text(about);
+    }
     ui.end_row();
-}
-
-fn skills(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&Choices>) -> Option<Click> {
-    let title = "SKILLS";
-    let known = match &page.known {
-        None => {
-            ui.label(RichText::new(title).color(theme::accent()));
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(RichText::new("Asking Claude which there are…").color(theme::dim()));
-            });
-            return None;
-        }
-        Some(Err(e)) => {
-            ui.label(RichText::new(title).color(theme::accent()));
-            ui.label(RichText::new(format!("The skills could not be read: {e}")).color(theme::bad()));
-            return ui.button("Try again").clicked().then_some(Click::Look);
-        }
-        Some(Ok(known)) => known,
-    };
-    let all = defaults.map_or_else(|| choices.clone(), |d| choices.over(d));
-    let title = format!("{title}  ·  {}", summary(&known.skills, |s| all.on(s)));
-    section(ui, "skills", title, None, |ui| skill_list(ui, page, choices, defaults)).flatten()
 }
 
 fn skill_list(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&Choices>) -> Option<Click> {

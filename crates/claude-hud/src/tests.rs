@@ -1418,7 +1418,7 @@ fn moves_differently(draw: fn(Mood, f32, egui::Rect, f32) -> crate::vector::Draw
 fn jarvis_and_the_lines_stay_where_they_are() {
     // The lines over the whole width of the side panel and of the message field, and where Jarvis is.
     let places = |w: &Harness<'static, Window>, mood: Mood| {
-        let edge = w.get_by_label("New chat").rect().right();
+        let edge = w.get_by_label("Collapse").rect().right();
         let mut lines = (Vec::new(), Vec::new());
         for s in &w.output().shapes {
             if let egui::Shape::LineSegment { points: [a, b], .. } = &s.shape
@@ -1524,7 +1524,7 @@ fn jarvis_stays_in_place_in_the_look_of_the_terminal_too() {
         w.set_size(size.into());
         w.run_steps(12);
         let top = |w: &Harness<'static, Window>| {
-            let edge = w.get_by_label("New chat").rect().right();
+            let edge = w.get_by_label("Collapse").rect().right();
             let all = w.get_all_by_label(Mood::Idle.name()).map(|n| n.rect());
             all.filter(|r| r.right() < edge + 20.0).map(|r| r.top()).next().expect("Jarvis is there")
         };
@@ -1626,13 +1626,9 @@ fn the_side_panel_collapses_to_a_high_button() {
     assert!(button.top() >= orb.bottom() && (button.center().x - orb.center().x).abs() < 2.0, "{orb} {button}");
     let field = |w: &Harness<'static, Window>| w.get_by_role(egui::accesskit::Role::MultilineTextInput).rect().left();
     let before = field(&w);
-    w.get_by_label("Project settings").click();
-    w.run_steps(12);
-    assert!(w.state().page.is_some());
     w.get_by_label("Collapse").click();
     w.run_steps(12);
-    assert!(w.state().page.is_none(), "the settings close with it");
-    assert!(w.query_by_label("New chat").is_none() && field(&w) < before);
+    assert!(w.query_by_label("Collapse").is_none() && field(&w) < before);
     let r = w.get_by_label("Show the side panel").rect();
     assert!(r.width() < 30.0 && r.height() > 600.0, "{r}");
     w.get_by_label("one").click();
@@ -1642,7 +1638,7 @@ fn the_side_panel_collapses_to_a_high_button() {
     assert_eq!(kept.0["narrow"], "true", "in all tabs, and at the next start");
     w.get_by_label("Show the side panel").click();
     w.run_steps(12);
-    assert!(w.query_by_label("New chat").is_some() && (field(&w) - before).abs() < 1.0, "as wide as before");
+    assert!(w.query_by_label("Collapse").is_some() && (field(&w) - before).abs() < 1.0, "as wide as before");
 }
 
 /// The pictures in the panel at the right, from top to bottom.
@@ -2202,7 +2198,7 @@ fn the_ring_of_the_start_lands_in_the_place_of_jarvis() {
         w.step();
         let start = ring(&w);
         let (mut seen, end) = (Vec::new(), Instant::now() + Duration::from_secs(20));
-        while intro && w.query_by_label("Show the side panel").is_none() && w.query_by_label("New chat").is_none() {
+        while intro && w.query_by_label("Show the side panel").is_none() && w.query_by_label("Collapse").is_none() {
             assert!(Instant::now() < end, "the start does not end");
             w.step();
         }
@@ -2233,7 +2229,7 @@ fn the_ring_of_the_start_lands_in_the_place_of_jarvis() {
 
     // A key ends it at once, and is not lost.
     let mut w = window(Start { intro: true, jarvis: true, ..no_claude() });
-    while w.query_by_label("New chat").is_none() {
+    while w.query_by_label("Collapse").is_none() {
         w.step();
     }
     assert!(w.state().app().unwrap().jarvis_light < 1.0);
@@ -2259,7 +2255,7 @@ fn clawd_walks_in_jumps_into_its_place_and_hunts_the_mouse() {
     let look = crate::theme::Look::Terminal;
     let mut w = window(Start { intro: true, jarvis: true, look, ..no_claude() });
     let (mut seen, end) = (Vec::new(), Instant::now() + Duration::from_secs(20));
-    while w.query_by_label("New chat").is_none() {
+    while w.query_by_label("Collapse").is_none() {
         assert!(Instant::now() < end, "the start does not end");
         w.step();
         seen.extend(clawds(&w));
@@ -2332,7 +2328,7 @@ fn the_start_powers_up_and_the_first_letter_is_kept() {
     let start = || Start { exe: "no-such.exe".into(), cwd: dir.path().into(), intro: true, ..Start::default() };
     let mut w = window(start());
     w.run_steps(2);
-    assert!(w.query_by_label("New chat").is_none());
+    assert!(w.query_by_label("Collapse").is_none());
     w.event(egui::Event::Text("h".into()));
     w.run_steps(3);
     w.event(egui::Event::Text("i".into()));
@@ -2340,7 +2336,7 @@ fn the_start_powers_up_and_the_first_letter_is_kept() {
     assert_eq!(w.state().input, "hi");
     let mut w = window(start());
     let end = Instant::now() + Duration::from_secs(10);
-    while w.query_by_label("New chat").is_none() {
+    while w.query_by_label("Collapse").is_none() {
         assert!(Instant::now() < end, "it does not end by itself");
         std::thread::sleep(Duration::from_millis(30));
         w.step();
@@ -2379,6 +2375,7 @@ fn a_sign_comes_only_when_wanted_and_the_window_is_not_in_use() {
     w.run_steps(3);
     w.get_by_label("Settings").click();
     w.run_steps(12);
+    group(&mut w, "Notifications");
     w.get_by_label("is done and nothing goes on by itself").click();
     w.run_steps(3);
     assert!(!flashes(&mut w, false, done), "switched off");
@@ -2393,6 +2390,7 @@ fn the_sign_for_a_play_test_can_be_chosen_and_tried_in_the_settings() {
     w.run_steps(12);
     w.get_by_label("Settings").click();
     w.run_steps(12);
+    group(&mut w, "Notifications");
     assert!(w.query_by_label("PLAY-TEST STARTING").is_none());
     let flashes = |w: &Harness<'static, Window>| {
         let commands = &w.output().viewport_output[&ViewportId::ROOT].commands;
@@ -2827,7 +2825,7 @@ fn live_two_conversations_work_at_once() {
         ..Start::default()
     });
     w.run_steps(12);
-    w.get_by_label("New chat").click();
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::N);
     w.run_steps(3);
     assert_eq!(w.state().parked.len(), 1, "left while at work");
     w.state_mut().say("Reply with the word second.".into());
@@ -2860,7 +2858,7 @@ fn live_two_conversations_work_at_once() {
     // Left again while it works, it is done by itself, and a click in the list of conversations finds it.
     w.state_mut().say("Reply with the word third.".into());
     w.run_steps(1);
-    w.get_by_label("New chat").click();
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::N);
     w.run_steps(3);
     wait(&mut w, |a| a.parked.first().is_some_and(|p| !p.chat.busy));
     w.run_steps(3);
@@ -3010,6 +3008,18 @@ fn folders<const N: usize>(names: [&str; N]) -> (tempfile::TempDir, [PathBuf; N]
     (dir, made)
 }
 
+/// Opens the settings of the project on screen.
+fn project_settings(w: &mut Harness<'static, Window>) {
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Comma);
+    w.run_steps(12);
+}
+
+/// Goes to an entry in the menu of the settings.
+fn group(w: &mut Harness<'static, Window>, name: &str) {
+    w.get_by_label(name).click();
+    w.run_steps(12);
+}
+
 fn no_claude() -> Start {
     Start { exe: "no-such.exe".into(), ..Start::default() }
 }
@@ -3066,7 +3076,7 @@ fn projects_are_tabs_that_keep_what_is_in_them() {
 
     // A new tab and back.
     press(&mut w, ctrl, egui::Key::T);
-    assert!(w.state().app().is_none() && w.query_by_label("New chat").is_none());
+    assert!(w.state().app().is_none() && w.query_by_label("Collapse").is_none());
     press(&mut w, none, egui::Key::Escape);
     assert_eq!(on_screen(&w), one);
     press(&mut w, ctrl, egui::Key::Num4);
@@ -3458,7 +3468,8 @@ fn a_tab_gets_its_own_window_and_comes_back() {
 fn the_settings_open_large_and_can_be_dragged() {
     let mut w = window(Start { settings: true, ..no_claude() });
     w.run_steps(12);
-    let all = w.get_by_label("Settings of the app").rect();
+    group(&mut w, "Start and close");
+    let all = w.get_by_label("Claude HUD settings").rect();
     let place = |w: &Harness<'static, Window>| w.get_by_label("When the app starts, open").rect().min;
     let before = place(&w);
     assert!(all.width() > 900.0 && all.height() > 700.0, "{all:?}");
@@ -3625,8 +3636,7 @@ fn the_skill_that_costs_more_when_it_is_off_is_told_and_never_advised_against() 
     let mut w = window(Start { cwd: one, store: Store(Some(dir.path().join("kept"))), ..no_claude() });
     w.set_size(egui::vec2(1200.0, 1000.0));
     w.run_steps(3);
-    w.get_by_label("Project settings").click();
-    w.run_steps(12);
+    project_settings(&mut w);
     let deadline = Instant::now() + Duration::from_secs(20);
     while w.state().page.as_ref().unwrap().known.is_none() {
         assert!(Instant::now() < deadline);
@@ -3640,8 +3650,7 @@ fn the_skill_that_costs_more_when_it_is_off_is_told_and_never_advised_against() 
         w.query_all_by_label_contains("costs more when Claude does not see it").count()
     };
     see(&mut w, &skills, "Read");
-    w.get_by_label_contains("SKILLS  ·  ").click();
-    w.run_steps(12);
+    group(&mut w, "Skills");
     assert_eq!(see(&mut w, &skills, "Read"), 0, "it is on");
     let typed = [Skill { tokens: None, ..skill(name, true) }];
     assert_eq!(see(&mut w, &typed, "Read"), 1, "on, but Claude does not see it");
@@ -3660,8 +3669,7 @@ fn project_settings_are_on_their_own_page_and_change_only_that_project() {
     for gone in ["Model", "Effort", "Permission mode", "Detail"] {
         assert!(w.query_by_label(gone).is_none(), "{gone} is not at the message field");
     }
-    w.get_by_label("Project settings").click();
-    w.run_steps(12);
+    project_settings(&mut w);
     let deadline = Instant::now() + Duration::from_secs(20);
     while w.state().page.as_ref().unwrap().known.is_none() {
         assert!(Instant::now() < deadline);
@@ -3677,9 +3685,9 @@ fn project_settings_are_on_their_own_page_and_change_only_that_project() {
     w.run_steps(12);
     w.get_by_label("SMALL").click();
     w.run_steps(12);
-    assert!(w.query_by_label("loop").is_none(), "the long list is folded up");
-    w.get_by_label("SKILLS  ·  Claude sees 3 (300 tokens)  ·  1 off").click();
-    w.run_steps(12);
+    assert!(w.query_by_label("loop").is_none(), "the skills are another entry of the menu");
+    group(&mut w, "Skills");
+    w.get_by_label("SKILLS  ·  Claude sees 3 (300 tokens)  ·  1 off");
     w.get_by_label("loop").scroll_to_me();
     w.run_steps(12);
     w.get_by_label("loop").click();
@@ -3698,6 +3706,10 @@ fn project_settings_are_on_their_own_page_and_change_only_that_project() {
     w.run_steps(12);
     assert!(!w.state().mine.has("docx") && !w.state().mine.has("loop"));
 
+    w.key_press(egui::Key::Escape);
+    w.run_steps(12);
+    assert!(w.state().page.is_none());
+
     // The other project has none of it.
     w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Num1);
     w.run_steps(12);
@@ -3709,9 +3721,6 @@ fn project_settings_are_on_their_own_page_and_change_only_that_project() {
     w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Num2);
     w.run_steps(12);
     assert_eq!(w.state().start.detail, Detail::Normal);
-    w.key_press(egui::Key::Escape);
-    w.run_steps(3);
-    assert!(w.state().page.is_none());
 }
 
 #[test]
@@ -3785,6 +3794,7 @@ fn rules_are_added_and_removed_on_the_page() {
     let mut w = window(Start { cwd: one.clone(), store: store.clone(), defaults, ..no_claude() });
     w.run_steps(12);
     w.state_mut().say("/permissions".into());
+    w.run_steps(12);
     // The look for a Claude that isn't there must not come in later.
     let deadline = Instant::now() + Duration::from_secs(20);
     while w.state().page.as_ref().unwrap().known.is_none() {
@@ -4486,8 +4496,8 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     };
     assert_eq!(now(&w), (Mode::Compact, 300_000, false), "the app's defaults");
     assert!(w.query_by_label("Context limit").is_none(), "only in the settings");
-    w.get_by_label("Project settings").click();
-    w.run_steps(12);
+    project_settings(&mut w);
+    group(&mut w, "Context and jobs");
     let list =
         |w: &Harness<'static, Window>, name| w.query_by_role_and_label(egui::accesskit::Role::ComboBox, name).is_some();
     assert!(!list(&w, "Auto mode") && !list(&w, "Get it done"), "those are at the message field");
@@ -4495,6 +4505,8 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     w.run_steps(12);
     w.get_by_label("App default: 300k");
     w.get_by_label("150k").click();
+    w.run_steps(12);
+    w.key_press(egui::Key::Escape);
     w.run_steps(12);
     w.get_by_role_and_label(egui::Role::RadioButton, "Auto-Compact-AutoRun").click();
     w.run_steps(12);
@@ -4515,6 +4527,7 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     w.run_steps(3);
     w.get_by_label("Settings").click();
     w.run_steps(12);
+    group(&mut w, "Working by itself");
     assert!(list(&w, "Auto mode") && list(&w, "Get it done"), "the defaults for all projects stay in the settings");
     let agents = || store.defaults().unwrap_or_default().agents;
     for way in ["cancel", "escape", "yes"] {
@@ -5055,7 +5068,16 @@ fn admin_rights_are_a_switch_of_the_project() {
     wait(&mut w, |a| !a.at_work());
     w.state_mut().app_mut().unwrap().write("not sent yet");
     w.run_steps(3);
-    w.get_by_label("Admin").click();
+    let row = w.state().pane.open.iter().position(|p| p.cwd == two).unwrap();
+    let click_admin = |w: &mut Harness<'static, Window>, tab: &str| {
+        w.get_by_role_and_label(egui::Role::Button, tab).click_secondary();
+        w.run_steps(12);
+        w.get_by_role_and_label(egui::Role::CheckBox, "Admin").click();
+        w.run_steps(1);
+    };
+    assert!(w.query_by_label("Admin").is_none(), "only in the menu of the tab");
+    click_admin(&mut w, "two");
+    assert!(w.state().pane.open[row].admin);
     let end = Instant::now() + Duration::from_secs(20);
     while !matches!(raise(&w), Some(Raise::Failed(_))) {
         assert!(Instant::now() < end, "{:?}", raise(&w));
@@ -5380,6 +5402,7 @@ fn the_owner_chooses_whether_claude_goes_on_without_a_window() {
     // Off: closing one window ends only what is in it.
     w.state_mut().pane.settings = true;
     w.run_steps(12);
+    group(&mut w, "Start and close");
     w.get_by_label("Keep Claude running when a window or the app closes").click();
     w.run_steps(3);
     w.state_mut().pane.settings = false;
@@ -6284,6 +6307,7 @@ fn suggestions_can_be_turned_off() {
     w.state_mut().event(Event::parse(r#"{"type":"prompt_suggestion","suggestion":"run the tests"}"#));
     w.state_mut().pane.settings = true;
     w.run_steps(12);
+    group(&mut w, "Conversations");
     w.get_by_label("Suggest the next message").click();
     w.run_steps(3);
     assert!(w.state().shared.no_suggestions && w.state().start.no_suggestions);
@@ -6442,7 +6466,7 @@ fn servers_are_turned_off_for_all_projects_or_for_one() {
     let mut w = window(Start { cwd: one.clone(), store: store.clone(), defaults, ..no_claude() });
     w.set_size(egui::vec2(1200.0, 900.0)); // room for all rows
     w.run_steps(12);
-    w.state_mut().toggle_page();
+    project_settings(&mut w);
     wait(&mut w, |a| a.page.as_ref().unwrap().known.is_some());
     let page = w.state_mut().page.as_mut().unwrap();
     page.known = Some(Ok(known()));
@@ -6452,7 +6476,8 @@ fn servers_are_turned_off_for_all_projects_or_for_one() {
         w.get_by_label(label).click();
         w.run_steps(12);
     };
-    click(&mut w, "MCP SERVERS  ·  3 of 5 on  ·  2 not connected");
+    click(&mut w, "MCP servers");
+    w.get_by_label("MCP SERVERS  ·  3 of 5 on  ·  2 not connected");
     for label in ["connected  ·  2 tools", "failed: Connection closed", "needs you to sign in", "off in Claude itself"]
     {
         w.get_by_label(label);
@@ -6482,7 +6507,7 @@ fn servers_are_turned_on_again_in_the_defaults() {
     let defaults = Choices { servers: [("elsewhere".into(), false)].into(), ..Choices::default() };
     let mut w = window(Start { cwd: one, store: store.clone(), defaults, ..no_claude() });
     w.run_steps(12);
-    for label in ["Settings", "MCP SERVERS", "elsewhere"] {
+    for label in ["Settings", "MCP servers", "elsewhere"] {
         w.get_by_label(label).scroll_to_me();
         w.run_steps(12);
         w.get_by_label(label).click();
@@ -6513,10 +6538,10 @@ fn live_servers_are_listed_and_turned_off() {
     let extra = ["--setting-sources", "project"].map(str::to_owned).into();
     let mut w = window(Start { exe, cwd: dir.path().into(), store, extra_args: extra, ..Start::default() });
     wait(&mut w, |a| !a.command_names().is_empty());
-    w.state_mut().toggle_page();
+    project_settings(&mut w);
     wait(&mut w, |a| a.page.as_ref().unwrap().known.is_some());
     w.run_steps(12);
-    w.get_by_label("MCP SERVERS").click();
+    w.get_by_label("MCP servers").click();
     w.run_steps(12);
     let until = |w: &mut Harness<'static, Window>, name: &str, status: Status| {
         let end = Instant::now() + Duration::from_secs(40);
@@ -6737,6 +6762,7 @@ fn the_conversation_stands_still_while_text_is_selected_and_it_is_copied() {
             // All of the page is in view.
             w.set_size(egui::vec2(1200.0, 1400.0));
             w.run_steps(12);
+            group(&mut w, "Conversations");
             w.get_by_label("Hold the conversation still while you select text").click();
             w.run_steps(2);
             w.get_by_label("Copy selected text by itself").click();
@@ -7113,6 +7139,7 @@ fn parking_questions_is_chosen_in_the_settings() {
     w.run_steps(3);
     w.get_by_label("Settings").click();
     w.run_steps(12);
+    group(&mut w, "Working by itself");
     let (role, label) = (egui::accesskit::Role::ComboBox, "Park questions");
     w.get_by_role_and_label(role, label).scroll_to_me();
     w.run_steps(12);
@@ -7136,10 +7163,8 @@ fn one_test_at_a_time_is_switched_on_in_the_settings() {
     w.run_steps(3);
     w.get_by_label("Settings").click();
     w.run_steps(12);
-    w.get_by_label("CHECKS  ·  all on").scroll_to_me();
-    w.run_steps(12);
-    w.get_by_label("CHECKS  ·  all on").click();
-    w.run_steps(12);
+    group(&mut w, "Checks");
+    w.get_by_label("CHECKS  ·  all on");
     assert!(w.query_by_label("Tests and builds").is_none());
     let (role, label) = (egui::accesskit::Role::ComboBox, "One test at a time");
     w.get_by_role_and_label(role, label).scroll_to_me();
@@ -7655,15 +7680,11 @@ fn the_search_goes_through_the_conversation() {
 #[test]
 fn what_the_search_finds_is_listed_the_newest_first() {
     let (_dir, mut w) = talk(&["Hello."], crate::theme::Look::Terminal);
-    // The button is in the side panel, and a second click closes the search.
-    assert!(w.query_by_label("Search").is_none());
-    let button = w.get_by_label("Search Conversations").rect();
-    assert!(button.right() < w.state().shown_at.left(), "{button:?}");
-    for open in [true, false, true] {
-        w.get_by_label("Search Conversations").click();
-        w.run_steps(4);
-        assert_eq!(w.state().find.is_some(), open);
-    }
+    // Only with the keys: there is no button for it.
+    assert!(w.query_by_label_contains("Search").is_none());
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::F);
+    w.run_steps(4);
+    assert!(w.state().find.is_some());
     w.get_by_label("All projects").click();
     w.run_steps(4);
     let hit = |n: u64| history::Hit {
@@ -7717,7 +7738,7 @@ fn the_chat_list_is_hidden_until_the_search_shows_it() {
     w.run_steps(4);
     fill(&mut w);
     assert!(w.query_by_label("Chat a").is_none() && w.query_by_label("Chat list").is_none());
-    w.get_by_label("Search Conversations").click();
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::F);
     w.run_steps(4);
     w.get_by_label("Chat list").click();
     w.run_steps(4);
@@ -7734,7 +7755,7 @@ fn the_chat_list_is_hidden_until_the_search_shows_it() {
     let mut storage = Saved::default();
     eframe::App::save(w.state_mut(), &mut storage);
     assert_eq!(storage.0["chat_list"], "true");
-    w.get_by_label("Search Conversations").click();
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::F);
     w.run_steps(4);
     w.get_by_label("Chat list").click();
     w.run_steps(4);
@@ -7766,7 +7787,7 @@ fn the_chat_list_follows_the_search_to_all_projects() {
             }
         }
     };
-    w.get_by_label("Search Conversations").click();
+    w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::F);
     w.run_steps(4);
     for (scope, all) in
         [("This project", false), ("All projects", true), ("This project", false), ("All projects", true)]
@@ -7846,6 +7867,7 @@ fn a_click_on_a_mark_goes_to_that_message_of_the_owner() {
         // Turned off.
         w.state_mut().pane.settings = true;
         w.run_steps(12);
+        group(&mut w, "Conversations");
         w.get_by_label("Show marks for your messages beside the conversation").scroll_to_me();
         w.run_steps(12);
         w.get_by_label("Show marks for your messages beside the conversation").click();
@@ -8067,6 +8089,7 @@ fn who_comes_back_is_told_what_happened() {
     let switch = |w: &mut Harness<'static, Window>| {
         w.state_mut().pane.settings = true;
         w.run_steps(12);
+        group(w, "Conversations");
         w.get_by_label("Show what happened while you were away").click();
         w.run_steps(3);
         w.state_mut().pane.settings = false;
@@ -8654,11 +8677,10 @@ fn the_checks_are_on_the_settings_page_and_follow_the_defaults() {
     for (look, ..) in crate::theme::Look::ALL {
         let mut w = window(Start { cwd: one.clone(), store: store.clone(), ..no_claude() });
         crate::theme::wear(&w.ctx, look);
-        w.get_by_label("Project settings").click();
-        w.run_steps(12);
+        project_settings(&mut w);
         assert!(w.query_by_label("Cause check").is_none(), "the page stays short");
-        w.get_by_label("CHECKS  ·  all on  ·  1 too large  ·  1 from mistakes").click();
-        w.run_steps(12);
+        group(&mut w, "Checks");
+        w.get_by_label("CHECKS  ·  all on  ·  1 too large  ·  1 from mistakes");
         for text in [
             "Design check",
             "Cause check",
@@ -8675,10 +8697,8 @@ fn the_checks_are_on_the_settings_page_and_follow_the_defaults() {
         assert!(w.query_by_label_contains("Mistake rule, on: sed has no Q").is_some(), "{look:?}");
     }
     let mut w = window(Start { cwd: one.clone(), store: store.clone(), ..no_claude() });
-    w.get_by_label("Project settings").click();
-    w.run_steps(12);
-    w.get_by_label_contains("CHECKS").click();
-    w.run_steps(12);
+    project_settings(&mut w);
+    group(&mut w, "Checks");
     let row = |w: &Harness<'static, Window>, name: &str| {
         w.get_by_role_and_label(egui::accesskit::Role::ComboBox, name).scroll_to_me();
     };
@@ -8853,6 +8873,132 @@ fn claude_looks_after_a_job_in_the_background_that_is_quiet_for_long() {
     }
 }
 
+/// The words of the search are kept by hand in `screen.rs`, so each setting has to be found by its name.
+#[test]
+fn every_setting_is_found_by_its_name() {
+    use egui::accesskit::Role;
+    const GROUPS: [&str; 13] = [
+        "Appearance",
+        "Notifications",
+        "Start and close",
+        "Conversations",
+        "Updates",
+        "Secure Chat",
+        "Live Queue",
+        "Model and mode",
+        "Working by itself",
+        "Context and jobs",
+        "Checks",
+        "Permission rules",
+        "MCP servers",
+    ];
+    let (dir, [one]) = folders(["one"]);
+    let mut w = window(Start { cwd: one, store: Store(Some(dir.path().join("kept"))), ..no_claude() });
+    w.set_size(egui::vec2(1200.0, 1600.0));
+    w.run_steps(12);
+    let named = |w: &Harness<'static, Window>| {
+        let mut all = Vec::new();
+        for role in [Role::CheckBox, Role::ComboBox, Role::RadioButton, Role::SpinButton] {
+            all.extend(w.query_all_by_role(role).filter_map(|n| n.accesskit_node().label()));
+        }
+        all
+    };
+    // What is there anyway, such as the modes at the message field.
+    let always = named(&w);
+    for project in [false, true] {
+        if project {
+            w.get_by_label("Project settings").click();
+        } else {
+            w.get_by_label("Settings").click();
+        }
+        w.run_steps(12);
+        let mut seen = 0;
+        for name in GROUPS {
+            if w.query_by_role_and_label(Role::Button, name).is_none() {
+                continue;
+            }
+            group(&mut w, name);
+            let all: Vec<String> = named(&w).into_iter().filter(|n| !always.contains(n) && n != "Project").collect();
+            for one in all {
+                w.state_mut().pane.place.search = one.clone();
+                w.run_steps(3);
+                assert!(named(&w).contains(&one), "{name}: \"{one}\" is not found");
+                seen += 1;
+            }
+            w.state_mut().pane.place.search.clear();
+            w.run_steps(3);
+        }
+        assert!(seen >= if project { 12 } else { 40 }, "only {seen}");
+    }
+    // Nothing by that name; Escape clears the search first, and closes the settings then.
+    w.state_mut().pane.place.search = "xyzzy".into();
+    w.run_steps(3);
+    w.get_by_label("Nothing here is called \"xyzzy\".");
+    w.key_press(egui::Key::Escape);
+    w.run_steps(3);
+    assert!(w.state().pane.settings && w.state().pane.place.search.is_empty());
+    // What is only on the other side is a click away.
+    w.state_mut().pane.place.search = "night city".into();
+    w.run_steps(3);
+    w.get_by_label("Look in the Global settings too (1)").click();
+    w.run_steps(12);
+    w.get_by_label("Night City");
+    w.key_press(egui::Key::Escape);
+    w.run_steps(3);
+    w.key_press(egui::Key::Escape);
+    w.run_steps(3);
+    assert!(!w.state().pane.settings);
+}
+
+#[test]
+fn the_settings_of_another_open_project_can_be_picked_and_parts_fold() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = window(Start { cwd: one.clone(), store: store.clone(), ..no_claude() });
+    w.state_mut().open_folder(two.clone());
+    w.run_steps(12);
+    project_settings(&mut w);
+    let role = egui::accesskit::Role::ComboBox;
+    w.get_by_role_and_label(role, "Project").click();
+    w.run_steps(12);
+    w.get_all_by_label("one").last().unwrap().click();
+    w.run_steps(12);
+    assert!(on_screen(&w) == two && w.state().page.is_none(), "the tab stays, and only one page is read");
+    group(&mut w, "Context and jobs");
+    w.get_by_role_and_label(role, "Context limit").click();
+    w.run_steps(12);
+    w.get_by_label("150k").click();
+    w.run_steps(12);
+    assert_eq!((store.project(&one).limit, store.project(&two).limit), (Some(150_000), None));
+    assert_eq!(w.state().pane.open[0].app.as_ref().unwrap().mine.limit, Some(150_000), "at once in its tab");
+    w.get_by_label("Use the app's defaults").click();
+    w.run_steps(12);
+    assert_eq!(store.project(&one), Choices::default());
+
+    // Folded, and unfolded again.
+    for there in [false, true] {
+        w.get_by_label("CONTEXT AND JOBS").click();
+        w.run_steps(30);
+        assert_eq!(w.query_by_role_and_label(role, "Context limit").is_some(), there);
+    }
+    // Its tab is closed: the one on screen takes its place.
+    let key = w.state().pane.open[0].key;
+    w.state_mut().close_now(key);
+    w.run_steps(12);
+    assert!(w.state().page.is_some());
+}
+
+#[test]
+fn the_side_panel_starts_with_the_name_and_nothing_else() {
+    let (_dir, [one]) = folders(["one"]);
+    let mut w = window(Start { cwd: one.clone(), ..no_claude() });
+    w.run_steps(12);
+    for gone in ["New chat", "Project settings", "Admin", "Search Conversations", &one.to_string_lossy()] {
+        assert!(w.query_by_label(gone).is_none(), "{gone}");
+    }
+    assert_eq!(w.get_all_by_label("one").count(), 2, "on the tab and in the panel");
+}
+
 #[test]
 fn the_check_of_background_jobs_is_a_setting_of_the_app_and_of_a_project() {
     let (dir, [one, _]) = folders(["one", "two"]);
@@ -8866,8 +9012,14 @@ fn the_check_of_background_jobs_is_a_setting_of_the_app_and_of_a_project() {
             ..no_claude()
         });
         w.run_steps(3);
-        w.get_by_label(button).click();
-        w.run_steps(12);
+        if button == "Settings" {
+            w.get_by_label(button).click();
+            w.run_steps(12);
+            group(&mut w, "Working by itself");
+        } else {
+            project_settings(&mut w);
+            group(&mut w, "Context and jobs");
+        }
         w.get_by_role_and_label(role, "Check background jobs").scroll_to_me();
         w.run_steps(12);
         w.get_by_role_and_label(role, "Check background jobs").click();
@@ -8908,6 +9060,7 @@ fn holding_questions_after_a_reset_is_chosen_for_each_mode_in_the_settings() {
     w.run_steps(3);
     w.get_by_label("Settings").click();
     w.run_steps(12);
+    group(&mut w, "Working by itself");
     for (label, n) in [("Hold questions, Restart", 0), ("Hold questions, AutoRun", 1)] {
         let role = egui::accesskit::Role::ComboBox;
         w.get_by_role_and_label(role, label).scroll_to_me();
@@ -9548,9 +9701,7 @@ fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
     // In the settings.
     w.get_by_label("Settings").click();
     w.run_steps(12);
-    w.get_by_label("LIVE QUEUE").scroll_to_me();
-    w.run_steps(12);
-    w.get_by_label("LIVE QUEUE").click();
+    w.get_by_role_and_label(egui::Role::Button, "Live Queue").click();
     w.run_steps(12);
     let choices = [
         ("Priority of A", "High"),
@@ -9760,6 +9911,7 @@ fn earlier_messages_are_shown_again_where_the_owner_is() {
 fn how_much_stays_in_memory_is_a_setting() {
     let mut w = window(Start { settings: true, ..no_claude() });
     w.run_steps(12);
+    group(&mut w, "Conversations");
     for (what, chosen) in [("Messages", "Since the last 5 compactions"), ("Pictures", "All of them")] {
         w.get_by_role_and_label(egui::accesskit::Role::ComboBox, what).scroll_to_me();
         w.run_steps(4);

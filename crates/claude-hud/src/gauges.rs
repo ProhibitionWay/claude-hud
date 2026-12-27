@@ -81,7 +81,7 @@ pub fn rows(tokens: Option<u64>, limit: u64, share: Option<f64>, limits: &[Limit
     };
     let part = tokens.map_or_else(|| "–".to_owned(), |_| format!("{:.0}%", used * 100.0));
     let short = format!("({part}) {}", autorun::short(limit));
-    let mut about = "How full this conversation is, against its context limit (Project settings)".to_owned();
+    let mut about = "How full this conversation is, against its context limit (Ctrl+,)".to_owned();
     if let Some(p) = share {
         about += &format!("\n{p:.0}% of what the model can hold");
     }

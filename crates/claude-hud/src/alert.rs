@@ -2,6 +2,7 @@
 //! taskbar and a sound, each as chosen in the settings. It never takes the focus.
 
 use crate::{
+    settings,
     settings::Store,
     theme,
     turns::{self, Row},
@@ -319,14 +320,14 @@ impl Alert {
 
     pub fn settings(&mut self, ui: &mut Ui) {
         let w = &mut self.wishes;
-        ui.label("When a Play-Test starts (a game that Claude opens for you to try)");
-        ui.checkbox(&mut w.notice, "Show a large notice on top of all windows");
+        ui.label("When a Play-Test starts, a game that Claude opens for you to try");
+        ui.checkbox(&mut w.notice, settings::name(ui, "Show a large notice on top of all windows"));
         ui.indent("notice", |ui| {
             let stay = egui::Checkbox::new(&mut w.stay, "until I click it or the test is over");
             ui.add_enabled(w.notice, stay).on_hover_text("Without this it goes away after 15 seconds");
         });
-        ui.checkbox(&mut w.flash, "Flash in the taskbar until I use the window");
-        ui.checkbox(&mut w.sound, "Play a sound");
+        ui.checkbox(&mut w.flash, settings::name(ui, "Flash in the taskbar until I use the window"));
+        ui.checkbox(&mut w.sound, settings::name(ui, "Play a sound"));
         ui.indent("sound", |ui| {
             ui.add_enabled_ui(w.sound, |ui| {
                 ui.horizontal(|ui| {

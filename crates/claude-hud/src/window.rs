@@ -10,9 +10,10 @@ use crate::{
     live::{self, Live},
     overview::{self, Row},
     release::{self, Getting, News, Release},
+    screen::{self, One},
     secure::{Place, Secure, Task},
     servers::{Ask, Server},
-    settings::{self, Choices, Known, Page},
+    settings::{self, Choices, Known, Page, Part},
     setup::{self, Now, Setup, Ways},
     theme, timed, turns, view,
 };
@@ -36,6 +37,18 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// What was clicked in the settings that is done once they are drawn.
+#[derive(Default)]
+struct Done {
+    click: Option<settings::Click>,
+    /// Look for a new version of the app.
+    check: bool,
+    /// Close the settings and go to the project: Claude's own screen is open there.
+    close: bool,
+    /// Only go to the project.
+    go: bool,
+}
+
 /// What is chosen for the Live Queue, the projects in it with their names, and when both were on screen last.
 type LiveChoice = (Live, Vec<(String, String)>, Instant);
 
@@ -47,8 +60,7 @@ fn live_queue(ui: &mut Ui, store: &settings::Store, kept: &mut Option<LiveChoice
         None => (store.live(), turns::projects(store)),
     };
     let was = live.clone();
-    settings::section(ui, "live queue", "LIVE QUEUE".into(), None, |ui| live::show(ui, &mut live, &projects));
-    ui.add_space(10.0);
+    live::show(ui, &mut live, &projects);
     if live != was {
         *error = turns::choose(store, &live).err().map(|e| e.to_string());
     }
@@ -278,6 +290,8 @@ pub struct Pane {
     /// The list of all conversations is open.
     pub overview: bool,
     pub settings: bool,
+    /// Where in them.
+    pub place: screen::Place,
     /// Jarvis is on in this window.
     pub jarvis: bool,
     /// The side panel is collapsed in this window.
@@ -319,6 +333,7 @@ impl Pane {
             keys: false,
             overview: false,
             settings: false,
+            place: screen::Place::default(),
             jarvis: false,
             narrow: false,
             assets: false,
@@ -473,7 +488,7 @@ impl Window {
             versions: updater.as_ref().map(Updater::known).unwrap_or_default(),
             restart,
             pane: Pane {
-                settings: base.settings,
+                settings: base.settings || base.page,
                 jarvis: base.jarvis,
                 narrow: base.narrow,
                 assets: base.assets,
@@ -553,6 +568,9 @@ impl Window {
             if !p.kept.is_empty() || !p.consoles.is_empty() || p.went_over {
                 w.start(at);
             }
+        }
+        if w.base.page {
+            w.pane.place.open(w.pane.active, None);
         }
         // Opening the projects has closed it.
         w.pane.secure = w.base.secure == Some(true);
@@ -1791,9 +1809,29 @@ impl Window {
             self.pane.overview = !self.pane.overview;
             self.focus();
         }
-        if self.pane.settings && !self.page.sure && key(Modifiers::NONE, Key::Escape) {
-            self.pane.settings = false;
-            self.focus();
+        // An open dropdown takes Escape for itself.
+        if self.pane.settings
+            && !self.page.sure
+            && !egui::Popup::is_any_open(ui.ctx())
+            && key(Modifiers::NONE, Key::Escape)
+        {
+            if self.pane.place.searches() {
+                self.pane.place.search.clear();
+            } else {
+                self.pane.settings = false;
+                self.focus();
+            }
+        }
+        if self.pane.settings && key(ctrl, Key::F) {
+            self.pane.place.focus = true;
+        }
+        if key(ctrl, Key::Comma) {
+            if self.pane.settings && self.pane.place.project {
+                self.pane.settings = false;
+                self.focus();
+            } else {
+                self.project_settings(None);
+            }
         }
         if self.pane.secure && key(Modifiers::NONE, Key::Escape) {
             self.pane.secure = false;
@@ -1838,8 +1876,11 @@ impl Window {
             ui.spacing_mut().interact_size.y = TAB.y;
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Settings").on_hover_text("Defaults for projects, notifications, start").clicked() {
+                    let about = "For the app, all projects, or one of them (Ctrl+, for this project)";
+                    if ui.button("Settings").on_hover_text(about).clicked() {
                         self.pane.settings = !self.pane.settings;
+                        self.pane.place.project = false;
+                        self.pane.place.key = self.pane.active;
                         self.look();
                     }
                     if ui.button("Keys").on_hover_text("Keyboard shortcuts (Ctrl+/)").clicked() {
@@ -1905,7 +1946,7 @@ impl Window {
         let room = ui.available_width() - TAB.y - 2.0 * GAP;
         let width = (room / count - GAP).clamp(90.0, TAB.x).floor();
         let (mut go, mut close, mut drag, mut out, mut carried) = (None, None, None, None, None);
-        let (mut to_window, mut rename) = (None, None);
+        let (mut to_window, mut rename, mut rights) = (None, None, None);
         let windows: Vec<(ViewportId, String)> = self.others.iter().map(|p| (p.id, p.name())).collect();
         let strip = ui.available_rect_before_wrap().y_range().expand(AWAY);
         ScrollArea::horizontal().id_salt("tabs").max_width(room).show(ui, |ui| {
@@ -1942,6 +1983,22 @@ impl Window {
                                 let folder = name_of(&p.cwd);
                                 let name = p.called().unwrap_or(&folder).clone();
                                 rename = Some(Renaming { key: p.key, name, folder, titled: p.titled(), asked: false });
+                            }
+                            if self.base.admin.is_some() && !p.blank() {
+                                let mut on = p.admin;
+                                let about = if on {
+                                    "Admin rights are on for this project. A click turns them off and starts Claude again"
+                                } else {
+                                    "Admin rights for Claude and the terminal of this project. Windows asks you first, and Claude \
+                                     starts again.\nThey can then change everything on this computer, and while such a project is \
+                                     open, other programs of yours could use these rights too"
+                                };
+                                let text = RichText::new("Admin");
+                                let text = if on { text.color(theme::admin()) } else { text };
+                                if ui.checkbox(&mut on, text).on_hover_text(about).changed() {
+                                    rights = Some(p.key);
+                                    ui.close();
+                                }
                             }
                             if count > 1.0 && ui.button("Move to a new window").clicked() {
                                 to_window = Some((p.key, None));
@@ -1986,6 +2043,13 @@ impl Window {
         }
         if rename.is_some() {
             self.pane.renaming = rename;
+        }
+        if let Some(key) = rights {
+            // On screen, so that the question or what Windows says is seen.
+            if self.pane.active != Some(key) {
+                self.go(key);
+            }
+            self.switch_rights(key);
         }
         match to_window {
             Some((key, Some(id))) => self.move_to(key, id, usize::MAX),
@@ -2329,137 +2393,89 @@ impl Window {
         });
     }
 
+    /// The settings of the project on screen. Without one, those for all.
+    fn project_settings(&mut self, part: Option<Part>) {
+        self.pane.settings = true;
+        match self.pane.shown().filter(|p| !p.blank()).map(|p| p.key) {
+            Some(key) => self.pane.place.open(Some(key), part),
+            None => self.pane.place.project = false,
+        }
+        self.look();
+    }
+
+    /// The open projects of all windows, by the keys of their tabs. Same names get the folder they are in.
+    fn open_projects(&self) -> Vec<(u64, String)> {
+        let all: Vec<&Project> = self.panes().flat_map(|p| &p.open).filter(|p| !p.blank()).collect();
+        let name = |p: &&Project| {
+            let name = p.name();
+            let same = all.iter().filter(|o| o.name() == name).count() > 1;
+            match p.cwd.parent().filter(|_| same) {
+                Some(parent) => format!("{name} ({})", name_of(parent)),
+                None => name,
+            }
+        };
+        all.iter().map(|p| (p.key, name(p))).collect()
+    }
+
+    /// Only a project whose settings are on screen in one of the windows reads what can be chosen in it.
+    fn show_pages(&mut self) {
+        let shown = |p: &Pane| p.place.key.filter(|_| p.settings && p.place.project);
+        let shown: Vec<u64> = self.panes().filter_map(shown).collect();
+        for p in self.panes_mut().flat_map(|p| &mut p.open) {
+            let on = shown.contains(&p.key);
+            p.app.iter_mut().for_each(|a| a.show_page(on));
+        }
+    }
+
     fn settings(&mut self, ui: &mut Ui) {
+        if self.pane.settings && self.pane.place.project {
+            let all = self.open_projects();
+            let there = |key: &u64| all.iter().any(|p| p.0 == *key);
+            let key = self.pane.place.key.filter(there).or(self.pane.active.filter(there));
+            self.pane.place.key = key.or_else(|| all.first().map(|p| p.0));
+        }
+        self.show_pages();
+        if !self.pane.settings {
+            return;
+        }
         let before = self.shared.clone();
         let screen = ui.ctx().content_rect();
         let most = (screen.size() - vec2(40.0, 80.0)).max(vec2(300.0, 200.0));
-        // The id is not the title: what egui kept under that is the small window of before v0.24.
-        let window = egui::Window::new("Settings of the app").id(egui::Id::unique("app settings window"));
-        let window = window.open(&mut self.pane.settings).collapsible(false).pivot(Align2::CENTER_CENTER);
-        let window = window.default_pos(screen.center()).default_size(vec2(920.0, 1060.0).min(most)).max_size(most);
-        let mut click = None;
-        let mut check = false;
+        let mut open = true;
+        // The id is not the title: what egui kept under older ones are windows of another size.
+        let window = egui::Window::new("Claude HUD settings").id(egui::Id::unique("settings screen"));
+        let window = window.open(&mut open).collapsible(false).pivot(Align2::CENTER_CENTER);
+        let window = window.default_pos(screen.center()).default_size(vec2(980.0, 820.0).min(most)).max_size(most);
+        let window = window.frame(egui::Frame::window(ui.style()).fill(ui.visuals().panel_fill));
+        let mut place = std::mem::take(&mut self.pane.place);
+        let mut done = Done::default();
         window.min_size([420.0_f32.min(most.x), 200.0]).show(ui.ctx(), |ui| {
-            ScrollArea::vertical().id_salt("app settings").auto_shrink(false).show(ui, |ui| {
-                self.shared.notify.settings(ui);
-                ui.separator();
-                self.alert.settings(ui);
-                ui.separator();
-                ui.label("When the app starts, open");
-                for (restart, _, name) in Restart::ALL {
-                    ui.radio_value(&mut self.restart, restart, name);
-                }
-                ui.separator();
-                let mut keep = !self.shared.stop_on_close;
-                ui.checkbox(&mut keep, "Keep Claude running when a window or the app closes");
-                self.shared.stop_on_close = !keep;
-                let text = if keep {
-                    "Conversations and terminals go on without the window and are back when you open the app or the project again."
-                } else {
-                    "Closing a window ends the conversations and terminals of its projects. Other windows go on."
-                };
-                ui.label(RichText::new(text).color(theme::dim()));
-                ui.separator();
-                let mut suggest = !self.shared.no_suggestions;
-                ui.checkbox(&mut suggest, "Suggest the next message");
-                self.shared.no_suggestions = !suggest;
-                let text = "After each turn Claude guesses what you may write next, with a small request. Tab takes it. For all projects.";
-                ui.label(RichText::new(text).color(theme::dim()));
-                ui.separator();
-                let mut away = !self.shared.no_away;
-                ui.checkbox(&mut away, "Show what happened while you were away");
-                self.shared.no_away = !away;
-                let text = "A few lines above the message field when you are back after 10 minutes or more. The app writes them itself, without tokens.";
-                ui.label(RichText::new(text).color(theme::dim()));
-                ui.separator();
-                let (mut hold, mut copy) = (!self.shared.no_hold, !self.shared.no_copy);
-                ui.checkbox(&mut hold, "Hold the conversation still while you select text");
-                ui.checkbox(&mut copy, "Copy selected text by itself");
-                (self.shared.no_hold, self.shared.no_copy) = (!hold, !copy);
-                let text = "While you hold the mouse button, new text does not move the conversation. When you let go, it follows again and \
-                            what you selected is in the clipboard, as in a terminal. Ctrl+C works either way.";
-                ui.label(RichText::new(text).color(theme::dim()));
-                ui.separator();
-                let mut secure = self.base.secure.is_some();
-                if ui.checkbox(&mut secure, "Show Secure Chat at the top").changed() {
-                    self.base.secure = secure.then_some(false);
-                    self.pane.secure &= secure;
-                }
-                let text = "Requests between you and one person you know. You approve, set conditions or deny, and a Claude without tools, \
-                            files or internet checks each one. While it is on and you are connected with somebody, this PC waits for their call or calls them.";
-                ui.label(RichText::new(text).color(theme::dim()));
-                ui.separator();
-                check |= look_for_news(ui, &self.releases);
-                let text = "The app asks GitHub itself, so that costs no tokens. What it finds is shown at the top.";
-                ui.label(RichText::new(text).color(theme::dim()));
-                ui.checkbox(&mut self.base.self_update, "Get new versions of the app by itself");
-                let text = if self.releases.source.is_none() {
-                    "From the Releases page on GitHub, checked against its checksum. Off: a new version is only shown at the top, with a \
-                     button to get it."
-                } else {
-                    "From the Releases page on GitHub, checked against its checksum, and only if all of your source is in it: what you \
-                     changed is never replaced. Off: a new version is only shown at the top."
-                };
-                ui.label(RichText::new(text).color(theme::dim()));
-                ui.separator();
-                let mut marks = !self.shared.no_marks;
-                ui.checkbox(&mut marks, "Show marks for your messages beside the conversation");
-                self.shared.no_marks = !marks;
-                let text = "A slim strip at the right edge, one mark for each message of yours. The mouse over a mark shows the message, a click \
-                            goes there.";
-                ui.label(RichText::new(text).color(theme::dim()));
-                ui.separator();
-                ui.label("Keep in memory of each conversation");
-                keep_many(ui, "Messages", &mut self.shared.keep.text);
-                keep_many(ui, "Pictures", &mut self.shared.keep.pictures);
-                let text = "Older messages and pictures only leave the memory: the files of Claude stay as they are. A button at the top \
-                            of a conversation shows its earlier messages again. Pictures go with their messages at the latest.";
-                ui.label(RichText::new(text).color(theme::dim()));
-                ui.separator();
-                ui.checkbox(&mut self.base.renew, "Restart by itself when a new version of the app is there");
-                let text = if self.base.renew {
-                    "At a quiet moment, never over a full-screen program. Claude goes on meanwhile, and your tabs and text come back."
-                } else {
-                    "A Restart button at the top shows that a new version is ready."
-                };
-                ui.label(RichText::new(text).color(theme::dim()));
-                ui.separator();
-                if ui.checkbox(&mut self.base.direct3d, "Draw with Direct3D 12 instead of OpenGL").changed() {
-                    self.not_kept = self.base.store.keep_direct3d(self.base.direct3d).err().map(|e| e.to_string());
-                }
-                let text = "For a window that stays white, such as over remote desktop while no monitor is connected. \
-                            Uses more memory. Counts from the next start of the app.";
-                ui.label(RichText::new(text).color(theme::dim()));
-                ui.separator();
-                ui.label("Theme");
-                let look = self.base.look;
-                ui.horizontal(|ui| {
-                    for (one, _, name) in theme::Look::ALL {
-                        ui.radio_value(&mut self.base.look, one, name);
-                    }
-                });
-                if self.base.look != look {
-                    theme::wear(ui.ctx(), self.base.look);
-                }
-                ui.checkbox(&mut self.base.intro, "Animation at the start");
-                ui.separator();
-                ui.label(RichText::new("DEFAULTS FOR PROJECTS").color(theme::accent()));
-                let text = "They count where a project has not chosen something else on its own Project settings page.";
-                ui.label(RichText::new(text).color(theme::dim()));
-                if let Some(e) = &self.not_kept {
-                    ui.label(RichText::new(format!("The settings could not be saved: {e}")).color(theme::bad()));
-                }
-                ui.add_space(4.0);
-                if self.shared.defaults.checks.turns == Some(true) {
-                    live_queue(ui, &self.base.store, &mut self.live, &mut self.not_kept);
-                }
-                click = settings::show(ui, &mut self.page, &mut self.shared.defaults, None);
+            place.top(ui);
+            ui.separator();
+            let narrow = ui.available_width() < 620.0;
+            if narrow {
+                place.menu(ui, true);
+                self.settings_parts(ui, &mut place, &mut done);
+                return;
+            }
+            let all = ui.available_rect_before_wrap();
+            let (menu, rest) = all.split_left_right_at_x(all.left() + 190.0);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(menu), |ui| place.menu(ui, false));
+            let rest = rest.with_min_x(rest.left() + 14.0);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
+                self.settings_parts(ui, &mut place, &mut done);
             });
         });
-        if check {
+        let key = place.key;
+        self.pane.place = place;
+        self.pane.settings &= open && !done.close;
+        if let Some(key) = key.filter(|_| done.close || done.go) {
+            self.settings_go(key);
+        }
+        if done.check {
             self.check_now();
         }
-        match click {
+        match done.click {
             Some(settings::Click::Servers(Ask::Look)) => self.look_servers(),
             Some(_) => self.look(),
             None => {}
@@ -2471,6 +2487,201 @@ impl Window {
         if self.shared != before {
             let shared = self.shared.clone();
             self.apps_mut().for_each(|a| a.share(&shared));
+        }
+    }
+
+    /// To the tab of a project, in whatever window it is.
+    fn settings_go(&mut self, key: u64) {
+        if self.at(key).is_some() {
+            return self.go(key);
+        }
+        let Some(i) = self.others.iter().position(|p| p.at(key).is_some()) else { return };
+        self.within(i, |w| w.go(key));
+        let id = self.others[i].id;
+        self.ctx.send_viewport_cmd_to(id, ViewportCommand::Minimized(false));
+        self.ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
+    }
+
+    /// Beside the menu: the parts of the group, or what the search found.
+    fn settings_parts(&mut self, ui: &mut Ui, place: &mut screen::Place, done: &mut Done) {
+        if let Some(e) = &self.not_kept {
+            ui.label(RichText::new(format!("The settings could not be saved: {e}")).color(theme::bad()));
+        }
+        let cards = place.cards();
+        let found = place.searches();
+        if !place.project {
+            let area = ScrollArea::vertical().id_salt(("app settings", found, cards.first().map(|c| c.one)));
+            area.auto_shrink(false).show(ui, |ui| {
+                self.page.servers.seen = false;
+                for card in &cards {
+                    let title = match card.one {
+                        One::Part(p) => p.title(&self.page, &self.shared.defaults, None),
+                        _ => card.title.to_owned(),
+                    };
+                    screen::part(ui, card.one, &title, found, |ui| self.settings_part(ui, card.one, done));
+                }
+                place.after(ui, cards.len());
+            });
+            return;
+        }
+        let all = self.open_projects();
+        let Some((mut key, name)) = all.iter().find(|p| Some(p.0) == place.key).cloned() else {
+            ui.label("No project is open. Open one in a tab first.");
+            return;
+        };
+        ui.horizontal(|ui| {
+            let label = ui.label("Project");
+            let list = egui::ComboBox::from_id_salt("settings project").width(280.0).selected_text(&name);
+            let r = list.show_ui(ui, |ui| {
+                for (one, name) in &all {
+                    ui.selectable_value(&mut key, *one, name);
+                }
+            });
+            r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, "Project"));
+            r.response.labelled_by(label.id);
+        });
+        if Some(key) != place.key {
+            // Its page is read first.
+            place.key = Some(key);
+            ui.ctx().request_repaint();
+            return;
+        }
+        let text = "Only for this project. What you don't choose here follows the global settings.";
+        ui.label(RichText::new(text).small().color(theme::dim()));
+        let app = self.panes_mut().flat_map(|p| &mut p.open).find(|p| p.key == key).and_then(|p| p.app.as_mut());
+        let Some(app) = app else {
+            ui.add_space(6.0);
+            ui.label("This project has not started yet. Its settings are here once it is open.");
+            done.go = ui.button("Open it").clicked();
+            return;
+        };
+        done.close |= app.settings(ui, |ui, page, mine, defaults| {
+            let area = ScrollArea::vertical().id_salt(("project settings", key, found, cards.first().map(|c| c.one)));
+            let drawn = area.auto_shrink(false).show(ui, |ui| {
+                let mut click = None;
+                for card in &cards {
+                    let One::Part(part) = card.one else { continue };
+                    let title = part.title(page, mine, Some(defaults));
+                    let id = (key, card.one);
+                    let new =
+                        screen::part(ui, id, &title, found, |ui| settings::show(ui, part, page, mine, Some(defaults)));
+                    click = click.or(new.flatten());
+                }
+                place.after(ui, cards.len());
+                click
+            });
+            drawn.inner
+        });
+    }
+
+    /// One part of the settings for all projects.
+    fn settings_part(&mut self, ui: &mut Ui, one: One, done: &mut Done) {
+        use screen::{explain, switch, switch_off};
+        match one {
+            One::Theme => {
+                let look = self.base.look;
+                for (one, _, name) in theme::Look::ALL {
+                    ui.radio_value(&mut self.base.look, one, settings::name(ui, name));
+                }
+                if self.base.look != look {
+                    theme::wear(ui.ctx(), self.base.look);
+                }
+                ui.add_space(6.0);
+                ui.checkbox(&mut self.base.intro, settings::name(ui, "Animation at the start"));
+            }
+            One::Drawing => {
+                let text = "For a window that stays white, such as over remote desktop while no monitor is connected. \
+                            Uses more memory. Counts from the next start of the app.";
+                if switch(ui, &mut self.base.direct3d, "Draw with Direct3D 12 instead of OpenGL", text).changed() {
+                    self.not_kept = self.base.store.keep_direct3d(self.base.direct3d).err().map(|e| e.to_string());
+                }
+            }
+            One::Signs => self.shared.notify.settings(ui),
+            One::Plays => self.alert.settings(ui),
+            One::Opens => {
+                ui.label("When the app starts, open");
+                for (restart, _, name) in Restart::ALL {
+                    ui.radio_value(&mut self.restart, restart, settings::name(ui, name));
+                }
+            }
+            One::Closes => {
+                let text = if self.shared.stop_on_close {
+                    "Closing a window ends the conversations and terminals of its projects. Other windows go on."
+                } else {
+                    "Conversations and terminals go on without the window and are back when you open the app or the project again."
+                };
+                switch_off(
+                    ui,
+                    &mut self.shared.stop_on_close,
+                    "Keep Claude running when a window or the app closes",
+                    text,
+                );
+            }
+            One::Helps => {
+                let text =
+                    "After each turn Claude guesses what you may write next, with a small request. Tab takes it.";
+                switch_off(ui, &mut self.shared.no_suggestions, "Suggest the next message", text);
+                let text = "A few lines above the message field when you are back after 10 minutes or more. The app writes them \
+                            itself, without tokens.";
+                switch_off(ui, &mut self.shared.no_away, "Show what happened while you were away", text);
+            }
+            One::Select => {
+                let text = "While you hold the mouse button, new text does not move the conversation. When you let go, it follows \
+                            again.";
+                switch_off(ui, &mut self.shared.no_hold, "Hold the conversation still while you select text", text);
+                let text = "What you selected is in the clipboard at once, as in a terminal. Ctrl+C works either way.";
+                switch_off(ui, &mut self.shared.no_copy, "Copy selected text by itself", text);
+                let text = "A slim strip at the right edge, one mark for each message of yours. The mouse over a mark shows the \
+                            message, a click goes there.";
+                switch_off(ui, &mut self.shared.no_marks, "Show marks for your messages beside the conversation", text);
+            }
+            One::Memory => {
+                ui.label("Keep in memory of each conversation");
+                keep_many(ui, "Messages", &mut self.shared.keep.text);
+                keep_many(ui, "Pictures", &mut self.shared.keep.pictures);
+                let text = "Older messages and pictures only leave the memory: the files of Claude stay as they are. A button at the \
+                            top of a conversation shows its earlier messages again. Pictures go with their messages at the latest.";
+                ui.label(RichText::new(text).small().color(theme::dim()));
+            }
+            One::Updates => {
+                done.check |= look_for_news(ui, &self.releases);
+                explain(ui, "The app asks GitHub itself, so that costs no tokens. What it finds is shown at the top.");
+                let text = if self.releases.source.is_none() {
+                    "From the Releases page on GitHub, checked against its checksum. Off: a new version is only shown at the top, with \
+                     a button to get it."
+                } else {
+                    "From the Releases page on GitHub, checked against its checksum, and only if all of your source is in it: what you \
+                     changed is never replaced. Off: a new version is only shown at the top."
+                };
+                switch(ui, &mut self.base.self_update, "Get new versions of the app by itself", text);
+                let text = if self.base.renew {
+                    "At a quiet moment, never over a full-screen program. Claude goes on meanwhile, and your tabs and text come back."
+                } else {
+                    "A Restart button at the top shows that a new version is ready."
+                };
+                switch(ui, &mut self.base.renew, "Restart by itself when a new version of the app is there", text);
+            }
+            One::Secure => {
+                let mut secure = self.base.secure.is_some();
+                let text = "Requests between you and one person you know. You approve, set conditions or deny, and a Claude without \
+                            tools, files or internet checks each one. While it is on and you are connected with somebody, this PC \
+                            waits for their call or calls them.";
+                if switch(ui, &mut secure, "Show Secure Chat at the top", text).changed() {
+                    self.base.secure = secure.then_some(false);
+                    self.pane.secure &= secure;
+                }
+            }
+            One::Queue => {
+                if self.shared.defaults.checks.turns != Some(true) {
+                    let text = "It counts in projects that have \"One test at a time\" on, under Checks.";
+                    ui.label(RichText::new(text).color(theme::warn()));
+                }
+                live_queue(ui, &self.base.store, &mut self.live, &mut self.not_kept);
+            }
+            One::Part(part) => {
+                let click = settings::show(ui, part, &mut self.page, &mut self.shared.defaults, None);
+                done.click = done.click.take().or(click);
+            }
         }
     }
 
@@ -2570,7 +2781,7 @@ impl Window {
             ("Ctrl+F", "Search in this chat, the project or all projects"),
             ("Ctrl+O", "More or less detail"),
             ("Ctrl+D", "Changes in the project"),
-            ("Ctrl+,", "Settings of the project"),
+            ("Ctrl+,", "Settings of the project; Ctrl+F searches in them"),
             ("Ctrl+L", "To the message field"),
             ("Ctrl+End", "To the end of the conversation"),
             ("Ctrl+Shift+P", "Commands"),
@@ -2665,15 +2876,15 @@ impl Window {
             app.ui(ui);
             let (short, assets) = (app.short, app.assets);
             let (jarvis, narrow, folder) = (app.jarvis_on, app.narrow, app.wants_folder.take());
-            let rights = std::mem::take(&mut app.wants_rights);
+            let rules = std::mem::take(&mut app.wants_rules);
             let hit = app.wants_hit.take();
             self.pane.jarvis = jarvis;
             self.pane.narrow = narrow;
             self.pane.assets = assets;
             self.pane.short = short;
             self.sync();
-            if let Some(key) = self.pane.active.filter(|_| rights) {
-                self.switch_rights(key);
+            if rules {
+                self.project_settings(Some(Part::Rules));
             }
             if let Some(folder) = folder {
                 self.open_by_hand(folder);
@@ -2950,7 +3161,7 @@ fn look_for_news(ui: &mut Ui, news: &News) -> bool {
         });
         r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, NAME));
         news.every.store(value, Relaxed);
-        ui.label(NAME);
+        ui.label(settings::name(ui, NAME));
         let now = ui.add_enabled(news.check != release::Check::Busy, egui::Button::new("Check now")).clicked();
         if let Some(found) = news.found() {
             ui.label(RichText::new(found).color(theme::dim()));
@@ -2975,7 +3186,7 @@ fn keep_many(ui: &mut Ui, what: &str, value: &mut usize) {
             }
         });
         r.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, what));
-        ui.label(what);
+        ui.label(settings::name(ui, what));
     });
 }
 

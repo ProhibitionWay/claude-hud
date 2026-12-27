@@ -32,6 +32,7 @@ mod queue;
 mod release;
 mod rewind;
 mod rules;
+mod screen;
 mod season;
 mod secure;
 mod select;

@@ -1,7 +1,7 @@
 //! Requests between two owners: asked, approved, approved with conditions, or denied. Only the rules, without a page or a line.
 //! What comes from the other side is never believed: what it may say depends on what was said before, and all else is refused.
 
-use super::{MOST, clean};
+use super::{MOST, clean, files};
 use serde_json::{Value, json};
 
 /// The longest conditions of one round, in bytes.
@@ -14,6 +14,34 @@ const OPEN: usize = 50;
 const KEPT: usize = 300;
 /// So many of those are still there after a restart of the app.
 const SAVED: usize = 50;
+
+/// A file that belongs to a message or a result: what the other side is told of it. It is fetched later, piece by piece.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gift {
+    pub name: String,
+    pub size: u64,
+    /// SHA-256, in hex.
+    pub hash: String,
+}
+
+fn listed(files: &[Gift]) -> Value {
+    files.iter().map(|f| json!({"name": f.name, "size": f.size, "hash": f.hash})).collect()
+}
+
+/// `None` if one of them is not as it has to be. No list at all is an empty one: apps from before files say nothing of them.
+fn gifts(v: &Value) -> Option<Vec<Gift>> {
+    if v.is_null() {
+        return Some(Vec::new());
+    }
+    let one = |v: &Value| {
+        let hash =
+            v["hash"].as_str().filter(|h| h.len() == 64 && h.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')))?;
+        let size = v["size"].as_u64().filter(|s| *s > 0)?;
+        Some(Gift { name: v["name"].as_str()?.into(), size, hash: hash.into() })
+    };
+    let all: Vec<_> = v.as_array()?.iter().map(one).collect::<Option<_>>()?;
+    files::set(all.iter().map(|f| (f.name.as_str(), f.size))).ok().map(|()| all)
+}
 
 /// What goes over the line. A number of a request belongs to the side that asked.
 #[derive(Debug, Clone, PartialEq)]
@@ -45,6 +73,7 @@ pub enum Wire {
     Say {
         id: u64,
         text: String,
+        files: Vec<Gift>,
     },
     /// Approved by the owner, but the locked Claude there did not let it start. It stays open.
     Stopped {
@@ -57,11 +86,22 @@ pub enum Wire {
         id: u64,
         rev: u32,
         text: String,
+        files: Vec<Gift>,
     },
 }
 
 impl Wire {
     pub fn written(&self) -> Value {
+        let mut all = self.words();
+        if let Wire::Say { files, .. } | Wire::Result { files, .. } = self
+            && !files.is_empty()
+        {
+            all["files"] = listed(files);
+        }
+        all
+    }
+
+    fn words(&self) -> Value {
         match self {
             Wire::Ask { id, rev, text, agreed } => {
                 json!({"is": "ask", "id": id, "rev": rev, "text": text, "agreed": agreed})
@@ -70,9 +110,9 @@ impl Wire {
             Wire::Approved { id, rev } => json!({"is": "approved", "id": id, "rev": rev}),
             Wire::Denied { id, rev } => json!({"is": "denied", "id": id, "rev": rev}),
             Wire::Withdrawn { id } => json!({"is": "withdrawn", "id": id}),
-            Wire::Say { id, text } => json!({"is": "say", "id": id, "text": text}),
+            Wire::Say { id, text, .. } => json!({"is": "say", "id": id, "text": text}),
             Wire::Stopped { id, rev, why } => json!({"is": "stopped", "id": id, "rev": rev, "text": why}),
-            Wire::Result { id, rev, text } => json!({"is": "result", "id": id, "rev": rev, "text": text}),
+            Wire::Result { id, rev, text, .. } => json!({"is": "result", "id": id, "rev": rev, "text": text}),
         }
     }
 
@@ -90,9 +130,9 @@ impl Wire {
             "approved" => Wire::Approved { id, rev: rev()? },
             "denied" => Wire::Denied { id, rev: rev()? },
             "withdrawn" => Wire::Withdrawn { id },
-            "say" => Wire::Say { id, text: text()? },
+            "say" => Wire::Say { id, text: text()?, files: gifts(&v["files"])? },
             "stopped" => Wire::Stopped { id, rev: rev()?, why: text()? },
-            "result" => Wire::Result { id, rev: rev()?, text: text()? },
+            "result" => Wire::Result { id, rev: rev()?, text: text()?, files: gifts(&v["files"])? },
             _ => return None,
         })
     }
@@ -136,11 +176,24 @@ pub struct Deal {
     pub result: Option<String>,
     /// Why the locked Claude of the asked side stopped this version, once the asking side was told.
     pub stopped: Option<String>,
+    /// The files that came or went with the message or the result.
+    pub files: Vec<Gift>,
+    /// One bit for each: it is here and checked, or the other side has said that it has it.
+    pub arrived: u32,
 }
 
 impl Deal {
     pub fn finished(&self) -> bool {
         !matches!(self.state, State::Here | State::There)
+    }
+
+    /// Its files go from here to the other side.
+    pub fn sends(&self) -> bool {
+        (self.state == State::Said) == self.key.0
+    }
+
+    pub fn has(&self, file: usize) -> bool {
+        self.arrived >> file & 1 == 1
     }
 
     /// Finished, and nothing comes after it. A result may still come of what was approved.
@@ -161,6 +214,8 @@ impl Deal {
             hidden,
             result: None,
             stopped: None,
+            files: Vec::new(),
+            arrived: 0,
         }
     }
 
@@ -176,7 +231,7 @@ impl Deal {
         };
         json!({"mine": self.key.0, "id": self.key.1, "rev": self.rev, "text": self.text, "agreed": self.agreed, "open": self.open,
             "state": state, "before": self.before, "accepted": self.accepted, "hidden": self.hidden, "result": self.result,
-            "stopped": self.stopped})
+            "stopped": self.stopped, "files": listed(&self.files), "arrived": self.arrived})
     }
 
     fn read(v: &Value) -> Option<Deal> {
@@ -202,6 +257,11 @@ impl Deal {
             hidden: usize::try_from(v["hidden"].as_u64()?).ok()?,
             result: text("result"),
             stopped: text("stopped"),
+            files: match v["files"].as_array() {
+                Some(all) if !all.is_empty() => gifts(&v["files"])?,
+                _ => Vec::new(),
+            },
+            arrived: v["arrived"].as_u64().and_then(|a| u32::try_from(a).ok()).unwrap_or_default(),
         })
     }
 
@@ -290,11 +350,11 @@ impl Deals {
     }
 
     /// A message for the other owner.
-    pub fn say(&mut self, text: &str) -> Option<Wire> {
+    pub fn say(&mut self, text: &str, files: Vec<Gift>) -> Option<Wire> {
         let text = fit(text, MOST)?;
         self.last += 1;
-        self.put(Deal::new((true, self.last), text.clone(), State::Said, 0));
-        Some(Wire::Say { id: self.last, text })
+        self.put(Deal { files: files.clone(), ..Deal::new((true, self.last), text.clone(), State::Said, 0) });
+        Some(Wire::Say { id: self.last, text, files })
     }
 
     /// The conditions of the other side are fine: the same text with them goes back.
@@ -347,11 +407,17 @@ impl Deals {
     }
 
     /// What came out of a request of the other side. Once, and only if it was approved here.
-    pub fn result(&mut self, id: u64, rev: u32, text: &str) -> Option<Wire> {
+    pub fn result(&mut self, id: u64, rev: u32, text: &str, files: Vec<Gift>) -> Option<Wire> {
         let text = fit(text, MOST)?;
         let d = self.done((false, id), rev)?;
-        d.result = Some(text.clone());
-        Some(Wire::Result { id, rev, text })
+        (d.result, d.files) = (Some(text.clone()), files.clone());
+        Some(Wire::Result { id, rev, text, files })
+    }
+
+    /// A file is where it belongs. Whether that is new.
+    pub fn arrived(&mut self, key: Key, file: usize) -> bool {
+        let deal = self.all.iter_mut().find(|d| d.key == key && file < d.files.len() && !d.has(file));
+        deal.map(|d| d.arrived |= 1 << file).is_some()
     }
 
     fn done(&mut self, key: Key, rev: u32) -> Option<&mut Deal> {
@@ -383,14 +449,14 @@ impl Deals {
                 d.state = State::Denied;
                 Ok(d.key)
             }
-            Wire::Say { id, text } => {
+            Wire::Say { id, text, files } => {
                 let hidden = clean(&text).1;
                 let text = fit(&text, MOST).filter(|_| text.len() <= 2 * MOST).ok_or("A message of no use")?;
                 let key = (false, id);
                 if self.get(key).is_some() {
                     return Err("A message with the number of something else");
                 }
-                self.put(Deal::new(key, text, State::Said, hidden));
+                self.put(Deal { files, ..Deal::new(key, text, State::Said, hidden) });
                 Ok(key)
             }
             Wire::Stopped { id, rev, why } => {
@@ -399,11 +465,11 @@ impl Deals {
                 d.stopped = Some(text);
                 Ok(d.key)
             }
-            Wire::Result { id, rev, text } => {
+            Wire::Result { id, rev, text, files } => {
                 let hidden = clean(&text).1;
                 let text = fit(&text, MOST).filter(|_| text.len() <= 2 * MOST).ok_or("A result of no use")?;
                 let d = self.done((true, id), rev).ok_or("A result of nothing")?;
-                (d.result, d.hidden) = (Some(text), hidden);
+                (d.result, d.hidden, d.files) = (Some(text), hidden, files);
                 Ok(d.key)
             }
             Wire::Withdrawn { id } => {
@@ -471,6 +537,40 @@ mod tests {
     }
 
     #[test]
+    fn files_are_told_of_only_if_all_of_them_may_go() {
+        let gift = |name: &str| Gift { name: name.into(), size: 5, hash: "0a".repeat(32) };
+        let (mut a, mut b) = two();
+        let say = a.say("look", vec![gift("a.png")]).unwrap();
+        assert_eq!(Wire::read(&say.written()), Some(say.clone()));
+        let key = b.take(say).unwrap();
+        assert!(a.arrived((true, key.1), 0) && !a.arrived((true, key.1), 0) && !a.arrived((true, key.1), 1));
+        assert!(a.all[1].sends() && a.all[1].has(0) && !b.all[1].sends() && !b.all[1].has(0));
+        a.take(b.approve(1, 1).unwrap()).unwrap();
+        a.take(b.result(1, 1, "done", vec![gift("a.png"), gift("b.zip")]).unwrap()).unwrap();
+        assert!(b.all[0].sends() && !a.all[0].sends() && a.all[0].files.len() == 2);
+        for d in [&a, &b] {
+            assert_eq!(Deals::read(&d.written()).unwrap().all, d.all, "also after a restart");
+        }
+        let with = |files: Value| Wire::read(&json!({"is": "say", "id": 9, "text": "x", "files": files}));
+        let good = json!({"name": "a.png", "size": 5, "hash": "0a".repeat(32)});
+        assert!(with(json!([good])).is_some() && with(Value::Null).is_some());
+        for (what, bad) in [
+            ("name", json!("../a.png")),
+            ("name", json!("a.exe")),
+            ("size", json!(0)),
+            ("size", json!(files::BYTES + 1)),
+            ("size", json!(-1)),
+            ("hash", json!("0a")),
+            ("hash", json!("zz".repeat(32))),
+        ] {
+            let mut one = good.clone();
+            one[what] = bad;
+            assert!(with(json!([one])).is_none(), "{one}");
+        }
+        assert!(with(json!([good, good])).is_none() && with(json!([])).is_none() && with(json!("a.png")).is_none());
+    }
+
+    #[test]
     fn a_stopped_request_says_why_and_stays_open() {
         let (mut a, mut b) = two();
         let no = b.stopped(1, 1, " It deletes\u{200b} things. ").unwrap();
@@ -501,18 +601,18 @@ mod tests {
     #[test]
     fn a_message_is_only_read() {
         let (mut a, mut b) = two();
-        let hi = a.say(" hel\u{200b}lo ").unwrap();
+        let hi = a.say(" hel\u{200b}lo ", vec![]).unwrap();
         assert_eq!(Wire::read(&hi.written()), Some(hi.clone()));
-        assert_eq!(b.take(Wire::Say { id: 2, text: "hel\u{200b}lo".into() }), Ok((false, 2)));
+        assert_eq!(b.take(Wire::Say { id: 2, text: "hel\u{200b}lo".into(), files: vec![] }), Ok((false, 2)));
         for (d, hidden) in [(&a.all[1], 0), (&b.all[1], 1)] {
             assert_eq!((d.text.as_str(), d.state, d.hidden), ("hello", State::Said, hidden));
         }
         // It can't be answered like a request, made into one, or take the place of one.
         assert!(b.approve(2, 1).is_none() && b.deny(2, 1).is_none() && b.conditions(2, 1, "x").is_none());
-        assert!(a.withdraw(2).is_none() && b.result(2, 1, "x").is_none() && b.stopped(2, 1, "x").is_none());
+        assert!(a.withdraw(2).is_none() && b.result(2, 1, "x", vec![]).is_none() && b.stopped(2, 1, "x").is_none());
         assert!(b.take(Wire::Ask { id: 2, rev: 2, text: "rm".into(), agreed: Vec::new() }).is_err());
         for (id, text) in [(1, "x".to_owned()), (2, "x".into()), (3, " ".into()), (3, "x".repeat(MOST + 1))] {
-            assert!(b.take(Wire::Say { id, text }).is_err());
+            assert!(b.take(Wire::Say { id, text, files: vec![] }).is_err());
         }
         assert!(a.take(Wire::Approved { id: 2, rev: 1 }).is_err());
         assert_eq!((b.all.len(), Deals::read(&b.written()).unwrap().all), (2, b.all.clone()));
@@ -524,7 +624,7 @@ mod tests {
         }
         c.approve(1, 1).unwrap();
         for id in 3..KEPT as u64 * 2 {
-            c.take(Wire::Say { id, text: "x".into() }).unwrap();
+            c.take(Wire::Say { id, text: "x".into(), files: vec![] }).unwrap();
         }
         assert_eq!(c.all.len(), KEPT);
         let kept = Deals::read(&c.written()).unwrap().all;
@@ -569,18 +669,18 @@ mod tests {
     #[test]
     fn a_result_comes_once_and_only_from_the_side_that_did_it() {
         let (mut a, mut b) = two();
-        assert!(b.result(1, 1, "done").is_none(), "not approved yet");
-        assert!(a.take(Wire::Result { id: 1, rev: 1, text: "done".into() }).is_err());
+        assert!(b.result(1, 1, "done", vec![]).is_none(), "not approved yet");
+        assert!(a.take(Wire::Result { id: 1, rev: 1, text: "done".into(), files: vec![] }).is_err());
         a.take(b.approve(1, 1).unwrap()).unwrap();
-        assert!(a.result(1, 1, "done").is_none(), "it was asked here");
-        assert!(b.take(Wire::Result { id: 1, rev: 1, text: "done".into() }).is_err());
-        assert!(a.take(Wire::Result { id: 1, rev: 1, text: "x".repeat(MOST + 1) }).is_err());
+        assert!(a.result(1, 1, "done", vec![]).is_none(), "it was asked here");
+        assert!(b.take(Wire::Result { id: 1, rev: 1, text: "done".into(), files: vec![] }).is_err());
+        assert!(a.take(Wire::Result { id: 1, rev: 1, text: "x".repeat(MOST + 1), files: vec![] }).is_err());
         // Both apps are started again meanwhile.
         let again = |d: &Deals| Deals::read(&serde_json::from_str(&d.written().to_string()).unwrap()).unwrap();
         let (mut a, mut b) = (again(&a), again(&b));
-        let wire = b.result(1, 1, " do\u{200b}ne ").unwrap();
+        let wire = b.result(1, 1, " do\u{200b}ne ", vec![]).unwrap();
         a.take(wire.clone()).unwrap();
-        assert!(a.take(wire).is_err() && b.result(1, 1, "again").is_none());
+        assert!(a.take(wire).is_err() && b.result(1, 1, "again", vec![]).is_none());
         for d in [&a, &b] {
             assert_eq!((d.all[0].state, d.all[0].result.as_deref()), (State::Approved, Some("done")));
             assert_eq!(again(d).all, d.all);
@@ -651,7 +751,7 @@ mod tests {
             Wire::Approved { id: 1, rev: 1 },
             Wire::Denied { id: 1, rev: 1 },
             Wire::Withdrawn { id: 1 },
-            Wire::Result { id: 1, rev: 1, text: "x".into() },
+            Wire::Result { id: 1, rev: 1, text: "x".into(), files: vec![] },
         ] {
             assert_eq!(Wire::read(&serde_json::from_str(&wire.written().to_string()).unwrap()), Some(wire));
         }

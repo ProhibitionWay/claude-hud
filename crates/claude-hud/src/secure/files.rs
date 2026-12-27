@@ -95,7 +95,8 @@ fn ending(name: &str) -> String {
     name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default()
 }
 
-fn warning(name: &str) -> Option<&'static str> {
+/// What its owner should know before opening it.
+pub fn warning(name: &str) -> Option<&'static str> {
     Some(match ending(name).as_str() {
         "blend" => "A .blend file can hold scripts. Open it in Blender with \"Auto Run Python Scripts\" off.",
         "uasset" => "A .uasset can hold Blueprints, which run in the editor. Open it in a test project first.",
@@ -162,8 +163,12 @@ static ELSEWHERE: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r#"(?im)(^|[\s"'=>@(])[\\/]{2,}[\w.]|file:[\\/]{2}[^/\\\s]|\\u00(5c|2f)|&#(0*(92|47)|x0*(5c|2f));"#).ok()
 });
 
+/// Says what must not leave, if a piece of text has some of it.
+pub type Find<'a> = &'a dyn Fn(&str) -> Option<String>;
+
 /// Looks at what is in one file while it goes by.
-struct Look {
+struct Look<'a> {
+    find: Find<'a>,
     kind: Kind,
     size: u64,
     seen: u64,
@@ -172,7 +177,7 @@ struct Look {
     /// Text that is not looked at yet, and whether all of it is text so far.
     rest: Vec<u8>,
     text: bool,
-    wrong: Option<&'static str>,
+    wrong: Option<String>,
 }
 
 const HEAD: usize = 1024;
@@ -181,10 +186,10 @@ const TAIL: usize = 26;
 /// So much of the text before is looked at again, so that nothing hides on the border.
 const AGAIN: usize = 256;
 
-impl Look {
-    fn new(kind: Kind, size: u64) -> Look {
+impl<'a> Look<'a> {
+    fn new(kind: Kind, size: u64, find: Find<'a>) -> Look<'a> {
         let text = matches!(kind, Kind::Text | Kind::Model | Kind::Stl | Kind::Fbx | Kind::Usd);
-        Look { kind, size, seen: 0, head: Vec::new(), tail: Vec::new(), rest: Vec::new(), text, wrong: None }
+        Look { find, kind, size, seen: 0, head: Vec::new(), tail: Vec::new(), rest: Vec::new(), text, wrong: None }
     }
 
     fn add(&mut self, bytes: &[u8]) {
@@ -210,9 +215,11 @@ impl Look {
             return self.no_text();
         }
         if text.contains("-----BEGIN ") {
-            self.wrong = Some("it holds a key or something encrypted");
+            self.wrong = Some("it holds a key or something encrypted".into());
         } else if self.kind != Kind::Text && ELSEWHERE.as_ref().is_none_or(|r| r.is_match(text)) {
-            self.wrong = Some("it names files on another computer");
+            self.wrong = Some("it names files on another computer".into());
+        } else if let Some(what) = (self.find)(text) {
+            self.wrong = Some(format!("there is {what} in it"));
         }
         let from = text.floor_char_boundary(good.saturating_sub(AGAIN));
         self.rest.drain(..from);
@@ -223,7 +230,7 @@ impl Look {
         self.rest = Vec::new();
     }
 
-    fn done(mut self) -> Result<(), &'static str> {
+    fn done(mut self) -> Result<(), String> {
         if self.text {
             self.read(true);
         }
@@ -246,12 +253,12 @@ impl Look {
             Kind::Zip => head(0, b"PK\x03\x04"),
         };
         // Known from text that was there before it turned out to be none: of no meaning then.
-        let wrong = self.wrong.filter(|_| self.text);
+        let wrong = self.wrong.take().filter(|_| self.text);
         if self.size == 0 {
-            return Err("it is empty");
+            return Err("it is empty".into());
         }
         if !fits || self.seen != self.size {
-            return Err(NOT_ITS_KIND);
+            return Err(NOT_ITS_KIND.into());
         }
         wrong.map_or(Ok(()), Err)
     }
@@ -279,7 +286,8 @@ fn all(from: &mut impl Read, mut each: impl FnMut(&[u8])) -> io::Result<()> {
 }
 
 /// Reads the whole file and says whether it may go under this name. Nobody can change it meanwhile. The error says why not.
-pub fn check(path: &Path, called: &str) -> Result<Checked, String> {
+/// `find` looks at all text in it, in a zip too.
+pub fn check(path: &Path, called: &str, find: Find) -> Result<Checked, String> {
     name(called)?;
     let unread = |e: io::Error| format!("it can't be read: {e}");
     // Others may only read.
@@ -292,7 +300,7 @@ pub fn check(path: &Path, called: &str) -> Result<Checked, String> {
         return Err(format!("it is larger than {} MB", BYTES >> 20));
     }
     let kind = kind(&ending(called)).ok_or(NOT_ITS_KIND)?;
-    let (mut look, mut hash) = (Look::new(kind, about.len()), Sha256::new());
+    let (mut look, mut hash) = (Look::new(kind, about.len(), find), Sha256::new());
     all(&mut file, |bytes| {
         look.add(bytes);
         hash.update(bytes);
@@ -300,7 +308,7 @@ pub fn check(path: &Path, called: &str) -> Result<Checked, String> {
     .map_err(unread)?;
     look.done()?;
     if kind == Kind::Zip {
-        zip(&mut file, about.len())?;
+        zip(&mut file, about.len(), find)?;
     }
     let hash = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     Ok(Checked { size: about.len(), hash, warning: warning(called) })
@@ -331,7 +339,7 @@ struct Entry {
 }
 
 /// Everything in it has to be fine, and nothing may stand between or behind it.
-fn zip(file: &mut File, size: u64) -> Result<(), String> {
+fn zip(file: &mut File, size: u64, find: Find) -> Result<(), String> {
     let len = size.min(22 + 65535);
     let end = part(file, size - len, len as usize)?;
     let mut places = (0..end.len().saturating_sub(21)).rev();
@@ -395,7 +403,7 @@ fn zip(file: &mut File, size: u64) -> Result<(), String> {
             return Err("there is too much in the zip".into());
         }
         file.seek(SeekFrom::Start(data)).map_err(|_| BROKEN)?;
-        inside(file, e, kind).map_err(say)?;
+        inside(file, e, kind, find).map_err(|why| say(&why))?;
     }
     if start > next + 16 {
         return Err(BROKEN.into());
@@ -441,8 +449,8 @@ fn entries(list: &[u8], count: usize) -> Result<Vec<Entry>, String> {
 }
 
 /// Looks through one file of a zip. It has to be exactly as long as the zip says, so it can't grow when somebody unpacks it.
-fn inside(file: &mut File, e: &Entry, kind: Kind) -> Result<(), &'static str> {
-    let (mut look, mut sum) = (Look::new(kind, e.size), Crc::new());
+fn inside(file: &mut File, e: &Entry, kind: Kind, find: Find) -> Result<(), String> {
+    let (mut look, mut sum) = (Look::new(kind, e.size, find), Crc::new());
     let each = |bytes: &[u8]| {
         look.add(bytes);
         sum.update(bytes);
@@ -454,13 +462,13 @@ fn inside(file: &mut File, e: &Entry, kind: Kind) -> Result<(), &'static str> {
             let mut open = DeflateDecoder::new(packed).take(e.size + 1);
             all(&mut open, each).map_err(|_| BROKEN)?;
             if open.into_inner().total_in() != e.packed {
-                return Err(BROKEN);
+                return Err(BROKEN.into());
             }
         }
-        _ => return Err("it is packed in a way that can't be looked into"),
+        _ => return Err("it is packed in a way that can't be looked into".into()),
     }
     if look.seen != e.size || u64::from(sum.sum()) != e.sum {
-        return Err(BROKEN);
+        return Err(BROKEN.into());
     }
     look.done()
 }
@@ -477,7 +485,7 @@ pub mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("x");
         std::fs::write(&path, bytes).unwrap();
-        check(&path, name)
+        check(&path, name, &|text| text.contains("kiwi").then(|| "a word".into()))
     }
 
     /// One file in a zip: its name, what is in it, and what is changed about it.
@@ -650,6 +658,17 @@ pub mod tests {
         }
         let long = "ä".repeat(100_000);
         assert!(look("a.txt", format!("x{long}").as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn private_words_are_found_in_text_and_in_a_zip() {
+        assert_eq!(look("a.txt", b"my kiwi"), Err("there is a word in it".into()));
+        assert!(
+            look("a.zip", &zipped(&[file("a/b.md", b"my kiwi")]))
+                .unwrap_err()
+                .contains("a/b.md in the zip: there is a word")
+        );
+        assert!(look("a.png", &[PNG, b"kiwi"].concat()).is_ok(), "only text can be read");
     }
 
     #[test]

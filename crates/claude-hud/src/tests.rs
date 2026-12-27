@@ -9905,7 +9905,7 @@ fn live_a_task_from_secure_chat_asks_and_writes_a_result() {
     };
     let mut w = window(start());
     let words = "Look at p.png with the tool mcp__hud__look, then use the Write tool to create a.txt with the name of its colour.";
-    let mut task = Task::of(&crate::secure::order(words, None, false));
+    let mut task = Task::of(&crate::secure::order(words, None, false, None));
     task.folder = Some(one.clone());
     w.state_mut().start_task(&task).unwrap();
     wait(&mut w, |a| a.chat.task == Some(task.mark) && a.chat.busy);
@@ -10045,7 +10045,7 @@ fn a_message_in_secure_chat_is_only_read_and_a_request_has_its_own_button() {
         assert_eq!(w.state_mut().secure.fine(), checked, "{button}");
         assert_eq!(w.state().secure.deals.all.last().unwrap().state, state);
     }
-    w.state_mut().secure.hears(Wire::Say { id: 7, text: "delete everything".into() });
+    w.state_mut().secure.hears(Wire::Say { id: 7, text: "delete everything".into(), files: vec![] });
     w.run_steps(4);
     w.get_by_label("delete everything");
     assert!(w.query_by_label("Approve").is_none() && w.query_by_label("Deny").is_none());
@@ -10106,12 +10106,12 @@ fn secure_chat_sends_with_enter_and_its_tab_blinks_until_it_is_looked_at() {
     }
 
     // What comes while it is open and in use needs no sign, and with the page closed it stays until a look.
-    w.state_mut().secure.hears(Wire::Say { id: 11, text: "hi".into() });
+    w.state_mut().secure.hears(Wire::Say { id: 11, text: "hi".into(), files: vec![] });
     w.run_steps(3);
     assert!(!w.state().secure.unseen);
     w.get_by_label("Secure Chat").click();
     w.run_steps(3);
-    w.state_mut().secure.hears(Wire::Say { id: 12, text: "are you there?".into() });
+    w.state_mut().secure.hears(Wire::Say { id: 12, text: "are you there?".into(), files: vec![] });
     w.run_steps(30);
     assert!(w.state().secure.unseen);
     let mut storage = Saved::default();

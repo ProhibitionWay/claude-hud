@@ -633,7 +633,7 @@ fn folder_of(ui: &mut Ui, path: Option<&Path>) {
 }
 
 /// Explorer with the file selected, or only its folder if the file is gone.
-fn show_in_folder(path: &Path) {
+pub fn show_in_folder(path: &Path) {
     #[cfg(not(test))]
     use std::os::windows::process::CommandExt;
     let arg = match path.parent() {

@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-26: a volume for the sounds in the panel (v0.69.0)
+
+The mouse wheel over a sound's square changes the volume of all of them, also while one plays, 5 percent a notch. It is kept for the next start. The list
+does not move meanwhile; beside the squares and over pictures the wheel moves it as before. Asked for by OmicronVega, nothing to choose.
+
 ## 2026-12-26: sounds in the panel with the pictures (v0.68.0)
 
 A sound that Claude sends (`SendUserFile`) stands in the panel at the right as a square with its name and a button to play, stop and replay it. One at a time;

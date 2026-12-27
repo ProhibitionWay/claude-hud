@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU32, AtomicU64, Ordering},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
@@ -33,6 +33,22 @@ const MOST: u64 = 256 << 20;
 
 /// The one that was started last.
 static LATEST: AtomicU64 = AtomicU64::new(0);
+/// Of all sounds, also of the one that plays. The bits of a number from 0 to 1.
+static VOLUME: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
+
+pub fn volume() -> f32 {
+    f32::from_bits(VOLUME.load(Ordering::Relaxed))
+}
+
+/// 0 to 1.
+pub fn set_volume(to: f32) {
+    VOLUME.store(to.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+}
+
+/// What the player gets: an ear hears a tenth of the strength as about half as loud, so half the way is a quarter.
+fn strength() -> f64 {
+    f64::from(volume()).powi(2)
+}
 
 /// Told by the name, like Windows does.
 pub fn is_sound(path: &Path) -> bool {
@@ -68,10 +84,10 @@ pub struct Sound {
 impl Sound {
     /// `tell` is called from another thread whenever `now` has something new.
     pub fn play(path: &Path, tell: impl Fn() + Send + 'static) -> Sound {
-        Sound::start(path, 1.0, tell)
+        Sound::start(path, strength, tell)
     }
 
-    fn start(path: &Path, volume: f64, tell: impl Fn() + Send + 'static) -> Sound {
+    fn start(path: &Path, volume: fn() -> f64, tell: impl Fn() + Send + 'static) -> Sound {
         let mine = LATEST.fetch_add(1, Ordering::Relaxed) + 1;
         let (steps, rx) = channel();
         let now = Arc::new(Mutex::new(Playing::At(0.0)));
@@ -106,7 +122,7 @@ impl Drop for Sound {
 
 fn run(
     path: PathBuf,
-    volume: f64,
+    volume: fn() -> f64,
     mine: u64,
     done: Sender<Step>,
     steps: &Receiver<Step>,
@@ -118,14 +134,21 @@ fn run(
     }
     // From memory: a file that is played can't be written anew, and Claude may just make a better one.
     let bytes = std::fs::read(&path).map_err(no)?;
-    let player = player(&bytes, kind(&path).unwrap_or_default(), volume, done)
+    let player = player(&bytes, kind(&path).unwrap_or_default(), volume(), done)
         .map_err(|e| format!("Windows can't play it: {}", e.message()))?;
+    let mut set = volume();
     let result = loop {
         match steps.recv_timeout(Duration::from_millis(50)) {
             Ok(Step::Stop | Step::Ended) | Err(RecvTimeoutError::Disconnected) => break Ok(()),
             Ok(Step::Failed) => break Err("Windows can't play this file".into()),
             Err(RecvTimeoutError::Timeout) if LATEST.load(Ordering::Relaxed) != mine => break Ok(()),
-            Err(RecvTimeoutError::Timeout) => at(share(&player).unwrap_or(0.0)),
+            Err(RecvTimeoutError::Timeout) => {
+                if set != volume() {
+                    set = volume();
+                    let _ = player.SetVolume(set);
+                }
+                at(share(&player).unwrap_or(0.0));
+            }
         }
     };
     let _ = player.Close();
@@ -213,7 +236,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.wav");
         std::fs::write(&path, silence(1.0)).unwrap();
-        let play = |p: &Path| Sound::start(p, 0.0, || ());
+        let play = |p: &Path| Sound::start(p, || 0.0, || ());
         let half = |p: &Playing| matches!(p, Playing::At(at) if *at > 0.3);
         let s = play(&path);
         until(&s, half);

@@ -15,7 +15,7 @@ pub use code::Code;
 pub use desk::{Desk, helper as desk_helper};
 pub use look::{Look, Seen, look};
 pub use server::serve;
-pub use sound::{Playing, Sound, is_sound};
+pub use sound::{Playing, Sound, is_sound, set_volume, volume};
 pub use video::Video;
 pub use voice::{Heard, Problem, Voice};
 

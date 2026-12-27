@@ -2773,6 +2773,7 @@ impl eframe::App for Window {
         storage.set_string("away", (!self.shared.no_away).to_string());
         storage.set_string("hold_still", (!self.shared.no_hold).to_string());
         storage.set_string("copy_selected", (!self.shared.no_copy).to_string());
+        storage.set_string("volume", format!("{:.2}", crate::view::volume()));
         storage.set_string("marks", (!self.shared.no_marks).to_string());
         storage.set_string("keep_text", self.shared.keep.text.to_string());
         storage.set_string("keep_pictures", self.shared.keep.pictures.to_string());

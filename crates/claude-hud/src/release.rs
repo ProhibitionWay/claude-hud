@@ -45,6 +45,8 @@ pub struct News {
     pub hidden: Option<Version>,
     /// The button at the top: what is found now is installed too.
     install: bool,
+    /// The owner pressed for the one that comes: the app restarts into it at once, not at a quiet moment.
+    pub at_once: bool,
     /// What a press of it came to, if there is nothing to install, and since when that stands there.
     pub answer: Option<(Instant, String)>,
 }
@@ -137,6 +139,7 @@ impl News {
         }
         let version = self.shown().map(|r| r.version);
         if version.is_some() && self.can_get() {
+            self.at_once = true;
             return version;
         }
         let text = match version {

@@ -724,7 +724,7 @@ impl Window {
         match self.in_the_way() {
             None => self.renew(),
             Some(why) => {
-                self.releases.getting = Getting::Done;
+                (self.releases.getting, self.releases.at_once) = (Getting::Done, true);
                 self.releases.say(format!("The new version is here. The app restarts later: {why}"));
             }
         }
@@ -780,7 +780,12 @@ impl Window {
                 return;
             }
             // From here on it is as with every new exe: "Restart" beside this, or by itself.
-            Getting::Done => return,
+            Getting::Done => {
+                if self.releases.at_once && !self.newer {
+                    ui.label(RichText::new(format!("Restarting into {version} …")).color(theme::good()));
+                }
+                return;
+            }
         };
         let mut get = false;
         let r = ui.menu_button(RichText::new(text).color(color), |ui| {
@@ -800,6 +805,7 @@ impl Window {
         });
         r.response.on_hover_text(about);
         if get {
+            self.releases.at_once = true;
             self.get_release(new.version);
         }
     }
@@ -831,8 +837,10 @@ impl Window {
         if !self.newer || self.renewing.is_some() || !wanted {
             return;
         }
+        // After a press the owner waits for it, and it is as with the "Restart" button.
+        let at_once = self.releases.at_once;
         let quiet = self.touched.elapsed();
-        if quiet < QUIET {
+        if quiet < QUIET && !at_once {
             self.ctx.request_repaint_after(QUIET - quiet);
             return;
         }
@@ -841,12 +849,12 @@ impl Window {
                 || p.leaving
                 || p.creating.is_some()
                 || p.renaming.is_some()
-                || p.settings
+                || p.settings && !at_once
                 || p.switching.is_some()
                 || p.open.iter().any(|p| p.raise == Some(Raise::Asking))
         };
         // More windows would come back as one.
-        if !self.others.is_empty()
+        if !self.others.is_empty() && !at_once
             || self.carry.is_some()
             || busy(&self.pane)
             || self.in_the_way().is_some()
@@ -1688,12 +1696,18 @@ impl Window {
                 Msg::Tray(claude_link::tray::Click::Open(folder)) => self.come_forward(folder),
                 // The icon has asked already.
                 Msg::Tray(claude_link::tray::Click::Quit) => self.close_all(true),
-                Msg::Newer => self.newer = true,
+                Msg::Newer => {
+                    self.newer = true;
+                    if let Some(why) = self.in_the_way().filter(|_| self.releases.at_once) {
+                        self.releases.say(format!("The new version is here. The app restarts later: {why}"));
+                    }
+                }
                 Msg::SignedOut => {
                     self.setup.get_or_insert_with(|| Setup::new(Some(self.base.exe.clone()), Ways::default()));
                 }
                 // Without a network what was known stays.
                 Msg::Got(version, done) => {
+                    self.releases.at_once &= done.is_ok();
                     self.releases.getting = done.map_or_else(|e| Getting::Failed(version, e), |()| Getting::Done);
                 }
                 Msg::Released(now) => {

@@ -16,7 +16,8 @@ The app goes over into a newer exe by itself, and Claude goes on with what it wa
   with `--keep` without a pipe name, which ends at once with 0 in every version since the keeper. Only with a keeper (`Start.own`).
 - **When** (`Window::renew_by_itself`): setting "Restart by itself when a new version of the app is there" (on by default; `renew` in the
   storage). 10 s without input here, one window, no dialog, no full-screen program, and nothing `in_the_way`: a `!command` that runs, a
-  conversation being opened, a picture or words on a new tab not sent. The "Restart" button at the top does it at once.
+  conversation being opened, a picture or words on a new tab not sent. The "Restart" button at the top does it at once,
+  and so does a press of the update button once the new exe is there (`News::at_once`, OmicronVega, 2026-12-27): no quiet moment, also with the settings open or several windows.
 - **How** (`Window::renew`): closes without a question and lets go of everything, also with "Keep Claude running" off (the setting stays as
   the owner has it). `main.rs` waits until the keeper sees that, then starts the exe with `--again front|minimized|behind`.
 - **After:** all tabs and conversations whatever "When the app starts" says, no animation, unsent text back (`drafts` in the storage).

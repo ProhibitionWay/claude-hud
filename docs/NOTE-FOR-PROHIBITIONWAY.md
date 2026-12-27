@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-27: after a press of the update button the app restarts at once (v0.74.1)
+
+The new version was there, but the restart waited for 10 seconds without any input, so each move of the mouse put it off, and nothing said so. Who pressed the button (or "Get it now!") does not
+wait for that any more; if something would be lost, it says what is in the way. What comes by itself still waits for a quiet moment. Found by OmicronVega, nothing to choose.
+
 ## 2026-12-27: the project's TODO list in the side panel (v0.74.0)
 
 Under the project's name stand the open items of its own TODO files as short titles, in groups that fold. The mouse over one shows all of it, a click opens the file.

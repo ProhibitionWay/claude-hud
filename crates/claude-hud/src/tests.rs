@@ -5976,6 +5976,30 @@ fn a_new_version_takes_over() {
     keeper.join().unwrap();
 }
 
+/// Who pressed the button with the arrows waits for the restart, so it does not wait until the mouse is still.
+#[test]
+fn after_a_press_the_app_restarts_at_once_and_else_at_a_quiet_moment() {
+    // Over a game of the owner it never does.
+    if claude_link::renew::full_screen() {
+        return;
+    }
+    let next = std::sync::Arc::<std::sync::Mutex<Option<Again>>>::default();
+    let (_dir, [one]) = folders(["one"]);
+    for (pressed, words) in [(false, ""), (true, "not sent"), (true, "")] {
+        let mut w = window(Start { cwd: one.clone(), renew: true, next: next.clone(), ..no_claude() });
+        w.run_steps(3);
+        w.state_mut().releases.at_once = pressed;
+        w.state_mut().pane.settings = true;
+        w.state_mut().pane.words = words.into();
+        w.state_mut().newer = true;
+        for x in 0..4 {
+            w.event(egui::Event::PointerMoved(egui::pos2(300.0 + x as f32, 300.0)));
+            w.run_steps(1);
+        }
+        assert_eq!(next.lock().unwrap().take().is_some(), pressed && words.is_empty(), "{pressed} {words}");
+    }
+}
+
 /// After long work by itself nothing the owner said is in memory, and it was ended with the window, with what ran in its background.
 #[test]
 fn a_conversation_without_the_owners_words_in_memory_outlives_the_window() {

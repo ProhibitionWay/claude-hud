@@ -134,8 +134,32 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired an
 page. The PC has to be on. No port of the desktop app: `claude.exe`, the projects and the builds stay on the PC, Claude's login too.
 Remote Control (Claude's own app) does part of this already; ours is for what that lacks: Live Queue, TODO list, Auto-Run, usage bars, our look.
 
-**First version:** pair, list of conversations with their state, read one live, write a message, answer questions and permission requests, stop a turn.
-**Not in it:** starting conversations, terminals, files and pictures, notifications while the app is closed, admin conversations, changing settings.
+**What the owner wants (2026-12-28):** as close to all of Claude HUD as a phone allows, and **nothing in the app that Claude HUD does not have**. So no ideas
+of our own for the phone. Only what a phone app can't do without is added: pairing, the state of the connection, the lock at the start. And talking to
+Claude directly, not only following the conversations of the PC.
+
+**In stages, each one usable:**
+- **A, first version:** pair, conversations with their state, read one live, write, answer questions and permission requests, stop a turn.
+- **B, talking directly:** "Chat" without a project as in Claude HUD (`Window::chat`: its own folder on the PC), new conversations in a project, the list,
+  search and rename, model, effort and permission mode (not to one that asks less, see Security), pictures and files from the phone, slash commands, `@files`, rewind, voice (the phone's dictation).
+- **C, the rest of the HUD:** usage bars and "What uses my limit?", Auto-Run modes, Live Queue, TODO list ("Do", "Tidy"), timed messages, parked questions,
+  background work, changes (`/diff`), pictures and sounds, settings of the project, the looks, notifications, Secure Chat to read and approve.
+
+**Stays on the PC, or is different:**
+
+| | Why |
+|---|---|
+| Anything while the PC is off or asleep | Claude, the projects and the login are there. See "Without the PC" |
+| Playing a Play-Test, seeing the hidden windows | games and programs run on the PC; the phone can show pictures of them |
+| Terminal section, "Tab" screens (plugins, login) | could be shown, but typing in a terminal on a phone is poor: last, if at all |
+| Admin rights | Windows asks on the screen of the PC, on purpose |
+| "Always allow", modes that ask less | on purpose, a lost phone must not be able to do that |
+| Several windows, dragging tabs, keyboard shortcuts, tray icon, Direct3D | no meaning on a phone |
+| Install, update and sign in Claude on the PC | done at the PC; the phone shows that it is needed |
+
+**Without the PC** (open, the owner decides): Anthropic allows no app of others to use the login of a Claude plan
+(https://code.claude.com/docs/en/legal-and-compliance), so an app of ours can talk to Claude by itself only with an API key, which is billed apart from the plan. Such a chat has no
+projects, tools or history of the PC. Claude HUD has nothing like it, so it would also break the rule above. Suggestion: not built; Claude's own app stays for that.
 
 ### What stands in the way (read in v0.82.1)
 - The keeper gives a conversation to one window: `attach` says "another window has it" (`claude-link/src/keeper.rs`, `serve`), and `Held::app` holds one

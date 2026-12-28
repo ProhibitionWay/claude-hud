@@ -68,7 +68,8 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 1. **"Tab" needs an idle Claude.** `open_tab` refuses while Claude works or asks, so `/btw`, `/background`, `/export`, `/memory` and `/status`
    can't be used mid-turn as in the terminal. `side_question` is in Claude's `capabilities`, so `/btw` could be native.
 2. **The tab ends what runs in the background.** It closes Claude first and checks `busy` and questions, but not `chat.tasks`.
-3. **Notices are dropped.** `Chat::apply` ignores unknown `system` lines, among them `model_refusal_fallback` (another model took over).
+3. Built 2026-12-28 (`chat.rs`, `notice`): steps blocked without asking, notices of Claude Code and of hooks, another model that took over. Seen for real:
+   only `permission_denied`; the others are built from the types of the Agent SDK. Still ignored: `memory_recall`, `task_progress`, `hook_*`.
 4. **No trust question.** With `-p` Claude skips it, and settings files with mistakes are ignored without a word (`--help`). We show neither.
 5. Built 2026-12-23 (`watch.rs`): a click on background work shows its output, or the steps of the agent.
 6. **Recall (Up)** knows this conversation only; the terminal has a search through earlier prompts (Ctrl+R). Search in the text (Ctrl+F: this chat,

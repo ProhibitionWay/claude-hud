@@ -172,7 +172,7 @@ Remote Control (Claude's own app) does part of this already; ours is for what th
 - Google's developer verification: since 2026-09-30 in Brazil, Indonesia, Singapore and Thailand, planned worldwide for 2027. Free accounts for
   hobbyists reach up to 20 devices without an ID; installing over USB (`adb`) stays possible. Read the rules again before step 5:
   https://developer.android.com/developer-verification/guides
-- Android 17: an app that targets API 37 has to ask for the local network. Target 36 at first, or ask. Whether that also counts for Tailscale: not known.
+- Android 17: an app that targets API 37 has to ask for the local network. The owner's phone has 17: target 36 at first, or ask. Whether that also counts for Tailscale: not known.
 
 ### Steps (each ends with something that is checked)
 0. **Trial, thrown away after:** Flutter with a Rust library in the emulator: long text with autocorrect, and one encrypted message to this PC and back.
@@ -189,7 +189,8 @@ Remote Control (Claude's own app) does part of this already; ours is for what th
 - Every new kind of question in Claude has to be known on the phone too. One it does not know: shown as "Answer this on the PC".
 
 ### Open (for the owner, before step 0 or where named)
-- Which Android version has the phone? (step 0)  ·  Home network only at first, or Tailscale at once? (step 2)  ·  Who may build the APK? (step 5)
+- The owner's phone has Android 17. Step 0 was offered on 2026-12-28: "Not now". Start only when the owner says so.
+- Home network only at first, or Tailscale at once? (step 2)  ·  Who may build the APK? (step 5)
 - Tell OmicronVega before step 1: they change the same files (`keeper.rs`, `line.rs`).
 
 ## Risks to settle early

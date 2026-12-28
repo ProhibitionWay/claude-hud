@@ -2942,7 +2942,7 @@ impl App {
     }
 
     fn keep_timed(&mut self) {
-        self.timed.sort_by_key(|m| m.at);
+        timed::sort(&mut self.timed);
         if let Err(e) = timed::write(&self.start.store, &self.start.cwd, &self.timed) {
             self.chat.note(format!("The timed messages could not be saved: {e}"), true);
         }
@@ -2960,6 +2960,11 @@ impl App {
 
     fn timed_list(&mut self, ui: &mut Ui) {
         let click = timed::list(ui, &self.timed, self.generation);
+        if let Some(timed::Click::Move(id, up)) = click {
+            timed::shift(&mut self.timed, id, up);
+            self.keep_timed();
+            return;
+        }
         let Some(timed::Click::Now(id) | timed::Click::Edit(id) | timed::Click::Delete(id)) = click else { return };
         let Some(i) = self.timed.iter().position(|m| m.id == id) else { return };
         if let Some(timed::Click::Now(_)) = click {

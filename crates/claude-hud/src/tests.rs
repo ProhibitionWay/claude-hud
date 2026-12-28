@@ -9293,6 +9293,51 @@ fn a_message_waits_until_claude_is_idle() {
 }
 
 #[test]
+fn the_order_of_messages_for_an_idle_claude_is_changed_with_arrows() {
+    use crate::timed::{Timed, now, read};
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let store = Store(Some(home.path().into()));
+    let one = |text: &str, at: u64, idle: bool| Timed { at, idle, text: text.into(), ..Timed::default() };
+    let lost = Timed { problem: Some("lost".into()), ..one("lost", now() - 25, true) };
+    let all = [one("a", now() - 30, true), lost, one("b", now() - 20, true), one("c", now() - 10, true)];
+    let mut w = window(Start { cwd: dir.path().into(), store: store.clone(), ..no_claude() });
+    w.run_steps(12);
+    w.state_mut().chat.busy = true;
+    let all = all.into_iter().zip(1..).map(|(m, id)| Timed { id, here: Some(1), ..m });
+    w.state_mut().timed = all.collect();
+    w.run_steps(3);
+    let mut click = |label: &str, order: &str| {
+        w.get_by_label(label).click();
+        w.run_steps(4);
+        let shown: Vec<_> = w.state().timed.iter().map(|m| m.text.clone()).collect();
+        assert_eq!(shown.join(" "), order, "{label}");
+        let kept: Vec<_> = read(&store, dir.path()).into_iter().map(|m| m.text).collect();
+        assert_eq!(kept, shown, "saved");
+    };
+    // The newest first, past the one that was not sent. The ends stay where they are.
+    click("Move message 3 up", "a lost c b");
+    click("Move message 2 up", "c lost a b");
+    click("Move message 1 up", "c lost a b");
+    click("Move message 3 down", "c lost a b");
+    click("Move message 1 down", "a lost c b");
+    // One with a time stands above them and has no arrows.
+    w.state_mut().timed.push(Timed { id: 99, ..one("timed", now() + 600, false) });
+    w.run_steps(3);
+    w.get_by_label("Move message 2 up").click();
+    w.run_steps(4);
+    assert_eq!(w.state().timed.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["timed", "c", "lost", "a", "b"]);
+    assert!(w.query_by_label("Move message 4 up").is_none());
+    // The topmost one is tried first.
+    w.state_mut().timed.retain(|m| m.idle && m.problem.is_none());
+    w.state_mut().chat.busy = false;
+    w.run_steps(3);
+    w.state_mut().at_rest.values_mut().for_each(|at| *at -= Duration::from_secs(10));
+    std::thread::sleep(Duration::from_millis(1100));
+    w.run_steps(1);
+    assert!(w.state().timed[0].text == "c" && w.state().timed[0].problem.is_some(), "there is no Claude here");
+}
+
+#[test]
 fn a_tab_counts_the_questions_that_wait() {
     let mut w = window(no_claude());
     w.run_steps(4);

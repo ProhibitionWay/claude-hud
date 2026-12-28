@@ -107,6 +107,26 @@ pub fn missed(store: &Store, project: &Path) -> io::Result<()> {
     write(store, project, &all)
 }
 
+/// Those with a time by that, then those that wait until Claude is idle, in the order the owner gave them.
+pub fn sort(all: &mut [Timed]) {
+    all.sort_by_key(|m| (m.idle, if m.idle { 0 } else { m.at }));
+}
+
+/// Whether it waits until Claude is idle and can change places with others that do.
+fn queued(m: &Timed) -> bool {
+    m.idle && m.problem.is_none()
+}
+
+/// One that waits until Claude is idle changes places with the one before it, or behind it.
+pub fn shift(all: &mut [Timed], id: u64, up: bool) {
+    let places: Vec<usize> = (0..all.len()).filter(|i| queued(&all[*i])).collect();
+    let Some(at) = places.iter().position(|i| all[*i].id == id) else { return };
+    let to = if up { at.checked_sub(1) } else { Some(at + 1) };
+    if let Some(to) = to.and_then(|to| places.get(to)) {
+        all.swap(places[at], *to);
+    }
+}
+
 /// When the next one of a project that does not run is to be sent. It has to run to know whether its Claude is idle.
 pub fn next(store: &Store, project: &Path, now: u64) -> Option<u64> {
     let all = read(store, project);
@@ -242,6 +262,8 @@ pub enum Click {
     Now(u64),
     Edit(u64),
     Delete(u64),
+    /// Whether up, so that it goes out earlier.
+    Move(u64, bool),
 }
 
 /// What waits for its time, a line each. `here`: the conversation on screen.
@@ -250,6 +272,7 @@ pub fn list(ui: &mut Ui, all: &[Timed], here: u64) -> Option<Click> {
         return None;
     }
     let (mut click, now) = (None, now());
+    let queue: Vec<u64> = all.iter().filter(|m| queued(m)).map(|m| m.id).collect();
     ScrollArea::vertical().id_salt("timed").max_height(120.0).show(ui, |ui| {
         for m in all {
             ui.push_id(("timed", m.id), |ui| {
@@ -271,7 +294,12 @@ pub fn list(ui: &mut Ui, all: &[Timed], here: u64) -> Option<Click> {
                     if ui.small_button("Send now").on_hover_text("Does not wait for the time").clicked() {
                         click = Some(Click::Now(m.id));
                     }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| line(ui, m, here, now));
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        if let Some(at) = queue.iter().position(|id| *id == m.id).filter(|_| queue.len() > 1) {
+                            click = arrows(ui, m, at, queue.len()).or(click.take());
+                        }
+                        line(ui, m, here, now);
+                    });
                 });
             });
         }
@@ -279,15 +307,38 @@ pub fn list(ui: &mut Ui, all: &[Timed], here: u64) -> Option<Click> {
     click
 }
 
+/// `at`: its place among the `of` messages that wait until Claude is idle.
+fn arrows(ui: &mut Ui, m: &Timed, at: usize, of: usize) -> Option<Click> {
+    let mut click = None;
+    ui.spacing_mut().item_spacing.x = 2.0;
+    for (sign, up, can, about) in [("▲", true, at > 0, "Goes out earlier"), ("▼", false, at + 1 < of, "Goes out later")]
+    {
+        let button = egui::Button::new(RichText::new(sign).small().color(theme::accent())).frame(false);
+        let r = ui.add_enabled(can, button.min_size(egui::vec2(16.0, ui.spacing().interact_size.y)));
+        let label = format!("Move message {} {}", at + 1, if up { "up" } else { "down" });
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, can, &label));
+        if r.on_hover_text(about).clicked() {
+            click = Some(Click::Move(m.id, up));
+        }
+    }
+    ui.add_space(4.0);
+    ui.spacing_mut().item_spacing.x = 8.0;
+    click
+}
+
 fn line(ui: &mut Ui, m: &Timed, here: u64, now: u64) {
+    // In a narrow window the message itself needs the room.
+    let idle = if ui.available_width() < 240.0 { "Idle" } else { "When Claude is idle" };
     let (time, color) = match &m.problem {
         Some(_) => (format!("Not sent · {}", shown(m.at, now)), theme::warn()),
-        None if m.idle => ("When Claude is idle".into(), theme::accent()),
+        None if m.idle => (idle.into(), theme::accent()),
         None => (told(m.at, now), theme::accent()),
     };
     let r = ui.label(RichText::new(time).small().color(color));
     if let Some(why) = &m.problem {
         r.on_hover_text(why);
+    } else if m.idle {
+        r.on_hover_text("Sent when Claude is idle, the topmost one first");
     }
     let elsewhere = (m.here != Some(here)).then(|| match m.title.as_str() {
         "" => "a new conversation".to_owned(),

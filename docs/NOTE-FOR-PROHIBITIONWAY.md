@@ -1,5 +1,11 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-27: the order of "When idle" messages (v0.75.0)
+
+If two or more messages wait until Claude is idle, each has arrows up and down; the topmost goes out next. The order is that of the list in the file, so it stays after a restart. Messages with a
+time stand above them and keep the order of their times (`timed::sort`, `timed::shift`). A request from Secure Chat still does not wait for a server that stays open, so it can go out before one
+of the owner's own that stands above it. In a narrow window the line says "Idle", so that there is room for the text. Asked for by OmicronVega; no new package.
+
 ## 2026-12-27: a game nobody named holds its turn, and settings changed elsewhere stay (v0.74.2)
 
 - **One test at a time:** a project with a game of its own (not Unreal) waited, got the turn and opened the game, but the queue did not know that program: after 5 minutes the next one started

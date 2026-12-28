@@ -9269,6 +9269,13 @@ fn the_todo_list_is_written_when_a_chat_starts_or_was_compacted() {
     wait(&mut w, |a| a.todos_note.is_some());
     w.run_steps(4);
     assert!(w.query_by_label("Nothing had to be changed").is_some());
+    let key = store.beside(&one, "todos").unwrap().file_stem().unwrap().to_string_lossy().into_owned();
+    let cost = json!({key: {"name": "one", "usd": 0.0123, "read": 1, "written": 1, "lists": 1, "updates": 0}});
+    Store::write(Some(store.0.as_ref().unwrap().join("todos/spent.json")), &cost).unwrap();
+    let mut other = window(Start { cwd: one.clone(), ..start() });
+    wait(&mut other, |a| !a.todos.groups.is_empty());
+    other.run_steps(12);
+    assert!(other.query_by_label("by Haiku").is_some() && other.query_by_label("1.2 cents").is_none());
     // Off screen it waits.
     w.state_mut().start.no_todos = true;
     w.state_mut().event(Event::parse(r#"{"type":"system","subtype":"compact_boundary"}"#));

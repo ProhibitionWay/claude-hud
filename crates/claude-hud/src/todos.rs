@@ -996,7 +996,7 @@ pub fn show(ui: &mut Ui, list: &Shown, look: &Look<'_>) -> Option<Click> {
     wanted
 }
 
-/// The buttons below the list, and what it has cost.
+/// The buttons below the list, and who writes it.
 fn foot_line(ui: &mut Ui, list: &Shown, working: bool) -> Option<Why> {
     let mut wanted = None;
     ui.horizontal_wrapped(|ui| {
@@ -1025,9 +1025,13 @@ fn foot_line(ui: &mut Ui, list: &Shown, working: bool) -> Option<Why> {
             button("Make the list", over, Why::Over);
         }
         if let Some(s) = &list.spent {
-            let about = format!("{}. All that this list has cost so far, at API prices", s.told());
-            let money = RichText::new(s.money()).small().color(theme::dim());
-            ui.add(Label::new(money).extend()).on_hover_text(about);
+            let about = format!(
+                "Haiku, the small and cheap Claude, writes this list. So far: {} at API prices, {}",
+                s.money(),
+                s.told()
+            );
+            let by = RichText::new("by Haiku").small().color(theme::dim());
+            ui.add(Label::new(by).extend()).on_hover_text(about);
         }
     });
     if list.left > 0 {

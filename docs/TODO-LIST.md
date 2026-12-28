@@ -31,7 +31,7 @@ Only for the project that is on screen; what is due in others waits until they a
 `%APPDATA%\claude-hud\todos`: one file for each project with the list and the text of its files, and `spent.json` with the cost. Copies of one repository share one list: of each file the newest among the open
 copies counts, and one Claude writes at a time.
 
-The cost stands below the list and, for all projects, in Settings, Conversations. It is what Claude Code reports, at API prices; with a subscription it counts toward the limits instead. The switch there,
+Below the list stands "by Haiku", with the cost under the mouse; the cost of all projects stands in Settings, Conversations. It is what Claude Code reports, at API prices; with a subscription it counts toward the limits instead. The switch there,
 "Show the project's TODO list in the side panel", ends the list and its tokens.
 
 ## Measured on five projects (2026-12-27)

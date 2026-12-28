@@ -902,33 +902,60 @@ impl Spent {
     }
 }
 
+/// So many items of a group at a time: the owner can still follow the questions.
+const TOGETHER: usize = 8;
+/// How Claude is to look into it. The research costs far more than the message, so this says where it may save: not at what matters.
+const RESEARCH: &str = "Research it in the code, the documentation and the history: what is done, what is missing, does it still hold? Search \
+    first, then really read the parts that matter; no helper agents.";
+/// So that each question comes with what was found, and nothing is taken out without the owner.
+const ASK: &str = "with AskUserQuestion, now and not as ASK LATER: short, in plain words, with what you found and what you recommend, also if \
+    it can just go. Then do what I answer and check it. Resolved or not wanted: remove it from the file. Something stays open: bring it up \
+    to date instead.";
+
+/// The file of an item, as Claude finds it.
+fn found_at(file: &Path, cwd: &Path) -> String {
+    match file.strip_prefix(cwd) {
+        Ok(within) => within.display().to_string(),
+        Err(_) => {
+            format!("{} (a newer copy of this repository: read it there, change only your own copy)", file.display())
+        }
+    }
+}
+
 /// What Claude is told when the owner clicks "Resolve". `head`: what the item stands under.
 pub fn resolve(item: &Item, head: &str, cwd: &Path) -> String {
-    let file = match item.file.strip_prefix(cwd) {
-        Ok(within) => within.display().to_string(),
-        Err(_) => format!(
-            "{} (another copy of this repository, where the file is newer: read it there, but change only your own copy)",
-            item.file.display()
-        ),
+    let begins: String = item.whole.chars().take(80).collect();
+    format!(
+        "Resolve the TODO: {}\n{}, about line {}, under \"{head}\", begins: {}\n\nRead the whole item there. If it is gone or another Claude \
+         works on it, tell me and stop. {RESEARCH} Then ask me what you need to know, {ASK}",
+        item.title,
+        found_at(&item.file, cwd),
+        item.line,
+        begins.trim()
+    )
+}
+
+/// The same for all items of a group, in one message: what belongs together is looked up once.
+pub fn resolve_group(group: &Group, cwd: &Path) -> String {
+    let mut list = String::new();
+    let mut file = None;
+    for item in &group.items {
+        if file != Some(&item.file) {
+            list += &format!("{}, about line:\n", found_at(&item.file, cwd));
+            file = Some(&item.file);
+        }
+        list += &format!("- {}: {}\n", item.line, item.title);
+    }
+    let parts = if group.items.len() > TOGETHER {
+        format!(" Take up to {TOGETHER} that belong together at a time, and finish them before the next ones.")
+    } else {
+        String::new()
     };
     format!(
-        "Resolve the TODO: {}
-
-File: {file}, about line {}
-Under: {head}
-It begins: {}
-
-1. Read the whole item in its file. If it is not there any more, or another Claude already works on it, tell me and stop.
-2. Check what the documentation, the code and the history of the repository say about it: what is done, what is missing, and whether it \
-still holds.
-3. Then ask me what you need to know to resolve it, now and with the AskUserQuestion tool, not as ASK LATER: short, in plain words, \
-with what you found and what you recommend. Ask further if my answers leave something open. If it looks done or outdated already, show \
-me why and ask whether it can go.
-4. Do what my answers call for and check it. Once it is resolved, or I say that it is not wanted, remove the item from the file. If \
-something stays open, keep the item and bring it up to date instead.",
-        item.title,
-        item.line,
-        item.whole.chars().take(300).collect::<String>().trim()
+        "Resolve the TODO group: {} ({} items)\n{list}\nRead each whole item there. Leave out what is gone or what another Claude works on, and \
+         tell me.{parts} For each item: {RESEARCH} Then ask me about them together, {ASK}",
+        group.name,
+        group.items.len()
     )
 }
 
@@ -971,9 +998,14 @@ pub fn show(ui: &mut Ui, list: &Shown, look: &Look<'_>) -> Option<Click> {
             for group in &list.groups {
                 let name = format!("{}  ·  {}", group.name, group.items.len());
                 CollapsingHeader::new(name).id_salt((look.key, &group.name)).show_unindented(ui, |ui| {
+                    let text = resolve_group(group, look.cwd);
+                    let whole = look.queued.contains(&text.as_str());
+                    if group.items.len() > 1 && group_line(ui, group, whole) {
+                        wanted = Some(Click::Resolve(text));
+                    }
                     for item in &group.items {
                         let text = resolve(item, &group.name, look.cwd);
-                        if line(ui, item, look.queued.contains(&text.as_str())) {
+                        if line(ui, item, whole || look.queued.contains(&text.as_str())) {
                             wanted = Some(Click::Resolve(text));
                         }
                     }
@@ -1041,6 +1073,31 @@ fn foot_line(ui: &mut Ui, list: &Shown, working: bool) -> Option<Why> {
     wanted
 }
 
+/// What stands under the mouse at something that waits already.
+const QUEUED: &str = "It waits above the message field until Claude is idle. \"Delete\" there takes it back";
+
+/// Whether "Resolve Group" was clicked.
+fn group_line(ui: &mut Ui, group: &Group, queued: bool) -> bool {
+    let (name, about) = if queued {
+        ("Group queued", QUEUED.to_owned())
+    } else {
+        let about = format!(
+            "One message for all {} items of this group. The Claude of the open tab looks into them, up to {TOGETHER} at a time, asks you about them \
+             together, and removes each one that is resolved. A large group is a lot of work and uses many tokens",
+            group.items.len()
+        );
+        ("Resolve Group", about)
+    };
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+        // Above the buttons of the items, with room for the scroll bar.
+        ui.add_space(8.0);
+        let r = ui.add_enabled(!queued, egui::Button::new(RichText::new(name).small()));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !queued, format!("{name}: {}", group.name)));
+        r.on_hover_text(&about).on_disabled_hover_text(&about).clicked()
+    })
+    .inner
+}
+
 /// Whether "Resolve" was clicked.
 fn line(ui: &mut Ui, item: &Item, queued: bool) -> bool {
     // Each look has a font of its own. On the right the scroll bar needs a little room.
@@ -1062,7 +1119,7 @@ fn line(ui: &mut Ui, item: &Item, queued: bool) -> bool {
             view::open(&item.file);
         }
         let (name, about) = if queued {
-            ("Queued", "It waits above the message field until Claude is idle. \"Delete\" there takes it back")
+            ("Queued", QUEUED)
         } else {
             let about = "Once Claude is idle, the Claude of the open tab reads this item, checks the documentation, the code and the history, \
                          asks you what it needs to know, and removes the item when it is resolved";

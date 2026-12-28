@@ -9205,6 +9205,22 @@ fn the_resolve_buttons_fit_in_each_look() {
         w.run_steps(20);
         let right = ["Resolve: Lamps", "Resolve: Rain"].map(|l| w.get_by_label(l).rect().right());
         assert!(right[0] == right[1] && right[0] < w.state().shown_at.left(), "{right:?}");
+        // The whole group in one message: then none of its items can be queued a second time.
+        let all = w.get_by_label("Resolve Group: Bugs");
+        assert!((all.rect().right() - right[0]).abs() < 2.0, "{:?} {right:?}", all.rect());
+        w.state_mut().chat.busy = true;
+        w.get_by_label("Resolve Group: Bugs").click();
+        w.run_steps(4);
+        assert_eq!(w.state().timed.len(), 1);
+        let text = &w.state().timed[0].text;
+        assert!(
+            text.starts_with("Resolve the TODO group: Bugs (3 items)\nTODO.md, about line:\n- 1: Lamps\n- 2: Close"),
+            "{text}"
+        );
+        assert!(!text.contains("at a time") && text.contains("AskUserQuestion"), "{text}");
+        for label in ["Group queued: Bugs", "Queued: Lamps", "Queued: Rain"] {
+            assert!(w.query_by_label(label).is_some(), "{label}");
+        }
     }
 }
 
@@ -9227,6 +9243,7 @@ fn the_todo_list_stands_under_the_name_and_can_be_switched_off() {
     w.run_steps(4);
     let shown = crate::view::SHOWN.with_borrow(|s| s.last().cloned());
     assert!(shown.is_some_and(|s| s.contains("TODO.md")), "a click opens the file");
+    assert!(w.query_by_label("Resolve Group: Bugs").is_none(), "not for one item");
     // "Resolve": a message for the conversation on screen once it is idle, one for each item. A draft stays.
     w.state_mut().chat.busy = true;
     w.state_mut().input = "a draft".into();
@@ -9239,7 +9256,8 @@ fn the_todo_list_stands_under_the_name_and_can_be_switched_off() {
     w.run_steps(4);
     let waits = &w.state().timed;
     assert!(waits.len() == 2 && waits.iter().all(|m| m.idle && m.here.is_some() && m.problem.is_none()));
-    let begins = "Resolve the TODO: Repair the lamps\n\nFile: TODO.md, about line 2\nUnder: Bugs\nIt begins: Lamps go out: after";
+    let begins =
+        "Resolve the TODO: Repair the lamps\nTODO.md, about line 2, under \"Bugs\", begins: Lamps go out: after";
     assert!(waits[0].text.starts_with(begins), "{}", waits[0].text);
     assert_eq!(w.state().input, "a draft");
     // Taken back there, it can be clicked again.

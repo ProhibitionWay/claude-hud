@@ -6,7 +6,10 @@ Asked for by OmicronVega, who agreed on the tokens with your owner. The list in 
 which a project keeps its open work, whatever they are called, and writes the list; after a compaction it is told only what has changed. How it works and what it costs: `docs/TODO-LIST.md`.
 
 **This uses tokens by itself:** once for each project when a conversation starts fresh (0.5 to 6 cents at API prices), then less than half a cent for an update, and nothing if nothing has changed. The cost
-stands under the mouse at "by Haiku" below the list and in Settings, Conversations; the switch there ends list and tokens. "Resolve" is as before. No new package.
+stands under the mouse at "by Haiku" below the list and in Settings, Conversations; the switch there ends list and tokens. No new package.
+
+**"Resolve" is shorter, and there is "Resolve Group"** in each open group with two items or more: one message for all of them, worked on up to 8 at a time with one round of questions for each part. Both
+messages ask for the same research as before, but to search first, read what matters and start no helper agents (`todos::resolve`, `todos::resolve_group`).
 
 **Also: the skills advice** ("Ask Claude which to keep on") never says "Turn off" for a skill that lies in the project itself, or that was already used in it. The app looks both up in the project's
 `.claude` folder and in Claude's saved conversations, only reading and without tokens. In 25 tries with five projects Haiku alone had advised against 2 of 13 skills that had been used.

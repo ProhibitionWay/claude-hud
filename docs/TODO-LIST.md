@@ -23,6 +23,9 @@ has changed, the item stays.
 - After a compaction: brought up to date.
 - "Update" and "Start over" below the list.
 
+"Resolve" at an item and "Resolve Group" at the top of an open group (two items or more) are something else: a "When idle" message for the conversation on screen, whose Claude then does the work. A
+group goes out as one message and is worked on up to 8 items at a time, with one round of questions for each part.
+
 Only for the project that is on screen; what is due in others waits until they are. A failure is shown and not tried again by itself. The folders of the app itself have no list. No test starts a Claude for it
 (`Start::makes_todos`, set in `main.rs`).
 

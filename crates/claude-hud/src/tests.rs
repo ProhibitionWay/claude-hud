@@ -9231,6 +9231,7 @@ fn the_resolve_buttons_fit_in_each_look() {
             "{text}"
         );
         assert!(!text.contains("at a time") && text.contains("AskUserQuestion"), "{text}");
+        assert!(text.contains("search the shared notes") && !text.contains('{'), "{text}");
         for label in ["Group queued: Bugs", "Queued: Lamps", "Queued: Rain"] {
             assert!(w.query_by_label(label).is_some(), "{label}");
         }
@@ -9272,6 +9273,7 @@ fn the_todo_list_stands_under_the_name_and_can_be_switched_off() {
     let begins =
         "Resolve the TODO: Repair the lamps\nTODO.md, about line 2, under \"Bugs\", begins: Lamps go out: after";
     assert!(waits[0].text.starts_with(begins), "{}", waits[0].text);
+    assert!(waits[0].text.contains("search the shared notes") && !waits[0].text.contains('{'), "{}", waits[0].text);
     assert_eq!(w.state().input, "a draft");
     // Taken back there, it can be clicked again.
     w.state_mut().timed.remove(0);

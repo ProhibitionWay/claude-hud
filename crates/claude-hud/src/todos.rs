@@ -906,6 +906,8 @@ impl Spent {
 
 /// So many items of a group at a time: the owner can still follow the questions.
 const TOGETHER: usize = 8;
+/// Notes that several Claudes share get long: read whole they were a third of all it read (`docs/TODO-LIST.md`).
+const NOTES: &str = "search the shared notes instead of reading all of them.";
 /// How Claude is to look into it. The research costs far more than the message, so this says where it may save: not at what matters.
 const RESEARCH: &str = "Research it in the code, the documentation and the history: what is done, what is missing, does it still hold? Search \
     first, then really read the parts that matter; no helper agents.";
@@ -929,7 +931,7 @@ pub fn resolve(item: &Item, head: &str, cwd: &Path) -> String {
     let begins: String = item.whole.chars().take(80).collect();
     format!(
         "Resolve the TODO: {}\n{}, about line {}, under \"{head}\", begins: {}\n\nRead the whole item there. If it is gone or another Claude \
-         works on it, tell me and stop. {RESEARCH} Then ask me what you need to know, {ASK}",
+         works on it, tell me and stop. To see whether one does, {NOTES} {RESEARCH} Then ask me what you need to know, {ASK}",
         item.title,
         found_at(&item.file, cwd),
         item.line,
@@ -955,7 +957,7 @@ pub fn resolve_group(group: &Group, cwd: &Path) -> String {
     };
     format!(
         "Resolve the TODO group: {} ({} items)\n{list}\nRead each whole item there. Leave out what is gone or what another Claude works on, and \
-         tell me.{parts} For each item: {RESEARCH} Then ask me about them together, {ASK}",
+         tell me. To see what is taken, {NOTES}{parts} For each item: {RESEARCH} Then ask me about them together, {ASK}",
         group.name,
         group.items.len()
     )

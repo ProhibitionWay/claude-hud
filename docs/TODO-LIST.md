@@ -26,6 +26,9 @@ has changed, the item stays.
 "Resolve" at an item and "Resolve Group" on the line of an open group's title (two items or more) are something else: a "When idle" message for the conversation on screen, whose Claude then does the work. A
 group goes out as one message and is worked on up to 8 items at a time, with one round of questions for each part.
 
+What "Resolve" costs is the research, not the message. Two trials (2026-12-28, one run each, Opus, only reading, API prices): a shorter message alone saved nothing ($1.47 before, $1.74 after, same finding).
+A project's shared notes (88,000 characters) were read whole each time, a third of all it read. Told to search them, it read 900 characters of them: $1.69 in place of $2.13, same recommendation.
+
 Only for the project that is on screen; what is due in others waits until they are. A failure is shown and not tried again by itself. The folders of the app itself have no list. No test starts a Claude for it
 (`Start::makes_todos`, set in `main.rs`).
 

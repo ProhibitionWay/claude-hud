@@ -1,5 +1,11 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-28: who is next in the Live Queue can go by time (v0.81.0)
+
+Asked for by OmicronVega. Settings, LIVE QUEUE, "Queue order": "Place in line" as before, "Longest wait first (past 3 hours)", or "Least hardware time first (past 3 hours)". **At first it is
+"Place in line", so nothing changes unless your owner chooses another one.** Priorities, and Play-Tests if they go first, still come before it. The list can show both times (Settings, LIVE QUEUE, "Times").
+They are noted from this version on, so the new orders are right after 3 hours. No tokens, no new package. How it works: `docs/CHECKS.md`, "Queue order".
+
 ## 2026-12-28: automatic tests no longer show as Play-Tests (v0.80.1)
 
 A batch file that starts a named program behind another command (`python ask.py && Game.exe`) was not seen as a test: it took no turn, and its game stood in the list as a Play-Test, with the sign for

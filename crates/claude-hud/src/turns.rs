@@ -5,7 +5,7 @@
 
 use crate::{
     app::name_of,
-    live::Live,
+    live::{Live, Order},
     settings::{Store, full_name},
     window,
 };
@@ -28,6 +28,8 @@ const KEPT: u64 = 300;
 /// Without a test for so long, the next one gets the turn: there are gaps between tests.
 /// Of 90 pauses between two tests 27% were shorter than this, 37% shorter than 45 seconds: longer holds up the others for little.
 const QUIET: u64 = 15;
+/// So far back the times count that an order can go by.
+const SPAN: u64 = 3 * 60 * 60;
 /// So often a waiting one looks.
 const LOOKS: Duration = Duration::from_secs(5);
 /// A waiting one that is not heard of for so long is gone.
@@ -892,6 +894,80 @@ fn tidy(state: &mut Value, busy: &mut Busy, now: u64, live: &Live) {
         let most = |q: &Value| if q["waits"] == true { GONE } else { KEPT };
         queue.retain(|q| now < q["seen"].as_u64().unwrap_or(0) + most(q));
     }
+    spend(state, busy, now);
+    line_up(state, now, live);
+}
+
+/// Notes from when to when each project was at work, and waited, for the last 3 hours.
+fn spend(state: &mut Value, busy: &Busy, now: u64) {
+    let mut spent = state["spent"].as_object().cloned().unwrap_or_default();
+    // A gap up to `gap` belongs to it.
+    let mut note = |project: &str, what: &str, from: u64, gap: u64| {
+        let of = spent.entry(project).or_insert_with(|| json!({}));
+        if !of[what].is_array() {
+            of[what] = json!([]);
+        }
+        let Some(all) = of[what].as_array_mut() else { return };
+        match all.last_mut() {
+            Some(last) if from <= last[1].as_u64().unwrap_or(0) + gap => last[1] = now.into(),
+            _ => all.push(json!([from, now])),
+        }
+    };
+    for (project, work) in busy.iter().filter(|b| b.1.since > 0 && b.0 != OTHER) {
+        note(project, "held", work.since.min(now), QUIET);
+    }
+    for q in state["queue"].as_array().into_iter().flatten() {
+        let Some(project) = q["project"].as_str().filter(|p| !busy.contains_key(*p)) else { continue };
+        // It may have asked while its last test still ran.
+        let held = state["spent"][project]["held"].as_array().and_then(|h| h.last()).and_then(|h| h[1].as_u64());
+        let from = q["asked"].as_u64().unwrap_or(now).max(held.unwrap_or(0));
+        note(project, "waited", from.min(now), 0);
+    }
+    spent.retain(|_, of| {
+        let mut any = false;
+        for (_, all) in of.as_object_mut().into_iter().flatten() {
+            if let Some(all) = all.as_array_mut() {
+                all.retain(|t| t[1].as_u64().is_some_and(|to| to + SPAN > now));
+                any |= !all.is_empty();
+            }
+        }
+        any
+    });
+    state["spent"] = spent.into();
+}
+
+/// How many seconds of the last 3 hours a project was at work ("held") or waited ("waited").
+fn sum(state: &Value, project: &str, what: &str, now: u64) -> u64 {
+    let all = state["spent"][project][what].as_array().into_iter().flatten();
+    let time = |t: &Value| {
+        let from = t[0].as_u64()?.max(now.saturating_sub(SPAN));
+        Some(t[1].as_u64()?.min(now).saturating_sub(from))
+    };
+    all.filter_map(time).sum()
+}
+
+/// What the queue is sorted by, the smallest first.
+fn place_of(state: &Value, q: &Value, now: u64, live: &Live) -> (i64, i64, u64) {
+    let sum = |what| sum(state, q["project"].as_str().unwrap_or_default(), what, now) as i64;
+    let time = match live.order {
+        Order::Line => 0,
+        Order::Waited => -sum("waited"),
+        Order::Held => sum("held"),
+    };
+    (-rank(q, live), time, q["asked"].as_u64().unwrap_or(0))
+}
+
+/// Brings those that wait in the order by time, if the owner chose one. One with `stays` keeps its place among them.
+fn line_up(state: &mut Value, now: u64, live: &Live) {
+    if live.order == Order::Line {
+        return;
+    }
+    let Some(queue) = state["queue"].as_array().cloned() else { return };
+    let mut others: Vec<Value> = queue.iter().filter(|q| q["stays"] != true).cloned().collect();
+    others.sort_by_cached_key(|q| place_of(state, q, now, live));
+    let mut others = others.into_iter();
+    let all = queue.into_iter().map(|q| if q["stays"] == true { q } else { others.next().unwrap_or(q) });
+    state["queue"] = all.collect::<Vec<_>>().into();
 }
 
 fn shown(state: &Value, project: &str) -> String {
@@ -971,6 +1047,11 @@ fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy:
             queue.insert(behind.map_or(0, |i| i + 1), new);
         }
     }
+    if over && let Some(q) = queue.iter_mut().find(|q| q["project"] == project) {
+        // Else an order by time could give it the next turn too.
+        q["stays"] = true.into();
+    }
+    line_up(state, now, live);
     if live.held(kind) {
         return Some(format!(
             "nobody has touched the mouse or the keyboard for {} minutes, so nobody is there to play",
@@ -1113,6 +1194,9 @@ pub struct Row {
     pub waits: bool,
     /// It was stopped for another one, and is the next after that.
     pub stopped: bool,
+    /// Seconds of the last 3 hours that it waited, and that it was at work.
+    pub waited: u64,
+    pub held: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -1135,7 +1219,9 @@ fn queue(state: &mut Value, mut busy: Busy, now: u64, live: &Live) -> Queue {
         let what = v["what"].as_str().unwrap_or_default().to_owned();
         let kind = if what.is_empty() { None } else { Some(Kind::of(v)) };
         let usual = kind.and_then(|k| usual(state, project, &what, k));
-        Row { project: project.to_owned(), what, kind, since, usual, guess, waits, stopped, ..Row::default() }
+        let (waited, held) = (sum(state, project, "waited", now), sum(state, project, "held", now));
+        let project = project.to_owned();
+        Row { project, what, kind, since, usual, guess, waits, stopped, waited, held, ..Row::default() }
     };
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     let at_work = busy.iter().map(|(project, work)| {
@@ -1188,7 +1274,8 @@ fn place(state: &mut Value, project: &str, before: Option<&str>) {
     if before == Some(project) {
         return;
     }
-    let one = queue.remove(at);
+    let mut one = queue.remove(at);
+    one["stays"] = true.into();
     let to = before.and_then(|b| queue.iter().position(|q| q["project"] == b)).unwrap_or(queue.len());
     queue.insert(to, one);
 }
@@ -1339,10 +1426,10 @@ pub fn joined(note: Option<String>, answer: Option<(bool, String)>) -> Option<(b
 pub fn choose(store: &Store, live: &Live) -> io::Result<()> {
     let same = store.live().orders_as(live);
     store.keep_live(live)?;
-    if same { Ok(()) } else { with(store, |state| sort(state, live)) }
+    if same { Ok(()) } else { with(store, |state| sort(state, seconds(), live)) }
 }
 
-fn sort(state: &mut Value, live: &Live) {
+fn sort(state: &mut Value, now: u64, live: &Live) {
     // Those with a waiting command are let go by that one.
     if let Some(queue) = state["queue"].as_array_mut() {
         queue.retain(|q| q["waits"] == true || !free(q, live));
@@ -1353,9 +1440,13 @@ fn sort(state: &mut Value, live: &Live) {
     if let Some(granted) = state["granted"].as_object_mut() {
         granted.retain(|_, g| !free(g, live));
     }
-    if let Some(queue) = state["queue"].as_array_mut() {
-        queue.sort_by_key(|q| std::cmp::Reverse(rank(q, live)));
+    // Also those that the owner moved.
+    let mut queue = state["queue"].as_array().cloned().unwrap_or_default();
+    for q in queue.iter_mut().filter_map(Value::as_object_mut) {
+        q.remove("stays");
     }
+    queue.sort_by_cached_key(|q| place_of(state, q, now, live));
+    state["queue"] = queue.into();
 }
 
 /// The projects that ever took a turn, and what the owner calls them.

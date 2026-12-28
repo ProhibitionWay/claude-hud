@@ -14,11 +14,22 @@ pub enum Times {
     Finish,
     Start,
     Waited,
+    AllWaits,
+    Hardware,
     Off,
 }
 
 impl Times {
-    pub const ALL: [Times; 6] = [Times::Task, Times::Wait, Times::Finish, Times::Start, Times::Waited, Times::Off];
+    pub const ALL: [Times; 8] = [
+        Times::Task,
+        Times::Wait,
+        Times::Finish,
+        Times::Start,
+        Times::Waited,
+        Times::AllWaits,
+        Times::Hardware,
+        Times::Off,
+    ];
 
     /// Its key, what the settings call it, the title of the column, and what it means.
     pub fn told(self) -> (&'static str, &'static str, &'static str, &'static str) {
@@ -32,7 +43,46 @@ impl Times {
             Times::Finish => ("finish", "Time until it is done", "Est. done in", "Its wait and its task together"),
             Times::Start => ("start", "Time of day it starts", "Est. start", "When it is likely to be its turn"),
             Times::Waited => ("waited", "Waited so far", "Waited", "How long it has been in the queue. No estimate"),
+            Times::AllWaits => {
+                ("all_waits", "Waited in the past 3 hours", "Waited, 3 h", "All its waits of the past 3 hours together")
+            }
+            Times::Hardware => (
+                "hardware",
+                "Hardware time in the past 3 hours",
+                "Used, 3 h",
+                "How long it was at work in the past 3 hours: tests, Play-Tests and builds",
+            ),
             Times::Off => ("off", "None", "", "Only the order, and how long what runs has been running"),
+        }
+    }
+}
+
+/// Who comes first of those that are as important.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Order {
+    #[default]
+    Line,
+    Waited,
+    Held,
+}
+
+impl Order {
+    pub const ALL: [Order; 3] = [Order::Line, Order::Waited, Order::Held];
+
+    /// Its key, what the settings call it, and what it means.
+    pub fn told(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Order::Line => ("line", "Place in line", "First come, first served"),
+            Order::Waited => (
+                "waited",
+                "Longest wait first (past 3 hours)",
+                "All waits of a project in the past 3 hours are added up. The one that waited longest is next",
+            ),
+            Order::Held => (
+                "held",
+                "Least hardware time first (past 3 hours)",
+                "The project that was at work for the shortest time in the past 3 hours is next. Tests, Play-Tests and builds count",
+            ),
         }
     }
 }
@@ -43,6 +93,7 @@ pub struct Live {
     /// Shown also when nobody is there.
     pub empty: bool,
     pub times: Times,
+    pub order: Order,
     pub play_first: bool,
     /// Normal builds take a turn too. Else they wait for nobody, nobody waits for them, and they are not shown.
     pub builds: bool,
@@ -79,6 +130,7 @@ impl Live {
             hidden: v["hidden"] == true,
             empty: v["empty"] == true,
             times: Times::ALL.into_iter().find(|t| v["times"] == t.told().0).unwrap_or_default(),
+            order: Order::ALL.into_iter().find(|o| v["order"] == o.told().0).unwrap_or_default(),
             play_first: v["play_first"] == true,
             builds: v["free_builds"] == false,
             free_packages: v["free_packages"] == true,
@@ -95,7 +147,7 @@ impl Live {
     }
 
     pub fn written(&self) -> Value {
-        json!({"hidden": self.hidden, "empty": self.empty, "times": self.times.told().0, "play_first": self.play_first,
+        json!({"hidden": self.hidden, "empty": self.empty, "times": self.times.told().0, "order": self.order.told().0, "play_first": self.play_first,
             "free_builds": !self.builds, "free_packages": self.free_packages, "light_packages": self.light_packages, "work": self.work,
             "same": self.same, "heavy": self.heavy, "longest": self.longest, "test": self.test, "away": self.away, "ranks": self.ranks})
     }
@@ -151,7 +203,7 @@ impl Live {
 
     /// Whether the order may be another one with these.
     pub fn orders_as(&self, other: &Live) -> bool {
-        let order = |l: &Live| (l.play_first, l.builds, l.free_packages, l.ranks.clone());
+        let order = |l: &Live| (l.order, l.play_first, l.builds, l.free_packages, l.ranks.clone());
         order(self) == order(other)
     }
 }
@@ -180,6 +232,11 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
         choose(ui, "Times", "What the times beside the projects say", &mut live.times, &all, |t| t.told().0.to_owned());
     });
     grid(ui, "Taking turns", &mut |ui| {
+        let all = Order::ALL.map(|o| (o.told().0.to_owned(), o.told().1.to_owned(), o.told().2.to_owned()));
+        let about = "Who is next of those that wait. Priorities, and Play-Tests if they go first, come before this order. One that you move \
+                     by hand keeps its place. The times are noted only since version 0.81.0, so the two orders by time are right \
+                     once the app has run for 3 hours";
+        choose(ui, "Queue order", about, &mut live.order, &all, |o| o.told().0.to_owned());
         let name = |n: u64| if n == 1 { "1, one after the other".to_owned() } else { n.to_string() };
         let steps = [1, 2, 3, 4, 5, 6].map(|n| (n.to_string(), name(n), String::new()));
         let about = "So many projects may test or build at the same time. More at once need more memory, and slow each other down. A project that \
@@ -335,6 +392,12 @@ impl Known for Times {
     }
 }
 
+impl Known for Order {
+    fn of(key: &str) -> Option<Order> {
+        Order::ALL.into_iter().find(|o| o.told().0 == key)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,6 +434,11 @@ mod tests {
             live.test = 10;
             assert_eq!(Live::read(&live.written()), live);
             assert_eq!(live.ranks.len(), 1);
+        }
+        for order in Order::ALL {
+            let live = Live { order, ..Live::default() };
+            assert_eq!(Live::read(&live.written()), live);
+            assert_eq!(live.orders_as(&Live::default()), order == Order::Line);
         }
     }
 }

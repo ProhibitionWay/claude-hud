@@ -47,6 +47,11 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - **The order** (`live.rs`, `queue.json`; Settings of the app, LIVE QUEUE): first come, first served, unless a project has a priority or Play-Tests
   go first. Waiting projects are moved with the arrows, by dragging or with a right click; that holds until the priorities are changed. A
   longest turn: after it, a project can't start its next task while others wait. Nothing that runs is stopped, except by the owner:
+- **Queue order** (LIVE QUEUE, `live::Order`, `order` in `queue.json`): "Place in line" at first. Or by time, for the past 3 hours: "Longest wait
+  first" (all waits of a project added up) or "Least hardware time first" (tests, Play-Tests and builds). A stopped one, Play-Tests that go first and priorities come before it; whoever asked
+  first decides between equals. One moved by hand, and one that had its longest turn, keeps its place (`stays`), until the order or a priority is changed.
+  The times are in `turns.json` under `spent`, noted at each look (`turns::spend`), in every order, so they are right 3 hours after the update. Sorted by `turns::line_up`. The list can show both ("Times"),
+  and the text under the mouse always does.
 - **Start now!** (right click on a waiting project; `turns::start_now`): ends the tests of the others at once, with all their programs and the script
   around them, up to but without their Claude (`claude_link::end`), and gives this project the turn. The stopped one is next, before everything else, and keeps that
   place until its Claude has noticed. That one is told with its next command, once in each conversation of the project (`turns::stopped`): stopped on

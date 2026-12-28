@@ -109,6 +109,46 @@ impl Limit {
 
 const COMPACTED: &str = "Conversation compacted";
 
+/// What Claude Code tells its user beside the conversation, and whether it is a warning: a step it refused without asking, a word of
+/// its own or of a hook, another model that took over. `None`: nothing the owner has to know.
+fn notice(subtype: &str, v: &Value) -> Option<(String, bool)> {
+    let text = |key: &str| v[key].as_str().map(str::trim).filter(|t| !t.is_empty());
+    let cut = |t: &str| {
+        let short: String = t.chars().take(NOTICE).collect();
+        if short.len() < t.len() { short + "…" } else { short }
+    };
+    match subtype {
+        "permission_denied" => {
+            let agent = text("agent_id").is_some();
+            // What a hook refuses stands in the step itself, but the steps of an agent are not on screen.
+            if text("decision_reason_type") == Some("hook") && !agent {
+                return None;
+            }
+            let who = if agent { " (helper agent)" } else { "" };
+            let why = text("decision_reason").or(text("message")).map(|w| format!(": {}", cut(w))).unwrap_or_default();
+            Some((format!("Blocked without asking you: {}{who}{why}", text("tool_name").unwrap_or("a step")), true))
+        }
+        // `info` is only for the full transcript.
+        "informational" if v["level"] != "info" || v["prevent_continuation"] == true => {
+            Some((cut(text("content")?), v["level"] == "warning" || v["prevent_continuation"] == true))
+        }
+        "notification" if v["priority"] != "low" => Some((cut(text("text")?), v["priority"] == "immediate")),
+        "model_refusal_fallback" => {
+            let models = format!("{} refused, {} answered", text("original_model")?, text("fallback_model")?);
+            // One of an older version does not say it: then it is for the conversation.
+            let stays = if v["scope"] == "local" { "for this answer only" } else { "and stays for this conversation" };
+            Some((format!("Another model took over: {models}, {stays}"), true))
+        }
+        "model_refusal_no_fallback" => {
+            Some((text("content").map_or_else(|| "The model refused to answer".into(), cut), true))
+        }
+        _ => None,
+    }
+}
+
+/// Characters of a notice.
+const NOTICE: usize = 600;
+
 /// How much of Claude's work is on screen.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Detail {
@@ -319,6 +359,13 @@ impl Chat {
 
     pub fn note(&mut self, text: impl Into<String>, error: bool) {
         self.items.push(Item::Note { text: text.into(), error });
+    }
+
+    /// The same one again, with nothing in between, says nothing new.
+    fn notice(&mut self, text: String, error: bool) {
+        if !matches!(self.items.last(), Some(Item::Note { text: last, .. }) if *last == text) {
+            self.note(text, error);
+        }
     }
 
     /// What the app tells Claude by itself after this moment, if anything. It counts as sent.
@@ -776,8 +823,12 @@ impl Chat {
                     }
                     _ => {
                         // Some slash commands answer only here.
-                        let silent = matches!(self.items.last(), Some(Item::User { .. }));
-                        if let Some(text) = t.text.filter(|t| silent && !t.is_empty()) {
+                        let notes = self.items.iter().rev().take_while(|i| matches!(i, Item::Note { .. })).count();
+                        let (before, notes) = self.items.split_at(self.items.len() - notes);
+                        let silent = matches!(before.last(), Some(Item::User { .. }));
+                        let told =
+                            |t: &str| notes.iter().any(|i| matches!(i, Item::Note { text, .. } if text == t.trim()));
+                        if let Some(text) = t.text.filter(|t| silent && !t.is_empty() && !told(t)) {
                             self.items.push(Item::Text(text));
                         }
                     }
@@ -812,7 +863,11 @@ impl Chat {
                         self.note(s, false);
                     }
                 }
-                _ => {}
+                other => {
+                    if let Some((text, error)) = notice(other, &raw) {
+                        self.notice(text, error);
+                    }
+                }
             },
             Event::Unknown(v) if v["type"] == "conversation_reset" => {
                 // What came before `/clear` stays in the old session. Messages waiting behind it belong to the new one.

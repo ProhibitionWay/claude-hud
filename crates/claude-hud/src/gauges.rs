@@ -158,13 +158,8 @@ fn pace(week: &Limit, now: u64) -> Option<Row> {
     Some(Row { name: "Pace".into(), used: week.used, even: Some(gone), color, texts, tight, short, left: None, about })
 }
 
-/// Under each of them: a click opens `usage.rs`.
-pub fn about(row: &Row) -> String {
-    format!("{}\nClick to see where it goes", row.about)
-}
-
-/// All of them in one line, without bars. What is left until a reset gives way first if there is no room. Whether one was clicked.
-pub fn line(ui: &mut Ui, rows: &[Row]) -> bool {
+/// All of them in one line, without bars. What is left until a reset gives way first if there is no room.
+pub fn line(ui: &mut Ui, rows: &[Row]) {
     let font = TextStyle::Body.resolve(ui.style());
     let part = |row: &Row, left: bool| {
         let color = if theme::terminal() { crate::plain::hue(row) } else { row.texts[0].1 };
@@ -193,27 +188,23 @@ pub fn line(ui: &mut Ui, rows: &[Row]) -> bool {
     while parts.len() > 1 && wide(&parts) > room {
         parts.pop();
     }
-    let mut clicked = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         for (n, (part, row)) in parts.into_iter().zip(rows).enumerate() {
             if n > 0 {
                 ui.add(egui::Label::new(bar.clone()).selectable(false));
             }
-            let r = ui.add(egui::Label::new(part).selectable(false).sense(Sense::click()));
-            clicked |= r.on_hover_text(about(row)).clicked();
+            ui.add(egui::Label::new(part).selectable(false).sense(Sense::hover())).on_hover_text(&row.about);
         }
     });
-    clicked
 }
 
 pub fn height(rows: &[Row]) -> f32 {
     rows.len() as f32 * ROW + 2.0 * PAD
 }
 
-/// A card like the message field, as wide as there is room. Whether one was clicked.
-pub fn show(ui: &mut Ui, rows: &[Row]) -> bool {
-    let mut clicked = false;
+/// A card like the message field, as wide as there is room.
+pub fn show(ui: &mut Ui, rows: &[Row]) {
     let (card, _) = ui.allocate_exact_size(vec2(ui.available_width(), height(rows)), Sense::hover());
     let paint = ui.painter().with_clip_rect(card);
     let line = Stroke::new(1.0, theme::line());
@@ -250,12 +241,11 @@ pub fn show(ui: &mut Ui, rows: &[Row]) -> bool {
             x = end + 10.0;
         }
         let area = Rect::from_center_size(pos2(card.center().x, y), vec2(card.width(), ROW));
-        let r = ui.interact(area, ui.scope_id().with(("gauge", i)), Sense::click());
+        let r = ui.interact(area, ui.scope_id().with(("gauge", i)), Sense::hover());
         let said = row.texts.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join("  ");
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{}: {said}", row.name)));
-        clicked |= r.on_hover_text(about(row)).clicked();
+        r.on_hover_text(&row.about);
     }
-    clicked
 }
 
 fn draw(paint: &egui::Painter, track: Rect, row: &Row) {

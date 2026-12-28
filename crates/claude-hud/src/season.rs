@@ -151,7 +151,7 @@ pub fn noise(a: u32, b: u32) -> f32 {
 }
 
 /// `2026-12-22T18:00:00Z` as seconds since 1970.
-pub fn seconds(text: &str) -> Option<u64> {
+fn seconds(text: &str) -> Option<u64> {
     let part = |from: usize, to: usize| text.get(from..to)?.parse::<u64>().ok();
     let (year, month, day) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
     if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) || !text.ends_with('Z') {

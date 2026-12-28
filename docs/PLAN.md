@@ -142,7 +142,7 @@ Claude directly, not only following the conversations of the PC.
 - **A, first version:** pair, conversations with their state, read one live, write, answer questions and permission requests, stop a turn.
 - **B, talking directly:** "Chat" without a project as in Claude HUD (`Window::chat`: its own folder on the PC), new conversations in a project, the list,
   search and rename, model, effort and permission mode (not to one that asks less, see Security), pictures and files from the phone, slash commands, `@files`, rewind, voice (the phone's dictation).
-- **C, the rest of the HUD:** usage bars and "What uses my limit?", Auto-Run modes, Live Queue, TODO list ("Do", "Tidy"), timed messages, parked questions,
+- **C, the rest of the HUD:** usage bars, Auto-Run modes, Live Queue, TODO list ("Do", "Tidy"), timed messages, parked questions,
   background work, changes (`/diff`), pictures and sounds, settings of the project, the looks, notifications, Secure Chat to read and approve.
 
 **Stays on the PC, or is different:**

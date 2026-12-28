@@ -1,4 +1,4 @@
-//! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--usage] [--commands] [--demo] [--home FOLDER] [--shot FILE.png] [-- options for claude]`.
+//! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--commands] [--demo] [--home FOLDER] [--shot FILE.png] [-- options for claude]`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod alert;
@@ -49,7 +49,6 @@ mod timed;
 mod timers;
 mod todos;
 mod turns;
-mod usage;
 mod vector;
 mod view;
 mod watch;
@@ -67,7 +66,7 @@ const HELP: &str = concat!(
     "Claude HUD ",
     env!("CARGO_PKG_VERSION"),
     ", a window for Claude Code.\n\
-    claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--usage] [--commands] [--demo] \
+    claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--commands] [--demo] \
     [--home FOLDER] [--shot FILE.png] [-- options for claude]\n\
     Each of these opens a window. For a try beside the owner's app: --home with an empty folder, which gets its own settings.\n"
 );
@@ -146,7 +145,6 @@ fn main() -> eframe::Result {
             "--terminal" => start.terminal = args.next(),
             "--page" => start.page = true,
             "--settings" => start.settings = true,
-            "--usage" => start.usage = true,
             // For a picture of the page.
             "--setup" => start.setup = Some(true),
             "--commands" => start.commands = true,

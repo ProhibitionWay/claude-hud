@@ -257,9 +257,7 @@ pub fn hue(row: &Row) -> Color32 {
 }
 
 /// The bars as lines of text. All that they tell is there: with little room it is said shorter, then the bars get shorter.
-/// Whether one was clicked.
-pub fn gauges(ui: &mut Ui, rows: &[Row]) -> bool {
-    let mut clicked = false;
+pub fn gauges(ui: &mut Ui, rows: &[Row]) {
     let wide = ui.available_width();
     let line = |row: &Row, cells: usize, tight: bool| {
         let color = hue(row);
@@ -280,10 +278,9 @@ pub fn gauges(ui: &mut Ui, rows: &[Row]) -> bool {
     let jobs: Vec<LayoutJob> = rows.iter().map(|r| line(r, cells, !fits(line(r, cells, false)))).collect();
     for (i, (mut job, row)) in jobs.into_iter().zip(rows).enumerate() {
         job.wrap = egui::text::TextWrapping::truncate_at_width(wide);
-        let r = ui.push_id(("gauge", i), |ui| ui.add(Label::new(job).selectable(false).sense(Sense::click()))).inner;
-        clicked |= r.on_hover_text(crate::gauges::about(row)).clicked();
+        let r = ui.push_id(("gauge", i), |ui| ui.add(Label::new(job).selectable(false).sense(Sense::hover()))).inner;
+        r.on_hover_text(&row.about);
     }
-    clicked
 }
 
 /// How Claude Code names a permission mode, and its colour.

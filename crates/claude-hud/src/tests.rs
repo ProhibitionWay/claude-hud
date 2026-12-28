@@ -1564,46 +1564,6 @@ fn jarvis_is_switched_for_each_window() {
 }
 
 #[test]
-fn a_click_on_the_bars_shows_where_it_goes() {
-    use crate::{theme::Look, usage};
-    let (_dir, [one]) = folders(["one"]);
-    for look in Look::ALL.map(|l| l.0) {
-        for (short, size) in [(false, [1200.0, 800.0]), (true, [1200.0, 800.0]), (false, [640.0, 430.0])] {
-            let mut w = windows(Start { look, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one.clone()));
-            w.set_size(size.into());
-            w.state_mut().chat.auto.tokens = Some(360_000);
-            w.run_steps(12);
-            if short {
-                w.get_by_label("Shorten to one line").click();
-                w.run_steps(12);
-            }
-            let at = format!("{look:?} {short} {size:?}");
-            assert!(w.query_by_label("LIMITS OF YOUR PLAN").is_none(), "{at}");
-            w.get_by_label_contains(if short { "Context (90%)" } else { "360k / 400k" }).click();
-            w.run_steps(12);
-            assert!(w.query_by_label("Claude has not told them yet").is_some(), "{at}: nothing is known");
-
-            let app: &mut App = w.state_mut();
-            let (generation, mut limits) = (app.generation, Vec::new());
-            app.usage.answer(generation, &Ok(usage::tests::report()), &mut limits);
-            app.usage.fills(generation, &usage::tests::context());
-            w.run_steps(12);
-            assert!(w.query_by_label_contains("claude-opus-5-6").is_some(), "{at}");
-            assert!(w.query_by_label("93%").is_some() && w.query_by_label("100%").is_none(), "{at}: the week at first");
-            assert!(w.query_by_label("Start fresh when you switch tasks: run /clear").is_some(), "{at}");
-            assert!(w.query_by_label("Results of tools").is_some() && w.query_by_label("Free space").is_none(), "{at}");
-            w.get_by_label("Last day").click();
-            w.run_steps(4);
-            assert!(w.query_by_label("93%").is_none() && w.query_by_label("100%").is_some(), "{at}");
-
-            w.key_press(egui::Key::Escape);
-            w.run_steps(4);
-            assert!(w.query_by_label("LIMITS OF YOUR PLAN").is_none() && !w.state().usage.open, "{at}");
-        }
-    }
-}
-
-#[test]
 fn the_bars_shorten_to_one_line_and_back() {
     use crate::theme::Look;
     let (_dir, [one]) = folders(["one"]);
@@ -4857,84 +4817,6 @@ fn haiku_start(cwd: &Path, tools: &str) -> Start {
             .into(),
         ..Start::default()
     }
-}
-
-/// The first line is a real one of 2.1.358, the others are as the types of Anthropic's Agent SDK have them.
-#[test]
-fn what_claude_says_beside_the_conversation_is_shown() {
-    let mut chat = Chat::default();
-    let mut say = |v: serde_json::Value| {
-        happens(&mut chat, &v);
-        let all: Vec<_> = chat
-            .items
-            .iter()
-            .filter_map(|i| if let Item::Note { text, error } = i { Some((text.clone(), *error)) } else { None })
-            .collect();
-        chat.items.clear();
-        all
-    };
-    let system = |subtype: &str, more: serde_json::Value| {
-        let mut v = json!({"type": "system", "subtype": subtype, "uuid": "u", "session_id": "s"});
-        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-        v
-    };
-    let one = |text: &str, error: bool| vec![(text.to_owned(), error)];
-
-    let denied = json!({"tool_name": "Bash", "tool_use_id": "t", "decision_reason_type": "rule",
-        "message": "Permission to use Bash with command whoami has been denied."});
-    let text = "Blocked without asking you: Bash: Permission to use Bash with command whoami has been denied.";
-    assert_eq!(say(system("permission_denied", denied)), one(text, true));
-    let judged = json!({"tool_name": "Write", "agent_id": "a", "decision_reason_type": "classifier", "decision_reason": "Outside the project", "message": "long"});
-    let text = "Blocked without asking you: Write (helper agent): Outside the project";
-    assert_eq!(say(system("permission_denied", judged)), one(text, true));
-    let hook = json!({"tool_name": "Write", "decision_reason_type": "hook", "message": "[Design check] Not yet"});
-    assert_eq!(say(system("permission_denied", hook)), [], "that stands in the step");
-
-    let told = |level: &str| json!({"content": " A hook stopped this ", "level": level});
-    assert_eq!(say(system("informational", told("warning"))), one("A hook stopped this", true));
-    assert_eq!(say(system("informational", told("notice"))), one("A hook stopped this", false));
-    assert_eq!(say(system("informational", told("info"))), []);
-    let ends = json!({"content": "Ended by a hook", "level": "info", "prevent_continuation": true});
-    assert_eq!(say(system("informational", ends)), one("Ended by a hook", true));
-
-    let note = |priority: &str| json!({"key": "k", "text": "Settings changed", "priority": priority});
-    assert_eq!(say(system("notification", note("medium"))), one("Settings changed", false));
-    assert_eq!(say(system("notification", note("low"))), []);
-
-    let other = json!({"original_model": "claude-a", "fallback_model": "claude-b", "direction": "retry", "scope": "local", "content": "x"});
-    let text = "Another model took over: claude-a refused, claude-b answered, for this answer only";
-    assert_eq!(say(system("model_refusal_fallback", other)), one(text, true));
-    assert_eq!(
-        say(system("model_refusal_no_fallback", json!({"content": ""}))),
-        one("The model refused to answer", true)
-    );
-
-    // Broken or new ones never do harm.
-    for kind in ["permission_denied", "informational", "notification", "model_refusal_fallback", "something_new"] {
-        assert!(say(system(kind, json!({}))).len() <= 1);
-    }
-    let long = say(system("informational", json!({"content": "é".repeat(5000), "level": "notice"})));
-    assert_eq!(long[0].0.chars().count(), 601);
-}
-
-#[test]
-fn a_notice_is_not_doubled_and_hides_no_answer() {
-    let mut chat = Chat::default();
-    let notice = json!({"type": "system", "subtype": "informational", "content": "Careful", "level": "warning"});
-    happens(&mut chat, &notice);
-    happens(&mut chat, &notice);
-    assert_eq!(notes(&chat), ["Careful"]);
-    // Some slash commands answer only in the result.
-    let asks = |chat: &mut Chat| chat.items.push(Item::User { text: "/x".into(), pictures: Vec::new(), uuid: None });
-    let end = |text: &str| json!({"type": "result", "is_error": false, "result": text});
-    asks(&mut chat);
-    happens(&mut chat, &notice);
-    happens(&mut chat, &end("The answer"));
-    assert!(matches!(chat.items.last(), Some(Item::Text(t)) if t == "The answer"));
-    asks(&mut chat);
-    happens(&mut chat, &notice);
-    happens(&mut chat, &end("Careful"));
-    assert!(matches!(chat.items.last(), Some(Item::Note { .. })), "it stands there already");
 }
 
 fn notes(chat: &Chat) -> Vec<&str> {

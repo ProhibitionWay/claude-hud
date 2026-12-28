@@ -1,0 +1,44 @@
+# Making assets: pictures, videos, 3D models, sounds (asked for by the owner, 2026-12-27)
+
+**Off at first, always.** Nothing is downloaded, installed or started before the owner switches it on in the settings and starts the setup
+there. The owner's laptop is not for running the models: here only the concept is built.
+
+## Built: which models fit this PC (`crates/claude-media/src/assets/`)
+
+- `hardware.rs` asks Windows for processor (cores, fast cores, threads, AVX2), memory, graphics cards with their own memory (DXGI) and built-in
+  drives (free, SSD or not). `cards.rs`: which cards the engine runs on and how fast they are, by name. `models.rs`: the models with files,
+  sizes, SHA-256, needs and licence. `pick.rs`: the best of each kind that fits, and why not a better one.
+- No tokens, no internet. By hand: `claude-hud --hardware`. It is not used anywhere else yet.
+- **Cards:** NVIDIA from GTX 16 / RTX 20 on; AMD RX 6000, 7000, 9000, their PRO cards, Ryzen AI 300 and AI Max; Intel Arc. An unknown newer card
+  gets its speed by its memory. AMD on Windows needs Windows 11 (the setup has to check it).
+- **Memory of a card** is compared with 93% of what the table says and that of the PC with 85%: 8 GB on the box are 7.8 for Windows.
+- **Full drive:** 20 GB stay free, 15 GB are for the engine. If all does not fit, the largest model gives way to the next smaller one.
+- Without a card: only sounds, from 6 fast cores on.
+- **Engine: ComfyUI**, since it alone has all five kinds, on NVIDIA, AMD and Intel, as a portable folder that needs no Python of the owner.
+- A change of the table: the best of a kind first; then `cargo test -p claude-media --test assets -- --ignored` compares it with Hugging Face.
+
+**Licences** (owner, 2026-12-27): Stable Audio 3 stays, though it is free only below $1M a year. The settings show each `Terms::Condition` before anything is installed.
+
+**3D: Pixal3D, not TRELLIS.2** (owner, 2026-12-27; OmicronVega's side found TRELLIS poor). It keeps more detail and is faster in the one hands-on test found
+(dev.to/furkangozukara, one picture, RTX 5090), but can invent things on the unseen back. It is built on TRELLIS.2, so its raw meshes need the same
+clean-up. In ComfyUI both share one workflow with a switch. Hunyuan3D 2.1 is out: its licence leaves out regions.
+
+**Not proven:** no model was ever run. `Basis::Estimate` marks needs worked out from file sizes, `Basis::Stated` those of the makers. Pixal3D on
+AMD was tried by nobody we know of; for TRELLIS.2, on which it is built, users report it. Which ACE-Step text models a workflow needs has to be seen with the workflow.
+
+## What others do, for the next steps (looked up 2026-12-27)
+
+- One engine with an MCP server and a skill: Claude calls "make a picture", never writes ComfyUI graphs itself; the workflows are fixed files with
+  a few values to fill in (`Comfy-Org/comfy-skills`, `2233admin/comfyui-mcp`).
+- 3D: words, then a concept picture, then the mesh, then a check of the mesh (shattered parts, spikes, flat sheets, too many triangles) with a
+  retry, then a picture of it for Claude to look at (`Noamcelermajer/comfyui-text-to-3d-mcp`, MIT). Video too starts from a picture.
+- Triangles by use there: a prop 800 / 3,000 / 8,000, a character 4,000 / 12,000.
+
+## Next
+
+1. Settings: a part "Making assets", off at first, with what `pick` says, the licences, the room it needs, and a button for the setup.
+2. The setup: ComfyUI portable for the maker of the card, then the files with their SHA-256, to stop and to go on; taking all of it away again.
+3. The tools for Claude, only in projects where it is on (as `code` is only there in Unreal projects), and the workflows as fixed files.
+4. To be tried on a PC that may run models, NVIDIA and AMD.
+5. Later, on strong PCs: Direct3D-V3 (MIT) sharpens a finished mesh but takes its texture away, so a texture model has to follow:
+   GameAsset-Tex-4B (Apache 2.0, names only NVIDIA from 12 GB).

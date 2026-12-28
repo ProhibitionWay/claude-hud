@@ -1,6 +1,7 @@
 //! Pictures and videos. `look` makes the small images Claude asks for, `desk` runs programs where nobody sees them,
-//! `code` finds C++ in Unreal projects, `server` offers all to Claude over MCP.
+//! `code` finds C++ in Unreal projects, `assets` tells which models this PC could make assets with, `server` offers the tools to Claude over MCP.
 
+pub mod assets;
 mod attach;
 mod code;
 mod desk;

@@ -67,7 +67,8 @@ const HELP: &str = concat!(
     ", a window for Claude Code.\n\
     claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--commands] [--demo] \
     [--home FOLDER] [--shot FILE.png] [-- options for claude]\n\
-    Each of these opens a window. For a try beside the owner's app: --home with an empty folder, which gets its own settings.\n"
+    claude-hud --hardware: what is in this PC and which models could make assets on it, no window\n\
+    Each of the others opens a window. For a try beside the owner's app: --home with an empty folder, which gets its own settings.\n"
 );
 
 fn main() -> eframe::Result {
@@ -117,6 +118,13 @@ fn main() -> eframe::Result {
                 use std::io::Write;
                 let _ = writeln!(std::io::stdout(), "{answer}");
             }
+            return Ok(());
+        }
+        // What this PC could make pictures, videos, 3D models and sounds with. Only looks and tells: `docs/ASSETS.md`.
+        Some("--hardware") => {
+            use std::io::Write;
+            let specs = claude_media::assets::look();
+            let _ = write!(std::io::stdout(), "{specs}\n{}", claude_media::assets::pick(&specs));
             return Ok(());
         }
         Some("--desk-helper") => {

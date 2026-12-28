@@ -908,9 +908,13 @@ impl Spent {
 const TOGETHER: usize = 8;
 /// Notes that several Claudes share get long: read whole they were a third of all it read (`docs/TODO-LIST.md`).
 const NOTES: &str = "search the shared notes instead of reading all of them.";
-/// How Claude is to look into it. The research costs far more than the message, so this says where it may save: not at what matters.
-const RESEARCH: &str = "Research it in the code, the documentation and the history: what is done, what is missing, does it still hold? Search \
-    first, then really read the parts that matter; no helper agents.";
+/// How Claude is to look into it, for "Do" and "Tidy": is it out of date comes first, and the code decides that (owner, 2026-12-28). The research
+/// costs far more than the message, so this says where it may save: not at what matters.
+const RESEARCH: &str = "First check whether it is out of date, in the code as it is today: open the places it is about and compare them \
+    with each thing it says. Is it done already, changed, or gone? What the TODO, a note or a commit message says is no proof, the code \
+    is. If it is not about code, look at the real thing instead (the setting, the file). Then look in the documentation and the history \
+    for what is missing or was decided since. Search first, then really read the parts that matter; no helper agents. When you tell me \
+    about it, say whether it was out of date and name the place that shows it (file:line), or say that you could not check it.";
 /// So that each question comes with what was found, and nothing is taken out without the owner.
 const ASK: &str = "with AskUserQuestion, now and not as ASK LATER: short, in plain words, with what you found and what you recommend, also if \
     it can just go. Then do what I answer and check it. Resolved or not wanted: remove it from the file. Something stays open: bring it up \

@@ -2275,6 +2275,10 @@ fn clawd_walks_in_jumps_into_its_place_and_hunts_the_mouse() {
     }
     // On a busy computer the last picture may still be one of the way there.
     w.run_steps(2);
+    // Where it is at rest: in a game of its own (a nap, a jump) it is lower or higher, and is there again only in the next such game.
+    while crate::clawd::game(w.ctx.input(|i| i.time % 7200.0) as f32).is_some() {
+        w.step();
+    }
     let place = w.state().app().unwrap().jarvis_at.expect("it has room");
     let home = clawds(&w)[0];
     assert!(place.contains_rect(home), "{home:?} in {place:?}");
@@ -2291,10 +2295,11 @@ fn clawd_walks_in_jumps_into_its_place_and_hunts_the_mouse() {
     }
     assert!(far > 10.0, "it went only {far}");
     w.hover_at(egui::pos2(900.0, 300.0));
-    let end = Instant::now() + Duration::from_secs(10);
+    let mut steps = 0;
     while clawds(&w).first().is_none_or(|r| r.center().distance(home.center()) > 1.0) {
-        assert!(Instant::now() < end, "it does not go home");
+        assert!(steps < 400, "it does not go home: {:?}, {home:?}", clawds(&w));
         w.step();
+        steps += 1;
     }
 }
 
@@ -9237,6 +9242,7 @@ fn the_todo_buttons_fit_in_each_look() {
         );
         assert!(!text.contains("at a time") && text.contains("AskUserQuestion"), "{text}");
         assert!(text.contains("search the shared notes") && !text.contains('{'), "{text}");
+        assert!(text.contains("First check whether it is out of date, in the code"), "{text}");
         for label in ["Group queued: Bugs", "Queued: Lamps", "Queued: Rain"] {
             assert!(w.query_by_label(label).is_some(), "{label}");
         }
@@ -9257,6 +9263,7 @@ fn the_todo_buttons_fit_in_each_look() {
         for (m, begins) in w.state().timed.iter().zip(begins) {
             assert!(m.idle && m.text.starts_with(begins) && !m.text.contains('{'), "{}", m.text);
             assert!(m.text.contains("Do NOT start work") && !m.text.contains("AskUserQuestion"), "{}", m.text);
+            assert!(m.text.contains("First check whether it is out of date, in the code"), "{}", m.text);
         }
     }
 }

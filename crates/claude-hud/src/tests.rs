@@ -9839,6 +9839,9 @@ fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
         ("Tests at the same time", "3"),
         ("Times", "Wait until its turn"),
         ("Show when empty", "On"),
+        ("Normal builds take a turn", "On"),
+        ("Packaged builds are Resource Heavy", "Off"),
+        ("Packaged builds take a turn", "Off"),
     ];
     for (name, value) in choices {
         let role = egui::accesskit::Role::ComboBox;
@@ -9862,6 +9865,7 @@ fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
     let live = store.live();
     assert_eq!((live.test, live.at_once()), (10, 3), "{live:?}");
     assert!(live.heavy.iter().eq(["c:\\b"]), "{live:?}");
+    assert!(live.builds && live.light_packages && live.free_packages, "{live:?}");
     assert!(live.empty && !live.hidden && live.times == crate::live::Times::Wait, "{live:?}");
     assert_eq!((live.ranks.len(), kept().as_str()), (2, "cab"));
 }

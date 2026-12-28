@@ -130,7 +130,7 @@ const GLOBAL: [Card; 12] = [
         Group::Queue,
         One::Queue,
         "LIVE QUEUE",
-        "Show Live Queue Show when empty Times Tests at the same time Play-Tests go first Leave out Compiles Work while waiting \
+        "Show Live Queue Show when empty Times Tests at the same time Play-Tests go first Normal builds take a turn Packaged builds take a turn Packaged builds are Resource Heavy Work while waiting \
          Longest turn Longest test Priority Resource Heavy taking turns",
     ),
 ];

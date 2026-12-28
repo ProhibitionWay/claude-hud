@@ -207,7 +207,9 @@ pub fn show(ui: &mut Ui, queue: &Queue, here: &str) -> Option<Act> {
 
 /// How it can be started at once: the name of the button, whether it can be clicked, what it does or why not, and who is stopped for it.
 fn now_or_why(queue: &Queue, r: &Row) -> Vec<(String, bool, String, Option<String>)> {
-    let live = &queue.live;
+    // A packaged build runs alone too.
+    let all = queue.at_work.iter().chain(&queue.waiting).filter(|r| !r.guess);
+    let live = &queue.live.with_tasks(all.filter_map(|r| Some((r.project.as_str(), r.kind?))));
     let start = || "Start now!".to_owned();
     if !r.waits {
         return vec![(
@@ -283,6 +285,8 @@ fn more(queue: &Queue, r: &Row, now: u64, at_work: bool) -> String {
     }];
     if queue.live.heavy.contains(&r.project) {
         lines.push("Resource Heavy: it tests alone".into());
+    } else if !r.guess && r.kind.is_some_and(|k| queue.live.alone(k)) {
+        lines.push("Resource Heavy: a packaged build runs alone".into());
     }
     if r.guess {
         lines.push(match r.kind {

@@ -71,6 +71,11 @@ patterns! {
     TARGET = r"\bWin64\b|BuildCookRun";
     HEAVY = r#"-run=["']?(Cook|CompileAllBlueprints|ResavePackages|DerivedDataCache|WorldPartition)|-Commandlet\.ps1.*CompileAllBlueprints"#;
     COMMANDLET = r"-run=";
+    // The whole game made ready to hand out, not only built.
+    PACKAGES = r"\bBuildCookRun\b";
+    // Gauntlet, the tests of Unreal that the same tool runs.
+    GAUNTLET = r"\bRunUnreal\b";
+    COOKS = r#"-run=["']?Cook"#;
     PACKAGED = r"-Win(64|dows)-(Shipping|Test|DebugGame)(-Cmd)?\.exe$";
     SHELL = r"^(pwsh|powershell|cmd|python|bash)(\.exe)?$";
     TYPED = r"(^|\s)-(c|Command|EncodedCommand)\s";
@@ -91,6 +96,8 @@ patterns! {
     GOES = r#"^\s*(cd|Set-Location|pushd)\s+["']?([^"']+?)["']?\s*$"#;
     HERE_DOC = r#"<<-?\s*['"]?(\w+)['"]?"#;
     COMMENT = r"^\s*(#|::|rem\b)";
+    // It only says something.
+    SAYS = r"^\s*@?(echo|Write-Host)\b[^&|;]*$";
     BLOCK = r"(?s)<#.*?#>";
     CALLS = r"Start-Process|subprocess|(?m:^\s*&)";
     AUTOMATIC = r"Automation|RunTests|-ExecCmds|-unattended|-nullrhi";
@@ -100,7 +107,9 @@ patterns! {
     // What `cargo test` runs.
     TESTS = r"\\target\\.*\\(deps|build)\\";
     TOOL = r"^(cargo|rustc|dotnet|node|npm|python|py|pytest|go|java|ctest)$";
-    COMPILE_NAME = r"build|compile|package|cook|publish";
+    // Not `ResavePackages`.
+    PACKAGE_NAME = r"packag(e|ing)([^s]|$)|cook";
+    COMPILE_NAME = r"build|compile|publish|package";
     // `R=C:/Game` before a command, and `$r = "C:/Game"`: only a text.
     SETS = r#"^\s*(\w+=("[^"]*"|'[^']*'|[^\s"'&(]*)(\s+|$))+|^\s*\$\w+\s*=\s*("[^"]*"|'[^']*')\s*$"#;
     // What is looked for is not run: `grep "a|Game"`.
@@ -116,16 +125,18 @@ pub enum Kind {
     #[default]
     Auto,
     Play,
+    Package,
 }
 
 impl Kind {
-    const ALL: [Kind; 3] = [Kind::Compile, Kind::Auto, Kind::Play];
+    const ALL: [Kind; 4] = [Kind::Compile, Kind::Auto, Kind::Play, Kind::Package];
 
     pub fn name(self) -> &'static str {
         match self {
             Kind::Compile => "Compile",
             Kind::Auto => "Auto-Test",
             Kind::Play => "Play-Test",
+            Kind::Package => "Package",
         }
     }
 
@@ -139,6 +150,7 @@ impl Kind {
             Kind::Compile => "compile",
             Kind::Auto => "test",
             Kind::Play => "play",
+            Kind::Package => "package",
         }
     }
 
@@ -147,6 +159,7 @@ impl Kind {
         let name = stem(name);
         match () {
             () if PLAY_NAME.is_match(name) => Kind::Play,
+            () if PACKAGE_NAME.is_match(name) => Kind::Package,
             () if COMPILE_NAME.is_match(name) => Kind::Compile,
             () => Kind::Auto,
         }
@@ -301,12 +314,21 @@ fn near(path: &str, folder: &Path) -> PathBuf {
     found.unwrap_or(direct)
 }
 
-/// Only what it runs: without its comments.
+/// What Unreal's tool for builds is to do.
+fn builder_kind(line: &str) -> Kind {
+    match () {
+        () if PACKAGES.is_match(line) => Kind::Package,
+        () if GAUNTLET.is_match(line) => Kind::Auto,
+        () => Kind::Compile,
+    }
+}
+
+/// Only what it runs: without its comments and what it only says.
 fn code_of(file: &Path) -> Option<String> {
     let small = fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() < 400_000);
     let text = String::from_utf8_lossy(&fs::read(file).ok().filter(|_| small)?).into_owned();
     let text = BLOCK.replace_all(&text, "");
-    Some(text.lines().filter(|l| !COMMENT.is_match(l)).collect::<Vec<_>>().join("\n"))
+    Some(text.lines().filter(|l| !COMMENT.is_match(l) && !SAYS.is_match(l)).collect::<Vec<_>>().join("\n"))
 }
 
 fn quick(line: &str) -> bool {
@@ -331,6 +353,10 @@ fn script_holds(file: &Path, name: &str, also: &Also, depth: u8, seen: &mut Hash
     let low = name.to_lowercase();
     if low.ends_with(".py") && !text.contains("subprocess") {
         return None;
+    }
+    let by_tool = if BUILDER.is_match(&text) { builder_kind(&text) } else { Kind::Compile };
+    if by_tool != Kind::Compile {
+        return Some(by_tool);
     }
     let batch = low.ends_with(".bat") || low.ends_with(".cmd");
     if ENGINE.is_match(&text) && PLAYS.is_match(&text) && (batch || CALLS.is_match(&text)) {
@@ -401,6 +427,13 @@ fn starts(command: &str, folder: &Path, also: &Also) -> Option<(String, Kind)> {
     let known = variables(&command);
     let holds = |pattern: &Regex, name: &str| known.get(name).is_some_and(|v| pattern.is_match(v));
     let mut folder = folder.to_owned();
+    // `Build.bat ...; ./RunTests.ps1`: the most telling one, or the test would start as a build does.
+    let mut best: Option<(String, Kind)> = None;
+    let mut take = |what: String, kind: Kind| {
+        if best.as_ref().is_none_or(|b| kind > b.1) {
+            best = Some((what, kind));
+        }
+    };
     for part in PARTS.split(&command) {
         if let Some(to) = GOES.captures(part) {
             folder = full(&fill(&to[2], &known), &folder);
@@ -412,7 +445,8 @@ fn starts(command: &str, folder: &Path, also: &Also) -> Option<(String, Kind)> {
         let part = &*SETS.replace(part, "");
         let bare = LEAD.replace(part, "");
         if let Some(kind) = counted_line(&bare, also) {
-            return Some((stem(name_and_rest(&bare).0).to_owned(), kind));
+            take(stem(name_and_rest(&bare).0).to_owned(), kind);
+            continue;
         }
         if !RUNS.is_match(part) {
             continue;
@@ -423,10 +457,13 @@ fn starts(command: &str, folder: &Path, also: &Also) -> Option<(String, Kind)> {
             if quick(part) {
                 continue;
             }
-            return Some(("build".into(), Kind::Compile));
+            // What it is told may stand in a variable.
+            take("build".into(), builder_kind(&command));
+            continue;
         }
         if HEAVY.is_match(part) {
-            return Some(("UnrealEditor".into(), Kind::Compile));
+            take("UnrealEditor".into(), if COOKS.is_match(part) { Kind::Package } else { Kind::Compile });
+            continue;
         }
         // Only the first one is run, the others are given to it.
         let found = SCRIPT.find(part);
@@ -443,14 +480,15 @@ fn starts(command: &str, folder: &Path, also: &Also) -> Option<(String, Kind)> {
         {
             let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned();
             let kind = if PLAY_NAME.is_match(stem(&name)) { Kind::Play } else { kind };
-            return Some((name, kind));
+            take(name, kind);
+            continue;
         }
         if (holds(&ENGINE, &called) || ENGINE.is_match(part) && direct) && PLAYS.is_match(&command) {
             let kind = if AUTOMATIC.is_match(&command) { Kind::Auto } else { Kind::Play };
-            return Some(("UnrealEditor".into(), kind));
+            take("UnrealEditor".into(), kind);
         }
     }
-    None
+    best
 }
 
 /// What is at work, and since when. 0: not seen yet, only started.
@@ -483,11 +521,24 @@ fn names_folder(line: &str, folder: &str) -> bool {
     line.match_indices(folder).any(|(at, _)| after(at).is_none_or(|c| !(c.is_alphanumeric() || "-_".contains(c))))
 }
 
-/// The projects that have a test or a build running.
-fn busy(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Busy {
+/// The projects that have a test or a build running. Those that take no turn are left out.
+fn busy(state: &Value, programs: &[Program], now: u64, untouched: u64, live: &Live) -> Busy {
+    let all = owned(state, programs, now, untouched);
+    by_project(all.into_iter().filter(|o| !live.free(o.1.kind)).map(|o| (o.0, o.1)))
+}
+
+/// Packaging also builds: it is told by the one that packages. Beside a test a build says less.
+fn by_project(all: impl IntoIterator<Item = (String, Work)>) -> Busy {
+    let weight = |kind: Kind| match kind {
+        Kind::Compile => 0,
+        Kind::Auto | Kind::Play => 1,
+        Kind::Package => 2,
+    };
     let mut found = Busy::new();
-    for (whose, work, _) in owned(state, programs, now, untouched) {
-        found.entry(whose).or_insert(work);
+    for (whose, work) in all {
+        if found.get(&whose).is_none_or(|w| weight(work.kind) > weight(w.kind)) {
+            found.insert(whose, work);
+        }
     }
     found
 }
@@ -534,7 +585,7 @@ fn owned(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Vec<(
             HEAVY.is_match(&p.line) || PLAYS.is_match(&p.line) && !COMMANDLET.is_match(&p.line)
         } else if BUILDER.is_match(&p.name) || p.name.eq_ignore_ascii_case("dotnet.exe") && BUILDER.is_match(&p.line) {
             // The idle helpers of MSBuild are `dotnet` too.
-            (what, kind) = ("build".into(), Kind::Compile);
+            (what, kind) = ("build".into(), builder_kind(&p.line));
             !quick(&p.line)
         } else if shell && own.is_empty() {
             // Between two tests of a script. The shell of Claude itself quotes the whole command: it has to be given as a file.
@@ -564,7 +615,7 @@ fn owned(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Vec<(
             continue;
         }
         if HEAVY.is_match(&p.line) {
-            kind = Kind::Compile;
+            kind = if COOKS.is_match(&p.line) { Kind::Package } else { Kind::Compile };
         }
         // By its path, or else the one project that names it, or else who started something just before.
         let only = || if own.len() == 1 { Some(own[0].0.clone()) } else { None };
@@ -597,20 +648,26 @@ fn may_be_opened(name: &str) -> bool {
     !SHELL.is_match(name) && !TOOL.is_match(stem(name)) && !BESIDE.is_match(name)
 }
 
-/// Without the builds, if the owner lets them run beside the rest.
-fn counted(mut busy: Busy, live: &Live) -> Busy {
-    busy.retain(|_, work| !(live.free_builds && work.kind == Kind::Compile));
-    busy
+/// Whether this one said that it waits for a build, and such builds need not wait.
+fn free(q: &Value, live: &Live) -> bool {
+    q["what"].as_str().is_some_and(|w| !w.is_empty()) && live.free(Kind::of(q))
 }
 
-/// Whether this one said that it waits for a build, and builds need not wait.
-fn free(q: &Value, live: &Live) -> bool {
-    live.free_builds && q["what"].as_str().is_some_and(|w| !w.is_empty()) && Kind::of(q) == Kind::Compile
+/// With those that run alone for what they do now, or may start now. `and`: another one, for what it wants.
+fn heavy_now(state: &Value, busy: &Busy, live: &Live, and: (&str, Kind)) -> Live {
+    let told = state["granted"].as_object().into_iter().flatten().map(|g| (g.0.as_str(), Kind::of(g.1)));
+    live.with_tasks(busy.iter().map(|b| (b.0.as_str(), b.1.kind)).chain(told).chain([and]))
+}
+
+/// What a project waits for.
+fn waits_for(state: &Value, project: &str) -> Kind {
+    let mut all = state["queue"].as_array().into_iter().flatten();
+    all.find(|q| q["project"] == project).map(Kind::of).unwrap_or_default()
 }
 
 /// What runs now, of all that could count.
 fn running(state: &Value, live: &Live) -> Busy {
-    counted(busy(state, &candidates(state), seconds(), clock::untouched().as_secs()), live)
+    busy(state, &candidates(state), seconds(), clock::untouched().as_secs(), live)
 }
 
 fn candidates(state: &Value) -> Vec<Program> {
@@ -729,7 +786,7 @@ fn grant(state: &mut Value, project: &str, of: &Value, now: u64) {
     let last = &state["opened"][project];
     let at = last["at"].as_u64().filter(|_| last["until"].as_u64().is_some_and(|u| now <= u)).unwrap_or(now);
     let kind = Kind::of(of);
-    if kind != Kind::Compile {
+    if !matches!(kind, Kind::Compile | Kind::Package) {
         state["opened"][project] = json!({"at": at, "until": now + KEPT, "kind": kind.name()});
     }
 }
@@ -779,7 +836,11 @@ fn tidy(state: &mut Value, busy: &mut Busy, now: u64, live: &Live) {
             let run = &runs[project];
             let seen = run["seen"].as_u64().is_some_and(|s| s > 0) && run["began"].as_u64().is_some_and(|b| b >= at);
             if fresh && !seen {
-                busy.entry(project.clone()).or_insert_with(|| Work { what: "just started".into(), ..Work::default() });
+                busy.entry(project.clone()).or_insert_with(|| Work {
+                    what: "just started".into(),
+                    since: 0,
+                    kind: Kind::of(v),
+                });
             }
             fresh || busy.contains_key(project)
         });
@@ -803,9 +864,11 @@ fn tidy(state: &mut Value, busy: &mut Busy, now: u64, live: &Live) {
         granted.retain(|project, _| !used.contains(project));
     }
     let taken: Vec<String> = busy.keys().map(String::as_str).chain(granted(state)).map(str::to_owned).collect();
+    let live = &heavy_now(state, busy, live, ("", Kind::Auto));
     if let Some(queue) = state["queue"].as_array_mut() {
         // One that was stopped for another one keeps its place until that is done: its Claude has to notice first.
         for q in queue.iter_mut().filter(|q| q["next"] == true && q["waits"] != true) {
+            let live = live.with_tasks(q["project"].as_str().map(|p| (p, Kind::of(q))));
             let held = |p: &str| !live.room(p, taken.iter().map(String::as_str));
             if q["project"].as_str().is_some_and(held) && now < q["asked"].as_u64().unwrap_or(0) + TOLD {
                 q["seen"] = now.into();
@@ -834,7 +897,12 @@ fn rank(q: &Value, live: &Live) -> i64 {
 fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy: Busy, live: &Live) -> Option<String> {
     tidy(state, &mut busy, now, live);
     let (what, kind) = what;
-    let room = room(state, &busy, project, live);
+    let room = room(state, &busy, project, &heavy_now(state, &busy, live, (project, kind)));
+    // What runs alone waits for that also if its project is at work already, beside others.
+    let fits = room || !live.alone(kind);
+    if !fits && let Some(granted) = state["granted"].as_object_mut() {
+        granted.remove(project);
+    }
     let kept = granted(state).any(|p| p == project);
     let next = granted(state).find(|p| *p != project && !busy.contains_key(*p)).map(str::to_owned);
     let goes_on = busy.contains_key(project);
@@ -843,7 +911,7 @@ fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy:
     let first = queue.first().and_then(|q| q["project"].as_str()).filter(|p| *p != project).map(str::to_owned);
     let waits = queue.iter().any(|q| q["project"] != project);
     let over = live.longest > 0 && waits && since.is_some_and(|s| now >= s + live.longest * 60);
-    if !over && (kept || goes_on || room && first.is_none()) {
+    if !over && fits && (kept || goes_on || room && first.is_none()) {
         queue.retain(|q| q["project"] != project);
         if let Some(stopped) = state["stopped"].as_object_mut() {
             stopped.remove(project);
@@ -888,7 +956,11 @@ fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy:
         ));
     }
     let others: Vec<_> = busy.iter().filter(|b| b.0 != project).collect();
-    let alone = if live.heavy.contains(project) { "; this project tests alone, the user wants that" } else { "" };
+    let alone = match () {
+        () if live.alone(kind) => "; a packaged build runs alone, the user wants that",
+        () if live.heavy.contains(project) => "; this project tests alone, the user wants that",
+        () => "",
+    };
     if room || others.is_empty() {
         let next = next.filter(|_| !room).or(first).unwrap_or_default();
         return Some(format!("it is the turn of {}, which comes first{alone}", shown(state, &next)));
@@ -918,7 +990,8 @@ fn turn(state: &mut Value, project: &str, now: u64, mut busy: Busy, live: &Live)
     let first = queue[0]["project"].as_str().unwrap_or_default().to_owned();
     // The owner said that it is to start now.
     let chosen = granted(state).any(|p| p == project);
-    if !room(state, &busy, if chosen { project } else { &first }, live) {
+    let next = if chosen { project } else { &first };
+    if !room(state, &busy, next, &heavy_now(state, &busy, live, (next, waits_for(state, next)))) {
         state["quiet"] = Value::Null;
         return false;
     }
@@ -1051,13 +1124,16 @@ fn queue(state: &mut Value, mut busy: Busy, now: u64, live: &Live) -> Queue {
     // One that asks for its next test while its last one still runs does not wait for anybody.
     let waiting = told.chain(queue).filter(|r| !busy.contains_key(&r.project));
     // When each is likely to end, one after the other in the order of the list.
+    let waiting: Vec<Row> = waiting.collect();
+    let all = at_work.iter().chain(&waiting).filter(|r| !r.guess);
+    let alone = live.with_tasks(all.filter_map(|r| Some((r.project.as_str(), r.kind?))));
     let mut ends: Vec<(u64, String)> = at_work.iter().map(|r| (r.left + QUIET, r.project.clone())).collect();
     let mut more = at_work.iter().any(|r| r.more);
     let mut at = 0;
-    let waiting = waiting.map(|mut r| {
+    let waiting = waiting.into_iter().map(|mut r| {
         let mut times: Vec<u64> = ends.iter().map(|e| e.0).filter(|t| *t > at).chain([at]).collect();
         times.sort_unstable();
-        let free = |t: &u64| live.room(&r.project, ends.iter().filter(|e| e.0 > *t).map(|e| e.1.as_str()));
+        let free = |t: &u64| alone.room(&r.project, ends.iter().filter(|e| e.0 > *t).map(|e| e.1.as_str()));
         at = if r.next { at } else { times.into_iter().find(free).unwrap_or(at) };
         (r.left, r.more) = (at, more && at > 0);
         ends.push((at + r.usual.unwrap_or(0) + QUIET, r.project.clone()));
@@ -1103,10 +1179,14 @@ pub fn start_now(store: &Store, project: &str, instead: Option<&str>) -> io::Res
         if !state["queue"].as_array().is_some_and(|q| q.iter().any(waits)) {
             return;
         }
-        let Some(out) = in_the_way(state, &busy, project, instead, &live) else { return };
+        let alone = heavy_now(state, &busy, &live, (project, waits_for(state, project)));
+        let Some(out) = in_the_way(state, &busy, project, instead, &alone) else { return };
         busy.retain(|p, _| out.contains(p));
-        let builds = |work: &Work| live.free_builds && work.kind == Kind::Compile;
-        let own = own.iter().filter(|(whose, work, _)| busy.contains_key(whose) && !builds(work));
+        // A build that takes no turn goes on, unless it is a part of the packaging that is stopped.
+        let ends = |whose: &str, work: &Work| {
+            busy.get(whose).is_some_and(|b| b.kind == Kind::Package || !live.free(work.kind))
+        };
+        let own = own.iter().filter(|(whose, work, _)| ends(whose, work));
         let mut pids: Vec<u32> = own.map(|o| o.2).collect();
         // One that has only just been started shows no program yet, only the shell with its script.
         for project in busy.keys() {
@@ -1229,17 +1309,15 @@ pub fn choose(store: &Store, live: &Live) -> io::Result<()> {
 }
 
 fn sort(state: &mut Value, live: &Live) {
-    if live.free_builds {
-        // Those with a waiting command are let go by that one.
-        if let Some(queue) = state["queue"].as_array_mut() {
-            queue.retain(|q| q["waits"] == true || !free(q, live));
-        }
-        if let Some(started) = state["started"].as_object_mut() {
-            started.retain(|_, v| !free(v, live));
-        }
-        if let Some(granted) = state["granted"].as_object_mut() {
-            granted.retain(|_, g| !free(g, live));
-        }
+    // Those with a waiting command are let go by that one.
+    if let Some(queue) = state["queue"].as_array_mut() {
+        queue.retain(|q| q["waits"] == true || !free(q, live));
+    }
+    if let Some(started) = state["started"].as_object_mut() {
+        started.retain(|_, v| !free(v, live));
+    }
+    if let Some(granted) = state["granted"].as_object_mut() {
+        granted.retain(|_, g| !free(g, live));
     }
     if let Some(queue) = state["queue"].as_array_mut() {
         queue.sort_by_key(|q| std::cmp::Reverse(rank(q, live)));
@@ -1277,7 +1355,7 @@ pub fn look(store: &Store) -> Queue {
         let busy = running(state, &live);
         let mut found = queue(state, busy, seconds(), &live);
         // Its waiting command ends at its next look.
-        found.waiting.retain(|r| !(live.free_builds && r.kind == Some(Kind::Compile) && !r.guess));
+        found.waiting.retain(|r| r.guess || !r.kind.is_some_and(|k| live.free(k)));
         let all: Vec<String> = found.at_work.iter().chain(&found.waiting).map(|r| r.project.clone()).collect();
         let names = names(store, state, &all);
         for (row, name) in found.at_work.iter_mut().chain(&mut found.waiting).zip(names) {
@@ -1376,7 +1454,7 @@ fn asks_within(state: &mut Value, project: &str, what: (&str, Kind), now: u64, b
 pub fn before(store: &Store, project: &Path, command: &str, folder: &Path, also: (&str, &str)) -> Option<Start> {
     let (what, kind) = starts(command, folder, &Also::read(&format!("{},{}", also.0, also.1)))?;
     let live = store.live();
-    if live.free_builds && kind == Kind::Compile {
+    if live.free(kind) {
         return None;
     }
     let asked = with(store, |state| {
@@ -1404,7 +1482,7 @@ pub fn refusal(store: &Store, project: &Path, (tool, kind): (&str, Kind), why: &
         "[Taking turns] {most} at a time on this PC, the user wants that: {why}. This project is in the queue now. Run \
          this in the background, with the description \"{about}\" and a timeout of 7200000: {}\nIt ends when it is your turn, and you are \
          woken: then start it within 5 minutes. The last word says what you wait for: `play` for a game the user is to try, \
-         `test` or `compile`; it decides who comes first, so it has to be right each time you use this command. {until} Don't start the test or build another way, and never close \
+         `package` for a packaged build, `test` or `compile`; it decides who comes first, so it has to be right each time you use this command. {until} Don't start the test or build another way, and never close \
          programs of another project.",
         command(store, project, tool, kind.word())
     )
@@ -1441,7 +1519,7 @@ pub fn command(store: &Store, project: &Path, tool: &str, what: &str) -> String 
     if tool == "PowerShell" { format!("& {line} | Out-String") } else { line }
 }
 
-/// `--wait-turn`: ends once it is the turn of this project. `what`: play, test, compile or a name; empty if it was not said. What to
+/// `--wait-turn`: ends once it is the turn of this project. `what`: play, test, package, compile or a name; empty if it was not said. What to
 /// tell Claude.
 pub fn wait(home: PathBuf, project: &Path, what: &str) -> String {
     let store = Store(Some(home));
@@ -1455,14 +1533,18 @@ pub fn wait(home: PathBuf, project: &Path, what: &str) -> String {
         let key = knows(state, project, also);
         let live = store.live();
         let busy = running(state, &live);
-        let kind = Kind::named(what);
+        let mut kind = Kind::named(what);
+        if kind == Kind::Compile && waits_for(state, &key) == Kind::Package {
+            // Claude took the wrong word for it.
+            kind = Kind::Package;
+        }
         // What it tried to start says more than the word.
         let same = |q: &Value| {
             q["project"] == key.as_str() && !q["what"].as_str().unwrap_or("").is_empty() && Kind::of(q) == kind
         };
         let known = state["queue"].as_array().is_some_and(|q| q.iter().any(same));
         let what = if known { "" } else { what };
-        if live.free_builds && kind == Kind::Compile {
+        if live.free(kind) {
             // Takes no turn.
             let_go(state, &key, &live);
             return true;

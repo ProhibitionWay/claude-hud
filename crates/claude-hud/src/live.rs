@@ -1,6 +1,6 @@
 //! What the owner chose for the Live Queue: what is shown, and who comes first. In `queue.json`, for all projects: `docs/CHECKS.md`.
 
-use crate::settings;
+use crate::{settings, turns::Kind};
 use eframe::egui::{self, RichText, Ui};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,8 +44,12 @@ pub struct Live {
     pub empty: bool,
     pub times: Times,
     pub play_first: bool,
-    /// Compiles take no turn: they wait for nobody, nobody waits for them, and they are not shown.
-    pub free_builds: bool,
+    /// Normal builds take a turn too. Else they wait for nobody, nobody waits for them, and they are not shown.
+    pub builds: bool,
+    /// The same for packaged builds, which take a turn unless this is on.
+    pub free_packages: bool,
+    /// A packaged build may run beside others. Else it runs alone, whatever is chosen for its project.
+    pub light_packages: bool,
     /// A Claude that waits for its turn is sent to other open work.
     pub work: bool,
     /// So many projects test at the same time. 0 is 1 too.
@@ -72,7 +76,9 @@ impl Live {
             empty: v["empty"] == true,
             times: Times::ALL.into_iter().find(|t| v["times"] == t.told().0).unwrap_or_default(),
             play_first: v["play_first"] == true,
-            free_builds: v["free_builds"] == true,
+            builds: v["free_builds"] == false,
+            free_packages: v["free_packages"] == true,
+            light_packages: v["light_packages"] == true,
             work: v["work"] == true,
             same: v["same"].as_u64().unwrap_or(0),
             heavy: heavy.filter_map(|p| p.as_str().map(str::to_owned)).collect(),
@@ -84,7 +90,7 @@ impl Live {
 
     pub fn written(&self) -> Value {
         json!({"hidden": self.hidden, "empty": self.empty, "times": self.times.told().0, "play_first": self.play_first,
-            "free_builds": self.free_builds, "work": self.work,
+            "free_builds": !self.builds, "free_packages": self.free_packages, "light_packages": self.light_packages, "work": self.work,
             "same": self.same, "heavy": self.heavy, "longest": self.longest, "test": self.test, "ranks": self.ranks})
     }
 
@@ -99,6 +105,27 @@ impl Live {
         self.same.max(1) as usize
     }
 
+    /// Takes no turn.
+    pub fn free(&self, kind: Kind) -> bool {
+        match kind {
+            Kind::Compile => !self.builds,
+            Kind::Package => self.free_packages,
+            Kind::Auto | Kind::Play => false,
+        }
+    }
+
+    /// It runs alone, whatever project it is of.
+    pub fn alone(&self, kind: Kind) -> bool {
+        kind == Kind::Package && !self.light_packages && !self.free_packages
+    }
+
+    /// With the projects as Resource Heavy whose task is, for as long as it is.
+    pub fn with_tasks<'a>(&self, tasks: impl IntoIterator<Item = (&'a str, Kind)>) -> Live {
+        let mut live = self.clone();
+        live.heavy.extend(tasks.into_iter().filter(|t| self.alone(t.1)).map(|t| t.0.to_owned()));
+        live
+    }
+
     /// Whether this one may test beside the others that are at it.
     pub fn room<'a>(&self, project: &str, others: impl IntoIterator<Item = &'a str>) -> bool {
         let others: BTreeSet<&str> = others.into_iter().filter(|o| *o != project).collect();
@@ -108,7 +135,7 @@ impl Live {
 
     /// Whether the order may be another one with these.
     pub fn orders_as(&self, other: &Live) -> bool {
-        let order = |l: &Live| (l.play_first, l.free_builds, l.ranks.clone());
+        let order = |l: &Live| (l.play_first, l.builds, l.free_packages, l.ranks.clone());
         order(self) == order(other)
     }
 }
@@ -144,12 +171,8 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
         let mut same = live.at_once() as u64;
         choose(ui, "Tests at the same time", about, &mut same, &steps, |n| n.to_string());
         live.same = if same == 1 { 0 } else { same };
-        let about = "A game opened for you to try goes ahead of waiting Auto-Tests and Compiles";
+        let about = "A game opened for you to try goes ahead of waiting Auto-Tests and builds";
         switch(ui, "Play-Tests go first", about, &mut live.play_first);
-        let about = "Compiles start at once, also beside a test or another build, and are not in the list. A script that builds and \
-                     then tests still takes its turn. Unreal itself allows one build at a time for each installed engine: a second one \
-                     waits with -WaitMutex, else it fails";
-        switch(ui, "Leave out Compiles", about, &mut live.free_builds);
         let about = "A Claude that waits for its turn takes other open work that needs no test or build. It reads the notes that Claudes of the \
                      same project share, and leaves alone what another one works on. With Auto-Run it is sent on once per wait if it \
                      stops. This costs tokens; waiting costs none";
@@ -160,8 +183,26 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
             "After so long a project can't start its next task while others wait. What runs is not stopped by this";
         choose(ui, "Longest turn", about, &mut live.longest, &steps, |n| n.to_string());
         let about = "Claude is told that a test may take so many minutes, and to break longer ones into parts. One that usually takes longer \
-                     is held back once, with that request. Nothing that runs is cut off. For Auto-Tests, not for Play-Tests or Compiles";
+                     is held back once, with that request. Nothing that runs is cut off. For Auto-Tests, not for Play-Tests or builds";
         minutes(ui, "Longest test", about, &mut live.test);
+    });
+    grid(ui, "Builds", &mut |ui| {
+        let about = "Off: a normal build for development (Compile) starts at once, also beside a test or another build, and is not in the \
+                     list. A script that builds and then tests still takes its turn. Unreal itself allows one build at a time for each \
+                     installed engine: a second one waits with -WaitMutex, else it fails";
+        switch(ui, "Normal builds take a turn", about, &mut live.builds);
+        let mut takes = !live.free_packages;
+        let about = "A packaged build (Package) is the whole game made ready to hand out: BuildCookRun, or a cook. It waits for its turn, and \
+                     others wait for it";
+        switch(ui, "Packaged builds take a turn", about, &mut takes);
+        live.free_packages = !takes;
+        if takes {
+            let mut heavy = !live.light_packages;
+            let about = "A packaged build runs alone: it starts once nobody else is at it, and nobody starts beside it. The tests of the same \
+                         project are not Resource Heavy by this";
+            switch(ui, "Packaged builds are Resource Heavy", about, &mut heavy);
+            live.light_packages = !heavy;
+        }
     });
     let ranks = RANKS.map(|(n, name)| (n.to_string(), name.to_owned(), String::new()));
     let yes = [true, false].map(|on| (on.to_string(), settings::on_off(on).to_owned(), String::new()));
@@ -293,7 +334,9 @@ mod tests {
                 empty: true,
                 times,
                 play_first: true,
-                free_builds: true,
+                builds: true,
+                free_packages: true,
+                light_packages: true,
                 work: true,
                 longest: 30,
                 ..Live::default()

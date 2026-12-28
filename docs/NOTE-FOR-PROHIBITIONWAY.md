@@ -1,5 +1,15 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-27: packaged builds take a turn and run alone, normal builds do not (v0.77.0)
+
+Settings, LIVE QUEUE has a part "Builds" with three switches in place of "Leave out Compiles" (`docs/CHECKS.md`, "One test at a time"):
+
+- "Normal builds take a turn": **off at first, which is new.** Before, builds took a turn until "Leave out Compiles" was on. Who ever changed something under LIVE QUEUE keeps what they had.
+- "Packaged builds take a turn" and "Packaged builds are Resource Heavy": both on at first. Until now `BuildCookRun` and cooking counted as any build. In the list they are called Package.
+
+Also: a command that builds and then tests in one line now counts as the test, and Unreal's Gauntlet (`RunUnreal`) as a test, not as a build. Nothing of this counts as long as "One test at a time"
+is off. Asked for by OmicronVega; no new package.
+
 ## 2026-12-27: "Resolve" at each TODO item (v0.76.0)
 
 Each item of the TODO list in the side panel has a small button "Resolve". A click puts a "When idle" message for the conversation on screen into the list above the message field (move, edit, delete

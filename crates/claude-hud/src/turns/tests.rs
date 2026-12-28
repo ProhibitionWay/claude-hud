@@ -3,6 +3,8 @@ use super::*;
 const A: &str = "c:\\one\\game";
 const B: &str = "c:\\two\\game";
 const C: &str = "c:\\three";
+/// Normal builds take a turn too.
+static EVERY: LazyLock<Live> = LazyLock::new(|| Live { builds: true, ..Live::default() });
 
 fn asks(state: &mut Value, project: &str, what: &str, now: u64, busy: Busy) -> Option<String> {
     ask(state, project, (what, Kind::named(what)), now, busy, &Live::default())
@@ -382,11 +384,13 @@ fn only_shells_with_a_task_belong_to_a_test() {
 #[test]
 fn builds_can_be_left_out() {
     let t = 1_000_000;
-    let live = Live { free_builds: true, ..Live::default() };
+    let live = Live::default();
     let work = |kind| Work { what: "x".into(), since: t, kind };
     let both = Busy::from([(A.to_owned(), work(Kind::Compile)), (B.to_owned(), work(Kind::Auto))]);
-    assert_eq!(counted(both.clone(), &live).into_keys().collect::<Vec<_>>(), [B], "nobody waits for a build");
-    assert_eq!(counted(both, &Live::default()).len(), 2);
+    let counted =
+        |live: &Live| both.clone().into_iter().filter(|b| !live.free(b.1.kind)).map(|b| b.0).collect::<Vec<_>>();
+    assert_eq!(counted(&live), [B], "nobody waits for a build");
+    assert_eq!(counted(&EVERY), [A, B]);
 
     // Chosen while some wait.
     let s = &mut json!({});
@@ -399,13 +403,14 @@ fn builds_can_be_left_out() {
     let left: Vec<_> = s["queue"].as_array().unwrap().iter().map(|q| q["project"].clone()).collect();
     assert_eq!(left, [A, B], "one that has no waiting command is gone at once");
     assert!(s["started"][C].is_null());
-    assert!(!let_go(s, B, &live) && !let_go(s, A, &Live::default()));
+    assert!(!let_go(s, B, &live) && !let_go(s, A, &EVERY));
     assert!(let_go(s, A, &live) && !let_go(s, A, &live));
 
     // As the hook asks it.
     let dir = tempfile::tempdir().unwrap();
     let store = Store(Some(dir.path().to_owned()));
     let start = |command: &str| before(&store, dir.path(), command, dir.path(), ("cargo build, cargo test", ""));
+    store.keep_live(&EVERY).unwrap();
     assert!(start("cargo build --release").is_some());
     store.keep_live(&live).unwrap();
     assert!(start("cargo build --release").is_none() && start("cargo test").is_some());
@@ -487,7 +492,7 @@ fn a_task_is_a_test_a_game_or_a_build() {
     assert_eq!(kind("& C:\\UE\\UnrealEditor.exe a.uproject -ExecCmds=\"Automation RunTests X\""), "Auto-Test");
     let names = ["AiPlayerTest.ps1", "WatchAiFight.ps1", "PlayGame", "Package-Server.ps1", "RunTourTest.ps1"];
     let names = names.map(|n| Kind::named(n).name());
-    assert_eq!(names, ["Auto-Test", "Play-Test", "Play-Test", "Compile", "Auto-Test"]);
+    assert_eq!(names, ["Auto-Test", "Play-Test", "Play-Test", "Package", "Auto-Test"]);
 }
 
 #[test]
@@ -624,6 +629,7 @@ fn a_command_that_many_projects_have_is_only_that_of_one_that_just_started_somet
             &[Program { pid: 1, name: name.into(), line: line.into(), born, folder: None, file: None }],
             now,
             0,
+            &EVERY,
         )
         .into_keys()
         .next()
@@ -641,7 +647,7 @@ fn a_command_that_many_projects_have_is_only_that_of_one_that_just_started_somet
             folder: Some(folder.into()),
             file: None,
         };
-        busy(&state, &[p], now, 0).into_keys().next()
+        busy(&state, &[p], now, 0, &EVERY).into_keys().next()
     };
     assert_eq!(runs_in("cargo.exe", "C:\\One\\Game\\", now - 50).as_deref(), Some(A));
     assert_eq!(runs_in("cargo.exe", "C:\\One\\Game\\tools", now - 50).as_deref(), Some(A));
@@ -658,7 +664,7 @@ fn a_command_that_many_projects_have_is_only_that_of_one_that_just_started_somet
             folder: Some("C:\\One\\Game".into()),
             file: None,
         };
-        busy(&state, &[p], now, 0)[A].kind
+        busy(&state, &[p], now, 0, &EVERY)[A].kind
     };
     assert_eq!((kind("host.exe"), kind("cargo.exe")), (Kind::Play, Kind::Auto), "nobody plays with a tool");
 }
@@ -670,7 +676,7 @@ fn programs_belong_to_a_project() {
         "started": {A: {"at": 1, "what": "check.ps1"}}, "history": [[A, now - 5000], [B, now - 100]]});
     let seen = |name: &str, line: &str, born: u64, untouched: u64| {
         let all = [Program { pid: 1, name: name.into(), line: line.into(), born, folder: None, file: None }];
-        busy(&state, &all, now, untouched).into_keys().next()
+        busy(&state, &all, now, untouched, &EVERY).into_keys().next()
     };
     let is = |name: &str, line: &str| seen(name, line, now - 50, 0);
     let game = "\"C:\\UE\\UnrealEditor.exe\" C:/One/Game/x.uproject -game";
@@ -719,7 +725,8 @@ fn a_game_that_nobody_named_holds_the_turn_of_its_project() {
         file: Some(file.into()),
     };
     let game = |born: u64| [runs("orbit.exe", "C:\\One\\Game\\target\\debug\\orbit.exe", born)];
-    let whose = |s: &Value, all: &[Program], now: u64| busy(s, all, now, 0).into_iter().next().map(|b| (b.0, b.1.kind));
+    let whose =
+        |s: &Value, all: &[Program], now: u64| busy(s, all, now, 0, &EVERY).into_iter().next().map(|b| (b.0, b.1.kind));
     assert_eq!(whose(s, &game(t), t), None, "it did not have the turn");
     // It waited to open a game, and got the turn.
     grant(s, A, &json!({"kind": "Play-Test"}), t);
@@ -735,12 +742,12 @@ fn a_game_that_nobody_named_holds_the_turn_of_its_project() {
     let test = is("swap-1.exe", "C:\\One\\Game\\target\\debug\\deps\\swap-1.exe");
     assert_eq!(test, Some((A.to_owned(), Kind::Auto)), "nobody plays with a test");
     let mut soon = s.clone();
-    let seen = busy(&soon, &game(t + 9), t + 10, 0);
+    let seen = busy(&soon, &game(t + 9), t + 10, 0, &EVERY);
     assert!(!turn(&mut soon, B, t + 10, seen) && granted(&soon).next().is_none(), "it has used its turn");
     assert!(!turn(&mut soon, B, t + 20, at_work(&[])) && turn(&mut soon, B, t + 40, at_work(&[])), "closed soon");
     // It stays open far longer than the turn is kept for one who starts nothing: nobody passes it.
     let looks = |s: &mut Value, now: u64| {
-        let busy = busy(s, &game(t + 9), now, 0);
+        let busy = busy(s, &game(t + 9), now, 0, &EVERY);
         turn(s, B, now, busy)
     };
     assert!((1..200).all(|n| !looks(s, t + n * 10)), "half an hour");
@@ -754,4 +761,121 @@ fn a_game_that_nobody_named_holds_the_turn_of_its_project() {
     assert!(whose(s, &[runs("game.exe", "C:\\Two\\Game\\game.exe", now + 20)], now + 21).is_some());
     grant(s, C, &json!({"kind": "Compile"}), now);
     assert!(s["opened"][C].is_null(), "a build opens no game");
+}
+
+#[test]
+fn a_packaged_build_is_told_from_a_normal_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();
+    write("Build.ps1", "$ubt='C:\\UE\\UnrealBuildTool.exe'\n& $ubt Game Win64 Shipping");
+    write("One.bat", "set UAT=C:\\UE\\RunUAT.bat\ncall \"%UAT%\" BuildCookRun -project=a.uproject -cook -pak");
+    write("Two.ps1", "$a = 'BuildCookRun', '-cook'\n& (Join-Path $e 'Engine\\RunUAT.bat') @a");
+    write("Three.ps1", "& \"$PSScriptRoot\\Build.ps1\"\n& \"$PSScriptRoot\\One.bat\"\n& \"$PSScriptRoot\\Test.ps1\"");
+    write("Test.ps1", "& C:\\UE\\UnrealEditor.exe a.uproject -game");
+    write("Gauntlet.bat", "echo Run One.bat first.\ncall C:\\UE\\RunUAT.bat RunUnreal -platform=Win64 -test=a");
+    write("Says.ps1", "Write-Host 'then run One.bat'\n& ./Build.ps1");
+    let kind = |command: &str| starts(command, dir.path(), &Also::default()).map(|s| s.1);
+    for (command, is) in [
+        ("./Build.ps1", Kind::Compile),
+        ("cmd /c One.bat", Kind::Package),
+        ("pwsh -File Two.ps1", Kind::Package),
+        ("./Three.ps1", Kind::Package),
+        ("& C:\\UE\\RunUAT.bat BuildCookRun -project=a.uproject", Kind::Package),
+        ("$u = 'C:\\UE\\RunUAT.bat'; $a = 'BuildCookRun','-cook'; & $u @a", Kind::Package),
+        ("& C:\\UE\\RunUAT.bat BuildPlugin -Plugin=a", Kind::Compile),
+        ("& C:\\UE\\UnrealEditor-Cmd.exe a.uproject -run=Cook -targetplatform=Windows", Kind::Package),
+        ("& C:\\UE\\UnrealEditor-Cmd.exe a.uproject -run=ResavePackages", Kind::Compile),
+        ("cmd /c Gauntlet.bat", Kind::Auto),
+        ("& C:\\UE\\RunUAT.bat RunUnreal -test=a", Kind::Auto),
+        ("./Says.ps1", Kind::Compile),
+        // The one that says most, wherever it stands.
+        ("./Build.ps1; ./Test.ps1", Kind::Auto),
+        ("./Build.ps1 && ./One.bat", Kind::Package),
+    ] {
+        assert_eq!(kind(command), Some(is), "{command}");
+    }
+    let named = ["PackageGame.bat", "Package-Server.ps1", "cook", "ResavePackages.ps1", "Build.ps1"].map(Kind::named);
+    assert_eq!(named, [Kind::Package, Kind::Package, Kind::Package, Kind::Compile, Kind::Compile]);
+
+    // While it runs: the build within it, seen first, does not hide it, and a normal build is not seen.
+    let now = 10_000_000;
+    let state = json!({"projects": {A: {"also": ""}, B: {"also": ""}}});
+    let one =
+        |name: &str, line: String| Program { pid: 1, name: name.into(), line, born: now - 9, folder: None, file: None };
+    let build =
+        |of: &str| one("dotnet.exe", format!("dotnet UnrealBuildTool.dll Game Win64 -Project={of}\\a.uproject"));
+    let pack = one("dotnet.exe", format!("dotnet AutomationTool.dll BuildCookRun -project={A}\\a.uproject"));
+    let cook = one("UnrealEditor-Cmd.exe", format!("UnrealEditor-Cmd.exe {A}\\a.uproject -run=Cook"));
+    let kinds = |all: &[Program], live: &Live| {
+        busy(&state, all, now, 0, live).into_iter().map(|b| (b.0, b.1.kind)).collect::<Vec<_>>()
+    };
+    let package = [(A.to_owned(), Kind::Package)];
+    assert_eq!(kinds(&[build(A), pack, build(B)], &Live::default()), package);
+    assert_eq!(kinds(&[cook], &Live::default()), package);
+    assert_eq!(kinds(&[build(A)], &EVERY), [(A.to_owned(), Kind::Compile)]);
+}
+
+#[test]
+fn a_packaged_build_waits_for_its_turn_and_runs_alone() {
+    let t = 1_000_000;
+    let two = Live { same: 2, ..Live::default() };
+    let light = Live { light_packages: true, ..two.clone() };
+    let run = |p: &str, kind| (p.to_owned(), Work { what: "run".into(), since: t, kind });
+    let test = |p: &str| Busy::from([run(p, Kind::Auto)]);
+    let pack = ("PackageGame.bat", Kind::Package);
+    let x = ("x.ps1", Kind::Auto);
+
+    // It waits until nobody else is at it, and then nobody starts beside it.
+    let s = &mut json!({});
+    let why = ask(s, A, pack, t + 1, test(B), &two).unwrap();
+    assert!(why.contains("a packaged build runs alone"), "{why}");
+    assert!(!super::turn(s, A, t + 5, test(B), &two));
+    assert!(!super::turn(s, A, t + 10, Busy::new(), &two) && super::turn(s, A, t + 30, Busy::new(), &two));
+    assert!(ask(s, B, x, t + 31, Busy::new(), &two).is_some(), "also before its programs are seen");
+    assert_eq!(ask(s, A, pack, t + 32, Busy::new(), &two), None);
+    assert!(ask(s, B, x, t + 33, Busy::new(), &two).is_some(), "just started");
+    let packs = || Busy::from([run(A, Kind::Package)]);
+    assert!(ask(s, B, x, t + 40, packs(), &two).is_some());
+    // The tests of the same project are not heavy by this.
+    assert_eq!(ask(&mut json!({}), B, x, t, test(A), &two), None);
+    // Not even its own turn lets it start beside another one.
+    let both = || Busy::from([run(A, Kind::Auto), run(B, Kind::Auto)]);
+    let s = &mut json!({});
+    assert!(ask(s, A, pack, t, both(), &two).is_some());
+    assert!(!super::turn(s, A, t + 5, both(), &two));
+    assert_eq!(ask(&mut json!({}), A, pack, t, test(A), &two), None, "alone it goes on");
+
+    // Chosen otherwise: beside others, or without a turn.
+    assert_eq!(ask(&mut json!({}), A, pack, t, test(B), &light), None);
+    let free = Live { free_packages: true, ..two.clone() };
+    assert!(free.free(Kind::Package) && !free.alone(Kind::Package) && !two.free(Kind::Package));
+
+    // On the screen: B can only start after it.
+    let s = &mut json!({"took": [[A, "PackageGame.bat", 600, "Package"]]});
+    s["started"][A] = json!({"at": t, "what": "PackageGame.bat", "kind": "Package"});
+    assert!(ask(s, B, x, t + 10, packs(), &two).is_some());
+    let q = super::queue(s, packs(), t + 10, &two);
+    assert_eq!((q.at_work[0].kind, q.waiting[0].left), (Some(Kind::Package), 590 + QUIET));
+    assert!(q.live.heavy.is_empty(), "what is chosen for the projects stays");
+}
+
+#[test]
+fn as_the_hook_asks_a_packaged_build_takes_a_turn_and_a_normal_one_does_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().to_owned()));
+    let start = |command: &str| before(&store, dir.path(), command, dir.path(), ("", "")).map(|s| s.kind);
+    let (build, pack) = ("& C:\\UE\\Build.bat Game Win64 Shipping", "& C:\\UE\\RunUAT.bat BuildCookRun -cook");
+    assert_eq!((start(build), start(pack)), (None, Some(Kind::Package)));
+    store.keep_live(&Live { builds: true, free_packages: true, ..Live::default() }).unwrap();
+    assert_eq!((start(build), start(pack)), (Some(Kind::Compile), None));
+}
+
+/// `HUD_SCRIPTS=<files with ;> cargo test real_scripts -- --ignored --nocapture`: what each of them counts as.
+#[test]
+#[ignore = "reads real scripts"]
+fn real_scripts() {
+    for file in std::env::var("HUD_SCRIPTS").unwrap().split(';') {
+        let kind = script_starts(Path::new(file), &Also::default(), 0, &mut HashSet::new());
+        println!("{:<10} {file}", kind.map_or("-", Kind::name));
+    }
 }

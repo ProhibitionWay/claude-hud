@@ -30,14 +30,14 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - **The turn:** first come, first served; one project at a time, or as many as the owner allows (below). A project keeps it while something of it runs. 15 seconds without a test end it (tests have gaps), or none if
   the project itself is waiting again; then it
   is kept 5 minutes for the next one. A game that has been open for 4 hours, with nobody at the PC for one, no longer counts.
-- Claude waits with `claude-hud --wait-turn <settings folder> <project> play|test|compile` (the word decides the order, `Kind::word`), a background command, so no tokens. The look after quiet background jobs leaves it out.
+- Claude waits with `claude-hud --wait-turn <settings folder> <project> play|test|package|compile` (the word decides the order, `Kind::word`), a background command, so no tokens. The look after quiet background jobs leaves it out.
 - **Not covered:** play inside an open Unreal editor, programs that Windows does not let us read, a Claude outside this app without the hook below. A project
   with the check off does not wait, but the others wait for its programs.
 - **On screen** (`queue.rs`): above the mascot, while something runs or waits and there is room for the conversations: who is at work and for
   how long, who waits in which order, the place of this project, and what each task usually takes. That is the middle one of its last 15 runs
   (`took` in `turns.json`), of this project or else of any; without one it says so. A run counts from its start until none of its programs
   has been seen for 30 seconds, and only if somebody looked all the time: the window every 5 seconds while it is drawn, a waiting project every 5.
-- **Kinds:** each line says Auto-Test, Play-Test (a game opened for the owner to try) or Compile. By the name of the script, else by what is in
+- **Kinds:** each line says Auto-Test, Play-Test (a game opened for the owner to try), Package or Compile. By the name of the script, else by what is in
   it: one that builds and then tests is a test. Without runs of the same task, the estimate is that of
   the project's other tasks of its kind. A project that waits without having said for what waits as an Auto-Test and shows "Auto-Test?"; the text under the mouse names its last task.
 - **The sign for a Play-Test** (`alert.rs`, `turns::plays`; Settings of the app, below the signs for a question): a notice on top of all windows, the taskbar and a
@@ -58,12 +58,15 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - **Resource Heavy** (LIVE QUEUE, "Projects", off at first): this project tests alone. It starts once nobody else is at it, and nobody starts beside it.
 - **Longest test** (LIVE QUEUE, no limit at first; minutes, the same for all projects): Claude is told of it with a test it starts,
   every two hours at most, and when it has to wait. A test that usually takes longer is held back once, with the request to split it; the same
-  command goes through after that. Nothing that runs is cut off. Not for Play-Tests and Compiles.
+  command goes through after that. Nothing that runs is cut off. Not for Play-Tests and builds.
 - **Work while waiting** (LIVE QUEUE, off at first): Claude is told to take other open work until its turn: nothing another Claude has taken in the
   notes they share, nothing the waiting test is to check, and in small steps so that it does not miss the turn. With Auto-Run it is sent on once
   for each wait if it stops (`Auto::ended`, known by the description of the waiting command, `turns::MEANWHILE`).
-- **Leave out Compiles** (LIVE QUEUE, off at first): builds take no turn. They start at once, hold nobody up and are not in the list; one that waits
-  when it is chosen is let go at its next look. A script that builds and then tests still takes its turn. Unreal has a lock of its own for each
+- **Builds** (LIVE QUEUE, "Builds"; `Live::free`, `Live::alone`). *Normal builds take a turn* (off at first): without it a Compile starts at once, holds nobody up and is
+  not in the list; one that waits when it is chosen is let go at its next look. *Packaged builds take a turn* (on at first): a Package is the whole game made ready to hand
+  out, `BuildCookRun` or a cook, also inside a script, or a script named like it (`PackageGame`). *Packaged builds are Resource Heavy* (on at first): that run is alone, as a
+  Resource Heavy project is, but the tests of the same project are not; also a project that is at work already waits with it until the others are done. What is packaged and
+  then tested is a Package. `RunUnreal` (Gauntlet) is a test. A command that builds and then tests counts as the test. A script that builds and then tests still takes its turn. Unreal has a lock of its own for each
   installed engine (`UnrealBuildTool.cs`, `SingleInstance`): a second build waits with `-WaitMutex`, without it it fails.
 - **A Claude outside the app** can take part: `claude-hud --turn-hook <settings folder> [<project>]` as its `PreToolUse` hook for Bash and PowerShell.
 - The queue is in `%APPDATA%\claude-hud\checks\turns.json`, each decision in `log.txt` there (`TURN`, `TURN waits`).

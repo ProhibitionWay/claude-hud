@@ -276,6 +276,31 @@ impl Choices {
     }
 }
 
+fn merged(kept: Option<Value>, was: &Choices, now: &Choices) -> Choices {
+    let Some(kept) = kept else { return now.clone() };
+    let mut all = Choices::read(&kept).written();
+    change(&mut all, &was.written(), &now.written());
+    Choices::read(&all)
+}
+
+/// Does to `all` what makes `now` out of `was`.
+fn change(all: &mut Value, was: &Value, now: &Value) {
+    if was == now {
+        return;
+    }
+    let (Some(to), Some(old), Some(new)) = (all.as_object_mut(), was.as_object(), now.as_object()) else {
+        *all = now.clone();
+        return;
+    };
+    to.retain(|key, _| new.contains_key(key) || !old.contains_key(key));
+    for (key, value) in new {
+        match old.get(key) {
+            Some(before) => change(to.entry(key.clone()).or_insert_with(|| before.clone()), before, value),
+            None => _ = to.insert(key.clone(), value.clone()),
+        }
+    }
+}
+
 fn overrides<'a>(skills: impl Iterator<Item = (&'a str, bool)>) -> Value {
     let all: Map<String, Value> =
         skills.map(|(name, on)| (name.to_owned(), json!(if on { "on" } else { "off" }))).collect();
@@ -334,6 +359,21 @@ impl Store {
             to.extend(from);
         }
         Store::write(self.file(project), &v)
+    }
+
+    /// Keeps what was chosen between `was` and `now`, and nothing else: the file may have been changed since it was read. What stands
+    /// there then.
+    pub fn change_project(&self, project: &Path, was: &Choices, now: &Choices) -> io::Result<Choices> {
+        let all = merged(Store::read(self.file(project)), was, now);
+        self.keep_project(project, &all)?;
+        Ok(all)
+    }
+
+    /// The same for the defaults.
+    pub fn change_defaults(&self, was: &Choices, now: &Choices) -> io::Result<Choices> {
+        let all = merged(Store::read(self.defaults_file()), was, now);
+        self.keep_defaults(&all)?;
+        Ok(all)
     }
 
     fn defaults_file(&self) -> Option<PathBuf> {

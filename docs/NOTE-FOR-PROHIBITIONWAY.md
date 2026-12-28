@@ -1,5 +1,14 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-27: a game nobody named holds its turn, and settings changed elsewhere stay (v0.74.2)
+
+- **One test at a time:** a project with a game of its own (not Unreal) waited, got the turn and opened the game, but the queue did not know that program: after 5 minutes the next one started
+  beside it. Now a program from the project's own folder counts if it was started since that project got the turn (`turns::opened`, `docs/CHECKS.md`). Nothing to choose; off as long as the check is off.
+- **Settings:** the app wrote all settings of a project at each change, as it had read them when the project was opened, over what had been changed in the file meanwhile. Now it changes only what was
+  chosen (`Store::change_project`, `change_defaults`).
+
+Found by OmicronVega; no new package.
+
 ## 2026-12-27: after a press of the update button the app restarts at once (v0.74.1)
 
 The new version was there, but the restart waited for 10 seconds without any input, so each move of the mouse put it off, and nothing said so. Who pressed the button (or "Get it now!") does not

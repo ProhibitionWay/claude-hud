@@ -95,6 +95,10 @@ patterns! {
     CALLS = r"Start-Process|subprocess|(?m:^\s*&)";
     AUTOMATIC = r"Automation|RunTests|-ExecCmds|-unattended|-nullrhi";
     PLAY_NAME = r"manual|play-?test|^watch|^play([^e]|$)";
+    // Made on the way to a program, or tools that a project brings along.
+    BESIDE = r"^build[_-]script|\\(\.?venv|site-packages|node_modules)\\";
+    // What `cargo test` runs.
+    TESTS = r"\\target\\.*\\(deps|build)\\";
     TOOL = r"^(cargo|rustc|dotnet|node|npm|python|py|pytest|go|java|ctest)$";
     COMPILE_NAME = r"build|compile|package|cook|publish";
     // `R=C:/Game` before a command, and `$r = "C:/Game"`: only a text.
@@ -551,6 +555,12 @@ fn owned(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Vec<(
             !own.is_empty() || all.counts(&p.name, rest) || packaged
         };
         if !counts {
+            // Not known by any name, but from the folder of a project that got the turn, and started since.
+            match opened(state, p).filter(|_| !all.never(&p.name)) {
+                Some((project, _)) if projects.iter().any(|a| *a.0 == project && a.1.never(&p.name)) => continue,
+                Some((project, kind)) => found.push((project, Work { what, since: p.born, kind }, p.pid)),
+                None => {}
+            }
             continue;
         }
         if HEAVY.is_match(&p.line) {
@@ -567,6 +577,24 @@ fn owned(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Vec<(
         found.push((whose, Work { what, since: p.born, kind }, p.pid));
     }
     found
+}
+
+/// The project that got the turn and has opened this program since then, from its own folder: a game that nobody named. And what it is.
+fn opened(state: &Value, p: &Program) -> Option<(String, Kind)> {
+    let file = p.file.as_deref()?.replace('/', "\\").to_lowercase();
+    if !may_be_opened(&p.name) || BESIDE.is_match(&file) {
+        return None;
+    }
+    let all = state["opened"].as_object()?.iter();
+    let (project, v) = all.filter(|o| names_folder(&file, o.0)).max_by_key(|o| o.0.len())?;
+    let (at, until) = (v["at"].as_u64()?, v["until"].as_u64()?);
+    let kind = if TESTS.is_match(&file) { Kind::Auto } else { Kind::of(v) };
+    (at <= p.born + 2 && p.born <= until).then(|| (project.clone(), kind))
+}
+
+/// Shells and tools run for other things too.
+fn may_be_opened(name: &str) -> bool {
+    !SHELL.is_match(name) && !TOOL.is_match(stem(name)) && !BESIDE.is_match(name)
 }
 
 /// Without the builds, if the owner lets them run beside the rest.
@@ -605,6 +633,17 @@ fn candidates(state: &Value) -> Vec<Program> {
     // Only of those that somebody names: it is read from the program itself.
     for p in all.iter_mut().filter(|p| also.iter().any(|a| a.names(&p.name))) {
         p.folder = claude_link::folder_of(p.pid);
+    }
+    // Only while somebody may have opened something: all other programs are asked for their file.
+    if state["opened"].as_object().is_some_and(|o| !o.is_empty()) {
+        let own = std::env::current_exe().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        all.extend(claude_link::programs(|name| !counts(name) && may_be_opened(name)).into_iter().filter_map(
+            |mut p| {
+                p.file = claude_link::file_of(p.pid);
+                let ours = p.file.as_ref().is_none_or(|f| f.to_lowercase() == own);
+                (!ours && opened(state, &p).is_some()).then_some(p)
+            },
+        ));
     }
     all
 }
@@ -683,6 +722,16 @@ fn grant(state: &mut Value, project: &str, of: &Value, now: u64) {
         state["granted"] = json!({});
     }
     state["granted"][project] = json!({"until": now + KEPT, "what": of["what"], "kind": of["kind"]});
+    if !state["opened"].is_object() {
+        state["opened"] = json!({});
+    }
+    // What it opened in its last turn may still run.
+    let last = &state["opened"][project];
+    let at = last["at"].as_u64().filter(|_| last["until"].as_u64().is_some_and(|u| now <= u)).unwrap_or(now);
+    let kind = Kind::of(of);
+    if kind != Kind::Compile {
+        state["opened"][project] = json!({"at": at, "until": now + KEPT, "kind": kind.name()});
+    }
 }
 
 /// Whether there is room for this one beside those at work and those that were told to start.
@@ -737,6 +786,21 @@ fn tidy(state: &mut Value, busy: &mut Busy, now: u64, live: &Live) {
     }
     if let Some(granted) = state["granted"].as_object_mut() {
         granted.retain(|_, g| g["until"].as_u64().is_some_and(|until| now <= until));
+    }
+    if let Some(opened) = state["opened"].as_object_mut() {
+        for (_, v) in opened.iter_mut().filter(|o| busy.contains_key(o.0)) {
+            v["until"] = (now + KEPT).into();
+        }
+        opened.retain(|_, v| v["until"].as_u64().is_some_and(|until| now <= until));
+    }
+    // It has started what it had the turn for. Else that would be kept for it when its game is closed again soon.
+    let used = |project: &String, state: &Value| {
+        let began = busy.get(project).map_or(0, |work| work.since);
+        state["opened"][project]["at"].as_u64().is_some_and(|at| began > 0 && at <= began + 2)
+    };
+    let used: Vec<String> = busy.keys().filter(|p| used(p, state)).cloned().collect();
+    if let Some(granted) = state["granted"].as_object_mut() {
+        granted.retain(|project, _| !used.contains(project));
     }
     let taken: Vec<String> = busy.keys().map(String::as_str).chain(granted(state)).map(str::to_owned).collect();
     if let Some(queue) = state["queue"].as_array_mut() {
@@ -1405,7 +1469,7 @@ pub fn wait(home: PathBuf, project: &Path, what: &str) -> String {
         }
         let free = ask(state, &key, (what, kind), seconds(), busy, &live).is_none();
         if free {
-            grant(state, &key, &Value::Null, seconds());
+            grant(state, &key, &json!({"kind": kind.name()}), seconds());
         }
         free
     });

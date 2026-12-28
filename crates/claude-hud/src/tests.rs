@@ -3755,6 +3755,38 @@ fn a_new_project_is_made_and_stays_in_the_list() {
 }
 
 #[test]
+fn a_choice_does_not_undo_what_was_changed_elsewhere_meanwhile() {
+    let (dir, [one]) = folders(["one"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let skills = |all: &[(&str, bool)]| all.iter().map(|(name, on)| ((*name).to_owned(), *on)).collect();
+    let was = Choices { skills: skills(&[("loop", false), ("run", true)]), ..Choices::default() };
+    store.keep_project(&one, &was).unwrap();
+    // Somebody names the game of the project in the file, and turns a skill off.
+    let mut other = was.clone();
+    other.checks.turns_also = "host".into();
+    other.skills.insert("docx".into(), false);
+    store.keep_project(&one, &other).unwrap();
+    // The app, which read it before that, changes something else.
+    let mut now = was.clone();
+    now.model = Some("small".into());
+    now.checks.turns = Some(true);
+    now.skills = skills(&[("loop", true)]);
+    let all = store.change_project(&one, &was, &now).unwrap();
+    assert_eq!(all, store.project(&one));
+    assert_eq!((all.model.as_deref(), all.checks.turns), (Some("small"), Some(true)));
+    assert_eq!(all.checks.turns_also, "host");
+    assert_eq!(all.skills, skills(&[("loop", true), ("docx", false)]));
+    // The same field: what was chosen last counts, also if that is nothing.
+    let mut none = all.clone();
+    none.checks.turns_also.clear();
+    assert_eq!(store.change_project(&one, &all, &none).unwrap(), none);
+
+    assert_eq!(store.change_defaults(&was, &now).unwrap(), now, "there are none yet");
+    store.keep_defaults(&other).unwrap();
+    assert_eq!(store.change_defaults(&was, &now).unwrap().checks.turns_also, "host");
+}
+
+#[test]
 fn rules_add_up_and_a_dropped_one_is_noticed() {
     let mut mine = Rules::default();
     mine.set("Edit", Some(Kind::Allow));

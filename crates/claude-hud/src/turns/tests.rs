@@ -619,16 +619,28 @@ fn a_command_that_many_projects_have_is_only_that_of_one_that_just_started_somet
     let now = 10_000_000;
     let state = json!({"projects": {A: {"also": "host, cargo test"}, B: {"also": ""}}, "history": [[A, now - 5000], [B, now - 100]]});
     let is = |name: &str, line: &str, born: u64| {
-        busy(&state, &[Program { pid: 1, name: name.into(), line: line.into(), born, folder: None }], now, 0)
-            .into_keys()
-            .next()
+        busy(
+            &state,
+            &[Program { pid: 1, name: name.into(), line: line.into(), born, folder: None, file: None }],
+            now,
+            0,
+        )
+        .into_keys()
+        .next()
     };
     assert_eq!(is("host.exe", "target\\debug\\host.exe", now - 50).as_deref(), Some(A), "nobody else has that");
     assert_eq!(is("cargo.exe", "cargo.exe test", now - 50), None, "that of another project, which does not take part");
     assert_eq!(is("cargo.exe", "cargo.exe test", now - 4990).as_deref(), Some(A));
     // The folder it runs in tells it for certain, whoever started something before.
     let runs_in = |name: &str, folder: &str, born: u64| {
-        let p = Program { pid: 1, name: name.into(), line: format!("{name} test"), born, folder: Some(folder.into()) };
+        let p = Program {
+            pid: 1,
+            name: name.into(),
+            line: format!("{name} test"),
+            born,
+            folder: Some(folder.into()),
+            file: None,
+        };
         busy(&state, &[p], now, 0).into_keys().next()
     };
     assert_eq!(runs_in("cargo.exe", "C:\\One\\Game\\", now - 50).as_deref(), Some(A));
@@ -638,7 +650,14 @@ fn a_command_that_many_projects_have_is_only_that_of_one_that_just_started_somet
     assert_eq!(runs_in("host.exe", "D:\\else", now - 50).as_deref(), Some(A), "nobody else has that");
     let kind = |name: &str| {
         let line = format!("{name} test");
-        let p = Program { pid: 1, name: name.into(), line, born: now - 50, folder: Some("C:\\One\\Game".into()) };
+        let p = Program {
+            pid: 1,
+            name: name.into(),
+            line,
+            born: now - 50,
+            folder: Some("C:\\One\\Game".into()),
+            file: None,
+        };
         busy(&state, &[p], now, 0)[A].kind
     };
     assert_eq!((kind("host.exe"), kind("cargo.exe")), (Kind::Play, Kind::Auto), "nobody plays with a tool");
@@ -650,7 +669,7 @@ fn programs_belong_to_a_project() {
     let state = json!({"projects": {A: {"also": "Dedicated"}, B: {"also": ""}, "c:\\one": {"also": ""}}, "also": "cargo build",
         "started": {A: {"at": 1, "what": "check.ps1"}}, "history": [[A, now - 5000], [B, now - 100]]});
     let seen = |name: &str, line: &str, born: u64, untouched: u64| {
-        let all = [Program { pid: 1, name: name.into(), line: line.into(), born, folder: None }];
+        let all = [Program { pid: 1, name: name.into(), line: line.into(), born, folder: None, file: None }];
         busy(&state, &all, now, untouched).into_keys().next()
     };
     let is = |name: &str, line: &str| seen(name, line, now - 50, 0);
@@ -685,4 +704,54 @@ fn the_running_programs_are_read_with_their_commands() {
     let _ = child.wait();
     let ours = all.iter().find(|p| p.line.contains("unmistakable")).expect("with its command");
     assert!(seconds().abs_diff(ours.born) < 30, "{ours:?}");
+}
+
+#[test]
+fn a_game_that_nobody_named_holds_the_turn_of_its_project() {
+    let t = 10_000_000;
+    let s = &mut json!({"projects": {A: {"also": ""}, B: {"also": "-helper"}}});
+    let runs = |name: &str, file: &str, born: u64| Program {
+        pid: 1,
+        name: name.into(),
+        line: name.into(),
+        born,
+        folder: None,
+        file: Some(file.into()),
+    };
+    let game = |born: u64| [runs("orbit.exe", "C:\\One\\Game\\target\\debug\\orbit.exe", born)];
+    let whose = |s: &Value, all: &[Program], now: u64| busy(s, all, now, 0).into_iter().next().map(|b| (b.0, b.1.kind));
+    assert_eq!(whose(s, &game(t), t), None, "it did not have the turn");
+    // It waited to open a game, and got the turn.
+    grant(s, A, &json!({"kind": "Play-Test"}), t);
+    let play = Some((A.to_owned(), Kind::Play));
+    assert_eq!(whose(s, &game(t - 60), t + 10), None, "open since before");
+    assert_eq!(whose(s, &game(t + 9), t + 10), play);
+    let is = |name: &str, file: &str| whose(s, &[runs(name, file, t + 9)], t + 10);
+    assert_eq!(is("orbit.exe", "C:\\Two\\Game\\orbit.exe"), None, "of a project without the turn");
+    assert_eq!(is("orbit.exe", "C:\\One\\Game2\\orbit.exe"), None);
+    assert_eq!(is("python.exe", "C:\\One\\Game\\.venv\\Scripts\\python.exe"), None);
+    assert_eq!(is("lld.exe", "C:\\One\\Game\\.venv\\Lib\\lld.exe"), None, "a tool it brings along");
+    assert_eq!(is("build_script_build.exe", "C:\\One\\Game\\target\\debug\\build_script_build.exe"), None);
+    let test = is("swap-1.exe", "C:\\One\\Game\\target\\debug\\deps\\swap-1.exe");
+    assert_eq!(test, Some((A.to_owned(), Kind::Auto)), "nobody plays with a test");
+    let mut soon = s.clone();
+    let seen = busy(&soon, &game(t + 9), t + 10, 0);
+    assert!(!turn(&mut soon, B, t + 10, seen) && granted(&soon).next().is_none(), "it has used its turn");
+    assert!(!turn(&mut soon, B, t + 20, at_work(&[])) && turn(&mut soon, B, t + 40, at_work(&[])), "closed soon");
+    // It stays open far longer than the turn is kept for one who starts nothing: nobody passes it.
+    let looks = |s: &mut Value, now: u64| {
+        let busy = busy(s, &game(t + 9), now, 0);
+        turn(s, B, now, busy)
+    };
+    assert!((1..200).all(|n| !looks(s, t + n * 10)), "half an hour");
+    // Closed and opened again in the same turn.
+    let now = t + 2100;
+    assert_eq!(whose(s, &game(now), now), play);
+    assert!(!turn(s, B, now, at_work(&[])) && turn(s, B, now + QUIET, at_work(&[])), "closed: the next one");
+    // Never counts, says the owner.
+    let helper = [runs("helper.exe", "C:\\Two\\Game\\helper.exe", now + 20)];
+    assert_eq!(whose(s, &helper, now + 21), None);
+    assert!(whose(s, &[runs("game.exe", "C:\\Two\\Game\\game.exe", now + 20)], now + 21).is_some());
+    grant(s, C, &json!({"kind": "Compile"}), now);
+    assert!(s["opened"][C].is_null(), "a build opens no game");
 }

@@ -21,7 +21,7 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Threading::{
     GetProcessId, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-    PROCESS_TERMINATE, PROCESS_VM_READ, TerminateProcess, WaitForSingleObject,
+    PROCESS_TERMINATE, PROCESS_VM_READ, QueryFullProcessImageNameW, TerminateProcess, WaitForSingleObject,
 };
 
 /// From 1601, where Windows counts from, to 1970, in seconds.
@@ -138,6 +138,8 @@ pub struct Program {
     pub born: u64,
     /// The folder it runs in, if somebody asked for it with [`folder_of`].
     pub folder: Option<String>,
+    /// Its file with the whole path, if somebody asked for it with [`file_of`].
+    pub file: Option<String>,
 }
 
 /// The programs with a name that is wanted.
@@ -151,7 +153,7 @@ pub fn programs(wanted: impl Fn(&str) -> bool) -> Vec<Program> {
         let born = process.as_ref().and_then(|p| created(p.0)).unwrap_or_default();
         let line = process.and_then(|p| command_line(p.0)).unwrap_or_default();
         let born = (born / 10_000_000).saturating_sub(EPOCH);
-        Some(Program { pid: e.th32ProcessID, name, line, born, folder: None })
+        Some(Program { pid: e.th32ProcessID, name, line, born, folder: None, file: None })
     });
     all.collect()
 }
@@ -229,6 +231,16 @@ fn command_line(process: HANDLE) -> Option<String> {
         buffer = vec![0; needed as usize / 8 + 64];
     }
     None
+}
+
+/// The file of a program, with its whole path. `None`: Windows does not tell it, or it is gone.
+pub fn file_of(pid: u32) -> Option<String> {
+    let process = Process::look(pid)?;
+    let mut text = [0_u16; 2048];
+    let mut length = text.len() as u32;
+    // SAFETY: there is room for `length` letters; the call writes how many it used.
+    let ok = unsafe { QueryFullProcessImageNameW(process.0, 0, text.as_mut_ptr(), &mut length) } != 0;
+    ok.then(|| String::from_utf16_lossy(&text[..length as usize]))
 }
 
 /// The folder a program runs in. Windows has no question for that: it stands in the program's own memory, at the same place in every
@@ -415,6 +427,8 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         };
+        let file = file_of(child.id()).unwrap_or_default().to_lowercase();
+        assert!(file.contains(":\\") && file.ends_with("\\cmd.exe"), "{file}");
         end(&[child.id()], |_, _| false);
         let _ = child.wait();
         let same = |p: &std::path::Path| std::fs::canonicalize(p).unwrap();

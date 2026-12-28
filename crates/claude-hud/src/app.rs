@@ -2544,13 +2544,15 @@ impl App {
     /// New settings for this project. They count at once, also in conversations that are open.
     pub fn choose(&mut self, mine: Choices) {
         let was = self.wants();
+        let kept = self.start.store.change_project(&self.start.cwd, &self.mine, &mine);
+        let mine = kept.unwrap_or_else(|e| {
+            self.chat.note(format!("The settings of this project could not be saved: {e}"), true);
+            mine
+        });
         if mine.model != self.mine.model {
             self.start.model = None;
         }
         self.mine = mine;
-        if let Err(e) = self.start.store.keep_project(&self.start.cwd, &self.mine) {
-            self.chat.note(format!("The settings of this project could not be saved: {e}"), true);
-        }
         self.apply(&was);
     }
 

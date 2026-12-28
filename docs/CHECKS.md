@@ -21,6 +21,9 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - **Other tools** are named in the settings, "Tests and builds": scripts, programs or the beginning of a command (`cargo build`,
   `run-tests.ps1`, `MyGame*`). With a minus before it: never counts. A program named in a project's own settings is that project's; one of a command that many have
   (`cargo test`) only if its command names the project's folder or it runs in it (`folder_of`); if that can't be read, if that project started something in the 10 minutes before. A batch file that runs a named program counts too.
+- **A game nobody named** (`turns::opened`): a program whose file lies in the folder of a project counts if it was started since that project got the turn by waiting for a
+  test or a game (`opened` in `turns.json`, 5 minutes, longer while it is at work). Not shells, tools such as Python, what a project brings along (`.venv`, `node_modules`) and build scripts; a minus
+  before its name leaves it out. Opened without a turn it is not noticed: to have it held back it must be named, as above.
 - **Also with `window_open`**, the tool for programs on the hidden desktop (`turns::given`): what it opens is looked at like a command. In conversations whose keeper is new.
 - **Whose program it is:** by the folder in its command, then by who names it, then by the folder it runs in, then by who started something in the 10 minutes before.
   If nobody fits, all projects wait for it.

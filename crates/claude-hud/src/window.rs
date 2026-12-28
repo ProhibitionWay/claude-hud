@@ -2477,8 +2477,12 @@ impl Window {
             None => {}
         }
         if self.shared.defaults != before.defaults {
+            let kept = self.base.store.change_defaults(&before.defaults, &self.shared.defaults);
+            self.not_kept = kept.as_ref().err().map(|e| e.to_string());
+            if let Ok(all) = kept {
+                self.shared.defaults = all;
+            }
             self.base.defaults.clone_from(&self.shared.defaults);
-            self.not_kept = self.base.store.keep_defaults(&self.base.defaults).err().map(|e| e.to_string());
         }
         if self.shared != before {
             let shared = self.shared.clone();

@@ -11,6 +11,9 @@ stands below the list and in Settings, Conversations; the switch there ends list
 **Also: the skills advice** ("Ask Claude which to keep on") never says "Turn off" for a skill that lies in the project itself, or that was already used in it. The app looks both up in the project's
 `.claude` folder and in Claude's saved conversations, only reading and without tokens. In 25 tries with five projects Haiku alone had advised against 2 of 13 skills that had been used.
 
+**Also: a Play-Test without the owner is closed and waits** (Settings, LIVE QUEUE, "Close a Play-Test without you"). **Never at first, so nothing changes unless your owner sets the minutes.** After so many
+without mouse or keyboard, Claude is told to close the game it opened, stop and wait, and is told again when the owner is back: two short messages of tokens. How it works: `docs/CHECKS.md`, "One test at a time".
+
 ## 2026-12-27: Claude can check each new version, and a result from a project never leaves unread (v0.79.0)
 
 Asked for by OmicronVega, so that neither side has to trust a release blindly. No new package.

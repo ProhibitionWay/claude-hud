@@ -48,6 +48,10 @@ pub const WAITING: &str = "Waiting for the turn";
 pub const MEANWHILE: &str = "Waiting for the turn, other work meanwhile";
 /// The limit for a test is told again after so long: a conversation forgets.
 const TOLD: u64 = 2 * 3600;
+/// So long before a Play-Test is to be closed because nobody is there, the owner is asked on the screen.
+const STILL: u64 = 60;
+/// So long after it was told to close a Play-Test, a conversation may still be at it.
+const CLOSES: u64 = 180;
 type Within = (Option<String>, Option<String>, Option<String>);
 /// The tool that opens a program on the hidden desktop: a test can be started with it too.
 pub const OPENS: &str = "mcp__hud__window_open";
@@ -893,6 +897,12 @@ fn rank(q: &Value, live: &Live) -> i64 {
     if play { 10 + project } else { project }
 }
 
+/// What the owner chose, and whether they are there now.
+fn live_now(store: &Store) -> Live {
+    let live = store.live();
+    Live { absent: live.gone(clock::untouched().as_secs()), ..live }
+}
+
 /// The project wants to start something. `None`: it may. Else who is in the way.
 fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy: Busy, live: &Live) -> Option<String> {
     tidy(state, &mut busy, now, live);
@@ -908,10 +918,11 @@ fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy:
     let goes_on = busy.contains_key(project);
     let since = state["turns"][project].as_u64().filter(|_| goes_on);
     let queue = state["queue"].as_array_mut()?;
-    let first = queue.first().and_then(|q| q["project"].as_str()).filter(|p| *p != project).map(str::to_owned);
+    let first = queue.iter().find(|q| !live.held(Kind::of(q)));
+    let first = first.and_then(|q| q["project"].as_str()).filter(|p| *p != project).map(str::to_owned);
     let waits = queue.iter().any(|q| q["project"] != project);
     let over = live.longest > 0 && waits && since.is_some_and(|s| now >= s + live.longest * 60);
-    if !over && fits && (kept || goes_on || room && first.is_none()) {
+    if !over && !live.held(kind) && fits && (kept || goes_on || room && first.is_none()) {
         queue.retain(|q| q["project"] != project);
         if let Some(stopped) = state["stopped"].as_object_mut() {
             stopped.remove(project);
@@ -948,6 +959,12 @@ fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy:
             let behind = queue.iter().rposition(|q| over || rank(q, live) >= rank(&new, live));
             queue.insert(behind.map_or(0, |i| i + 1), new);
         }
+    }
+    if live.held(kind) {
+        return Some(format!(
+            "nobody has touched the mouse or the keyboard for {} minutes, so nobody is there to play",
+            live.away
+        ));
     }
     if over {
         let long = live.longest;
@@ -987,9 +1004,15 @@ fn turn(state: &mut Value, project: &str, now: u64, mut busy: Busy, live: &Live)
     });
     (queue[at]["seen"], queue[at]["waits"]) = (now.into(), true.into());
     // The first one goes first, also if there is room only for one behind it: else one that tests alone would never get its turn.
-    let first = queue[0]["project"].as_str().unwrap_or_default().to_owned();
+    // One that needs the owner, who is not there, is passed over and keeps its place.
+    let held = live.held(Kind::of(&queue[at]));
+    let first = queue.iter().find(|q| !live.held(Kind::of(q)));
+    let first = first.and_then(|q| q["project"].as_str()).unwrap_or_default().to_owned();
     // The owner said that it is to start now.
     let chosen = granted(state).any(|p| p == project);
+    if held && !chosen {
+        return false;
+    }
     let next = if chosen { project } else { &first };
     if !room(state, &busy, next, &heavy_now(state, &busy, live, (next, waits_for(state, next)))) {
         state["quiet"] = Value::Null;
@@ -1002,7 +1025,7 @@ fn turn(state: &mut Value, project: &str, now: u64, mut busy: Busy, live: &Live)
         |p: &str| state["queue"].as_array().into_iter().flatten().any(|q| q["project"] == p && q["waits"] == true);
     let mut had = state["turns"].as_object().into_iter().flatten().filter(|t| !busy.contains_key(t.0)).peekable();
     let done = had.peek().is_some() && had.all(|t| waiting(t.0));
-    if !chosen && (at > 0 || !done && now < quiet + QUIET) {
+    if !chosen && (first != project || !done && now < quiet + QUIET) {
         return false;
     }
     let one = state["queue"].as_array_mut().map(|q| q.remove(at)).unwrap_or_default();
@@ -1350,7 +1373,7 @@ fn names(store: &Store, state: &Value, projects: &[String]) -> Vec<String> {
 
 /// Who is at work and who waits, for the screen. Takes a moment: not while drawing.
 pub fn look(store: &Store) -> Queue {
-    let live = store.live();
+    let live = live_now(store);
     let found = with(store, |state| {
         let busy = running(state, &live);
         let mut found = queue(state, busy, seconds(), &live);
@@ -1384,6 +1407,8 @@ pub struct Start {
     pub wait: Option<String>,
     /// It could start, but usually takes longer than the owner wants: held back once, with this.
     pub long: Option<String>,
+    /// A Play-Test, and nobody is there: held back, with this.
+    pub away: Option<String>,
     /// What Claude is told besides.
     pub note: Option<String>,
 }
@@ -1400,6 +1425,9 @@ pub fn limit_rule(minutes: u64) -> String {
 /// What the check answers to a command that starts something: whether it is held back, and the words for Claude.
 pub fn answer(store: &Store, project: &Path, tool: &str, start: &Start) -> Option<(bool, String)> {
     let note = start.note.as_ref();
+    if let Some(away) = &start.away {
+        return Some((true, away.clone()));
+    }
     if let Some(why) = &start.wait {
         let more = note.map(|n| format!("\n{n}")).unwrap_or_default();
         return Some((true, refusal(store, project, (tool, start.kind), why) + &more));
@@ -1450,20 +1478,152 @@ fn asks_within(state: &mut Value, project: &str, what: (&str, Kind), now: u64, b
     }
 }
 
-/// Claude is about to run this. `None`: it starts nothing that counts. `also`: of this project, then with the defaults.
-pub fn before(store: &Store, project: &Path, command: &str, folder: &Path, also: (&str, &str)) -> Option<Start> {
+/// Claude is about to run this. `None`: it starts nothing that counts. `also`: of this project, then with the defaults. `session`: its
+/// conversation, if it runs in this app, which can tell it when the owner is back.
+pub fn before(
+    store: &Store,
+    project: &Path,
+    command: &str,
+    folder: &Path,
+    also: (&str, &str),
+    session: Option<&str>,
+) -> Option<Start> {
     let (what, kind) = starts(command, folder, &Also::read(&format!("{},{}", also.0, also.1)))?;
-    let live = store.live();
+    let live = live_now(store);
     if live.free(kind) {
         return None;
     }
     let asked = with(store, |state| {
         let key = knows(state, project, also);
+        let mut kind = kind;
+        if let Some(session) = session.filter(|_| kind == Kind::Play) {
+            match put_off(state, &key, &what, session, &live) {
+                Ok(needs_nobody) if needs_nobody => kind = Kind::Auto,
+                Ok(_) => {}
+                Err(away) => return (kind, Some(away), Within::default()),
+            }
+        }
         let busy = running(state, &live);
-        asks_within(state, &key, (&what, kind), seconds(), busy, &live)
+        (kind, None, asks_within(state, &key, (&what, kind), seconds(), busy, &live))
     });
-    let (wait, long, note) = asked.unwrap_or_default();
-    Some(Start { what, kind, wait, long, note })
+    let (kind, away, (wait, long, note)) = asked.unwrap_or((kind, None, Within::default()));
+    Some(Start { what, kind, wait, long, away, note })
+}
+
+fn set(state: &mut Value, list: &str, project: &str, new: Value) {
+    if !state[list].is_object() {
+        state[list] = json!({});
+    }
+    state[list][project] = new;
+}
+
+/// A conversation wants to start a Play-Test. `Err`: nobody is there, with what it is told. The same command again means that it
+/// needs nobody (`Ok(true)`): only Claude knows that, and an automatic test must not wait for the owner all night.
+fn put_off(state: &mut Value, project: &str, what: &str, session: &str, live: &Live) -> Result<bool, String> {
+    set(state, "player", project, session.into());
+    if !live.absent {
+        return Ok(false);
+    }
+    let last = &state["absent"][project];
+    if last["alone"] == what || last["refused"] == what {
+        set(state, "absent", project, json!({"alone": what}));
+        return Ok(true);
+    }
+    set(state, "absent", project, json!({"refused": what, "what": what, "session": session}));
+    Err(format!(
+        "[Taking turns] Not started: nobody has touched the mouse or the keyboard for {} minutes, so the user is not there for a Play-Test, and \
+         an open game would hold up all other projects. Don't open it another way, don't run the command that waits for the turn, and don't look \
+         again and again: Claude HUD tells you here as soon as the user is back. Until then just stop and wait: end your turn with one line about \
+         what is to be tried. Only if this is an automatic test that needs nobody at the PC: run exactly the same command again, it is not held \
+         back for this a second time.",
+        live.away
+    ))
+}
+
+/// What a conversation is to be told because the owner went away from a Play-Test, or is back.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Word {
+    pub project: String,
+    /// Empty: not known.
+    pub session: String,
+    pub text: String,
+}
+
+/// The Play-Tests of now, what to tell their conversations, and the projects for which the owner is asked whether they are still there.
+#[derive(Debug, Default)]
+pub struct Seen {
+    pub plays: Vec<Row>,
+    pub words: Vec<Word>,
+    pub still: Vec<String>,
+}
+
+/// One look at the Play-Tests. Takes a moment. `signs`: they are wanted also if nobody is to be told to close one.
+pub fn seen(store: &Store, signs: bool) -> Seen {
+    let live = store.live();
+    if !signs && live.away == 0 {
+        return Seen::default();
+    }
+    let plays = plays(store);
+    if live.away == 0 {
+        return Seen { plays, ..Seen::default() };
+    }
+    let untouched = clock::untouched().as_secs();
+    let found = with(store, |state| presence(state, &plays, seconds(), untouched, &live));
+    let (words, still) = found.unwrap_or_default();
+    Seen { plays, words, still }
+}
+
+fn presence(state: &mut Value, plays: &[Row], now: u64, untouched: u64, live: &Live) -> (Vec<Word>, Vec<String>) {
+    let (mut words, mut still) = (Vec::new(), Vec::new());
+    let since = |project: &str| plays.iter().find(|r| r.project == project).and_then(|r| r.since);
+    if !live.gone(untouched)
+        && let Some(all) = state["absent"].as_object_mut().map(std::mem::take)
+    {
+        for (project, v) in all.into_iter().filter(|(_, v)| v["session"].is_string()) {
+            // It goes on: Claude had a reason. Told only just now, it may still be closing it, and waits for this word.
+            let runs = v["since"].as_u64().is_some_and(|s| since(&project) == Some(s));
+            if runs && now >= v["told"].as_u64().unwrap_or(0) + CLOSES {
+                continue;
+            }
+            let said = format!(
+                "[Claude HUD] The user is back at the PC. The Play-Test that was put off ({}) can be opened again, if it is still needed; it takes \
+                 its turn as usual. If it is still open, leave it open. Leave it if this conversation has nothing to do with it.",
+                text(&v["what"])
+            );
+            words.push(Word { session: text(&v["session"]), project, text: said });
+        }
+    }
+    let limit = live.away * 60;
+    for r in plays {
+        let Some(since) = r.since else { continue };
+        // From its start on the owner has the whole time to come.
+        let alone = untouched.min(now.saturating_sub(since));
+        let known = &state["absent"][&r.project];
+        if known["since"] == since || known["alone"] == r.what.as_str() {
+            continue;
+        }
+        if live.gone(alone) {
+            let session = text(&state["player"][&r.project]);
+            set(state, "absent", &r.project, json!({"since": since, "told": now, "what": r.what, "session": session}));
+            let said = format!(
+                "[Claude HUD] Nobody has touched the mouse or the keyboard for {} minutes while the Play-Test of this project is open ({}): the user \
+                 is not there to play, and it holds up the tests of all other projects. The user wants you to stop it and wait: (1) If this \
+                 conversation did not open it, or it is an automatic test that needs nobody, leave it alone and say so in one line. (2) Else save \
+                 what has to be saved, close what you opened for it and nothing else, and put back what you changed only for its time. (3) Don't \
+                 open it again and don't wait in the queue. End your turn with one line about what is still to be tried. Claude HUD tells you here \
+                 as soon as the user is back. Nothing was tried or approved by this silence.",
+                live.away, r.what
+            );
+            words.push(Word { project: r.project.clone(), session, text: said });
+        } else if alone >= limit.saturating_sub(STILL.min(limit / 2)) && live.away > 0 {
+            still.push(r.project.clone());
+        }
+    }
+    (words, still)
+}
+
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_owned()
 }
 
 /// What Claude is told when it has to wait.
@@ -1499,7 +1659,7 @@ pub fn hook(home: PathBuf, project: &Path, given: &Value) -> Option<Value> {
     let (line, folder) = self::given(given, project)?;
     let tool = given["tool_name"].as_str().unwrap_or("Bash");
     let note = stopped(&store, project, tool, given["session_id"].as_str().unwrap_or_default());
-    let start = before(&store, project, &line, &folder, (&own.turns_also, &defaults.turns_also));
+    let start = before(&store, project, &line, &folder, (&own.turns_also, &defaults.turns_also), None);
     let (held, why) = joined(note, start.and_then(|s| answer(&store, project, tool, &s)))?;
     if !held {
         return Some(json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": why}}));
@@ -1531,7 +1691,7 @@ pub fn wait(home: PathBuf, project: &Path, what: &str) -> String {
     // Nobody is there: no need to wait for a gap.
     let none_there = with(&store, |state| {
         let key = knows(state, project, also);
-        let live = store.live();
+        let live = live_now(&store);
         let busy = running(state, &live);
         let mut kind = Kind::named(what);
         if kind == Kind::Compile && waits_for(state, &key) == Kind::Package {
@@ -1563,7 +1723,7 @@ pub fn wait(home: PathBuf, project: &Path, what: &str) -> String {
         let mine = with(&store, |state| {
             let key = knows(state, project, also);
             // It may have been chosen since.
-            let live = store.live();
+            let live = live_now(&store);
             if let_go(state, &key, &live) {
                 return true;
             }

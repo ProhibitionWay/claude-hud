@@ -60,6 +60,10 @@ pub struct Live {
     pub longest: u64,
     /// How many minutes a test may take, as Claude is told. 0: no limit.
     pub test: u64,
+    /// After so many minutes without the mouse or the keyboard nobody is there to play. 0: that is not looked at.
+    pub away: u64,
+    /// Nobody is there now, by `away`. Not kept.
+    pub absent: bool,
     /// 1 comes before the others, -1 after them. By `window::plain`.
     pub ranks: BTreeMap<String, i64>,
 }
@@ -84,6 +88,8 @@ impl Live {
             heavy: heavy.filter_map(|p| p.as_str().map(str::to_owned)).collect(),
             longest: v["longest"].as_u64().unwrap_or(0),
             test: v["test"].as_u64().unwrap_or(0),
+            away: v["away"].as_u64().unwrap_or(0),
+            absent: false,
             ranks: ranks.filter_map(|(p, r)| Some((p.clone(), r.as_i64()?))).collect(),
         }
     }
@@ -91,7 +97,7 @@ impl Live {
     pub fn written(&self) -> Value {
         json!({"hidden": self.hidden, "empty": self.empty, "times": self.times.told().0, "play_first": self.play_first,
             "free_builds": !self.builds, "free_packages": self.free_packages, "light_packages": self.light_packages, "work": self.work,
-            "same": self.same, "heavy": self.heavy, "longest": self.longest, "test": self.test, "ranks": self.ranks})
+            "same": self.same, "heavy": self.heavy, "longest": self.longest, "test": self.test, "away": self.away, "ranks": self.ranks})
     }
 
     pub fn give(&mut self, project: &str, rank: i64) {
@@ -103,6 +109,16 @@ impl Live {
 
     pub fn at_once(&self) -> usize {
         self.same.max(1) as usize
+    }
+
+    /// Whether nobody is there to play after so many seconds without the mouse or the keyboard.
+    pub fn gone(&self, untouched: u64) -> bool {
+        self.away > 0 && untouched >= self.away * 60
+    }
+
+    /// It needs the owner, who is not there: it does not start, and holds up nobody.
+    pub fn held(&self, kind: Kind) -> bool {
+        self.absent && kind == Kind::Play
     }
 
     /// Takes no turn.
@@ -184,7 +200,12 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
         choose(ui, "Longest turn", about, &mut live.longest, &steps, |n| n.to_string());
         let about = "Claude is told that a test may take so many minutes, and to break longer ones into parts. One that usually takes longer \
                      is held back once, with that request. Nothing that runs is cut off. For Auto-Tests, not for Play-Tests or builds";
-        minutes(ui, "Longest test", about, &mut live.test);
+        minutes(ui, "Longest test", (about, "No limit"), &mut live.test);
+        let about = "If nobody has touched the mouse or the keyboard for so many minutes while a Play-Test runs, its Claude is told to close it, \
+                     stop and wait, and is told again when you are back. A minute before, a notice asks whether you are still there: a \
+                     controller does not count for Windows. Until you are back no Play-Test starts, and one that waits holds up nobody. \
+                     Costs the two short messages";
+        minutes(ui, "Close a Play-Test without you", (about, "Never"), &mut live.away);
     });
     grid(ui, "Builds", &mut |ui| {
         let about = "Off: a normal build for development (Compile) starts at once, also beside a test or another build, and is not in the \
@@ -238,20 +259,22 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
 }
 
 /// One line with a number to type or to drag.
-fn minutes(ui: &mut Ui, name: &str, about: &str, value: &mut u64) {
+/// `about`: the text under the mouse, and what stands there for 0.
+fn minutes(ui: &mut Ui, name: &str, (about, none): (&str, &'static str), value: &mut u64) {
     let label = ui.label(settings::name(ui, name)).on_hover_text(about);
     let number = egui::DragValue::new(value).range(0..=600).speed(0.2).update_while_editing(false);
-    let shown = number
-        .custom_formatter(|n, _| if n < 1.0 { "No limit".into() } else { format!("{n:.0} min") })
-        .custom_parser(|t| {
+    let shown =
+        number.custom_formatter(|n, _| if n < 1.0 { none.into() } else { format!("{n:.0} min") }).custom_parser(|t| {
             let digits: String = t.trim().chars().take_while(char::is_ascii_digit).collect();
             if digits.is_empty() {
-                t.trim().to_lowercase().starts_with("no").then_some(0.0)
+                t.trim().to_lowercase().starts_with(['n', 'N']).then_some(0.0)
             } else {
                 digits.parse().ok()
             }
         });
-    ui.add(shown).labelled_by(label.id).on_hover_text("Click to type the minutes, or drag. 0: no limit");
+    ui.add(shown)
+        .labelled_by(label.id)
+        .on_hover_text(format!("Click to type the minutes, or drag. 0: {}", none.to_lowercase()));
     ui.end_row();
 }
 

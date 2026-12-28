@@ -409,7 +409,7 @@ fn builds_can_be_left_out() {
     // As the hook asks it.
     let dir = tempfile::tempdir().unwrap();
     let store = Store(Some(dir.path().to_owned()));
-    let start = |command: &str| before(&store, dir.path(), command, dir.path(), ("cargo build, cargo test", ""));
+    let start = |command: &str| before(&store, dir.path(), command, dir.path(), ("cargo build, cargo test", ""), None);
     store.keep_live(&EVERY).unwrap();
     assert!(start("cargo build --release").is_some());
     store.keep_live(&live).unwrap();
@@ -863,7 +863,7 @@ fn a_packaged_build_waits_for_its_turn_and_runs_alone() {
 fn as_the_hook_asks_a_packaged_build_takes_a_turn_and_a_normal_one_does_not() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store(Some(dir.path().to_owned()));
-    let start = |command: &str| before(&store, dir.path(), command, dir.path(), ("", "")).map(|s| s.kind);
+    let start = |command: &str| before(&store, dir.path(), command, dir.path(), ("", ""), None).map(|s| s.kind);
     let (build, pack) = ("& C:\\UE\\Build.bat Game Win64 Shipping", "& C:\\UE\\RunUAT.bat BuildCookRun -cook");
     assert_eq!((start(build), start(pack)), (None, Some(Kind::Package)));
     store.keep_live(&Live { builds: true, free_packages: true, ..Live::default() }).unwrap();
@@ -878,4 +878,99 @@ fn real_scripts() {
         let kind = script_starts(Path::new(file), &Also::default(), 0, &mut HashSet::new());
         println!("{:<10} {file}", kind.map_or("-", Kind::name));
     }
+}
+
+fn play(project: &str, since: u64) -> Row {
+    Row { project: project.into(), what: "try".into(), kind: Some(Kind::Play), since: Some(since), ..Row::default() }
+}
+
+#[test]
+fn without_the_owner_a_play_test_waits_and_holds_up_nobody() {
+    let present = Live { away: 10, ..Live::default() };
+    let away = Live { absent: true, ..present.clone() };
+    assert!(present.gone(600) && !present.gone(599) && !Live::default().gone(u64::MAX));
+    let mut state = json!({});
+    let none = Busy::new;
+    assert!(
+        ask(&mut state, "a", ("try", Kind::Play), 1000, none(), &away).unwrap().contains("nobody is there to play")
+    );
+    assert_eq!(ask(&mut state, "b", ("tests", Kind::Auto), 1001, none(), &away), None, "it is passed over");
+    // Both wait for a third one: the test goes, the game keeps its place.
+    let mut state = json!({});
+    ask(&mut state, "c", ("tests", Kind::Auto), 1000, none(), &present);
+    ask(&mut state, "a", ("try", Kind::Play), 1001, at_work(&["c"]), &present).unwrap();
+    ask(&mut state, "b", ("tests", Kind::Auto), 1002, at_work(&["c"]), &present).unwrap();
+    for p in ["a", "b"] {
+        assert!(!super::turn(&mut state, p, 1300, at_work(&["c"]), &away));
+    }
+    let mut got = Vec::new();
+    for now in (1305..1340).step_by(5) {
+        for p in ["a", "b"] {
+            // The command that waits ends with its turn.
+            if !got.contains(&p) && super::turn(&mut state, p, now, none(), &away) {
+                got.push(p);
+            }
+        }
+    }
+    assert_eq!(got, ["b"]);
+    assert_eq!(state["queue"][0]["project"], "a");
+    // Back again it is its turn once the other one is done.
+    state["granted"] = json!({});
+    let got = (1700..1740).step_by(5).any(|now| {
+        state["queue"][0]["seen"] = now.into();
+        super::turn(&mut state, "a", now, none(), &present)
+    });
+    assert!(got);
+}
+
+#[test]
+fn a_play_test_is_put_off_once_unless_it_needs_nobody() {
+    let away = Live { away: 10, absent: true, ..Live::default() };
+    let present = Live { absent: false, ..away.clone() };
+    let mut state = json!({});
+    assert_eq!(put_off(&mut state, "a", "try", "s1", &present), Ok(false));
+    let told = put_off(&mut state, "a", "try", "s1", &away).unwrap_err();
+    assert!(told.contains("for 10 minutes") && told.contains("as soon as the user is back"));
+    // They come back: the conversation is told, once.
+    let (words, still) = presence(&mut state, &[], 2000, 3, &present);
+    assert_eq!((words.len(), words[0].session.as_str(), still.len()), (1, "s1", 0));
+    assert!(words[0].text.contains("is back") && words[0].text.contains("(try)"));
+    assert!(presence(&mut state, &[], 2005, 3, &present).0.is_empty());
+    // The same command again: automatic. It stays so until they are back, and nobody is told anything.
+    put_off(&mut state, "a", "try", "s1", &away).unwrap_err();
+    for _ in 0..3 {
+        assert_eq!(put_off(&mut state, "a", "try", "s1", &away), Ok(true));
+    }
+    assert!(put_off(&mut state, "a", "another", "s1", &away).is_err());
+    assert_eq!(put_off(&mut state, "a", "another", "s1", &away), Ok(true));
+    assert!(presence(&mut state, &[], 2010, 3, &present).0.is_empty());
+}
+
+#[test]
+fn an_open_play_test_is_closed_when_the_owner_has_gone() {
+    let live = Live { away: 10, ..Live::default() };
+    let mut state = json!({"player": {"a": "s1"}});
+    let rows = [play("a", 1000)];
+    let mut see = |rows: &[Row], now: u64, untouched: u64| presence(&mut state, rows, now, untouched, &live);
+    // Gone for long when it opens: from then on they have the whole time.
+    assert_eq!(see(&rows, 1500, 560), (vec![], vec![]));
+    assert_eq!(see(&rows, 1545, 5000), (vec![], vec!["a".to_owned()]), "asked a minute before");
+    assert_eq!(see(&rows, 1550, 2), (vec![], vec![]), "they moved the mouse");
+    let (words, still) = see(&rows, 1700, 600);
+    assert_eq!((words.len(), words[0].session.as_str(), still.len()), (1, "s1", 0));
+    assert!(words[0].text.contains("close what you opened"));
+    assert_eq!(see(&rows, 1705, 605), (vec![], vec![]), "once");
+    assert_eq!(see(&[], 1800, 700), (vec![], vec![]), "closed, and still nobody there");
+    assert_eq!(see(&[], 1900, 0).0.len(), 1, "back");
+    // One that Claude left open for a reason: no word about it.
+    let rows = [play("a", 3000)];
+    assert_eq!(see(&rows, 4000, 700).0.len(), 1);
+    assert_eq!(see(&rows, 4200, 0), (vec![], vec![]));
+    // Back while Claude is still closing it: it must not wait for a word that never comes.
+    assert_eq!(see(&rows, 5000, 700).0.len(), 1);
+    let (words, _) = see(&rows, 5030, 0);
+    assert!(words.len() == 1 && words[0].text.contains("still open, leave it open"));
+    // Switched off nothing of this happens.
+    let off = Live::default();
+    assert_eq!(presence(&mut state, &rows, 9000, 9000, &off), (vec![], vec![]));
 }

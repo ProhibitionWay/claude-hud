@@ -5049,6 +5049,78 @@ fn a_held_or_doubled_enter_does_not_hurry_what_it_just_queued() {
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 
+/// The owner went away from a Play-Test, or is back: the conversation that opened it hears it, and no other.
+#[test]
+fn the_conversation_of_a_play_test_is_told_that_the_owner_has_gone() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let mut w = window(Start { exe: answering(dir.path()), cwd: one.clone(), ..Start::default() });
+    w.run_steps(12);
+    let word = |w: &mut Harness<'static, Window>, session: &str, text: &str| {
+        let text = format!("[Claude HUD] {text}");
+        w.state_mut().tell_word(&crate::turns::Word {
+            project: crate::window::plain(&one),
+            session: session.into(),
+            text,
+        })
+    };
+    let heard = |c: &Chat, text: &str| {
+        c.items.iter().any(|i| match i {
+            Item::User { text: t, .. } | Item::Note { text: t, .. } => t.contains(text),
+            _ => false,
+        })
+    };
+    w.state_mut().say("first".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat).len() == 1);
+    w.state_mut().chat.session_id = Some("s1".into());
+
+    // A question to the owner would hold it up: it is closed.
+    let input =
+        json!({"questions":[{"question":"Does it look right?","header":"Look","multiSelect":false,"options":[]}]});
+    let ask = json!({"type":"control_request","request_id":"q","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":input}});
+    w.state_mut().event(Event::parse(&ask.to_string()));
+    assert_eq!(w.state().chat.asks.len(), 1);
+    assert!(word(&mut w, "s1", "Gone one."));
+    assert!(w.state().chat.asks.is_empty() && w.state().chat.busy);
+    wait(&mut w, |a| !a.chat.busy && heard(&a.chat, "Gone one."));
+
+    // Behind another conversation of the tab.
+    w.state_mut().say("slowly".into());
+    wait(&mut w, |a| a.chat.busy);
+    w.state_mut().new_chat();
+    w.state_mut().say("other".into());
+    wait(&mut w, |a| !a.chat.busy && a.parked.len() == 1);
+    assert!(word(&mut w, "s1", "Gone two."));
+    wait(&mut w, |a| !a.parked[0].chat.busy && heard(&a.parked[0].chat, "Gone two."));
+    assert!(!heard(&w.state().chat, "Gone two."));
+
+    // In a tab that is not on screen. Another project's tab is never told.
+    w.state_mut().open_folder(two);
+    w.run_steps(12);
+    assert!(word(&mut w, "s1", "Gone three."));
+    let told = |w: &Harness<'static, Window>| {
+        let a = w.state().pane.open[0].app.as_ref().unwrap();
+        a.parked.iter().any(|p| heard(&p.chat, "Gone three."))
+    };
+    let end = Instant::now() + Duration::from_secs(20);
+    while !told(&w) {
+        assert!(Instant::now() < end);
+        w.run_steps(1);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!heard(&w.state().chat, "Gone three."));
+
+    // Nearly used up it still gets through, used up not until the reset.
+    let now = crate::timed::now();
+    for (used, resets, goes) in [(1.0, now + 600, false), (0.97, now + 600, true), (1.0, now - 5, true)] {
+        let a = w.state_mut().pane.open[0].app.as_mut().unwrap();
+        let p = a.parked.iter_mut().find(|p| p.chat.session_id.as_deref() == Some("s1")).unwrap();
+        p.chat.limits = vec![Limit { name: "five_hour".into(), used, resets: Some(resets) }];
+        assert_eq!(word(&mut w, "s1", "Gone four."), goes, "{used} {resets}");
+    }
+    let elsewhere = crate::turns::Word { project: "c:\\nowhere".into(), session: "s1".into(), text: "x".into() };
+    assert!(!w.state_mut().tell_word(&elsewhere));
+}
+
 /// A keeper in this process, which ends once it holds nothing.
 fn keeper(name: &str) -> (claude_link::Host, std::thread::JoinHandle<()>) {
     let pipe = format!(r"\\.\pipe\claude-hud-test-{name}-{}", std::process::id());
@@ -10000,7 +10072,7 @@ fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
     w.key_press(egui::Key::Enter);
     w.run_steps(12);
     let live = store.live();
-    assert_eq!((live.test, live.at_once()), (10, 3), "{live:?}");
+    assert_eq!((live.test, live.at_once(), live.away), (10, 3, 0), "{live:?}");
     assert!(live.heavy.iter().eq(["c:\\b"]), "{live:?}");
     assert!(live.builds && live.light_packages && live.free_packages, "{live:?}");
     assert!(live.empty && !live.hidden && live.times == crate::live::Times::Wait, "{live:?}");

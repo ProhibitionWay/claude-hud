@@ -59,6 +59,12 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - **Longest test** (LIVE QUEUE, no limit at first; minutes, the same for all projects): Claude is told of it with a test it starts,
   every two hours at most, and when it has to wait. A test that usually takes longer is held back once, with the request to split it; the same
   command goes through after that. Nothing that runs is cut off. Not for Play-Tests and builds.
+- **Close a Play-Test without you** (LIVE QUEUE, never at first; minutes; `Live::away`, `turns::presence`, `turns::put_off`): asked for by OmicronVega, since a game left open holds up
+  all other projects. Nobody has touched the mouse or the keyboard for so long, and the Play-Test has been open for as long: the conversation that opened it is told to close it, put back what it
+  changed for it, stop and wait. The app ends nothing itself. A question it has open to the owner is closed. A minute before, a notice asks "Still there?" (if notices are on): Windows does not count a controller.
+  While nobody is there a Play-Test does not start, and one that waits keeps its place but holds up nobody. The same command a second time goes through as an Auto-Test: only Claude knows that a run needs nobody.
+  Once the owner is back the conversation is told so. Two short messages, nothing in between. A conversation that can't be reached (its tab closed, its usage limit used up for over 10 minutes)
+  leaves the game open. Refusing a start needs a conversation whose keeper is new; one outside the app waits with the usual command.
 - **Work while waiting** (LIVE QUEUE, off at first): Claude is told to take other open work until its turn: nothing another Claude has taken in the
   notes they share, nothing the waiting test is to check, and in small steps so that it does not miss the turn. With Auto-Run it is sent on once
   for each wait if it stops (`Auto::ended`, known by the description of the waiting command, `turns::MEANWHILE`).

@@ -2216,6 +2216,35 @@ impl App {
         std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat)).filter(|c| !c.ended && !c.idle()).count()
     }
 
+    /// Says something to a conversation without the owner: to this one, or else to that on screen. An open question to the owner would
+    /// hold it up, so it is closed. False: it can't hear it now.
+    pub fn tell_by_itself(&mut self, session: &str, text: &str) -> bool {
+        let parked = self.parked.iter().position(|p| p.chat.session_id.as_deref() == Some(session));
+        let (chat, runs, generation) = match parked {
+            Some(i) => {
+                let p = &mut self.parked[i];
+                (&mut p.chat, p.session.is_some() && !p.coming_back, p.generation)
+            }
+            None => (&mut self.chat, self.session.is_some() && !self.coming_back, self.generation),
+        };
+        // Not at 95 percent, as for extra work: closing a game must still get through.
+        let now = crate::timed::now();
+        let empty = chat.limits.iter().any(|l| l.used >= 1.0 && l.resets.is_none_or(|at| at > now));
+        if !runs || self.switching.is_some() || chat.ended || empty {
+            return false;
+        }
+        let what = match chat.asks.iter().find(|a| a.tool == "AskUserQuestion").cloned() {
+            Some(ask) => {
+                chat.answered(&ask.request_id);
+                Do::Reply(text.to_owned(), claude_link::request::deny(&ask, crate::autorun::CLOSED))
+            }
+            None => Do::Send(text.to_owned()),
+        };
+        chat.busy = true;
+        self.act(generation, what);
+        true
+    }
+
     /// Does what the auto mode of this conversation wants, on screen or not.
     fn act(&mut self, generation: u64, what: Do) {
         let parked = self.parked.iter().position(|p| p.generation == generation);

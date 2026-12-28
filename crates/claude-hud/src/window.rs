@@ -1278,6 +1278,20 @@ impl Window {
             let flash = ViewportCommand::RequestUserAttention(egui::UserAttentionType::Critical);
             self.ctx.send_viewport_cmd_to(id, flash);
         }
+        // One that can't be told now, as while its usage limit is reached, may be able to a little later.
+        const TRIES: Duration = Duration::from_secs(600);
+        let words = std::mem::take(&mut self.alert.words);
+        let left = words.into_iter().filter(|(w, since)| !self.tell_word(w) && since.elapsed() < TRIES).collect();
+        self.alert.words = left;
+    }
+
+    /// Tells the conversation that opened a Play-Test, or the one on screen in its project. False: not now.
+    pub fn tell_word(&mut self, w: &turns::Word) -> bool {
+        let all = self.pane.open.iter_mut().chain(self.others.iter_mut().flat_map(|p| p.open.iter_mut()));
+        let mut apps: Vec<&mut App> =
+            all.filter(|p| plain(&p.cwd) == w.project).filter_map(|p| p.app.as_mut()).collect();
+        let at = apps.iter().position(|a| a.has(&w.session)).unwrap_or(0);
+        apps.get_mut(at).is_some_and(|a| a.tell_by_itself(&w.session, &w.text))
     }
 
     fn wake_timed_here(&mut self) {

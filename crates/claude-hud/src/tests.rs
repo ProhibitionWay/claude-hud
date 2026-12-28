@@ -2212,9 +2212,11 @@ fn the_ring_of_the_start_lands_in_the_place_of_jarvis() {
 
     let (w, start, seen) = through(true, false, true);
     let first = seen[0].0;
-    assert!((first.center() - start.center()).length() < 12.0, "it goes on where it was: {start:?} {first:?}");
-    assert!(seen[0].1 < 0.1, "his place is still empty");
     let place = w.state().app().unwrap().jarvis_at.expect("he is on screen");
+    // Its clock runs before its first picture: a busy computer shows it a little later on its way.
+    let (gone, way) = (first.center().distance(start.center()), start.center().distance(place.center()));
+    assert!(gone < way / 3.0, "it goes on where it was: {start:?} {first:?}");
+    assert!(seen[0].1 < 0.1, "his place is still empty");
     let last = seen.iter().rfind(|s| s.0.is_positive()).unwrap().0;
     let far = |r: egui::Rect| r.center().distance(place.center());
     // How far it comes is checked in `intro.rs`: here a busy computer may show only a few pictures of it.
@@ -9207,6 +9209,8 @@ fn the_resolve_buttons_fit_in_each_look() {
         w.run_steps(20);
         let right = ["Resolve: Lamps", "Resolve: Rain"].map(|l| w.get_by_label(l).rect().right());
         assert!(right[0] == right[1] && right[0] < w.state().shown_at.left(), "{right:?}");
+        let gap = w.get_by_label("Resolve: Lamps").rect().left() - w.get_by_label("Tidy: Lamps").rect().right();
+        assert!((0.0..8.0).contains(&gap), "side by side: {gap}");
         // The whole group in one message: then none of its items can be queued a second time.
         let all = w.get_by_label("Resolve Group: Bugs");
         assert!((all.rect().right() - right[0]).abs() < 2.0, "{:?} {right:?}", all.rect());
@@ -9220,7 +9224,8 @@ fn the_resolve_buttons_fit_in_each_look() {
         );
         // The title has an empty edge on its right.
         let edge = w.ctx.global_style().spacing.button_padding.x;
-        assert!(title.right() - edge <= all.rect().left(), "{title:?} {:?}", all.rect());
+        let tidy = w.get_by_label("Tidy Group: Bugs").rect();
+        assert!(title.right() - edge <= tidy.left() && tidy.right() <= all.rect().left(), "{title:?} {tidy:?}");
         w.state_mut().chat.busy = true;
         w.get_by_label("Resolve Group: Bugs").click();
         w.run_steps(4);
@@ -9234,6 +9239,24 @@ fn the_resolve_buttons_fit_in_each_look() {
         assert!(text.contains("search the shared notes") && !text.contains('{'), "{text}");
         for label in ["Group queued: Bugs", "Queued: Lamps", "Queued: Rain"] {
             assert!(w.query_by_label(label).is_some(), "{label}");
+        }
+        assert!(w.query_by_label_contains("Tidy").is_none(), "one of the two at a time");
+        // Taken back, the list can be tidied: no questions and no work.
+        w.state_mut().timed.clear();
+        w.run_steps(4);
+        w.get_by_label("Tidy: Rain").click();
+        w.run_steps(4);
+        assert!(w.query_by_label("Queued: Rain").is_some() && w.query_by_label("Tidy: Lamps").is_some());
+        w.get_by_label("Tidy Group: Bugs").click();
+        w.run_steps(4);
+        assert!(w.query_by_label("Group queued: Bugs").is_some());
+        let begins = [
+            "Bring this TODO up to date: Rain\nTODO.md, about line 3",
+            "Bring this group of TODOs up to date: Bugs (3 items)",
+        ];
+        for (m, begins) in w.state().timed.iter().zip(begins) {
+            assert!(m.idle && m.text.starts_with(begins) && !m.text.contains('{'), "{}", m.text);
+            assert!(m.text.contains("Do NOT start work") && !m.text.contains("AskUserQuestion"), "{}", m.text);
         }
     }
 }
@@ -10131,7 +10154,7 @@ fn a_long_title_of_a_todo_group_makes_room_for_its_button() {
         w.run_steps(12);
         w.get_by_label("Interface and long texts  ·  2").click();
         w.run_steps(20);
-        let button = w.get_by_label("Resolve Group: Interface and long texts").rect();
+        let button = w.get_by_label("Tidy Group: Interface and long texts").rect();
         let title = w.get_by_label_contains("… · 2").rect();
         // The title has an empty edge on its right.
         let edge = w.ctx.global_style().spacing.button_padding.x;
@@ -10141,6 +10164,47 @@ fn a_long_title_of_a_todo_group_makes_room_for_its_button() {
         w.run_steps(20);
         assert!(w.query_by_label("Interface and long texts  ·  2").is_some(), "{look:?}");
         assert!(w.query_by_label("Resolve Group: Interface and long texts").is_none(), "{look:?}");
+    }
+}
+
+#[test]
+fn the_todo_buttons_cover_nothing_in_the_smallest_panel() {
+    for look in crate::theme::Look::ALL.map(|l| l.0) {
+        let (dir, [one]) = folders(["one"]);
+        let name = "Interface and long texts";
+        let items = json!([[name, "Lamps", 0, 1], [name, "Rain", 0, 2]]);
+        let store = with_todos(&one, dir.path(), "- Lamps\n- Rain\n", items);
+        let mut w = window(Start { cwd: one, look, store, ..no_claude() });
+        wait(&mut w, |a| !a.todos.groups.is_empty());
+        w.run_steps(12);
+        w.get_by_label("Interface and long texts  ·  2").click();
+        w.run_steps(20);
+        // The edge of the panel, dragged to the left.
+        let from = egui::pos2(w.get_by_label_contains("Collapse").rect().right() + 8.0, 400.0);
+        let to = egui::pos2(60.0, 400.0);
+        w.event(egui::Event::PointerMoved(from));
+        w.run_steps(2);
+        for (pos, pressed) in [(from, true), (to, false)] {
+            w.event(egui::Event::PointerMoved(pos));
+            w.run_steps(3);
+            let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+            w.event(egui::Event::PointerButton { pos, button, pressed, modifiers });
+            w.run_steps(12);
+        }
+        let edge = w.state().shown_at.left();
+        assert!(edge < 180.0, "{look:?} it can be made small: {edge}");
+        let title = w.get_by_label_contains("… · 2").rect();
+        let button = |label: &str| w.get_by_label(label).rect();
+        let group = [button("Tidy Group: Interface and long texts"), button("Resolve Group: Interface and long texts")];
+        let item = [button("Tidy: Lamps"), button("Resolve: Lamps")];
+        let words = w.get_by_label("Lamps").rect();
+        // The title has an empty edge around it.
+        assert!(
+            group.iter().all(|b| !b.intersects(title.shrink(4.0)) && b.right() < edge),
+            "{look:?} {title:?} {group:?}"
+        );
+        assert!(item.iter().all(|b| !b.intersects(words) && b.right() < edge), "{look:?} {words:?} {item:?}");
+        assert!(!group[0].intersects(group[1]) && !item[0].intersects(item[1]), "{look:?} {group:?} {item:?}");
     }
 }
 

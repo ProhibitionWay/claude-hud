@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-28: "Tidy" beside "Resolve" in the TODO list (v0.82.0)
+
+Asked for by OmicronVega. A click has the Claude of the open tab check the item, or the whole group: no longer needed, and that is proven, it is removed; still needed, it is updated with what Claude found;
+unclear, it stays with a note. No work is started, nothing is asked, and only the TODO file changes. "Resolve" is as before. Tokens only for what is clicked. More: `docs/TODO-LIST.md`.
+
 ## 2026-12-28: old exes are deleted after an update (v0.81.1)
 
 Each update left the exe before it beside the app (`claude-hud.old.exe`, `claude-hud.old-<number>.exe`), about 30 MB each; here 26 had piled up. The new version deletes them shortly after it starts

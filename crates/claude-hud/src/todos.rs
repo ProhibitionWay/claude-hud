@@ -1,7 +1,7 @@
 //! The TODO list under the project's name, written by a small Claude (Haiku) of its own, beside the conversations: it finds the files in
 //! which the project keeps its open work, makes the list from them, and later is told only what has changed in them. What the app can
 //! see itself costs nothing: lines that moved, items whose line is gone, and that nothing has changed. The files are only read.
-//! What it has cost is kept for each project. "Resolve" at an item asks the Claude of the open tab for it.
+//! What it has cost is kept for each project. "Resolve" at an item asks the Claude of the open tab for it, "Tidy" only to bring it up to date.
 
 use crate::{
     app::name_of,
@@ -916,6 +916,29 @@ const ASK: &str = "with AskUserQuestion, now and not as ASK LATER: short, in pla
     it can just go. Then do what I answer and check it. Resolved or not wanted: remove it from the file. Something stays open: bring it up \
     to date instead.";
 
+/// "Tidy": the list is brought up to date, and nothing else (owner, 2026-12-28). What is not wanted any more only the owner knows, so that is not guessed.
+const TIDY: &str = "No longer needed, and you can prove it (done, replaced, its reason is gone): remove it. Still needed: rewrite it with what \
+    you found, short: what is done, what is missing, where in the code, what it waits for. Keep what I decided or asked for in it. Not sure: \
+    keep it, and add what is unclear.\n\nDo NOT start work on it, not even a small fix, and don't ask me whether to: change only the TODO \
+    file. Then tell me in a few lines what you removed and why, and what you updated, and end your turn.";
+
+/// What Claude is to do with an item or a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Task {
+    Resolve,
+    Tidy,
+}
+
+impl Task {
+    /// How the message ends. `ask`: what comes before the questions.
+    fn told(self, ask: &str) -> String {
+        match self {
+            Task::Resolve => format!("{ask}, {ASK}"),
+            Task::Tidy => TIDY.into(),
+        }
+    }
+}
+
 /// The file of an item, as Claude finds it.
 fn found_at(file: &Path, cwd: &Path) -> String {
     match file.strip_prefix(cwd) {
@@ -926,12 +949,14 @@ fn found_at(file: &Path, cwd: &Path) -> String {
     }
 }
 
-/// What Claude is told when the owner clicks "Resolve". `head`: what the item stands under.
-pub fn resolve(item: &Item, head: &str, cwd: &Path) -> String {
+/// What Claude is told when the owner clicks "Resolve" or "Tidy". `head`: what the item stands under.
+pub fn message(task: Task, item: &Item, head: &str, cwd: &Path) -> String {
+    let start = if task == Task::Resolve { "Resolve the TODO" } else { "Bring this TODO up to date" };
+    let end = task.told("Then ask me what you need to know");
     let begins: String = item.whole.chars().take(80).collect();
     format!(
-        "Resolve the TODO: {}\n{}, about line {}, under \"{head}\", begins: {}\n\nRead the whole item there. If it is gone or another Claude \
-         works on it, tell me and stop. To see whether one does, {NOTES} {RESEARCH} Then ask me what you need to know, {ASK}",
+        "{start}: {}\n{}, about line {}, under \"{head}\", begins: {}\n\nRead the whole item there. If it is gone or another Claude \
+         works on it, tell me and stop. To see whether one does, {NOTES} {RESEARCH} {end}",
         item.title,
         found_at(&item.file, cwd),
         item.line,
@@ -940,7 +965,9 @@ pub fn resolve(item: &Item, head: &str, cwd: &Path) -> String {
 }
 
 /// The same for all items of a group, in one message: what belongs together is looked up once.
-pub fn resolve_group(group: &Group, cwd: &Path) -> String {
+pub fn message_group(task: Task, group: &Group, cwd: &Path) -> String {
+    let start = if task == Task::Resolve { "Resolve the TODO group" } else { "Bring this group of TODOs up to date" };
+    let end = task.told("Then ask me about them together");
     let mut list = String::new();
     let mut file = None;
     for item in &group.items {
@@ -956,8 +983,8 @@ pub fn resolve_group(group: &Group, cwd: &Path) -> String {
         String::new()
     };
     format!(
-        "Resolve the TODO group: {} ({} items)\n{list}\nRead each whole item there. Leave out what is gone or what another Claude works on, and \
-         tell me. To see what is taken, {NOTES}{parts} For each item: {RESEARCH} Then ask me about them together, {ASK}",
+        "{start}: {} ({} items)\n{list}\nRead each whole item there. Leave out what is gone or what another Claude works on, and \
+         tell me. To see what is taken, {NOTES}{parts} For each item: {RESEARCH} {end}",
         group.name,
         group.items.len()
     )
@@ -967,7 +994,7 @@ pub fn resolve_group(group: &Group, cwd: &Path) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Click {
     /// The message for the Claude of the open tab.
-    Resolve(String),
+    Send(String),
     Make(Why),
 }
 
@@ -1006,15 +1033,21 @@ pub fn show(ui: &mut Ui, list: &Shown, look: &Look<'_>) -> Option<Click> {
                 let id = ui.data(|d| d.get_temp::<egui::Id>(here));
                 let open = id.and_then(|id| CollapsingState::load(ui.ctx(), id)).is_some_and(|s| s.is_open());
                 let many = open && group.items.len() > 1;
-                let text = if open { resolve_group(group, look.cwd) } else { String::new() };
-                let whole = open && look.queued.contains(&text.as_str());
-                let button = if whole { "Group queued" } else { "Resolve Group" };
-                let name = if many { short_name(ui, group, button) } else { group_name(&group.name, group) };
+                let waits = |text: String| look.queued.contains(&text.as_str());
+                let whole = open && BOTH.into_iter().any(|t| waits(message_group(t, group, look.cwd)));
+                let (name, tight) =
+                    if many { short_name(ui, group) } else { (group_name(&group.name, group), Tight::No) };
+                let mut below = None;
                 let header = CollapsingHeader::new(name).id_salt(salt).show_unindented(ui, |ui| {
+                    if many && tight == Tight::Below {
+                        let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+                        below = Some(ui.allocate_space(size).1);
+                    }
                     for item in &group.items {
-                        let text = resolve(item, &group.name, look.cwd);
-                        if line(ui, item, whole || look.queued.contains(&text.as_str())) {
-                            wanted = Some(Click::Resolve(text));
+                        let text = |t| message(t, item, &group.name, look.cwd);
+                        let queued = whole || BOTH.into_iter().any(|t| waits(text(t)));
+                        if let Some(task) = line(ui, item, queued) {
+                            wanted = Some(Click::Send(text(task)));
                         }
                     }
                     ui.add_space(4.0);
@@ -1023,8 +1056,15 @@ pub fn show(ui: &mut Ui, list: &Shown, look: &Look<'_>) -> Option<Click> {
                     header.header_response.clone().on_hover_text(&group.name);
                 }
                 ui.data_mut(|d| d.insert_temp(here, header.header_response.id));
-                if many && group_button(ui, header.header_response.rect, group, (button, whole)) {
-                    wanted = Some(Click::Resolve(text));
+                if many
+                    && let Some(task) = group_buttons(
+                        ui,
+                        below.unwrap_or(header.header_response.rect),
+                        group,
+                        (whole, tight != Tight::No),
+                    )
+                {
+                    wanted = Some(Click::Send(message_group(task, group, look.cwd)));
                 }
             }
         });
@@ -1095,70 +1135,116 @@ fn group_name(name: &str, group: &Group) -> String {
     format!("{name}  ·  {}", group.items.len())
 }
 
-/// The title of a group with the button beside it: a name that is too long for that ends in dots.
-fn short_name(ui: &Ui, group: &Group, button: &str) -> String {
+/// How little room there is beside the title of a group.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tight {
+    No,
+    /// The buttons leave out the word "Group".
+    Short,
+    /// The buttons stand on a line of their own below the title.
+    Below,
+}
+
+/// The title of a group with its buttons beside it: a name that is too long for that ends in dots.
+fn short_name(ui: &Ui, group: &Group) -> (String, Tight) {
     let wide = |t: &str, style: egui::TextStyle| {
         ui.painter().layout_no_wrap(t.into(), style.resolve(ui.style()), theme::dim()).size().x
     };
     let space = ui.spacing();
-    let taken = wide(button, egui::TextStyle::Small) + 2.0 * BESIDE + space.indent + ROOM + 4.0;
-    let room = ui.available_width() - taken;
-    let fits = |t: &str| wide(t, egui::TextStyle::Button) <= room;
+    let button = |t: &str| wide(t, egui::TextStyle::Small) + 2.0 * BESIDE;
+    let room = |resolve: &str| {
+        let buttons = button(resolve) + GAP + button("Tidy");
+        ui.available_width() - buttons - space.indent - ROOM - 4.0
+    };
     let whole = group_name(&group.name, group);
-    if fits(&whole) {
-        return whole;
+    if wide(&whole, egui::TextStyle::Button) <= room(GROUP) {
+        return (whole, Tight::No);
     }
     // First the gaps go, then letters.
-    let count = group.items.len();
-    let mut name = group.name.clone();
-    let mut shown = format!("{name} · {count}");
-    while name.chars().count() > 3 && !fits(&shown) {
-        name.pop();
-        shown = format!("{}… · {count}", name.trim_end());
+    let cut = |room: f32| {
+        let fits = |t: &str| wide(t, egui::TextStyle::Button) <= room;
+        if fits(&whole) {
+            return Some(whole.clone());
+        }
+        let count = group.items.len();
+        let mut name = group.name.clone();
+        let mut shown = format!("{name} · {count}");
+        while name.chars().count() > 3 && !fits(&shown) {
+            name.pop();
+            shown = format!("{}… · {count}", name.trim_end());
+        }
+        fits(&shown).then_some(shown)
+    };
+    if let Some(shown) = cut(room("Resolve")) {
+        return (shown, Tight::Short);
     }
-    shown
+    // Longer than its line it would keep the panel from getting smaller.
+    let alone = cut(ui.available_width() - space.indent - ROOM - 4.0);
+    (alone.unwrap_or_else(|| whole.clone()), Tight::Below)
 }
 
+/// From the right, as they stand.
+const BOTH: [Task; 2] = [Task::Resolve, Task::Tidy];
+const GROUP: &str = "Resolve Group";
+const GROUP_QUEUED: &str = "Group queued";
+/// Between "Tidy" and "Resolve".
+const GAP: f32 = 3.0;
 /// Left and right in the button beside a title.
 const BESIDE: f32 = 5.0;
 /// On the right of the buttons the scroll bar needs a little room.
 const ROOM: f32 = 8.0;
 
-/// Whether "Resolve Group" was clicked. `title`: where the title of the group stands, on whose line it is.
-fn group_button(ui: &mut Ui, title: egui::Rect, group: &Group, (name, queued): (&str, bool)) -> bool {
-    let about = if queued {
-        QUEUED.to_owned()
-    } else {
-        format!(
-            "One message for all {} items of \"{}\". The Claude of the open tab looks into them, up to {TOGETHER} at a time, asks you about them \
-             together, and removes each one that is resolved. A large group is a lot of work and uses many tokens",
-            group.items.len(),
-            group.name
-        )
-    };
+/// Which button of the group was clicked. `title`: where the title of the group stands, on whose line they are, or their own line.
+fn group_buttons(ui: &mut Ui, title: egui::Rect, group: &Group, (queued, tight): (bool, bool)) -> Option<Task> {
+    let (many, head) = (group.items.len(), &group.name);
     let line = title.with_max_x(ui.max_rect().right());
     // Without a place of its own: the line is taken by the title already.
     let layout = egui::Layout::right_to_left(egui::Align::Center);
-    let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(("group", &group.name)).max_rect(line).layout(layout));
+    let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(("group", head)).max_rect(line).layout(layout));
+    ui.spacing_mut().item_spacing.x = 0.0;
     ui.add_space(ROOM);
     ui.spacing_mut().button_padding.x = BESIDE;
-    let r = ui.add_enabled(!queued, egui::Button::new(RichText::new(name).small()));
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !queued, format!("{name}: {}", group.name)));
-    r.on_hover_text(&about).on_disabled_hover_text(&about).clicked()
+    let mut button = |name: &str, label: String, about: &str| {
+        let r = ui.add_enabled(!queued, egui::Button::new(RichText::new(name).small()));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !queued, &label));
+        ui.add_space(GAP);
+        r.on_hover_text(about).on_disabled_hover_text(about).clicked()
+    };
+    if queued {
+        button(if tight { "Queued" } else { GROUP_QUEUED }, format!("{GROUP_QUEUED}: {head}"), QUEUED);
+        return None;
+    }
+    let about = format!(
+        "One message for all {many} items of \"{head}\". The Claude of the open tab looks into them, up to {TOGETHER} at a time, asks you about \
+         them together, and removes each one that is resolved. A large group is a lot of work and uses many tokens"
+    );
+    let resolve = button(if tight { "Resolve" } else { GROUP }, format!("{GROUP}: {head}"), &about);
+    let about = format!(
+        "One message for all {many} items of \"{head}\". The Claude of the open tab removes those that are no longer needed, and updates the \
+         others with what it finds. It does not start work on them. A large group uses many tokens"
+    );
+    let tidy = button("Tidy", format!("Tidy Group: {head}"), &about);
+    if resolve { Some(Task::Resolve) } else { tidy.then_some(Task::Tidy) }
 }
 
-/// Whether "Resolve" was clicked.
-fn line(ui: &mut Ui, item: &Item, queued: bool) -> bool {
+/// Which button of the item was clicked.
+fn line(ui: &mut Ui, item: &Item, queued: bool) -> Option<Task> {
     // Each look has a font of its own. On the right the scroll bar needs a little room.
     let font = egui::TextStyle::Small.resolve(ui.style());
     let long = |t: &str| ui.painter().layout_no_wrap(t.into(), font.clone(), theme::dim()).size().x;
-    let button_wide = (long("Resolve").max(long("Queued")) + 2.0 * ui.spacing().button_padding.x).ceil();
+    let wide = |t: &str| (long(t) + 2.0 * BESIDE).ceil();
+    // "Queued" takes the place of both, so that nothing moves.
+    let (tidy_wide, resolve_wide) = (wide("Tidy"), wide("Resolve"));
+    let both = (tidy_wide + GAP + resolve_wide).max(wide("Queued"));
+    // In a small panel one below the other, or no room is left for the words.
+    let stacked = ui.available_width() - both < 110.0;
+    let buttons_wide = if stacked { resolve_wide.max(wide("Queued")) } else { both };
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.label(RichText::new("•").color(theme::dim()));
-        let wide = (ui.available_width() - button_wide - 14.0).max(40.0);
+        let room = (ui.available_width() - buttons_wide - 14.0).max(40.0);
         let r = ui.vertical(|ui| {
-            ui.set_width(wide);
+            ui.set_width(room);
             ui.add(Label::new(&item.title).wrap().selectable(false).sense(Sense::click()))
         });
         let r = r.inner;
@@ -1167,17 +1253,34 @@ fn line(ui: &mut Ui, item: &Item, queued: bool) -> bool {
         if r.on_hover_text(format!("{}\n\nA click opens {name}", item.whole)).clicked() {
             view::open(&item.file);
         }
-        let (name, about) = if queued {
-            ("Queued", QUEUED)
-        } else {
-            let about = "Once Claude is idle, the Claude of the open tab reads this item, checks the documentation, the code and the history, \
-                         asks you what it needs to know, and removes the item when it is resolved";
-            ("Resolve", about)
+        ui.spacing_mut().item_spacing = egui::vec2(GAP, GAP);
+        ui.spacing_mut().button_padding.x = BESIDE;
+        let button = |ui: &mut Ui, name: &str, wide: f32, about: &str| {
+            let button = egui::Button::new(RichText::new(name).small()).min_size(egui::vec2(wide, 0.0));
+            let r = ui.add_enabled(!queued, button);
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !queued, format!("{name}: {}", item.title)));
+            r.on_hover_text(about).on_disabled_hover_text(about).clicked()
         };
-        let button = egui::Button::new(RichText::new(name).small()).min_size(egui::vec2(button_wide, 0.0));
-        let r = ui.add_enabled(!queued, button);
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !queued, format!("{name}: {}", item.title)));
-        r.on_hover_text(about).on_disabled_hover_text(about).clicked()
+        if queued {
+            button(ui, "Queued", buttons_wide, QUEUED);
+            return None;
+        }
+        let tidy_about = "Once Claude is idle, the Claude of the open tab checks whether this item is still needed. If not, it removes the item, \
+                     else it updates it with what it finds. It does not start work on it";
+        let about = "Once Claude is idle, the Claude of the open tab reads this item, checks the documentation, the code and the history, \
+                     asks you what it needs to know, and removes the item when it is resolved";
+        let both = |ui: &mut Ui| {
+            let (tidy_wide, resolve_wide) = if stacked { (buttons_wide, buttons_wide) } else { (tidy_wide, resolve_wide) };
+            let tidy = button(ui, "Tidy", tidy_wide, tidy_about);
+            let resolve = button(ui, "Resolve", resolve_wide, about);
+            if tidy { Some(Task::Tidy) } else { resolve.then_some(Task::Resolve) }
+        };
+        if stacked {
+            let layout = egui::Layout::top_down(egui::Align::Center);
+            ui.allocate_ui_with_layout(egui::vec2(buttons_wide, 0.0), layout, both).inner
+        } else {
+            both(ui)
+        }
     })
     .inner
 }

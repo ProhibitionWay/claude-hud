@@ -366,8 +366,9 @@ fn script_holds(file: &Path, name: &str, also: &Also, depth: u8, seen: &mut Hash
     if ENGINE.is_match(&text) && PLAYS.is_match(&text) && (batch || CALLS.is_match(&text)) {
         return Some(Kind::Auto);
     }
-    // A batch file runs a program by its bare name.
-    if batch && let Some(kind) = text.lines().find_map(|l| counted_line(l.trim_start_matches([' ', '\t', '@']), also)) {
+    // A batch file runs a program by its bare name, also behind another one: `python ask.py && Game.exe`.
+    let bare = |l: &str| counted_line(l.trim_start_matches([' ', '\t', '@', '(']), also);
+    if batch && let Some(kind) = PARTS.split(&text).filter_map(bare).max() {
         return Some(kind);
     }
     let builds = BUILDER.is_match(&text) && text.lines().any(|l| TARGET.is_match(l) && !quick(l));
@@ -629,6 +630,10 @@ fn owned(state: &Value, programs: &[Program], now: u64, untouched: u64) -> Vec<(
             near.max_by_key(|h| h[1].as_u64()).and_then(|h| h[0].as_str().map(str::to_owned))
         };
         let whose = whose.or(folder).or_else(only).or(within.flatten()).or_else(before).unwrap_or_else(|| OTHER.into());
+        // Its start was not recognised, but its project had said what it waits for.
+        if kind == Kind::Play && !own.is_empty() {
+            kind = turn_for(state, &whose, p).unwrap_or(kind);
+        }
         found.push((whose, Work { what, since: p.born, kind }, p.pid));
     }
     found
@@ -641,10 +646,16 @@ fn opened(state: &Value, p: &Program) -> Option<(String, Kind)> {
         return None;
     }
     let all = state["opened"].as_object()?.iter();
-    let (project, v) = all.filter(|o| names_folder(&file, o.0)).max_by_key(|o| o.0.len())?;
+    let (project, _) = all.filter(|o| names_folder(&file, o.0)).max_by_key(|o| o.0.len())?;
+    let kind = turn_for(state, project, p)?;
+    Some((project.clone(), if TESTS.is_match(&file) { Kind::Auto } else { kind }))
+}
+
+/// What a project got its turn for, if this program was started in it.
+fn turn_for(state: &Value, project: &str, p: &Program) -> Option<Kind> {
+    let v = &state["opened"][project];
     let (at, until) = (v["at"].as_u64()?, v["until"].as_u64()?);
-    let kind = if TESTS.is_match(&file) { Kind::Auto } else { Kind::of(v) };
-    (at <= p.born + 2 && p.born <= until).then(|| (project.clone(), kind))
+    (at <= p.born + 2 && p.born <= until).then(|| Kind::of(v))
 }
 
 /// Shells and tools run for other things too.

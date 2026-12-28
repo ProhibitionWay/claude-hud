@@ -528,6 +528,12 @@ fn a_command_that_starts_a_test_or_a_build_is_known() {
     write("stop.ps1", "Get-Process | Where-Object Path -like '*ServerTwo.exe' | Stop-Process");
     let also = Also::read("RunMine, cargo build, Server*, -note2");
     write("note2.ps1", "& UnrealEditor.exe -game");
+    write(
+        "measure.bat",
+        "@echo off\nset LOG=a.log\ncall :run 0\nexit /b\n:run\npython ask.py >> %LOG% 2>&1 && out\\Server.exe >> %LOG% 2>&1",
+    );
+    write("asks.bat", "echo Server.exe && rem\npython ask.py && tasklist | findstr Server.exe");
+    assert_eq!(starts("cmd //c 'measure.bat'", dir.path(), &also), Some(("measure.bat".into(), Kind::Auto)));
     let known = |command: &str| starts(command, dir.path(), &also).is_some();
     for yes in [
         "& ./Build.ps1 2>&1 | Select-Object -Last 3",
@@ -560,6 +566,7 @@ fn a_command_that_starts_a_test_or_a_build_is_known() {
         "& ./index.ps1",
         "& ./note.ps1; python note.py",
         "& ./note2.ps1",
+        "cmd /c asks.bat",
         "& ./stop.ps1",
         "$U=\"C:\\UE\\UnrealBuildTool.exe\"; & $U -ProjectFiles -game",
         "Get-Process UnrealEditor,ServerTwo",
@@ -667,6 +674,15 @@ fn a_command_that_many_projects_have_is_only_that_of_one_that_just_started_somet
         busy(&state, &[p], now, 0, &EVERY)[A].kind
     };
     assert_eq!((kind("host.exe"), kind("cargo.exe")), (Kind::Play, Kind::Auto), "nobody plays with a tool");
+    // Started in a way that was not recognised: then it is what its project got the turn for.
+    for (wants, at, is) in [("Auto-Test", 60, Kind::Auto), ("Play-Test", 60, Kind::Play), ("Auto-Test", 40, Kind::Play)]
+    {
+        let mut state = state.clone();
+        grant(&mut state, A, &json!({"kind": wants}), now - at);
+        let line = "target\\debug\\host.exe".into();
+        let p = Program { pid: 1, name: "host.exe".into(), line, born: now - 50, folder: None, file: None };
+        assert_eq!(busy(&state, &[p], now, 0, &EVERY)[A].kind, is, "{wants} {at}");
+    }
 }
 
 #[test]

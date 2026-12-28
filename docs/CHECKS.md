@@ -20,7 +20,7 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
   `RunUAT`), cooking, compiling all Blueprints. Also inside scripts, which are read up to three deep. Project files are free.
 - **Other tools** are named in the settings, "Tests and builds": scripts, programs or the beginning of a command (`cargo build`,
   `run-tests.ps1`, `MyGame*`). With a minus before it: never counts. A program named in a project's own settings is that project's; one of a command that many have
-  (`cargo test`) only if its command names the project's folder or it runs in it (`folder_of`); if that can't be read, if that project started something in the 10 minutes before. A batch file that runs a named program counts too.
+  (`cargo test`) only if its command names the project's folder or it runs in it (`folder_of`); if that can't be read, if that project started something in the 10 minutes before. A batch file that runs a named program counts too, also behind another command (`python ask.py && Game.exe`).
 - **A game nobody named** (`turns::opened`): a program whose file lies in the folder of a project counts if it was started since that project got the turn by waiting for a
   test or a game (`opened` in `turns.json`, 5 minutes, longer while it is at work). Not shells, tools such as Python, what a project brings along (`.venv`, `node_modules`) and build scripts; a minus
   before its name leaves it out. Opened without a turn it is not noticed: to have it held back it must be named, as above.

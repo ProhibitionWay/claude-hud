@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-28: automatic tests no longer show as Play-Tests (v0.80.1)
+
+A batch file that starts a named program behind another command (`python ask.py && Game.exe`) was not seen as a test: it took no turn, and its game stood in the list as a Play-Test, with the sign for
+one (`turns::script_holds`). Now each command of a line counts. If a start is still not recognised, the program counts as what its project had waited for (`turns::turn_for`). Nothing to choose.
+
 ## 2026-12-28: Haiku writes the TODO list, and a Play-Test without the owner ends (v0.80.0)
 
 Asked for by OmicronVega, who agreed on the tokens with your owner. The list in the side panel was read from files with certain names, and shortened by rules. Now a small Claude (Haiku) finds the files in

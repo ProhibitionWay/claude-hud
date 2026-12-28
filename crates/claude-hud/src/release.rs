@@ -420,7 +420,7 @@ fn built(own: &Path, version: Version, review: &review::Review) -> Result<(), St
     done
 }
 
-/// Checks the new exe and puts it where ours is. Ours stays beside it as `.old`. The app then notices it as always.
+/// Checks the new exe and puts it where ours is. Ours stays beside it as `.old` until the new one has started (`clean_up`). The app then notices it as always.
 fn put(new: &Path, own: &Path, sum: &str) -> Result<(), String> {
     if sum_of(new).as_deref() != Some(sum) {
         return Err("What came is not what GitHub has: its checksum is another one.".into());
@@ -444,6 +444,38 @@ fn place(new: &Path, own: &Path) -> Result<(), String> {
         let _ = fs::rename(&old, own);
         failed(e)
     })
+}
+
+/// The exes that updates put aside beside ours (`place`, `tools/update.ps1`).
+fn put_aside(own: &Path) -> Vec<PathBuf> {
+    let (Some(folder), Some(name)) = (own.parent(), own.file_stem().and_then(|n| n.to_str())) else {
+        return Vec::new();
+    };
+    let ours = |f: &PathBuf| {
+        let rest = f.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix(name)?.strip_prefix(".old"));
+        let Some(rest) = rest.and_then(|r| r.strip_suffix(".exe")) else { return false };
+        let number = rest.strip_prefix('-');
+        rest.is_empty() || number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    fs::read_dir(folder).into_iter().flatten().flatten().map(|f| f.path()).filter(ours).collect()
+}
+
+/// True: none is left. One that still runs can't be deleted.
+fn sweep(own: &Path) -> bool {
+    // While ours is not there, an update is just putting the new one in its place and may need the old one.
+    own.exists() && put_aside(own).into_iter().filter(|old| fs::remove_file(old).is_err()).count() == 0
+}
+
+/// Deletes what updates put aside. The one before us may need a moment to end, or has another window open: then later, or at the next start.
+pub fn clean_up(own: PathBuf) {
+    std::thread::spawn(move || {
+        for seconds in [2, 10, 60, 600] {
+            std::thread::sleep(Duration::from_secs(seconds));
+            if sweep(&own) {
+                return;
+            }
+        }
+    });
 }
 
 /// What it said, or why it failed.
@@ -625,6 +657,33 @@ mod tests {
         assert_eq!(put(&new, &own, &sum), Ok(()));
         assert_eq!((read(&own), read(&old)), (bytes, b"ours".to_vec()));
         assert!(!new.exists());
+    }
+
+    #[test]
+    fn what_updates_put_aside_is_deleted_and_nothing_else() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let own = dir.path().join("claude-hud.exe");
+        let old = ["claude-hud.old.exe", "claude-hud.old-1798359555.exe", "claude-hud.old-20261225191916.exe"];
+        let others = [
+            "claude-hud.old-mine.exe",
+            "claude-hud.old-.exe",
+            "claude-hud.older.exe",
+            "claude-hud.old.txt",
+            "other.old.exe",
+        ];
+        for name in old.iter().chain(&others) {
+            fs::write(dir.path().join(name), "x").unwrap();
+        }
+        let left = || put_aside(&own).len();
+        assert!(!sweep(&own) && left() == 3, "ours is not there: an update is at it");
+        fs::write(&own, "ours").unwrap();
+        // One that is in use stays until it is free.
+        let used = fs::OpenOptions::new().read(true).share_mode(1).open(dir.path().join(old[1])).unwrap();
+        assert!(!sweep(&own) && left() == 1);
+        drop(used);
+        assert!(sweep(&own) && left() == 0);
+        assert!(own.exists() && others.iter().all(|n| dir.path().join(n).exists()));
     }
 
     #[test]

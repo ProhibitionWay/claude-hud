@@ -1,5 +1,10 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-28: old exes are deleted after an update (v0.81.1)
+
+Each update left the exe before it beside the app (`claude-hud.old.exe`, `claude-hud.old-<number>.exe`), about 30 MB each; here 26 had piled up. The new version deletes them shortly after it starts
+(`release::clean_up`, `docs/RESTART.md`), also those of earlier updates. Only files with exactly these names, in the folder of the app. Nothing to choose.
+
 ## 2026-12-28: who is next in the Live Queue can go by time (v0.81.0)
 
 Asked for by OmicronVega. Settings, LIVE QUEUE, "Queue order": "Place in line" as before, "Longest wait first (past 3 hours)", or "Least hardware time first (past 3 hours)". **At first it is

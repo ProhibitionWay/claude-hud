@@ -199,6 +199,9 @@ fn main() -> eframe::Result {
     start.remote = start.shot.is_none();
     // Without a keeper the conversations would end with the window.
     start.own = own.clone().filter(|_| start.host.is_some());
+    if let Some(own) = own.clone().filter(|_| start.shot.is_none()) {
+        release::clean_up(own);
+    }
     let (next, host, to_icon) = (start.next.clone(), start.host.clone(), same.clone());
     let hosts: Vec<_> = start.host.iter().chain(&start.admin).cloned().collect();
     let host_here = host.clone();

@@ -72,7 +72,7 @@ fn claude_finds_the_files_makes_the_list_and_hears_only_of_changes() {
 
     // A new file in the folder: only that is told.
     put(&root[0], "Docs/TODOs/Sound.md", "# Sound\n- The rattle never fades\n");
-    let new = r#"{"gone":[],"new":[["Bugs","Let the rattle fade",1,2],["Bugs","stop the rain",0,1]],"text":[[1,"Repair the lamps"]]}"#;
+    let new = r#"{"lines":[[1,1,"","",null],[1,2,"Bugs","Let the rattle fade",0],[0,1,"Bugs","stop the rain",null],[1,2,"Bugs","Fix the lamps soon",1]],"gone":[1],"text":[[1,"Repair the lamps"]]}"#;
     let (more, asked) = played(&[(Step::Update, new)], |c| next(&root, copy(), Why::Update, 2000, c));
     assert!(asked[0].contains("+ 2 - The rattle never fades") && !asked[0].contains("+ 1 - The rain"), "{}", asked[0]);
     let now = [
@@ -103,12 +103,19 @@ fn a_changed_line_is_for_claude_to_judge() {
     let asked = Mutex::new(String::new());
     let claude = |_: Step, text: &str| {
         text.clone_into(&mut asked.lock().unwrap());
-        Ok(r#"{"gone":[0,1],"new":[],"text":[]}"#.into())
+        Ok(r#"{"gone":[0,1],"lines":[[0,4,"A","Four",2]],"text":[]}"#.into())
     };
     let left = update(&items, &change, &new, &claude).unwrap();
     let asked = asked.into_inner().unwrap();
     assert_eq!(left, [e("A", "Three", 0, 3)]);
     assert!(asked.starts_with("0 [A] One (file 0, line 2)\n1 [A] Two (file 0, line 3)\n"), "{asked}");
+    // Unless Claude says that it is the same, what stands in its place is another task.
+    let four = |_: Step, _: &str| Ok(r#"{"lines":[[0,4,"A","Four",null]]}"#.into());
+    assert_eq!(update(&items[2..], &change, &new, &four).unwrap(), [e("A", "Four", 0, 4)]);
+    // What has not changed cannot be done now, whatever Claude says.
+    let still = [e("A", "One", 0, 2), e("A", "Old", 0, 7)];
+    let wrong = |_: Step, _: &str| Ok(r#"{"gone":[0,1],"lines":[]}"#.into());
+    assert_eq!(update(&still, &change, &new, &wrong).unwrap(), [e("A", "Old", 0, 7)]);
     for bad in ["no", "{\"groups\":[]}", "{"] {
         assert!(update(&items, &change, &new, &|_, _| Ok(bad.into())).is_err(), "{bad}");
     }
@@ -245,83 +252,106 @@ fn the_cost_is_kept_for_each_project() {
     );
 }
 
-/// With the real Claude, on real projects that are only read:
-/// `HUD_TODOS=<folders with ;> cargo test real_todos -- --ignored --nocapture`.
+/// With the real Claude, on real projects that are only read. The lists are made in `HUD_KEPT`, or taken from there; then `HUD_TRIES`
+/// updates each, as if two tasks were new and one was gone:
+/// `HUD_CLAUDE=<exe> HUD_KEPT=<folder> HUD_TODOS=<folders with ;> cargo test real_todos -- --ignored --nocapture`.
 #[test]
 #[ignore = "costs tokens"]
 fn real_todos() {
-    let open: Vec<PathBuf> = std::env::var("HUD_TODOS").unwrap().split(';').map(PathBuf::from).collect();
-    let exe = PathBuf::from(std::env::var("HUD_CLAUDE").unwrap());
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store(Some(dir.path().to_owned()));
+    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is missing"));
+    let open: Vec<PathBuf> = var("HUD_TODOS").split(';').map(PathBuf::from).collect();
+    let (exe, store) = (PathBuf::from(var("HUD_CLAUDE")), Store(Some(PathBuf::from(var("HUD_KEPT")))));
+    let tries: usize = std::env::var("HUD_TRIES").map_or(3, |t| t.parse().unwrap());
     std::thread::scope(|s| {
         for cwd in &open {
             let (store, exe, open) = (&store, &exe, &open);
             s.spawn(move || {
-                let start = Instant::now();
-                let done = work(store, exe, cwd, open, Why::Fresh);
-                let made = start.elapsed();
-                // As if the list were from before three changes: no file of the project is touched.
                 let file = kept_in(store, cwd).unwrap().1;
-                let real = kept(&file).unwrap();
-                let mut old = Kept::read(&real.written()).unwrap();
-                let pick = |f: &dyn Fn(&&Entry) -> bool| real.entries.iter().find(f).cloned().unwrap();
-                let new = pick(&|e| e.line > 3 && !real.entries.iter().any(|o| o != *e && o.file == e.file && o.line.abs_diff(e.line) < 2));
-                let other = pick(&|e| (e.file != new.file || e.line.abs_diff(new.line) > 3) && real.sources[e.file].text.lines().nth(e.line - 1).is_some_and(|l| l.len() > 40));
-                let mut lines: Vec<Vec<String>> = real.sources.iter().map(|s| s.text.lines().map(str::to_owned).collect()).collect();
-                lines[other.file][other.line - 1] = "- The export button writes an empty file when the name has an umlaut".into();
-                lines[new.file][new.line - 1] = String::new();
-                lines[0].push("- Buy a new keyboard for the office".into());
-                old.entries.retain(|e| *e != new);
-                old.entries.iter_mut().filter(|e| **e == other).for_each(|e| e.title = "Fix the empty export file".into());
-                old.entries.push(e("Office", "Buy a keyboard", 0, lines[0].len()));
-                old.sources.iter_mut().zip(&lines).for_each(|(s, l)| s.text = l.join("\n"));
-                Store::write(Some(file.clone()), &old.written()).unwrap();
-                let (before, start) = (spent(store), Instant::now());
-                let changed = work(store, exe, cwd, open, Why::Update);
-                let after = kept(&file).unwrap();
-                let usd = |all: &[Spent]| all.iter().find(|s| s.name == name_of(cwd)).map_or(0.0, |s| s.usd);
-                let near: Vec<&Entry> = after.entries.iter().filter(|e| !real.entries.contains(e)).collect();
-                println!(
-                    "UPDATE {} {changed:?} {:?} {:.2} cents, {} items, then {}\n   was {new:?}\n   was {other:?}\n   now other {near:?}\n   left out {:?}",
-                    name_of(cwd),
-                    start.elapsed(),
-                    100.0 * (usd(&spent(store)) - usd(&before)),
-                    real.entries.len(),
-                    after.entries.len(),
-                    real.entries.iter().filter(|e| !after.entries.contains(e)).collect::<Vec<_>>()
-                );
-                let again = work(store, exe, cwd, open, Why::Update);
-                let (reading, list) = (Instant::now(), load(store, cwd, open));
-                let kept = kept(&kept_in(store, cwd).unwrap().1).unwrap_or_default();
-                let mut out = format!(
-                    "== {} {done:?} {made:?}, again {again:?}, read in {:?}, left {}\nfiles {:?}\n",
-                    list.key,
-                    reading.elapsed(),
-                    list.left,
-                    kept.patterns
-                );
-                if let Some(s) = &list.spent {
-                    out += &format!("{} ({}), {}\n", s.money(), s.usd, s.told());
+                let mut out = String::new();
+                if !file.is_file() {
+                    let start = Instant::now();
+                    let done = work(store, exe, cwd, open, Why::Fresh);
+                    out += &format!("made {done:?} in {:?}\n", start.elapsed());
                 }
-                for (f, s) in kept.sources.iter().enumerate() {
-                    let begins = |l: &str| {
-                        l.starts_with("- ") || l.starts_with("* ") || l.starts_with(|c: char| c.is_ascii_digit())
-                    };
-                    let heads = s.text.lines().filter(|l| begins(l)).count();
-                    let items = kept.entries.iter().filter(|e| e.file == f).count();
-                    out += &format!("  [{items} of {heads} entries] {}\n", s.name);
+                let (real, list) = (kept(&file).unwrap(), load(store, cwd, open));
+                let spent = list.spent.clone().unwrap_or_default();
+                out += &format!("== {}: {} items, {}, {}\n", list.key, real.entries.len(), spent.money(), spent.told());
+                for (f, s) in real.sources.iter().enumerate() {
+                    let begins = |l: &&str| entry_starts(l);
+                    let (heads, items) =
+                        (s.text.lines().filter(begins).count(), real.entries.iter().filter(|e| e.file == f));
+                    out += &format!("  [{} of {heads} entries] {}\n", items.count(), s.name);
                 }
                 for g in &list.groups {
                     out += &format!("  {} ({})\n", g.name, g.items.len());
-                    for i in g.items.iter().take(4) {
-                        let name = i.file.file_name().unwrap().to_string_lossy().into_owned();
-                        let whole: String = i.whole.chars().take(70).collect();
-                        out += &format!("    {}  <- {name}:{} {whole}\n", i.title, i.line);
-                    }
+                }
+                for t in 0..tries {
+                    out += &tried(&real, exe, cwd, t);
                 }
                 println!("{out}");
             });
         }
     });
+}
+
+fn entry_starts(l: &str) -> bool {
+    l.starts_with("- ") || l.starts_with("* ") || l.starts_with(|c: char| c.is_ascii_digit())
+}
+
+fn tried(real: &Kept, exe: &Path, cwd: &Path, t: usize) -> String {
+    let mut old = Kept::read(&real.written()).unwrap();
+    let line = |e: &Entry| real.sources[e.file].text.lines().nth(e.line - 1).unwrap_or_default().to_owned();
+    // Entries with one task each, at different places for each try.
+    let one = |e: &&Entry| {
+        entry_starts(&line(e))
+            && real.entries.iter().filter(|o| o.file == e.file && o.line.abs_diff(e.line) < 2).count() == 1
+    };
+    let all: Vec<&Entry> = real.entries.iter().filter(one).collect();
+    let at = |n: usize| all[(t * 7 + n) * 31 % all.len()].clone();
+    let (new, other) = (at(1), at(3));
+    let mut lines: Vec<Vec<String>> =
+        real.sources.iter().map(|s| s.text.lines().map(str::to_owned).collect()).collect();
+    lines[other.file][other.line - 1] = "- The export button writes an empty file when the name has an umlaut".into();
+    lines[new.file][new.line - 1] = String::new();
+    lines[0].push("- Buy a new keyboard for the office".into());
+    old.entries.retain(|e| *e != new && *e != other);
+    let mut fake = e("Office", "Fix the empty export file", other.file, other.line);
+    old.entries.push(fake.clone());
+    fake = e("Office", "Buy a keyboard", 0, lines[0].len());
+    old.entries.push(fake);
+    old.sources.iter_mut().zip(&lines).for_each(|(s, l)| s.text = l.join("\n"));
+    let change = Change::between(&old.sources, &old.entries, &real.sources);
+    let (cost, start) = (Mutex::new((0.0, String::new())), Instant::now());
+    let claude = |step: Step, text: &str| {
+        let end = ask(exe, cwd, step, text)?;
+        *cost.lock().unwrap() = (end.cost_usd.unwrap_or_default(), end.text.clone().unwrap_or_default());
+        end.text.ok_or_else(String::new)
+    };
+    let after = match update(&old.entries, &change, &real.sources, &claude) {
+        Ok(after) => after,
+        Err(e) => return format!("  TRY {t} failed: {e}\n"),
+    };
+    let there = |w: &Entry| after.iter().any(|e| e.file == w.file && e.line == w.line && !e.title.contains("export"));
+    let lost = real.entries.iter().filter(|e| **e != new && **e != other && !after.contains(e)).count();
+    let fakes = after.iter().filter(|e| e.title.contains("export") || e.title.contains("keyboard")).count();
+    let (usd, said) = cost.into_inner().unwrap();
+    let ok = |b: bool| if b { "yes" } else { "NO" };
+    let mut out = format!(
+        "  TRY {t} new {} replaced {} lost {lost} fakes {fakes} {:.2} cents {:.0?}\n",
+        ok(there(&new)),
+        ok(there(&other)),
+        usd * 100.0,
+        start.elapsed()
+    );
+    if !there(&new) || !there(&other) || lost + fakes > 0 {
+        for one in answer(&said).unwrap()["lines"].as_array().into_iter().flatten() {
+            let same = one[4].as_u64().and_then(|i| old.entries.get(i as usize));
+            out += &format!("      {one} is the same as {:?}\n", same.map(|e| &e.title));
+        }
+        out += &format!(
+            "{}      said {said}\n",
+            change.told.lines().map(|l| format!("      | {l}\n")).collect::<String>()
+        );
+    }
+    out
 }

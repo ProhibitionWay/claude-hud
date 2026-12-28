@@ -1,0 +1,47 @@
+# The TODO list in the side panel
+
+Under the project's name stands what is open in it, in groups. A small Claude (Haiku) writes the list, beside the conversations: they do not see it and it costs them no context.
+Code: `crates/claude-hud/src/todos.rs`. The project's files are only read.
+
+## Three steps, each a Claude of its own for one answer
+
+1. **Find** (`FIND`): it may read, search and list within the project (`Read,Grep,Glob`, `--safe-mode`, no MCP; anything else is refused) and names the files in which the project keeps its open work, whatever
+   they are called. A whole folder of lists is named as `folder/*.md`, so that files that come later count too. Again only on a fresh conversation after 7 days, or with "Start over".
+   A project without such a file: the app collects the marks in the code (`TODO`, `FIXME`, `HACK`, `XXX`).
+2. **Make** (`MAKE`): no tools. The app sends the files with line numbers, in parts of about 24,000 letters, four at a time. In one piece Haiku left out most of a large project: 48 items of about 380.
+   Lines over 320 letters are cut in the middle. At most 60 files and 400,000 letters; the panel says how many files were left out.
+3. **Update** (`UPDATE`): no tools. The app compares the files with those Claude has seen and sends only the new and changed lines, with the items of these files.
+   Claude has to answer for each new entry: asked only for "what is new", it passed over 18 of 40. Now 90 of 100 are taken; most of the others are nearly the same as an item that is there. That an entry is
+   the same as an item counts only if the words fit.
+
+What the app sees itself costs nothing: lines that moved, items whose line is gone (they leave the list within 30 seconds), and that nothing has changed. If Claude calls an item done although nothing at it
+has changed, the item stays.
+
+## When
+
+- A conversation starts fresh (new conversation, `/clear`): a list is made if there is none, else brought up to date.
+- After a compaction: brought up to date.
+- "Update" and "Start over" below the list.
+
+Only for the project that is on screen; what is due in others waits until they are. A failure is shown and not tried again by itself. The folders of the app itself have no list. No test starts a Claude for it
+(`Start::makes_todos`, set in `main.rs`).
+
+## What is kept
+
+`%APPDATA%\claude-hud\todos`: one file for each project with the list and the text of its files, and `spent.json` with the cost. Copies of one repository share one list: of each file the newest among the open
+copies counts, and one Claude writes at a time.
+
+The cost stands below the list and, for all projects, in Settings, Conversations. It is what Claude Code reports, at API prices; with a subscription it counts toward the limits instead. The switch there,
+"Show the project's TODO list in the side panel", ends the list and its tokens.
+
+## Measured on five projects (2026-12-27)
+
+| Items | Full list | One update of three changes |
+|---|---|---|
+| 40 to 93 | 0.5 to 1.6 cents, 27 to 77 s | 0.07 to 0.20 cents |
+| 71 to 330 (each time it named other files) | 1.4 to 4.5 cents, 59 to 118 s | 0.07 to 0.19 cents |
+| 103 to 107 | 0.8 to 1.3 cents, 34 to 40 s | 0.16 to 0.20 cents |
+| 88 to 124 | 1.0 to 1.7 cents, 31 to 34 s | 0.04 to 0.14 cents |
+| 385 to 399 | 3.7 to 6.0 cents, 89 to 109 s | 0.09 to 0.25 cents |
+
+All five ran at the same time. An update took 4 to 13 s. To measure again: `real_todos` in `todos/tests.rs`.

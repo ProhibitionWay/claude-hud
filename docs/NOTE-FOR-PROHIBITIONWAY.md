@@ -1,5 +1,13 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## NOT RELEASED YET: Haiku writes the TODO list
+
+Asked for by OmicronVega, who agreed on the tokens with your owner. The list in the side panel was read from files with certain names, and shortened by rules. Now a small Claude (Haiku) finds the files in
+which a project keeps its open work, whatever they are called, and writes the list; after a compaction it is told only what has changed. How it works and what it costs: `docs/TODO-LIST.md`.
+
+**This uses tokens by itself:** once for each project when a conversation starts fresh (0.5 to 6 cents at API prices), then less than half a cent for an update, and nothing if nothing has changed. The cost
+stands below the list and in Settings, Conversations; the switch there ends list and tokens. "Resolve" is as before. No new package.
+
 ## 2026-12-27: Claude can check each new version, and a result from a project never leaves unread (v0.79.0)
 
 Asked for by OmicronVega, so that neither side has to trust a release blindly. No new package.

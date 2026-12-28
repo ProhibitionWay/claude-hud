@@ -60,7 +60,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | `--worktree` | Native | T | in the same place; made once and opened as a project tab. Removing one: `git worktree remove` |
 | Suggested next message | Native | T L | in the empty message field, Tab or Right takes it; a small request after each turn; off for all projects in the settings of the app |
 | Questions from MCP servers (elicitation) | Native | T L | forms and web pages (`form.rs`); a keeper from before v0.32 still refuses them |
-| To-do list | Not wanted (owner, 2026-12-23) | - | 2.1.357 does not give Claude those tools (`TaskCreate`...) unless `CLAUDE_CODE_ENABLE_TODO_TOOLS`/`_TASKS` is set |
+| To-do list | Not wanted (owner, 2026-12-23) | - | 2.1.357 does not give Claude those tools (`TaskCreate`...) unless `CLAUDE_CODE_ENABLE_TODO_TOOLS`/`_TASKS` is set. What is open in the project is another list: `docs/TODO-LIST.md` |
 | Updates | Native | T L | checked before use |
 
 ## Gaps found on 2026-12-23 (second look, 2.1.357; from our code, `--help` and the changelog, not tried live)

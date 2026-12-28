@@ -11,6 +11,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 ## Next steps
 1. OmicronVega releases too: fetch first. The owner's exe: only "Get it now!".
 2. What the owner saw in the app. "Gaps found" in `docs/PARITY.md`, if the owner names one.
+3. Android app: only if the owner says go; `docs/PLAN.md`, "Phase 6".
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of
@@ -44,9 +45,8 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 - Closing the real app: `pwsh -File tools/close.ps1`; own `--home`.
 
 ## Not checked
-- First start (v0.55.0) on a PC without Claude: real installer and sign-in.
 - The "Admin" switch with a real yes to Windows: `docs/KEEPER.md`, "Real check".
-- Older ones: archive 2026-12-25, "Not checked".
+- Older ones: archive 2026-12-25 and 28, "Not checked".
 
 ## Known gaps
 - Terminal tests time out on a busy PC (a game): `cargo test -- --test-threads=4`. Leftovers: `docs/archive/2026-12-24.md`.

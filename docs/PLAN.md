@@ -128,6 +128,70 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired an
    (v0.16.0, `notify.rs`, owner's choice 2026-12-23): when Claude asks or is done and the window is not in use, the taskbar button
    flashes; sound is off; all of it under Settings. A Windows pop-up is not built (it needs the app registered with Windows).
 
+## Phase 6: Android companion app (plan, 2026-12-28; nothing is built)
+
+**Goal:** the owner reads, writes and answers the conversations of this PC from an Android phone, with an app installed from our GitHub Releases
+page. The PC has to be on. No port of the desktop app: `claude.exe`, the projects and the builds stay on the PC, Claude's login too.
+Remote Control (Claude's own app) does part of this already; ours is for what that lacks: Live Queue, TODO list, Auto-Run, usage bars, our look.
+
+**First version:** pair, list of conversations with their state, read one live, write a message, answer questions and permission requests, stop a turn.
+**Not in it:** starting conversations, terminals, files and pictures, notifications while the app is closed, admin conversations, changing settings.
+
+### What stands in the way (read in v0.82.1)
+- The keeper gives a conversation to one window: `attach` says "another window has it" (`claude-link/src/keeper.rs`, `serve`), and `Held::app` holds one
+  listener. The phone must not take it from the PC.
+- The pipe refuses other computers on purpose (`pipe.rs`, `PIPE_REJECT_REMOTE_CLIENTS`). That stays so.
+- `secure/line.rs` has pairing, Noise (`snow`) and a number to compare, but it is inside the desktop program, and one `Line` is for one peer.
+- `claude-link` needs Windows, so the phone can't use it whole. `event.rs` and `request.rs` have no Windows in them.
+
+### Parts
+1. **Keeper, two new requests:** `watch` (all lines so far, then what comes, beside the window that has it) and `say_too` (a line for Claude from a
+   watcher). The window must hear of both: a message from the phone shows in the chat, and a question answered on one side closes on the other. The
+   first answer counts, a later one is dropped. A keeper of an older version answers "unknown request": the phone then says "Restart Claude HUD once".
+2. **A process of its own on the PC**, `claude-hud --phone`: listens for the phone and speaks to the keeper over the pipe. A fault in it can't harm the
+   conversations. It passes on only a fixed list of requests, never a raw line for Claude. It reads the queue, TODO list and usage from the app's files.
+3. **`crates/claude-line`:** `line.rs` moved out of the desktop program without a change for Secure Chat (its tests stay as they are), with a prologue of its
+   own for the phone and one listener for several paired phones.
+4. **The phone app, `android/`:** the screens in Flutter (installed on this PC, with SDK, NDK and emulator), the line and the messages in Rust as a
+   library. Why not egui: a chat needs a good keyboard with autocorrect, and for native Android we found no proof that egui has that (its notes
+   for 0.36 name only the web). Notifications and the QR camera are easier too. Step 0 tests this choice.
+
+### Security (the phone can make Claude run commands on this PC)
+- Off at first. While it is off nothing listens. Settings: a switch, the list of phones, "Remove" for each, which ends its connection at once.
+- Pairing: a QR code on the PC, valid for a few minutes and once, then both screens show a number to compare. A key for each phone; on the PC kept
+  with DPAPI (`secret.rs`), on the phone in the Android Keystore. The phone app asks for fingerprint or PIN when it opens.
+- Permission requests from the phone: "Allow once" and "Deny" only, with the whole command in sight. Never "Always". No switch to a mode that asks less.
+- Listens only on the addresses the owner picks (home network, Tailscale), never on all. No port is opened in the router, no relay, no cloud.
+- A log on the PC: which phone, when, what it sent. Limits for size and number of messages.
+
+### Installing from GitHub
+- One signed APK (arm64) on each release beside the exe: `tools/release.ps1` builds it, and still publishes the exe if the app is unchanged.
+- **The signing key** is made once, stays outside the repository and gets a backup by the owner: without it no installed app can be updated.
+  OmicronVega releases too. Either only this PC builds the APK, or they get the key as a file; the owner decides.
+- Updates: Obtainium, or a notice in the app that opens the release page. The app does not install by itself.
+- Google's developer verification: since 2026-09-30 in Brazil, Indonesia, Singapore and Thailand, planned worldwide for 2027. Free accounts for
+  hobbyists reach up to 20 devices without an ID; installing over USB (`adb`) stays possible. Read the rules again before step 5:
+  https://developer.android.com/developer-verification/guides
+- Android 17: an app that targets API 37 has to ask for the local network. Target 36 at first, or ask. Whether that also counts for Tailscale: not known.
+
+### Steps (each ends with something that is checked)
+0. **Trial, thrown away after:** Flutter with a Rust library in the emulator: long text with autocorrect, and one encrypted message to this PC and back.
+   If it fails: Kotlin for the screens, the rest stays.
+1. **Keeper:** `watch` and `say_too`, with tests against the fake Claude: two listeners, both answer the same question, one leaves, an older keeper.
+2. **`claude-line` and `--phone`:** pairing, several phones, removal. Tests: a stranger gets no answer, a removed phone is cut off, a request that is not on the list.
+3. **The app:** pairing, list, chat, writing, questions. Checked in the emulator (no window), then on the owner's phone at home.
+4. **On the way:** Tailscale, a change from Wi-Fi to mobile data, the phone asleep, the PC asleep. Nothing is sent twice or lost.
+5. **Release:** key, APK, `release.ps1`, a short guide for the installation. **Then:** queue, TODO list, usage; after that notifications.
+
+### Risks
+- Two who write in one conversation (step 1) is the hardest part. If the window can't follow cleanly, the phone gets only conversations that no window has.
+- `--phone` is the first part of the app that lets commands in from outside. Before step 5: a security review, and OmicronVega's side tries to break it.
+- Every new kind of question in Claude has to be known on the phone too. One it does not know: shown as "Answer this on the PC".
+
+### Open (for the owner, before step 0 or where named)
+- Which Android version has the phone? (step 0)  ·  Home network only at first, or Tailscale at once? (step 2)  ·  Who may build the APK? (step 5)
+- Tell OmicronVega before step 1: they change the same files (`keeper.rs`, `line.rs`).
+
 ## Risks to settle early
 
 - The owner's hooks run in these sessions too (live tests leave them out). Read 2026-12-23: `autorun` only closes sessions

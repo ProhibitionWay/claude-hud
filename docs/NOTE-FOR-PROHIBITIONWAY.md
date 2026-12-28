@@ -1,6 +1,6 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
-## NOT RELEASED YET: Haiku writes the TODO list
+## 2026-12-28: Haiku writes the TODO list, and a Play-Test without the owner ends (v0.80.0)
 
 Asked for by OmicronVega, who agreed on the tokens with your owner. The list in the side panel was read from files with certain names, and shortened by rules. Now a small Claude (Haiku) finds the files in
 which a project keeps its open work, whatever they are called, and writes the list; after a compaction it is told only what has changed. How it works and what it costs: `docs/TODO-LIST.md`.

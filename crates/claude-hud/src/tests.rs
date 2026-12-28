@@ -9208,6 +9208,17 @@ fn the_resolve_buttons_fit_in_each_look() {
         // The whole group in one message: then none of its items can be queued a second time.
         let all = w.get_by_label("Resolve Group: Bugs");
         assert!((all.rect().right() - right[0]).abs() < 2.0, "{:?} {right:?}", all.rect());
+        let title =
+            w.get_by(|n| n.label().is_some_and(|l| l.starts_with("Bugs ") && l.ends_with("· 3") || l == "Bugs  ·  3"));
+        let title = title.rect();
+        assert!(
+            title.y_range().contains(all.rect().center().y),
+            "on the line of the title: {title:?} {:?}",
+            all.rect()
+        );
+        // The title has an empty edge on its right.
+        let edge = w.ctx.global_style().spacing.button_padding.x;
+        assert!(title.right() - edge <= all.rect().left(), "{title:?} {:?}", all.rect());
         w.state_mut().chat.busy = true;
         w.get_by_label("Resolve Group: Bugs").click();
         w.run_steps(4);
@@ -10102,6 +10113,31 @@ fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
     assert!(live.builds && live.light_packages && live.free_packages, "{live:?}");
     assert!(live.empty && !live.hidden && live.times == crate::live::Times::Wait, "{live:?}");
     assert_eq!((live.ranks.len(), kept().as_str()), (2, "cab"));
+}
+
+#[test]
+fn a_long_title_of_a_todo_group_makes_room_for_its_button() {
+    for look in crate::theme::Look::ALL.map(|l| l.0) {
+        let (dir, [one]) = folders(["one"]);
+        let name = "Interface and long texts";
+        let items = json!([[name, "Lamps", 0, 1], [name, "Rain", 0, 2]]);
+        let store = with_todos(&one, dir.path(), "- Lamps\n- Rain\n", items);
+        let mut w = window(Start { cwd: one, look, store, ..no_claude() });
+        wait(&mut w, |a| !a.todos.groups.is_empty());
+        w.run_steps(12);
+        w.get_by_label("Interface and long texts  ·  2").click();
+        w.run_steps(20);
+        let button = w.get_by_label("Resolve Group: Interface and long texts").rect();
+        let title = w.get_by_label_contains("… · 2").rect();
+        // The title has an empty edge on its right.
+        let edge = w.ctx.global_style().spacing.button_padding.x;
+        assert!(title.right() - edge <= button.left(), "{look:?} {title:?} {button:?}");
+        // It still folds with a click on the title.
+        w.get_by_label_contains("… · 2").click();
+        w.run_steps(20);
+        assert!(w.query_by_label("Interface and long texts  ·  2").is_some(), "{look:?}");
+        assert!(w.query_by_label("Resolve Group: Interface and long texts").is_none(), "{look:?}");
+    }
 }
 
 /// A saved conversation with so many compactions: a message with a picture, one that Claude looked at and an answer in each part.

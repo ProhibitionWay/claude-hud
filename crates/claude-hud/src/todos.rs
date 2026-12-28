@@ -10,7 +10,9 @@ use crate::{
     theme, view,
 };
 use claude_link::Event;
-use eframe::egui::{self, CollapsingHeader, Label, RichText, ScrollArea, Sense, Ui};
+use eframe::egui::{
+    self, CollapsingHeader, Label, RichText, ScrollArea, Sense, Ui, collapsing_header::CollapsingState,
+};
 use regex::Regex;
 use serde_json::{Value, json};
 use similar::{Algorithm, DiffOp};
@@ -996,13 +998,17 @@ pub fn show(ui: &mut Ui, list: &Shown, look: &Look<'_>) -> Option<Click> {
         let area = ScrollArea::vertical().id_salt(("todo list", look.key)).auto_shrink([false, true]);
         area.max_height((look.high - foot).max(60.0)).show(ui, |ui| {
             for group in &list.groups {
-                let name = format!("{}  ·  {}", group.name, group.items.len());
-                CollapsingHeader::new(name).id_salt((look.key, &group.name)).show_unindented(ui, |ui| {
-                    let text = resolve_group(group, look.cwd);
-                    let whole = look.queued.contains(&text.as_str());
-                    if group.items.len() > 1 && group_line(ui, group, whole) {
-                        wanted = Some(Click::Resolve(text));
-                    }
+                let salt = (look.key, &group.name);
+                // The title has an id of its own, known since it was drawn last.
+                let here = ui.make_persistent_id(salt);
+                let id = ui.data(|d| d.get_temp::<egui::Id>(here));
+                let open = id.and_then(|id| CollapsingState::load(ui.ctx(), id)).is_some_and(|s| s.is_open());
+                let many = open && group.items.len() > 1;
+                let text = if open { resolve_group(group, look.cwd) } else { String::new() };
+                let whole = open && look.queued.contains(&text.as_str());
+                let button = if whole { "Group queued" } else { "Resolve Group" };
+                let name = if many { short_name(ui, group, button) } else { group_name(&group.name, group) };
+                let header = CollapsingHeader::new(name).id_salt(salt).show_unindented(ui, |ui| {
                     for item in &group.items {
                         let text = resolve(item, &group.name, look.cwd);
                         if line(ui, item, whole || look.queued.contains(&text.as_str())) {
@@ -1011,6 +1017,13 @@ pub fn show(ui: &mut Ui, list: &Shown, look: &Look<'_>) -> Option<Click> {
                     }
                     ui.add_space(4.0);
                 });
+                if many {
+                    header.header_response.clone().on_hover_text(&group.name);
+                }
+                ui.data_mut(|d| d.insert_temp(here, header.header_response.id));
+                if many && group_button(ui, header.header_response.rect, group, (button, whole)) {
+                    wanted = Some(Click::Resolve(text));
+                }
             }
         });
         let small = |text: &str| RichText::new(text).small().color(theme::dim());
@@ -1076,26 +1089,60 @@ fn foot_line(ui: &mut Ui, list: &Shown, working: bool) -> Option<Why> {
 /// What stands under the mouse at something that waits already.
 const QUEUED: &str = "It waits above the message field until Claude is idle. \"Delete\" there takes it back";
 
-/// Whether "Resolve Group" was clicked.
-fn group_line(ui: &mut Ui, group: &Group, queued: bool) -> bool {
-    let (name, about) = if queued {
-        ("Group queued", QUEUED.to_owned())
-    } else {
-        let about = format!(
-            "One message for all {} items of this group. The Claude of the open tab looks into them, up to {TOGETHER} at a time, asks you about them \
-             together, and removes each one that is resolved. A large group is a lot of work and uses many tokens",
-            group.items.len()
-        );
-        ("Resolve Group", about)
+fn group_name(name: &str, group: &Group) -> String {
+    format!("{name}  ·  {}", group.items.len())
+}
+
+/// The title of a group with the button beside it: a name that is too long for that ends in dots.
+fn short_name(ui: &Ui, group: &Group, button: &str) -> String {
+    let wide = |t: &str, style: egui::TextStyle| {
+        ui.painter().layout_no_wrap(t.into(), style.resolve(ui.style()), theme::dim()).size().x
     };
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-        // Above the buttons of the items, with room for the scroll bar.
-        ui.add_space(8.0);
-        let r = ui.add_enabled(!queued, egui::Button::new(RichText::new(name).small()));
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !queued, format!("{name}: {}", group.name)));
-        r.on_hover_text(&about).on_disabled_hover_text(&about).clicked()
-    })
-    .inner
+    let space = ui.spacing();
+    let taken = wide(button, egui::TextStyle::Small) + 2.0 * BESIDE + space.indent + ROOM + 4.0;
+    let room = ui.available_width() - taken;
+    let fits = |t: &str| wide(t, egui::TextStyle::Button) <= room;
+    let whole = group_name(&group.name, group);
+    if fits(&whole) {
+        return whole;
+    }
+    // First the gaps go, then letters.
+    let count = group.items.len();
+    let mut name = group.name.clone();
+    let mut shown = format!("{name} · {count}");
+    while name.chars().count() > 3 && !fits(&shown) {
+        name.pop();
+        shown = format!("{}… · {count}", name.trim_end());
+    }
+    shown
+}
+
+/// Left and right in the button beside a title.
+const BESIDE: f32 = 5.0;
+/// On the right of the buttons the scroll bar needs a little room.
+const ROOM: f32 = 8.0;
+
+/// Whether "Resolve Group" was clicked. `title`: where the title of the group stands, on whose line it is.
+fn group_button(ui: &mut Ui, title: egui::Rect, group: &Group, (name, queued): (&str, bool)) -> bool {
+    let about = if queued {
+        QUEUED.to_owned()
+    } else {
+        format!(
+            "One message for all {} items of \"{}\". The Claude of the open tab looks into them, up to {TOGETHER} at a time, asks you about them \
+             together, and removes each one that is resolved. A large group is a lot of work and uses many tokens",
+            group.items.len(),
+            group.name
+        )
+    };
+    let line = title.with_max_x(ui.max_rect().right());
+    // Without a place of its own: the line is taken by the title already.
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(("group", &group.name)).max_rect(line).layout(layout));
+    ui.add_space(ROOM);
+    ui.spacing_mut().button_padding.x = BESIDE;
+    let r = ui.add_enabled(!queued, egui::Button::new(RichText::new(name).small()));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !queued, format!("{name}: {}", group.name)));
+    r.on_hover_text(&about).on_disabled_hover_text(&about).clicked()
 }
 
 /// Whether "Resolve" was clicked.

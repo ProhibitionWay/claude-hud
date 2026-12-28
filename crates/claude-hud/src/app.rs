@@ -2923,18 +2923,25 @@ impl App {
     /// A task of somebody else for the conversation on screen, as if the owner had written it there "When idle". What they are
     /// writing stays.
     pub fn take_in(&mut self, task: &crate::secure::Task) {
+        self.when_idle(Timed {
+            text: task.text.clone(),
+            of: Some(task.key),
+            about: task.about.clone(),
+            ..Timed::default()
+        });
+    }
+
+    /// For the conversation on screen, once its Claude is idle.
+    fn when_idle(&mut self, m: Timed) {
         self.timed_id += 1;
         self.timed.push(Timed {
             id: self.timed_id,
             at: timed::now(),
             idle: true,
-            text: task.text.clone(),
-            of: Some(task.key),
-            about: task.about.clone(),
             to: self.opening.clone().or_else(|| self.chat.session_id.clone()),
             title: if self.chat.items.is_empty() { String::new() } else { self.chat.title() },
             here: Some(self.generation),
-            ..Timed::default()
+            ..m
         });
         self.timed_tried = None;
         self.keep_timed();
@@ -3477,7 +3484,10 @@ impl App {
         let room = ui.available_height() - ui.spacing().interact_size.y - 8.0;
         // The conversations below it need their place.
         let high = if self.start.chat_list { room / 2.0 } else { room };
-        todos::show(ui, &self.todos, self.key, high.max(60.0));
+        let queued: Vec<&str> = self.timed.iter().filter(|m| m.idle).map(|m| m.text.as_str()).collect();
+        if let Some(text) = todos::show(ui, &self.todos, self.key, high.max(60.0), &self.start.cwd, &queued) {
+            self.when_idle(Timed { text, ..Timed::default() });
+        }
     }
 
     /// Projects were opened or closed: another copy of this one may be among them.

@@ -9016,6 +9016,25 @@ fn the_side_panel_starts_with_the_name_and_nothing_else() {
 }
 
 #[test]
+fn the_resolve_buttons_fit_in_each_look() {
+    for look in crate::theme::Look::ALL.map(|l| l.0) {
+        let (_dir, [one]) = folders(["one"]);
+        std::fs::write(
+            one.join("TODO.md"),
+            "## Bugs\n- Lamps\n- A door that never closes when somebody stands in it\n- Rain\n",
+        )
+        .unwrap();
+        let mut w = window(Start { cwd: one, look, ..no_claude() });
+        wait(&mut w, |a| !a.todos.is_empty());
+        w.run_steps(12);
+        w.get_by_label("Bugs  ·  3").click();
+        w.run_steps(20);
+        let right = ["Resolve: Lamps", "Resolve: Rain"].map(|l| w.get_by_label(l).rect().right());
+        assert!(right[0] == right[1] && right[0] < w.state().shown_at.left(), "{right:?}");
+    }
+}
+
+#[test]
 fn the_todo_list_stands_under_the_name_and_can_be_switched_off() {
     let (_dir, [one]) = folders(["one"]);
     std::fs::write(
@@ -9035,6 +9054,28 @@ fn the_todo_list_stands_under_the_name_and_can_be_switched_off() {
     w.run_steps(4);
     let shown = crate::view::SHOWN.with_borrow(|s| s.last().cloned());
     assert!(shown.is_some_and(|s| s.contains("TODO.md")), "a click opens the file");
+    // "Resolve": a message for the conversation on screen once it is idle, one for each item. A draft stays.
+    w.state_mut().chat.busy = true;
+    w.state_mut().input = "a draft".into();
+    w.get_by_label("Resolve: Lamps go out").click();
+    w.run_steps(4);
+    w.get_by_label("Queued: Lamps go out").click();
+    w.get_by_label("Later  ·  1").click();
+    w.run_steps(12);
+    w.get_by_label("Resolve: Store page").click();
+    w.run_steps(4);
+    let waits = &w.state().timed;
+    assert!(waits.len() == 2 && waits.iter().all(|m| m.idle && m.here.is_some() && m.problem.is_none()));
+    assert!(
+        waits[0].text.starts_with(
+            "Resolve the TODO: Lamps go out\n\nFile: TODO.md\nUnder: Bugs\nIt begins: Lamps go out: after"
+        )
+    );
+    assert_eq!(w.state().input, "a draft");
+    // Taken back there, it can be clicked again.
+    w.state_mut().timed.remove(0);
+    w.run_steps(4);
+    assert!(w.query_by_label("Resolve: Lamps go out").is_some() && w.query_by_label("Queued: Store page").is_some());
     w.state_mut().start.no_todos = true;
     w.run_steps(4);
     assert!(w.query_by_label("TODO  ·  2").is_none());

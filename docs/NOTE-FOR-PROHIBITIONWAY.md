@@ -1,5 +1,11 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-27: "Resolve" at each TODO item (v0.76.0)
+
+Each item of the TODO list in the side panel has a small button "Resolve". A click puts a "When idle" message for the conversation on screen into the list above the message field (move, edit, delete
+as with any other). Claude then reads the item, checks the documentation, the code and the history, asks the owner what it needs to know, and removes the item from the file once it is resolved
+(`todos::resolve`). The app itself still writes nothing into the TODO files; tokens are used only for what was clicked. Asked for by OmicronVega; no new package.
+
 ## 2026-12-27: the order of "When idle" messages (v0.75.0)
 
 If two or more messages wait until Claude is idle, each has arrows up and down; the topmost goes out next. The order is that of the list in the file, so it stays after a restart. Messages with a

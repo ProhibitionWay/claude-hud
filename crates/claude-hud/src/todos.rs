@@ -1,5 +1,5 @@
 //! The TODO list under the project's name: the open items of the project's own TODO files, each as a short title, in groups that
-//! fold. The app reads and shortens them itself: no Claude, no tokens, and nothing is written.
+//! fold. The app reads and shortens them itself: no Claude, no tokens, and nothing is written. "Resolve" at an item asks Claude for it.
 
 use crate::{theme, view};
 use eframe::egui::{self, CollapsingHeader, Label, RichText, ScrollArea, Sense, Ui};
@@ -341,11 +341,42 @@ fn shorten(title: &str) -> String {
     words.join(" ").trim_end_matches([',', ':']).to_owned()
 }
 
+/// What Claude is told when the owner clicks "Resolve". `head`: what the item stands under.
+pub fn resolve(item: &Item, head: &str, cwd: &Path) -> String {
+    let file = match item.file.strip_prefix(cwd) {
+        Ok(within) => within.display().to_string(),
+        Err(_) => format!(
+            "{} (another copy of this repository, where the file is newer: read it there, but change only your own copy)",
+            item.file.display()
+        ),
+    };
+    format!(
+        "Resolve the TODO: {}
+
+File: {file}
+Under: {head}
+It begins: {}
+
+1. Read the whole item in its file. If it is not there any more, or another Claude already works on it, tell me and stop.
+2. Check what the documentation, the code and the history of the repository say about it: what is done, what is missing, and whether it \
+still holds.
+3. Then ask me what you need to know to resolve it, now and with the AskUserQuestion tool, not as ASK LATER: short, in plain words, \
+with what you found and what you recommend. Ask further if my answers leave something open. If it looks done or outdated already, show \
+me why and ask whether it can go.
+4. Do what my answers call for and check it. Once it is resolved, or I say that it is not wanted, remove the item from the file. If \
+something stays open, keep the item and bring it up to date instead.",
+        item.title,
+        item.whole.chars().take(300).collect::<String>().trim()
+    )
+}
+
 /// `key`: of the project, so that each remembers what is folded. `high`: the most it may take.
-pub fn show(ui: &mut Ui, groups: &[Group], key: u64, high: f32) {
+/// `queued`: the messages that wait already. Returns the message for the item whose "Resolve" was clicked.
+pub fn show(ui: &mut Ui, groups: &[Group], key: u64, high: f32, cwd: &Path, queued: &[&str]) -> Option<String> {
+    let mut wanted = None;
     let all: usize = groups.iter().map(Group::count).sum();
     if all == 0 {
-        return;
+        return None;
     }
     let head = RichText::new(format!("TODO  ·  {all}")).color(theme::accent());
     let head = CollapsingHeader::new(head).id_salt(("todos", key)).default_open(true);
@@ -359,26 +390,55 @@ pub fn show(ui: &mut Ui, groups: &[Group], key: u64, high: f32) {
                         if !part.is_empty() {
                             ui.add(Label::new(RichText::new(part).small().color(theme::accent())).truncate());
                         }
-                        items.iter().for_each(|i| line(ui, i));
+                        let head = if part.is_empty() { &group.name } else { part };
+                        for item in items {
+                            let text = resolve(item, head, cwd);
+                            if line(ui, item, queued.contains(&text.as_str())) {
+                                wanted = Some(text);
+                            }
+                        }
                     }
                     ui.add_space(4.0);
                 });
             }
         });
     });
+    wanted
 }
 
-fn line(ui: &mut Ui, item: &Item) {
+/// Whether "Resolve" was clicked.
+fn line(ui: &mut Ui, item: &Item, queued: bool) -> bool {
+    // Each look has a font of its own. On the right the scroll bar needs a little room.
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let long = |t: &str| ui.painter().layout_no_wrap(t.into(), font.clone(), theme::dim()).size().x;
+    let button_wide = (long("Resolve").max(long("Queued")) + 2.0 * ui.spacing().button_padding.x).ceil();
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.label(RichText::new("•").color(theme::dim()));
-        let r = ui.add(Label::new(&item.title).wrap().selectable(false).sense(Sense::click()));
+        let wide = (ui.available_width() - button_wide - 14.0).max(40.0);
+        let r = ui.vertical(|ui| {
+            ui.set_width(wide);
+            ui.add(Label::new(&item.title).wrap().selectable(false).sense(Sense::click()))
+        });
+        let r = r.inner;
         let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
         let name = item.file.file_name().unwrap_or_default().to_string_lossy();
         if r.on_hover_text(format!("{}\n\nA click opens {name}", item.whole)).clicked() {
             view::open(&item.file);
         }
-    });
+        let (name, about) = if queued {
+            ("Queued", "It waits above the message field until Claude is idle. \"Delete\" there takes it back")
+        } else {
+            let about = "Once Claude is idle, the Claude of the open tab reads this item, checks the documentation, the code and the history, \
+                         asks you what it needs to know, and removes the item when it is resolved";
+            ("Resolve", about)
+        };
+        let button = egui::Button::new(RichText::new(name).small()).min_size(egui::vec2(button_wide, 0.0));
+        let r = ui.add_enabled(!queued, button);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !queued, format!("{name}: {}", item.title)));
+        r.on_hover_text(about).on_disabled_hover_text(about).clicked()
+    })
+    .inner
 }
 
 #[cfg(test)]

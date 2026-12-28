@@ -1026,7 +1026,8 @@ fn foot_line(ui: &mut Ui, list: &Shown, working: bool) -> Option<Why> {
         }
         if let Some(s) = &list.spent {
             let about = format!("{}. All that this list has cost so far, at API prices", s.told());
-            ui.label(RichText::new(s.money()).small().color(theme::dim())).on_hover_text(about);
+            let money = RichText::new(s.money()).small().color(theme::dim());
+            ui.add(Label::new(money).extend()).on_hover_text(about);
         }
     });
     if list.left > 0 {

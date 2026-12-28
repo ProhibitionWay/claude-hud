@@ -96,7 +96,7 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   is as strict after a restart. Reading files of the project is not asked for.
 - Results: Claude ends its reply with `RESULT FOR THE SENDER`. What is below it waits on the page until the owner has read it and clicks "Check and send the
   result"; the locked Claude checks it too. **Or by itself** (`send_results`): with the tick "Send the result back by itself" above "Approve", off at first, for requests
-  approved from then on. The locked Claude is told that the owner has not read it and is stricter (`UNREAD`). What it stops, what `private` finds and what the owner
+  approved from then on that run in the folder "Secure Chat". Where Claude could read a project the result always waits (OmicronVega, 2026-12-27). The locked Claude is told that the owner has not read it and is stricter (`UNREAD`). What it stops, what `private` finds and what the owner
   changed waits for the owner as before. The Claude that writes it knows too that nobody reads it first (`order`). Ending the chat switches it off. Once for each request, and only to an app that says it can take one (`hello`, `"can": ["result"]`).
 - **Files** go with a message or a result (`secure/files.rs` what may go, `secure/transfer.rs` the way). Each set leaves only by a click of its owner, never by itself, also
   with the tick above. At most 20 files and 500 MB. Pictures, sounds, videos, 3D models, txt, md, json, csv, `.blend`, `.uasset` and zip; no programs, scripts, svg, rar, 7z.

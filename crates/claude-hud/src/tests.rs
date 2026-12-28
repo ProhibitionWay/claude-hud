@@ -6226,6 +6226,41 @@ fn a_released_version_is_told_and_can_be_hidden() {
 }
 
 #[test]
+fn claude_checks_new_versions_only_if_the_owner_wants_that() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = || Start { store: crate::settings::Store(Some(dir.path().into())), ..no_claude() };
+    let mut w = window(start());
+    w.run_steps(6);
+    assert!(!w.state().releases.build, "off at first");
+    w.get_by_label("Settings").click();
+    w.run_steps(6);
+    w.get_by_label("Updates").click();
+    w.run_steps(12);
+    w.get_by_label("Let Claude check each new version, and build it on this PC").click();
+    w.run_steps(6);
+    assert!(crate::release::News::new(&start()).build, "also after the next start");
+    // How far it is, and that a no is told as one.
+    let news = &mut w.state_mut().releases;
+    news.latest = Some(crate::release::Release { version: [99, 1, 0], page: None, holds: false });
+    news.own = Some(dir.path().join("claude-hud.exe"));
+    news.getting = crate::release::Getting::Busy;
+    for (step, says) in [(0, "Getting v99.1.0 …"), (1, "Claude checks v99.1.0 …"), (2, "Building v99.1.0 …")] {
+        w.state().releases.step.store(step, std::sync::atomic::Ordering::Relaxed);
+        w.run_steps(3);
+        w.get_by_label(says);
+    }
+    let why = format!("{}it sends files away.", crate::review::STOPPED);
+    w.state_mut().releases.getting = crate::release::Getting::Failed([99, 1, 0], why);
+    w.run_steps(3);
+    w.get_by_label("v99.1.0 was stopped");
+    // Without a folder for it, the exe of the page is not taken instead.
+    let news = &mut w.state_mut().releases;
+    news.getting = crate::release::Getting::No;
+    let done = news.get([99, 1, 0], std::path::Path::new("claude.exe")).unwrap()();
+    assert!(done.unwrap_err().contains("no folder"));
+}
+
+#[test]
 fn the_button_with_the_arrows_looks_for_a_version_and_gets_it() {
     let dir = tempfile::tempdir().unwrap();
     let mut w = window(Start { news: true, secure: Some(false), ..no_claude() });
@@ -10377,6 +10412,15 @@ fn a_task_runs_where_the_owner_says_and_its_result_leaves_only_by_a_click() {
 
 #[test]
 fn a_result_goes_back_by_itself_if_the_owner_ticked_that() {
+    goes_back("In the folder \"Secure Chat\"", true);
+}
+
+#[test]
+fn a_result_from_a_project_waits_for_the_owner_also_with_that_tick() {
+    goes_back("New in one", false);
+}
+
+fn goes_back(place: &str, unread: bool) {
     use crate::secure::deal::Wire;
     let (dir, [one]) = folders(["one"]);
     let store = Store(Some(dir.path().join("kept")));
@@ -10400,16 +10444,24 @@ fn a_result_goes_back_by_itself_if_the_owner_ticked_that() {
         w.get_by_label(what).click();
         w.run_steps(4);
     }
-    w.get_by_label("The result goes back by itself, after a check. You don't read it first.");
+    w.get_by_label_contains("From a project it waits until you have read it.");
     let before = w.state().chat.task;
-    w.get_by_label("New in one").click();
+    w.get_by_label(place).click();
     fine(&mut w);
     wait(&mut w, |a| a.chat.task != before && answers(&a.chat).len() == 1 && !a.chat.busy);
     let end = json!({"type":"result","subtype":"success","is_error":false,"result":"Done.\n\nRESULT FOR THE SENDER\nIt works."});
     w.state_mut().event(Event::parse(&end.to_string()));
-    fine(&mut w);
+    if unread {
+        fine(&mut w);
+    }
     w.state_mut().pane.secure = true;
     w.run_steps(4);
+    if !unread {
+        assert!(!w.state_mut().secure.fine(), "nothing is on its way");
+        assert!(w.state().secure.deals.get((false, 1)).unwrap().result.is_none());
+        w.get_by_label("The result, not sent yet");
+        return assert_eq!(w.state().secure.waiting(), 1);
+    }
     assert_eq!(w.state().secure.deals.get((false, 1)).unwrap().result.as_deref(), Some("It works."));
     w.get_by_label("The result, sent by itself after the check:");
     assert_eq!(w.state().secure.waiting(), 0);

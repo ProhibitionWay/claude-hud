@@ -1,7 +1,7 @@
 //! Whether a newer version of the app is released, and "Get it now!": the finished exe from the Releases page (`download`), by itself only if
 //! the owner has set that. An app that was built here from its source gets it only by itself, and only if that loses nothing (`holds`).
 
-use crate::app;
+use crate::{app, review};
 use claude_link::{dotted, parse_version, renew};
 use serde_json::Value;
 use std::{
@@ -11,7 +11,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU8, AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -24,7 +24,15 @@ pub const LOOK: Duration = Duration::from_secs(60);
 const REPO: &str = "ProhibitionWay/claude-hud";
 const EXE: &str = "claude-hud.exe";
 
+/// In the folder with the settings, and not among those of the window: they are written anew whenever the app ends.
+const KEPT: &str = "updates.json";
+
 pub type Version = [u32; 3];
+
+fn wants_build(folder: &Path) -> bool {
+    let kept = fs::read_to_string(folder.join(KEPT)).unwrap_or_default();
+    serde_json::from_str::<Value>(&kept).is_ok_and(|v| v["build"] == true)
+}
 
 #[derive(Default)]
 pub struct News {
@@ -43,6 +51,17 @@ pub struct News {
     pub latest: Option<Release>,
     /// The owner does not want to see this one, nor those before it.
     pub hidden: Option<Version>,
+    /// Claude reads what has changed, and this PC builds it (`review`). Then the exe on the page is not used.
+    pub build: bool,
+    /// The file that says so.
+    kept: Option<PathBuf>,
+    /// Where that is done, and with which Claude.
+    pub room: Option<PathBuf>,
+    pub locked: PathBuf,
+    /// What Claude said about the last one it read.
+    pub last: Option<String>,
+    /// How far it is: `review::READING`.
+    pub step: Arc<AtomicU8>,
     /// The button at the top: what is found now is installed too.
     install: bool,
     /// The owner pressed for the one that comes: the app restarts into it at once, not at a quiet moment.
@@ -104,14 +123,21 @@ impl Release {
 
 impl News {
     pub fn new(start: &app::Start) -> News {
-        News {
+        let mut news = News {
             source: start.source.clone(),
             own: start.own.clone(),
             on: start.news,
             every: Arc::new(start.news_every.into()),
             hidden: parse_version(&start.hidden_release),
+            build: start.store.0.as_deref().is_some_and(wants_build),
+            kept: start.store.0.as_ref().map(|d| d.join(KEPT)),
+            room: start.news.then(review::room).flatten(),
+            locked: start.store.0.clone().unwrap_or_else(std::env::temp_dir).join("locked"),
             ..News::default()
-        }
+        };
+        news.look_back();
+        news.pin();
+        news
     }
 
     /// The owner wants to know now. Also a version that was hidden is told then.
@@ -205,10 +231,57 @@ impl News {
     }
 
     /// The work of "Get it now!", for a thread of its own.
-    pub fn get(&mut self, version: Version) -> Option<impl FnOnce() -> Result<(), String> + Send + 'static> {
+    pub fn get(
+        &mut self,
+        version: Version,
+        claude: &Path,
+    ) -> Option<impl FnOnce() -> Result<(), String> + Send + 'static> {
         let own = self.own.clone().filter(|_| self.can_get())?;
         self.getting = Getting::Busy;
-        Some(move || download(&own, version))
+        self.step.store(review::GETTING, Ordering::Relaxed);
+        let review = self.build.then(|| self.review(claude, self.at_once));
+        Some(move || match review {
+            // Never the exe of the page instead.
+            Some(review) => built(&own, version, &review.ok_or("There is no folder to build it in.")?),
+            None => download(&own, version),
+        })
+    }
+
+    fn review(&self, claude: &Path, pressed: bool) -> Option<review::Review> {
+        Some(review::Review {
+            room: self.room.clone()?,
+            locked: self.locked.clone(),
+            claude: claude.to_owned(),
+            url: format!("https://github.com/{REPO}.git"),
+            source: self.source.clone(),
+            pressed,
+            step: self.step.clone(),
+        })
+    }
+
+    /// The owner has switched `build`.
+    pub fn choose_build(&mut self) {
+        if let Some(file) = &self.kept
+            && let Err(e) = fs::write(file, serde_json::json!({"build": self.build}).to_string())
+        {
+            self.say(format!("That could not be kept: {e}"));
+        }
+        self.pin();
+    }
+
+    pub fn look_back(&mut self) {
+        self.last = self.room.as_deref().and_then(review::last);
+    }
+
+    /// Holds on to the source of the version that runs, before anybody could move its tag.
+    pub fn pin(&self) {
+        if self.on
+            && self.build
+            && let (Some(review), Some(ours)) =
+                (self.review(Path::new(""), false), parse_version(env!("CARGO_PKG_VERSION")))
+        {
+            std::thread::spawn(move || review.pin(ours));
+        }
     }
 
     /// What there is to tell.
@@ -333,11 +406,29 @@ fn bring(own: &Path, new: &Published) -> Result<(), String> {
     done
 }
 
+/// Read by Claude and built here, into the place of ours.
+fn built(own: &Path, version: Version, review: &review::Review) -> Result<(), String> {
+    let ours = parse_version(env!("CARGO_PKG_VERSION")).ok_or("This app does not know its version.")?;
+    let exe = review.make(ours, version)?;
+    let file = own.with_extension("exe.new");
+    let done = fs::copy(&exe, &file)
+        .map_err(|e| format!("It could not be put in its place: {e}"))
+        .and_then(|_| place(&file, own));
+    if done.is_err() {
+        let _ = fs::remove_file(&file);
+    }
+    done
+}
+
 /// Checks the new exe and puts it where ours is. Ours stays beside it as `.old`. The app then notices it as always.
 fn put(new: &Path, own: &Path, sum: &str) -> Result<(), String> {
     if sum_of(new).as_deref() != Some(sum) {
         return Err("What came is not what GitHub has: its checksum is another one.".into());
     }
+    place(new, own)
+}
+
+fn place(new: &Path, own: &Path) -> Result<(), String> {
     if !renew::starts(new).unwrap_or(false) {
         return Err("The new version does not start on this PC.".into());
     }

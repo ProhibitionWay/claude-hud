@@ -9,6 +9,7 @@ use crate::{
     intro,
     live::{self, Live},
     release::{self, Getting, News, Release},
+    review,
     screen::{self, One},
     secure::{Place, Secure, Task},
     servers::{Ask, Server},
@@ -761,7 +762,8 @@ impl Window {
         let version = format!("v{}", claude_link::dotted(new.version));
         let (text, color, about) = match &self.releases.getting {
             Getting::Failed(which, why) if *which == new.version => {
-                (format!("{version} did not work"), theme::bad(), format!("The app is as it was. {why}"))
+                let what = if why.starts_with(review::STOPPED) { "was stopped" } else { "did not work" };
+                (format!("{version} {what}"), theme::bad(), format!("The app is as it was. {why}"))
             }
             Getting::No | Getting::Failed(..) => {
                 let about = match (&self.releases.source, self.base.self_update) {
@@ -776,7 +778,13 @@ impl Window {
             }
             Getting::Busy => {
                 let about = "It is on its way, which can take some minutes. Go on meanwhile: the app restarts by itself after it";
-                ui.label(RichText::new(format!("Getting {version} …")).color(theme::good())).on_hover_text(about);
+                let what = match self.releases.step.load(std::sync::atomic::Ordering::Relaxed) {
+                    review::READING => "Claude checks",
+                    review::BUILDING => "Building",
+                    _ => "Getting",
+                };
+                ui.label(RichText::new(format!("{what} {version} …")).color(theme::good())).on_hover_text(about);
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
                 return;
             }
             // From here on it is as with every new exe: "Restart" beside this, or by itself.
@@ -791,7 +799,11 @@ impl Window {
         let r = ui.menu_button(RichText::new(text).color(color), |ui| {
             // Who builds it from the source was only irritated by it (OmicronVega, 2026-12-25).
             if self.releases.can_get() && self.releases.source.is_none() {
-                let about = "Gets it from GitHub, then the app restarts. Claude goes on meanwhile";
+                let about = if self.releases.build {
+                    "Claude reads what has changed and this PC builds it, then the app restarts. Claude goes on meanwhile"
+                } else {
+                    "Gets it from GitHub, then the app restarts. Claude goes on meanwhile"
+                };
                 get = ui.button("Get it now!").on_hover_text(about).clicked();
             }
             if let Some(page) = &new.page
@@ -811,7 +823,7 @@ impl Window {
     }
 
     fn get_release(&mut self, version: release::Version) {
-        let Some(work) = self.releases.get(version) else { return };
+        let Some(work) = self.releases.get(version, &self.base.exe) else { return };
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         thread::spawn(move || {
             let _ = tx.send(Msg::Got(version, work()));
@@ -1708,6 +1720,7 @@ impl Window {
                 // Without a network what was known stays.
                 Msg::Got(version, done) => {
                     self.releases.at_once &= done.is_ok();
+                    self.releases.look_back();
                     self.releases.getting = done.map_or_else(|e| Getting::Failed(version, e), |()| Getting::Done);
                 }
                 Msg::Released(now) => {
@@ -2649,14 +2662,34 @@ impl Window {
             One::Updates => {
                 done.check |= look_for_news(ui, &self.releases);
                 explain(ui, "The app asks GitHub itself, so that costs no tokens. What it finds is shown at the top.");
-                let text = if self.releases.source.is_none() {
-                    "From the Releases page on GitHub, checked against its checksum. Off: a new version is only shown at the top, with \
-                     a button to get it."
+                let text = if self.releases.build {
+                    "Only after Claude has checked it, see below. Off: a new version is only shown at the top."
+                } else if self.releases.source.is_none() {
+                    "From GitHub, checked against its checksum. Off: a new version is only shown at the top, with a button to get it."
                 } else {
-                    "From the Releases page on GitHub, checked against its checksum, and only if all of your source is in it: what you \
+                    "From GitHub, checked against its checksum, and only if all of your source is in it: what you \
                      changed is never replaced. Off: a new version is only shown at the top."
                 };
                 switch(ui, &mut self.base.self_update, "Get new versions of the app by itself", text);
+                let text = "Before a new version is installed, a Claude without tools, files or internet reads all that has changed in its \
+                            code. If it finds nothing harmful, this PC builds the app from exactly that code, and the exe on GitHub is \
+                            not used. It needs git and Rust, some minutes and about 2 GB, and uses tokens for each new version. Claude \
+                            can miss something.";
+                if switch(
+                    ui,
+                    &mut self.releases.build,
+                    "Let Claude check each new version, and build it on this PC",
+                    text,
+                )
+                .changed()
+                {
+                    self.releases.choose_build();
+                }
+                if self.releases.build
+                    && let Some(last) = &self.releases.last
+                {
+                    ui.label(RichText::new(last).small().color(theme::dim()));
+                }
                 let text = if self.base.renew {
                     "At a quiet moment, never over a full-screen program. Claude goes on meanwhile, and your tabs and text come back."
                 } else {

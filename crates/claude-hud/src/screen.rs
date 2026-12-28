@@ -123,6 +123,7 @@ const GLOBAL: [Card; 12] = [
         One::Updates,
         "NEW VERSIONS OF THE APP",
         "Look for new versions of the app Check now Get new versions of the app by itself GitHub release \
+         Let Claude check each new version, and build it on this PC safe source \
          Restart by itself when a new version of the app is there",
     ),
     card(Group::Secure, One::Secure, "SECURE CHAT", "Show Secure Chat at the top requests friend person"),

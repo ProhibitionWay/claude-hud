@@ -5,6 +5,12 @@ The app goes over into a newer exe by itself, and Claude goes on with what it wa
 
 - **Bring a new version:** `pwsh -File tools/update.ps1` builds it and puts it where the owner's app was started from
   (`target/release/claude-hud.exe`; the running exe gets the name `.old`). `tools/build.ps1` is the build, also for `release.ps1`.
+- **"Let Claude check each new version, and build it on this PC"** (`review.rs`; Settings, Updates; off at first, kept in `updates.json`; OmicronVega, 2026-12-27): in place of the exe from
+  the Releases page. In order: fetch the tag into a repository of its own (`%LOCALAPPDATA%\claude-hud\updates`), compare it with the commit of the version that runs (kept as a commit, so a tag that is
+  moved changes nothing), let a locked Claude (`secure::ask`) read the whole diff, and build with `--locked` from the very files it read. The repository can hide nothing from it: no `.gitattributes`
+  counts, invisible characters are shown, deleted code too. Never installed: finished programs and libraries, links, `.cargo`, `rust-toolchain`, packages that are not from crates.io, more than
+  1.5 MB of changes, a version that is not that of its tag. New packages from crates.io need a press of the owner after they were told, since Claude does not see their code. A no is remembered
+  for that commit. It can be wrong; who wants the version all the same switches it off. Try it: the two ignored tests in `review/tests.rs`.
 - **"Get it now!"** in the menu of "v... is out" (`release.rs`, `download`; ProhibitionWay, 2026-12-25): the exe from the Releases page, only from our own repo,
   checked against GitHub's SHA-256 and tried (`renew::starts`), then it takes the place of ours, which stays as `.old`. By itself with "Get
   new versions of the app by itself", off at first. Asked every half hour and when the window is used. An exe that was built in its

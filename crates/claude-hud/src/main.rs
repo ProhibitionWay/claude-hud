@@ -29,6 +29,7 @@ mod parked;
 mod plain;
 mod queue;
 mod release;
+mod review;
 mod rewind;
 mod rules;
 mod screen;

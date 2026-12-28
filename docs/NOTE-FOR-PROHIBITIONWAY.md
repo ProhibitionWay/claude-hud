@@ -1,5 +1,14 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-27: files of open issues stand in the TODO list too (v0.78.0)
+
+The TODO list in the side panel (v0.74.0) found only files with "TODO" in the name or in a folder `TODOs`. Now it also takes `OpenIssues.md`, `open-issues.md` and `open_issues.md`, as `.md` or
+`.txt` and with a word in front (`AudioOpenIssues.md`), at most three folders deep. With other TODO files beside it, it is a group of its own, "Open Issues", with its headings below; alone, its
+headings are the groups. `[x]`, struck-out items and headings such as "Done" are left out, as before, and so is what lies in `archive`.
+
+**What can look different:** a project without a TODO file showed the open boxes of its plans. If it has a file of open issues, that is shown now in their place.
+Nothing to choose; the whole list is switched off in Settings, Conversations, as before. The app still only reads, without Claude and without tokens. Asked for by OmicronVega; no new package.
+
 ## 2026-12-27: packaged builds take a turn and run alone, normal builds do not (v0.77.0)
 
 Settings, LIVE QUEUE has a part "Builds" with three switches in place of "Leave out Compiles" (`docs/CHECKS.md`, "One test at a time"):

@@ -113,7 +113,7 @@ fn place(cwd: &Path) -> Option<(Vec<u8>, PathBuf)> {
     Some((id.into_bytes(), within))
 }
 
-/// `TODO.md`, `AudioTODOs.md`, and all in a folder `TODOs`.
+/// `TODO.md`, `AudioTODOs.md`, `OpenIssues.md`, and all in a folder `TODOs`.
 fn lists(root: &Path) -> Vec<PathBuf> {
     const NOT: [&str; 14] = [
         "node_modules",
@@ -152,7 +152,7 @@ fn lists(root: &Path) -> Vec<PathBuf> {
                         next.push(path);
                     }
                 } else if let Some(stem) = name.strip_suffix(".md").or_else(|| name.strip_suffix(".txt"))
-                    && (stem.ends_with("todo") || stem.ends_with("todos") || all && stem != "readme")
+                    && (stem.ends_with("todo") || stem.ends_with("todos") || issues(stem) || all && stem != "readme")
                 {
                     found.push(path);
                 }
@@ -161,6 +161,11 @@ fn lists(root: &Path) -> Vec<PathBuf> {
         level = next;
     }
     found
+}
+
+/// `openissues`, `open-issues`, `open_issues`.
+fn issues(stem: &str) -> bool {
+    stem.replace(['-', '_', ' '], "").ends_with("openissues")
 }
 
 fn low(path: &Path) -> String {
@@ -504,6 +509,27 @@ mod tests {
         put(root, "Docs/TODOs/NPCTestTodo.md", "## Bugs\n- Lava\n");
         put(root, "Docs/TODOs/README.md", "- Not one\n");
         assert_eq!(told(&read(root, &[]))[3..], ["NPC Test/Bugs: Lava"]);
+    }
+
+    #[test]
+    fn a_file_of_open_issues_counts_as_a_todo_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, "Docs/PLAN.md", "- [ ] A box in a plan\n");
+        put(
+            root,
+            "Docs/OpenIssues.md",
+            "# Open Issues\n## Bugs\n- [ ] **TODO: fix the lamp** (user)\n- [x] Old\n- No box\n",
+        );
+        put(root, "Docs/Archive/OpenIssues.md", "- Long gone\n");
+        put(root, "Docs/Issues.md", "- Not one\n");
+        assert_eq!(told(&read(root, &[])), ["Bugs/: Fix the lamp, No box"]);
+        put(root, "Docs/TODOs/ToolTODOs.md", "- A tool\n");
+        put(root, "sound/sound-open-issues.md", "- Too loud\n");
+        assert_eq!(
+            told(&read(root, &[])),
+            ["Open Issues/Bugs: Fix the lamp, No box", "sound open issues/: Too loud", "Tool/: A tool"]
+        );
     }
 
     #[test]

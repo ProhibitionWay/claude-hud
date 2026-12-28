@@ -1297,6 +1297,72 @@ fn changes_are_read_from_git_and_a_line_goes_to_the_message() {
     assert!(w.state().changes.is_none());
 }
 
+/// Without Mercurial on this computer there is nothing to check.
+#[test]
+fn changes_are_read_from_mercurial_too() {
+    let hg = |dir: &Path, args: &[&str]| {
+        let mut c = std::process::Command::new("hg");
+        // Not the settings of whoever runs the test.
+        c.args(args).current_dir(dir).env("HGPLAIN", "1").env("HGRCPATH", "").env("HGUSER", "t");
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    if std::process::Command::new("hg").arg("--version").output().is_err() {
+        return;
+    }
+    let dir = project();
+    let dir = dir.path();
+    // A Mercurial project inside a Git one: the nearest counts.
+    let inner = dir.join("inner");
+    std::fs::create_dir_all(inner.join("sub dir")).unwrap();
+    std::fs::create_dir(dir.join(".git")).unwrap();
+    let write = |f: &str, text: &[u8]| std::fs::write(inner.join(f), text).unwrap();
+    let short = |at: &Path| {
+        let all = changes::read(at).unwrap();
+        all.iter().map(|f| format!("{} {:?} +{} -{}", f.path, f.kind, f.plus, f.minus)).collect::<Vec<_>>()
+    };
+    hg(&inner, &["init", "."]);
+    for f in ["copied.txt", "gone.txt", "missing.txt", "named.txt", "sub dir/ü.txt"] {
+        write(f, "ö 1\n2\n".as_bytes());
+    }
+    write("raw.bin", &[0, 1]);
+    hg(&inner, &["add", "-q"]);
+    assert_eq!(short(&inner).len(), 6, "before the first commit");
+    hg(&inner, &["commit", "-m", "x"]);
+    assert!(short(&inner).is_empty());
+
+    hg(&inner, &["remove", "gone.txt"]);
+    std::fs::remove_file(inner.join("missing.txt")).unwrap();
+    hg(&inner, &["move", "named.txt", "other.txt"]);
+    hg(&inner, &["copy", "copied.txt", "a longer name.txt"]);
+    write("a longer name.txt", "ö 1\n2\n3\n".as_bytes());
+    write("raw.bin", &[0, 2]);
+    write("sub dir/ü.txt", "ö 1\nzwei\n".as_bytes());
+    write("sub dir/new ß.txt", b"1\n2\n");
+    let expected = [
+        "a longer name.txt New +1 -0",
+        "gone.txt Deleted +0 -2",
+        "missing.txt Deleted +0 -0",
+        "other.txt Renamed +0 -0",
+        "raw.bin Changed +0 -0",
+        "sub dir/new ß.txt New +2 -0",
+        "sub dir/ü.txt Changed +1 -1",
+    ];
+    assert_eq!(short(&inner), expected);
+    assert_eq!(short(&inner.join("sub dir")), ["new ß.txt New +2 -0", "ü.txt Changed +1 -1"], "from there");
+    let all = changes::read(&inner).unwrap();
+    assert!(all[2].note.unwrap().contains("hg remove") && all[4].note == Some("Not a text file"));
+    let lines: Vec<_> = all[6].lines.iter().map(|l| (l.sign, l.number, l.text.as_str())).collect();
+    assert_eq!(lines[1..], [(' ', 1, "ö 1"), ('-', 2, "2"), ('+', 2, "zwei")]);
+
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: inner.clone(), ..Start::default() });
+    w.run_steps(3);
+    w.get_by_label("Changes").click();
+    wait(&mut w, |a| a.changes.as_ref().is_some_and(|c| c.files.is_some()));
+    w.run_steps(12);
+    w.get_by_label("7 files");
+}
+
 #[test]
 fn every_state_of_claude_has_its_own_name() {
     let mut chat = Chat::default();

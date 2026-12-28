@@ -445,6 +445,46 @@ fn jsonl(dir: &Path) -> Vec<(PathBuf, SystemTime)> {
         .collect()
 }
 
+/// Skills that were used in a project: by Claude, its helper agents, or typed by the owner.
+pub fn skills_used(cwd: &Path) -> HashSet<String> {
+    let Some(dir) = claude_dir().map(|d| d.join("projects").join(folder_name(cwd))) else { return HashSet::new() };
+    let sessions = fs::read_dir(&dir).into_iter().flatten().flatten().map(|f| f.path().join("subagents"));
+    let files: Vec<PathBuf> = sessions.chain([dir.clone()]).flat_map(|d| jsonl(&d)).map(|f| f.0).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let read = || {
+        let mut used = HashSet::new();
+        while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+            skills_in(file, &mut used);
+        }
+        used
+    };
+    // A big project has some gigabytes of them.
+    std::thread::scope(|threads| {
+        let all: Vec<_> = (0..4).map(|_| threads.spawn(read)).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
+    })
+}
+
+fn skills_in(file: &Path, used: &mut HashSet<String>) {
+    let Ok(file) = File::open(file) else { return };
+    let (mut file, mut line) = (BufReader::with_capacity(1 << 20, file), Vec::new());
+    while file.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+        let text = std::str::from_utf8(&line).unwrap_or_default();
+        if (text.contains(r#""name":"Skill""#) || text.contains("<command-name>/"))
+            && let Ok(v) = serde_json::from_str::<Value>(text)
+        {
+            let content = &v["message"]["content"];
+            let calls = content.as_array().into_iter().flatten();
+            let calls = calls.filter(|b| b["type"] == "tool_use" && b["name"] == "Skill");
+            used.extend(calls.filter_map(|b| Some(b["input"]["skill"].as_str()?.trim_start_matches('/').to_owned())));
+            let typed = content.as_str().filter(|_| v["type"] == "user").unwrap_or_default();
+            let typed = typed.split_once("<command-name>/").and_then(|t| t.1.split_once("</command-name>"));
+            used.extend(typed.map(|t| t.0.to_owned()));
+        }
+        line.clear();
+    }
+}
+
 /// Claude keeps one small file per running session, but a crash leaves it behind: old ones don't count.
 fn open_ids(dir: &Path) -> Vec<String> {
     fs::read_dir(dir)

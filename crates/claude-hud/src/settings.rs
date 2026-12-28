@@ -8,6 +8,7 @@ use crate::{
     autorun::{self, Auto, Mode, Park},
     chat::Detail,
     checks::{self, Checks},
+    history,
     live::Live,
     options::Options,
     rules::{self, Rules},
@@ -18,7 +19,7 @@ use claude_link::{Event, Session};
 use eframe::egui::{self, Align, ComboBox, Layout, RichText, Ui};
 use serde_json::{Map, Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
     sync::mpsc::Receiver,
@@ -612,7 +613,43 @@ pub struct Advice {
 }
 
 /// Asks a small Claude without tools which skills fit the project. It sees file names and the start of the readme files.
+/// What it can't know is looked up meanwhile: the project's own skills and those used in it always stay.
 pub fn advise(exe: &Path, cwd: &Path, skills: &[Skill]) -> Result<BTreeMap<String, Advice>, String> {
+    std::thread::scope(|threads| {
+        let used = threads.spawn(|| history::skills_used(cwd));
+        let mut advice = ask(exe, cwd, skills)?;
+        stay(&mut advice, &own_skills(cwd), &used.join().unwrap_or_default());
+        Ok(advice)
+    })
+}
+
+/// Turns "off" into "keep" for the project's own skills and those that were used in it.
+pub fn stay(advice: &mut BTreeMap<String, Advice>, own: &HashSet<String>, used: &HashSet<String>) {
+    for (name, a) in advice.iter_mut().filter(|(_, a)| !a.keep) {
+        let why = match (own.contains(name), used.contains(name)) {
+            (true, _) => "belongs to this project",
+            (_, true) => "was already used in this project",
+            _ => continue,
+        };
+        *a = Advice { keep: true, why: why.into() };
+    }
+}
+
+/// Skills and commands that lie in the project itself, from its folder up to the root of its repository.
+pub fn own_skills(cwd: &Path) -> HashSet<String> {
+    let root = cwd.ancestors().position(|a| a.join(".hg").is_dir() || a.join(".git").exists()).unwrap_or(0);
+    let mut own = HashSet::new();
+    for dir in cwd.ancestors().take(root + 1).map(|a| a.join(".claude")) {
+        let files = |kind: &str| fs::read_dir(dir.join(kind)).into_iter().flatten().flatten().map(|f| f.path());
+        let skills = files("skills").filter(|f| f.join("SKILL.md").is_file());
+        let commands = files("commands").filter(|f| f.extension().is_some_and(|e| e == "md"));
+        own.extend(skills.filter_map(|f| Some(f.file_name()?.to_str()?.to_owned())));
+        own.extend(commands.filter_map(|f| Some(f.file_stem()?.to_str()?.to_owned())));
+    }
+    own
+}
+
+fn ask(exe: &Path, cwd: &Path, skills: &[Skill]) -> Result<BTreeMap<String, Advice>, String> {
     let (session, events) = helper(exe, cwd, Some("haiku"), &["--safe-mode", "--strict-mcp-config", "--tools", ""])?;
     session.say(&question(cwd, skills));
     let end = until(&events, 180, |e| if let Event::TurnEnd(t) = e { Some(t) } else { None })?;
@@ -1036,7 +1073,8 @@ fn skill_list(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Opt
     ui.horizontal(|ui| {
         if defaults.is_some() {
             let about = "A small Claude (Haiku) looks at the file names, CLAUDE.md and README.md of this project. \
-                         It changes nothing by itself. Uses a little of your plan";
+                         The project's own skills and those already used in it always stay. It changes nothing by \
+                         itself. Uses a little of your plan";
             let button = egui::Button::new(RichText::new("Ask Claude which to keep on").color(theme::accent()));
             if ui.add_enabled(!page.asking, button).on_hover_text(about).clicked() {
                 click = Some(Click::Advise);

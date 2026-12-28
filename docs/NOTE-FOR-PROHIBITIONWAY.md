@@ -8,6 +8,9 @@ which a project keeps its open work, whatever they are called, and writes the li
 **This uses tokens by itself:** once for each project when a conversation starts fresh (0.5 to 6 cents at API prices), then less than half a cent for an update, and nothing if nothing has changed. The cost
 stands below the list and in Settings, Conversations; the switch there ends list and tokens. "Resolve" is as before. No new package.
 
+**Also: the skills advice** ("Ask Claude which to keep on") never says "Turn off" for a skill that lies in the project itself, or that was already used in it. The app looks both up in the project's
+`.claude` folder and in Claude's saved conversations, only reading and without tokens. In 25 tries with five projects Haiku alone had advised against 2 of 13 skills that had been used.
+
 ## 2026-12-27: Claude can check each new version, and a result from a project never leaves unread (v0.79.0)
 
 Asked for by OmicronVega, so that neither side has to trust a release blindly. No new package.

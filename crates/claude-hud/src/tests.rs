@@ -3623,6 +3623,64 @@ fn advice_is_read_only_for_skills_that_exist() {
     assert!(advice["run"].keep && settings::answer("] no [", &skills).is_empty());
 }
 
+/// Haiku called a project's own skill "rarely needed" in 4 of 5 tries, though it had been used.
+#[test]
+fn own_and_used_skills_are_never_advised_against() {
+    let (dir, [one]) = folders(["one"]);
+    let put = |file: PathBuf, text: &str| {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    std::fs::create_dir_all(one.join(".hg")).unwrap();
+    let cwd = one.join("game");
+    put(cwd.join(".claude/skills/split/SKILL.md"), "x");
+    put(cwd.join(".claude/skills/empty/notes.md"), "x");
+    put(one.join(".claude/commands/ship.md"), "x");
+    put(dir.path().join(".claude/skills/outside/SKILL.md"), "x");
+    let own = settings::own_skills(&cwd);
+    assert_eq!(own, ["split".to_owned(), "ship".to_owned()].into(), "up to the root of the repository");
+
+    let claude = dir.path().join("claude");
+    crate::history::ELSEWHERE.set(Some(claude.clone()));
+    assert!(crate::history::skills_used(&cwd).is_empty());
+    let name: String = cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let call = |s: &str| json!({"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":s}}]}});
+    let user = |t: &str| json!({"type":"user","message":{"content":t}});
+    let quoted = json!({"type":"assistant","message":{"content":[{"type":"text","text":"<command-name>/quoted</command-name>"}]}});
+    let typed = user("<command-message>typed</command-message>\n<command-name>/typed</command-name>");
+    let lines = format!("{}\nhalf {{\n{typed}\n{quoted}\n{}", call("called"), user("the Skill unused"));
+    put(claude.join("projects").join(&name).join("a.jsonl"), &lines);
+    put(claude.join("projects").join(&name).join("a/subagents/agent-1.jsonl"), &call("helped").to_string());
+    put(claude.join("projects/other/b.jsonl"), &call("elsewhere").to_string());
+    let used = crate::history::skills_used(&cwd);
+    crate::history::ELSEWHERE.set(None);
+    assert_eq!(used, ["called", "typed", "helped"].map(str::to_owned).into());
+
+    let one = |keep| Advice { keep, why: "Haiku".into() };
+    let mut advice = [("split", false), ("typed", false), ("loop", false), ("called", true)]
+        .map(|(name, keep)| (name.to_owned(), one(keep)))
+        .into();
+    settings::stay(&mut advice, &own, &used);
+    assert_eq!(advice["split"], Advice { keep: true, why: "belongs to this project".into() });
+    assert_eq!(advice["typed"], Advice { keep: true, why: "was already used in this project".into() });
+    assert_eq!((&advice["loop"], &advice["called"]), (&one(false), &one(true)), "the rest is as Haiku said");
+}
+
+/// How long the look takes in real projects. Only reads.
+#[test]
+#[ignore = "reads the real conversations"]
+fn real_skills_used() {
+    for f in std::env::var("HUD_FOLDERS").unwrap().split(';') {
+        let start = Instant::now();
+        let used = crate::history::skills_used(Path::new(f));
+        println!(
+            "{f}: {:.1} s\n  used {used:?}\n  own {:?}",
+            start.elapsed().as_secs_f32(),
+            settings::own_skills(Path::new(f))
+        );
+    }
+}
+
 /// Off it costs far more than on, so nobody is led there without being told.
 #[test]
 fn the_skill_that_costs_more_when_it_is_off_is_told_and_never_advised_against() {

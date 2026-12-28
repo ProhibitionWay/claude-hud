@@ -11,7 +11,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Permissions: allow, deny, always | Native | T L | "Always allow" keeps a rule for the project in the app; edits: for the conversation |
 | Questions, plan mode | Native | T L | |
 | Model, effort, permission mode | Native | T L | Settings, "Project settings" (Ctrl+,), the defaults for all projects under "Global settings"; Shift+Tab for one conversation |
-| Skills on and off | Native | T L | per project, with advice from a small Claude; `/skills` in the tab changes Claude's own files |
+| Skills on and off | Native | T L | per project, with advice from a small Claude (own and used skills always stay); `/skills` in the tab changes Claude's own files |
 | Slash commands, skills | Native | T L | reported by Claude, new ones appear by themselves |
 | `@files` and folders | Native | T L | menu from `git ls-files`, else the folder; Claude reads the file |
 | `@agent-Name` | Native | T | in the `@` menu; Claude notes it as `agent_mention` (tried by hand over the protocol) |

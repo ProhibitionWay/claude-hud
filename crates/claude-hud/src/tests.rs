@@ -5010,6 +5010,8 @@ fn a_held_or_doubled_enter_does_not_hurry_what_it_just_queued() {
         w.run_steps(2);
     };
     let queue = |w: &mut Harness<'static, Window>, text: &str| {
+        // The end of the turn before may come a little after its answer: not in the middle of this.
+        w.run_steps(3);
         w.state_mut().chat.waiting.clear();
         w.state_mut().chat.busy = false;
         w.state_mut().say("slowly".into());

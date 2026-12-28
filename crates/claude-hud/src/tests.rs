@@ -9050,17 +9050,26 @@ fn the_side_panel_starts_with_the_name_and_nothing_else() {
     assert_eq!(w.get_all_by_label("one").count(), 2, "on the tab and in the panel");
 }
 
+/// A project with a TODO list that a Claude has written before.
+fn with_todos(cwd: &Path, dir: &Path, text: &str, items: serde_json::Value) -> Store {
+    std::fs::write(cwd.join("TODO.md"), text).unwrap();
+    let store = Store(Some(dir.join("kept")));
+    let sources = json!([{"name": "TODO.md", "text": text}]);
+    let list = json!({"files": ["TODO.md"], "found": u32::MAX, "left": 0, "sources": sources, "items": items});
+    Store::write(store.beside(cwd, "todos"), &list).unwrap();
+    store
+}
+
 #[test]
 fn the_resolve_buttons_fit_in_each_look() {
     for look in crate::theme::Look::ALL.map(|l| l.0) {
-        let (_dir, [one]) = folders(["one"]);
-        std::fs::write(
-            one.join("TODO.md"),
-            "## Bugs\n- Lamps\n- A door that never closes when somebody stands in it\n- Rain\n",
-        )
-        .unwrap();
-        let mut w = window(Start { cwd: one, look, ..no_claude() });
-        wait(&mut w, |a| !a.todos.is_empty());
+        let (dir, [one]) = folders(["one"]);
+        let text = "- Lamps\n- A door that never closes when somebody stands in it\n- Rain\n";
+        let long = "Close the door also when somebody stands in it for a long time";
+        let items = json!([["Bugs", "Lamps", 0, 1], ["Bugs", long, 0, 2], ["Bugs", "Rain", 0, 3]]);
+        let store = with_todos(&one, dir.path(), text, items);
+        let mut w = window(Start { cwd: one, look, store, ..no_claude() });
+        wait(&mut w, |a| !a.todos.groups.is_empty());
         w.run_steps(12);
         w.get_by_label("Bugs  ·  3").click();
         w.run_steps(20);
@@ -9071,52 +9080,87 @@ fn the_resolve_buttons_fit_in_each_look() {
 
 #[test]
 fn the_todo_list_stands_under_the_name_and_can_be_switched_off() {
-    let (_dir, [one]) = folders(["one"]);
-    std::fs::write(
-        one.join("TODO.md"),
-        "## Bugs\n- **Lamps go out:** after a while\n- [x] Old\n## Later\n- Store page\n",
-    )
-    .unwrap();
-    let mut w = window(Start { cwd: one.clone(), ..no_claude() });
-    wait(&mut w, |a| !a.todos.is_empty());
+    let (dir, [one]) = folders(["one"]);
+    let text = "## Bugs\n- **Lamps go out:** after a while\n- [x] Old\n## Later\n- Store page\n";
+    let items = json!([["Bugs", "Repair the lamps", 0, 2], ["Later", "Write the store page", 0, 5]]);
+    let store = with_todos(&one, dir.path(), text, items);
+    let mut w = window(Start { cwd: one.clone(), store, ..no_claude() });
+    wait(&mut w, |a| !a.todos.groups.is_empty());
     w.run_steps(12);
     let left = w.state().shown_at.left();
     assert!(w.get_by_label("TODO  ·  2").rect().right() < left);
-    assert!(w.query_by_label("Lamps go out").is_none(), "the groups are folded at first");
+    assert!(w.query_by_label("Repair the lamps").is_none(), "the groups are folded at first");
+    assert!(w.query_by_label("Update").is_none(), "a test starts no Claude");
     w.get_by_label("Bugs  ·  1").click();
     w.run_steps(12);
-    w.get_by_label("Lamps go out").click();
+    w.get_by_label("Repair the lamps").click();
     w.run_steps(4);
     let shown = crate::view::SHOWN.with_borrow(|s| s.last().cloned());
     assert!(shown.is_some_and(|s| s.contains("TODO.md")), "a click opens the file");
     // "Resolve": a message for the conversation on screen once it is idle, one for each item. A draft stays.
     w.state_mut().chat.busy = true;
     w.state_mut().input = "a draft".into();
-    w.get_by_label("Resolve: Lamps go out").click();
+    w.get_by_label("Resolve: Repair the lamps").click();
     w.run_steps(4);
-    w.get_by_label("Queued: Lamps go out").click();
+    w.get_by_label("Queued: Repair the lamps").click();
     w.get_by_label("Later  ·  1").click();
     w.run_steps(12);
-    w.get_by_label("Resolve: Store page").click();
+    w.get_by_label("Resolve: Write the store page").click();
     w.run_steps(4);
     let waits = &w.state().timed;
     assert!(waits.len() == 2 && waits.iter().all(|m| m.idle && m.here.is_some() && m.problem.is_none()));
-    assert!(
-        waits[0].text.starts_with(
-            "Resolve the TODO: Lamps go out\n\nFile: TODO.md\nUnder: Bugs\nIt begins: Lamps go out: after"
-        )
-    );
+    let begins = "Resolve the TODO: Repair the lamps\n\nFile: TODO.md, about line 2\nUnder: Bugs\nIt begins: Lamps go out: after";
+    assert!(waits[0].text.starts_with(begins), "{}", waits[0].text);
     assert_eq!(w.state().input, "a draft");
     // Taken back there, it can be clicked again.
     w.state_mut().timed.remove(0);
     w.run_steps(4);
-    assert!(w.query_by_label("Resolve: Lamps go out").is_some() && w.query_by_label("Queued: Store page").is_some());
+    assert!(w.query_by_label("Resolve: Repair the lamps").is_some());
+    assert!(w.query_by_label("Queued: Write the store page").is_some());
     w.state_mut().start.no_todos = true;
     w.run_steps(4);
     assert!(w.query_by_label("TODO  ·  2").is_none());
     let mut storage = Saved::default();
     eframe::App::save(w.state_mut(), &mut storage);
     assert_eq!(storage.0["todos"], "false");
+}
+
+#[test]
+fn the_todo_list_is_written_when_a_chat_starts_or_was_compacted() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    // Unchanged files need no Claude, so none is missed here.
+    let store = with_todos(&one, dir.path(), "- Lamps\n", json!([["Bugs", "Repair the lamps", 0, 1]]));
+    let start = || Start { store: store.clone(), makes_todos: true, ..no_claude() };
+    let mut w = window(Start { cwd: one.clone(), ..start() });
+    wait(&mut w, |a| !a.todos.groups.is_empty() && a.todos_due.is_none());
+    w.run_steps(12);
+    assert!(w.query_by_label("Nothing had to be changed").is_none(), "nobody has asked");
+    w.get_by_label("Update").click();
+    wait(&mut w, |a| a.todos_note.is_some());
+    w.run_steps(4);
+    assert!(w.query_by_label("Nothing had to be changed").is_some());
+    // Off screen it waits.
+    w.state_mut().start.no_todos = true;
+    w.state_mut().event(Event::parse(r#"{"type":"system","subtype":"compact_boundary"}"#));
+    w.run_steps(4);
+    assert_eq!(w.state().todos_due, Some(crate::todos::Why::Update));
+    w.state_mut().event(Event::parse(r#"{"type":"conversation_reset","trigger":"clear"}"#));
+    assert_eq!(w.state().todos_due, Some(crate::todos::Why::Fresh));
+    w.state_mut().start.no_todos = false;
+    w.run_steps(4);
+    assert_eq!(w.state().todos_due, None);
+    // Without a list one is made. A failure is said once, and only a click tries again.
+    let mut w = window(Start { cwd: two, ..start() });
+    wait(&mut w, |a| a.todos_note.is_some());
+    w.run_steps(12);
+    assert!(w.query_by_label_contains("The list could not be written: Claude did not start").is_some());
+    assert!(w.query_by_label("Make the list").is_some() && w.state().todos_due.is_none());
+    // The folders of the app itself are no projects.
+    let own = store.chat_folder().unwrap();
+    std::fs::create_dir_all(&own).unwrap();
+    let mut w = window(Start { cwd: own, ..start() });
+    w.run_steps(12);
+    assert!(w.query_by_label("TODO").is_none() && w.query_by_label("Make the list").is_none());
 }
 
 #[test]

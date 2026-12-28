@@ -327,12 +327,14 @@ impl Store {
 
     /// A file for this project in that folder of ours.
     pub fn beside(&self, project: &Path, folder: &str) -> Option<PathBuf> {
-        let plain = crate::window::plain(project);
-        // FNV-1a: has to stay the same in every version of the app. The name is only for people.
-        let hash =
-            plain.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
-        let name: String =
-            name_of(project).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).take(40).collect();
+        self.named(&name_of(project), &crate::window::plain(project), folder)
+    }
+
+    /// A file for what has this id. The name is only for people.
+    pub fn named(&self, name: &str, id: &str, folder: &str) -> Option<PathBuf> {
+        // FNV-1a: has to stay the same in every version of the app.
+        let hash = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+        let name: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).take(40).collect();
         Some(self.0.as_ref()?.join(folder).join(format!("{name}-{hash:016x}.json")))
     }
 
@@ -556,7 +558,12 @@ pub fn look_servers(exe: &Path, cwd: &Path, tools: Option<&str>) -> Result<Vec<S
 }
 
 /// A short-lived Claude that leaves no conversation behind.
-fn helper(exe: &Path, cwd: &Path, model: Option<&str>, args: &[&str]) -> Result<(Session, Receiver<Event>), String> {
+pub fn helper(
+    exe: &Path,
+    cwd: &Path,
+    model: Option<&str>,
+    args: &[&str],
+) -> Result<(Session, Receiver<Event>), String> {
     let options = claude_link::Options {
         exe: exe.into(),
         cwd: cwd.into(),
@@ -570,7 +577,11 @@ fn helper(exe: &Path, cwd: &Path, model: Option<&str>, args: &[&str]) -> Result<
     Session::start(&options).map_err(|e| format!("Claude did not start: {e}"))
 }
 
-fn until<T>(events: &Receiver<Event>, patience: u64, mut each: impl FnMut(Event) -> Option<T>) -> Result<T, String> {
+pub fn until<T>(
+    events: &Receiver<Event>,
+    patience: u64,
+    mut each: impl FnMut(Event) -> Option<T>,
+) -> Result<T, String> {
     let end = Instant::now() + Duration::from_secs(patience);
     loop {
         match events.recv_timeout(end.saturating_duration_since(Instant::now())) {

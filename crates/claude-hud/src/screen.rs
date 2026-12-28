@@ -115,7 +115,7 @@ const GLOBAL: [Card; 12] = [
         One::Select,
         "READING AND SELECTING",
         "Hold the conversation still while you select text Copy selected text by itself clipboard \
-         Show marks for your messages beside the conversation strip Show the project's TODO list in the side panel reminders",
+         Show marks for your messages beside the conversation strip Show the project's TODO list in the side panel reminders Haiku cost tokens",
     ),
     card(Group::Chats, One::Memory, "MEMORY", "Keep in memory of each conversation Messages Pictures compaction older"),
     card(

@@ -230,8 +230,10 @@ enum Msg {
     Queue(turns::Queue),
     /// Something of this conversation that was not in memory.
     Older(u64, std::io::Result<Older>),
-    /// The open items of the project's TODO files, and the open projects then.
-    Todos(Vec<PathBuf>, Vec<todos::Group>),
+    /// The project's TODO list as it is kept, the open projects then, and how many lists had been written.
+    Todos(Vec<PathBuf>, u64, todos::Shown),
+    /// A Claude for it has ended. `false`: there was nothing to do for it.
+    Listed(todos::Why, Result<bool, String>),
 }
 
 enum Older {
@@ -326,6 +328,8 @@ pub struct Start {
     pub no_marks: bool,
     /// No TODO list under the name of the project.
     pub no_todos: bool,
+    /// A small Claude may be started for that list. Only the app itself says so: no test spends tokens.
+    pub makes_todos: bool,
     /// How much of a conversation stays in memory.
     pub keep: Keep,
     /// Holds the conversations, so that they outlive the window. Without it they end with it.
@@ -396,6 +400,7 @@ impl Start {
             no_copy: self.no_copy,
             no_marks: self.no_marks,
             no_todos: self.no_todos,
+            makes_todos: self.makes_todos,
             keep: self.keep,
             defaults: self.defaults.clone(),
             store: self.store.clone(),
@@ -629,9 +634,15 @@ pub struct App {
     /// When the queue was looked at last, and whether that still goes on.
     queue_read: Option<Instant>,
     queue_reads: bool,
-    pub todos: Vec<todos::Group>,
+    pub todos: todos::Shown,
     /// When they were last read. `true`: they are being read.
     todos_read: Option<(Instant, bool)>,
+    /// `todos::ended` at that time.
+    todos_ended: u64,
+    /// The list is to be brought up to date once this project is on screen.
+    pub todos_due: Option<todos::Why>,
+    /// How that went, if there is something to say. `true`: it failed.
+    pub todos_note: Option<(String, bool)>,
     /// The folders of all open projects.
     open_now: Vec<PathBuf>,
     jarvis_shown: bool,
@@ -870,8 +881,11 @@ impl App {
             queue: turns::Queue::default(),
             queue_read: None,
             queue_reads: false,
-            todos: Vec::new(),
+            todos: todos::Shown::default(),
             todos_read: None,
+            todos_ended: 0,
+            todos_due: None,
+            todos_note: None,
             open_now: Vec::new(),
             jarvis_shown: false,
             jarvis_at: None,
@@ -1596,6 +1610,7 @@ impl App {
     }
 
     pub fn new_chat(&mut self) {
+        self.todos_due = Some(todos::Why::Fresh);
         self.show(Chat::default());
         self.launch(None);
         self.list_sessions();
@@ -2356,9 +2371,18 @@ impl App {
                 Msg::Everywhere(list) => self.everywhere = list,
                 Msg::Sessions(..) => {}
                 Msg::Modes(modes) => self.modes = modes,
-                Msg::Todos(open, list) => {
+                Msg::Todos(open, ended, list) => {
                     self.todos = list;
+                    self.todos_ended = ended;
                     self.todos_read = (open == self.open_now).then(|| (Instant::now(), false));
+                }
+                Msg::Listed(why, done) => {
+                    self.todos_note = match done {
+                        Ok(true) => None,
+                        // Only who has clicked wants to know.
+                        Ok(false) => (why == todos::Why::Update).then(|| ("Nothing had to be changed".into(), false)),
+                        Err(e) => Some((format!("The list could not be written: {e}"), true)),
+                    };
                 }
                 Msg::Queue(queue) => (self.queue, self.queue_reads) = (queue, false),
                 Msg::Files(cwd, list) if cwd == self.start.cwd => {
@@ -2437,6 +2461,10 @@ impl App {
             self.cache = view::Cache::default();
             self.heights.clear();
             self.context = None;
+            self.todos_due = Some(todos::Why::Fresh);
+        }
+        if matches!(&event, Event::System { subtype, .. } if subtype == "compact_boundary") {
+            self.todos_due.get_or_insert(todos::Why::Update);
         }
         let moment = Moment::of(&event);
         self.results.extend(result_of(&self.chat, &event));
@@ -3468,26 +3496,53 @@ impl App {
         self.wants_hit = found.map(|h| (h, String::new()));
     }
 
-    /// What the project has open, from its own files.
+    /// What the project has open. A small Claude writes the list, only of a project that is on screen.
     fn todo_list(&mut self, ui: &mut Ui) {
-        if self.start.no_todos {
+        // The folders of the app itself are no projects.
+        if self.start.no_todos || self.start.store.0.as_ref().is_some_and(|d| self.start.cwd.starts_with(d)) {
             return;
         }
-        if self.todos_read.is_none_or(|(at, reads)| !reads && at.elapsed() >= todos::EVERY) {
+        let old = |at: Instant| at.elapsed() >= todos::EVERY || self.todos_ended != todos::ended();
+        if self.todos_read.is_none_or(|(at, reads)| !reads && old(at)) {
             self.todos_read = Some((Instant::now(), true));
-            let (cwd, open) = (self.start.cwd.clone(), self.open_now.clone());
+            let (cwd, open, store) = (self.start.cwd.clone(), self.open_now.clone(), self.start.store.clone());
             self.background(move || {
-                let list = todos::read(&cwd, &open);
-                Msg::Todos(open, list)
+                let ended = todos::ended();
+                let list = todos::load(&store, &cwd, &open);
+                Msg::Todos(open, ended, list)
             });
+        }
+        // Not before it is known what is there.
+        if self.start.makes_todos
+            && !self.todos.key.is_empty()
+            && let Some(why) = self.todos_due.take()
+        {
+            self.write_todos(why);
         }
         let room = ui.available_height() - ui.spacing().interact_size.y - 8.0;
         // The conversations below it need their place.
         let high = if self.start.chat_list { room / 2.0 } else { room };
         let queued: Vec<&str> = self.timed.iter().filter(|m| m.idle).map(|m| m.text.as_str()).collect();
-        if let Some(text) = todos::show(ui, &self.todos, self.key, high.max(60.0), &self.start.cwd, &queued) {
-            self.when_idle(Timed { text, ..Timed::default() });
+        let look = todos::Look {
+            key: self.key,
+            high: high.max(60.0),
+            cwd: &self.start.cwd,
+            queued: &queued,
+            makes: self.start.makes_todos,
+            note: self.todos_note.as_ref(),
+        };
+        match todos::show(ui, &self.todos, &look) {
+            Some(todos::Click::Resolve(text)) => self.when_idle(Timed { text, ..Timed::default() }),
+            Some(todos::Click::Make(why)) => self.write_todos(why),
+            None => {}
         }
+    }
+
+    fn write_todos(&mut self, why: todos::Why) {
+        self.todos_note = None;
+        let (store, exe, cwd) = (self.start.store.clone(), self.start.exe.clone(), self.start.cwd.clone());
+        let open = self.open_now.clone();
+        self.background(move || Msg::Listed(why, todos::work(&store, &exe, &cwd, &open, why)));
     }
 
     /// Projects were opened or closed: another copy of this one may be among them.

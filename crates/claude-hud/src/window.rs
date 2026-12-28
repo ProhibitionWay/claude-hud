@@ -2647,9 +2647,11 @@ impl Window {
                 let text = "A slim strip at the right edge, one mark for each message of yours. The mouse over a mark shows the \
                             message, a click goes there.";
                 switch_off(ui, &mut self.shared.no_marks, "Show marks for your messages beside the conversation", text);
-                let text = "Under the project's name: the open items of its TODO files as short titles, in groups. The app reads the \
-                            files itself, without Claude and without tokens.";
+                let text = "Under the project's name: what is open in it, in groups. A small Claude (Haiku) makes the list when a \
+                            conversation starts fresh, and is told the changes after a compaction. It uses tokens only then, and \
+                            only for the project on screen. Off: no list and no tokens.";
                 switch_off(ui, &mut self.shared.no_todos, "Show the project's TODO list in the side panel", text);
+                todo_costs(ui, &self.base.store);
             }
             One::Memory => {
                 ui.label("Keep in memory of each conversation");
@@ -3432,6 +3434,31 @@ pub fn make(name: &str, place: &str) -> Result<PathBuf, String> {
 /// One way to write a folder.
 pub fn plain(p: &Path) -> String {
     p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase()
+}
+
+/// What the TODO lists of the projects have cost so far.
+fn todo_costs(ui: &mut Ui, store: &settings::Store) {
+    let id = egui::Id::unique("todo costs");
+    let now = ui.input(|i| i.time);
+    let read = ui.data(|d| d.get_temp::<(f64, Arc<Vec<crate::todos::Spent>>)>(id));
+    let all = read.filter(|r| now - r.0 < 5.0).map(|r| r.1).unwrap_or_else(|| {
+        let all = Arc::new(crate::todos::spent(store));
+        ui.data_mut(|d| d.insert_temp(id, (now, all.clone())));
+        all
+    });
+    if all.is_empty() {
+        return;
+    }
+    let small = |text: String| RichText::new(text).small().color(theme::dim());
+    ui.label(small("What the lists have cost so far, at API prices:".into()));
+    egui::Grid::new("todo costs").num_columns(3).spacing([16.0, 2.0]).show(ui, |ui| {
+        for one in all.iter() {
+            ui.label(small(one.name.clone()));
+            ui.label(small(one.money()));
+            ui.label(small(one.told()));
+            ui.end_row();
+        }
+    });
 }
 
 /// The same folder, however it is written.

@@ -1564,6 +1564,46 @@ fn jarvis_is_switched_for_each_window() {
 }
 
 #[test]
+fn a_click_on_the_bars_shows_where_it_goes() {
+    use crate::{theme::Look, usage};
+    let (_dir, [one]) = folders(["one"]);
+    for look in Look::ALL.map(|l| l.0) {
+        for (short, size) in [(false, [1200.0, 800.0]), (true, [1200.0, 800.0]), (false, [640.0, 430.0])] {
+            let mut w = windows(Start { look, ..no_claude() }, Restart::Nothing, Kept::default(), Some(one.clone()));
+            w.set_size(size.into());
+            w.state_mut().chat.auto.tokens = Some(360_000);
+            w.run_steps(12);
+            if short {
+                w.get_by_label("Shorten to one line").click();
+                w.run_steps(12);
+            }
+            let at = format!("{look:?} {short} {size:?}");
+            assert!(w.query_by_label("LIMITS OF YOUR PLAN").is_none(), "{at}");
+            w.get_by_label_contains(if short { "Context (90%)" } else { "360k / 400k" }).click();
+            w.run_steps(12);
+            assert!(w.query_by_label("Claude has not told them yet").is_some(), "{at}: nothing is known");
+
+            let app: &mut App = w.state_mut();
+            let (generation, mut limits) = (app.generation, Vec::new());
+            app.usage.answer(generation, &Ok(usage::tests::report()), &mut limits);
+            app.usage.fills(generation, &usage::tests::context());
+            w.run_steps(12);
+            assert!(w.query_by_label_contains("claude-opus-5-6").is_some(), "{at}");
+            assert!(w.query_by_label("93%").is_some() && w.query_by_label("100%").is_none(), "{at}: the week at first");
+            assert!(w.query_by_label("Start fresh when you switch tasks: run /clear").is_some(), "{at}");
+            assert!(w.query_by_label("Results of tools").is_some() && w.query_by_label("Free space").is_none(), "{at}");
+            w.get_by_label("Last day").click();
+            w.run_steps(4);
+            assert!(w.query_by_label("93%").is_none() && w.query_by_label("100%").is_some(), "{at}");
+
+            w.key_press(egui::Key::Escape);
+            w.run_steps(4);
+            assert!(w.query_by_label("LIMITS OF YOUR PLAN").is_none() && !w.state().usage.open, "{at}");
+        }
+    }
+}
+
+#[test]
 fn the_bars_shorten_to_one_line_and_back() {
     use crate::theme::Look;
     let (_dir, [one]) = folders(["one"]);

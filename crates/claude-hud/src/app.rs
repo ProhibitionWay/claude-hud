@@ -26,7 +26,7 @@ use crate::{
     terminal::Terminal,
     theme,
     timed::{self, Choosing, Timed},
-    todos, turns, view,
+    todos, turns, usage, view,
     watch::{self, Watch},
 };
 use claude_link::{
@@ -278,6 +278,8 @@ pub struct Start {
     pub page: bool,
     /// Shows the settings of the app at once.
     pub settings: bool,
+    /// The page "Where does it go?", for a picture.
+    pub usage: bool,
     /// Look whether Claude is there and somebody signed in (`setup.rs`). `Some(true)`: show the page anyway.
     pub setup: Option<bool>,
     /// The command panel is open.
@@ -391,6 +393,7 @@ impl Start {
             demo: std::mem::take(&mut self.demo),
             terminal_commands: self.terminal_commands.clone(),
             commands: self.commands,
+            usage: std::mem::take(&mut self.usage),
             chat_list: self.chat_list,
             notify: self.notify,
             stop_on_close: self.stop_on_close,
@@ -478,7 +481,7 @@ pub struct App {
     /// The project is closed: what these still bring has to end.
     over: Arc<AtomicBool>,
     /// The conversation on screen, for messages from threads. Each number is used once.
-    generation: u64,
+    pub generation: u64,
     last_generation: u64,
     /// Apart from all other open projects, for what egui remembers about our widgets.
     key: u64,
@@ -620,6 +623,8 @@ pub struct App {
     pub away: Option<Vec<away::Line>>,
     /// The work in the background that is looked at, and in which conversation.
     pub watch: Option<(u64, Watch)>,
+    /// What uses the limits and fills the context.
+    pub usage: usage::Usage,
     /// The search, while it is open.
     pub find: Option<Find>,
     /// A conversation from the search that is to be shown, wherever it is.
@@ -874,6 +879,7 @@ impl App {
             seen: None,
             away: None,
             watch: None,
+            usage: usage::Usage::new(start.usage),
             find: None,
             wants_hit: None,
             wants_rules: false,
@@ -2448,6 +2454,10 @@ impl App {
             }
             Event::Reply { request_id, result: Ok(v) } if self.context_id.as_ref() == Some(request_id) => {
                 self.context = v["percentage"].as_f64();
+                self.usage.fills(self.generation, v);
+            }
+            Event::Reply { request_id, result } if self.usage.is_answer(self.generation, request_id) => {
+                self.usage.answer(self.generation, result, &mut self.chat.limits);
             }
             Event::Reply { request_id, result: Ok(v) }
                 if self.rules_id.as_ref().is_some_and(|(g, id)| *g == self.generation && id == request_id) =>
@@ -3787,6 +3797,7 @@ impl App {
     /// Gives the place of the card if it is beside the field.
     fn below(&mut self, ui: &mut Ui) -> Option<egui::Rect> {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        self.ask_usage(false);
         let auto = &self.chat.auto;
         let rows = gauges::rows(auto.tokens, auto.limit(), self.context, &self.chat.limits, now);
         ui.ctx().request_repaint_after(Duration::from_secs(30));
@@ -3807,7 +3818,8 @@ impl App {
                 ui.add_space(4.0);
                 let size = egui::vec2(all.width(), gauges::height(&rows));
                 let place = egui::Rect::from_min_size(ui.cursor().min, size);
-                ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
+                let clicked = ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
+                self.open_usage(clicked.inner);
                 self.shorten(ui, place.left(), place.top() + 7.0);
                 self.bottom(ui, 0.0, all.min.x, None);
                 self.state_line(ui, all.min.x);
@@ -3822,10 +3834,35 @@ impl App {
         let width = field.min.x - all.min.x - GAP;
         let corner = egui::pos2(field.min.x - GAP - width, shown.max.y - tall);
         let place = egui::Rect::from_min_size(corner, egui::vec2(width, tall));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
+        let clicked = ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
+        self.open_usage(clicked.inner);
         self.shorten(ui, place.left(), place.top() + 7.0);
         self.state_line(ui, all.min.x);
         Some(place)
+    }
+
+    /// What is used of the plan, from time to time, so that the bars are right while no Claude answers.
+    fn ask_usage(&mut self, now: bool) {
+        let Some(s) = self.session.as_ref().filter(|_| !self.coming_back) else { return };
+        if self.usage.due(self.generation, now) {
+            self.usage.asks(self.generation, s.control("get_usage", json!({})));
+        }
+    }
+
+    fn open_usage(&mut self, clicked: bool) {
+        if clicked && !self.usage.open {
+            self.usage.open = true;
+            self.ask_usage(true);
+            self.context_id = self.session.as_ref().map(|s| s.control("get_context_usage", json!({})));
+        }
+    }
+
+    fn show_usage(&mut self, ui: &mut Ui) {
+        if self.usage.open {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            self.usage.open = self.usage.show(ui, self.generation, now, &self.chat.limits);
+            self.want_focus |= !self.usage.open;
+        }
     }
 
     /// The button left of "Context", in what is free there: nothing else moves for it.
@@ -4587,10 +4624,11 @@ impl App {
             let up = if look { 1.0 } else { 0.0 };
             let (left, top) = (from + plain::indent(ui), ui.cursor().top() - up);
             let place = egui::Rect::from_min_max(egui::pos2(left, top), ui.max_rect().max);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
+            let clicked = ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 if self.short { gauges::line(ui, rows) } else { plain::gauges(ui, rows) }
             });
+            self.open_usage(clicked.inner);
             self.shorten(ui, left, top);
             ui.add_space(over - before + up);
         }
@@ -5052,6 +5090,7 @@ impl App {
         if !self.tab(ui) {
             // Both before the message field, where Escape stops Claude.
             self.watch(ui);
+            self.show_usage(ui);
             self.search_bar(ui);
             let shown = Panel::bottom("bottom").show_separator_line(false).show(ui, |ui| self.below(ui));
             let area = shown.response.rect;

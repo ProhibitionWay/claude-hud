@@ -11,7 +11,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 ## Next steps
 1. OmicronVega releases too: fetch first. The owner's exe: only "Get it now!".
 2. What the owner saw in the app. "Gaps found" in `docs/PARITY.md`, if the owner names one.
-3. Android app: only if the owner says go; `docs/PLAN.md`, "Phase 6".
+3. Android: only on the owner's go; `docs/PLAN.md`.
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of
@@ -26,6 +26,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 - `alone.rs`, `claude-link/src/keeper.rs`, `link.rs`, `pipe.rs`, `console.rs`, `tray.rs`: the keeper (`--keep`) outlives the app: `docs/KEEPER.md`.
 - `chat.rs` events to items (no drawing), `Chat::waiting`: sent but not read yet (`App::waiting` draws, `take_back`), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
 - `theme.rs` the looks (`Look`, `Palette`; colours are functions, `wear` switches; icons: `icon.rs`, `Window::dress`); `plain.rs` draws "Claude terminal"; `App::narrow`: side panel collapsed; `App::assets`: pictures at the right.
+- `usage.rs`: "Where does it go?", `get_usage`.
 - `timed.rs` messages sent at a set time (`App::keep_time`, `Window::wake_timed`; saved in `timed\`). `timers.rs`: Claude's own timers. `turns.rs`: one test at a time (`docs/CHECKS.md`).
 - `cleanup.rs`: "Cleanup": what Claude is told; `App::ask_to_clean`. `overview.rs`, `find.rs` (search), `watch.rs`, `away.rs`. `setup.rs`: first start. `release.rs`: self-update, new commits (`docs/RESTART.md`). The rest: `docs/archive/2026-12-23.md`.
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
@@ -41,7 +42,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
 - Picture of the window, always hidden:
   `pwsh -File tools/hidden.ps1 '"<folder>" --model haiku --say "..." --shot "out.png"'`;
-  `--page` opens the project settings, `--settings` those of the app; `--demo` shows all of Jarvis; `--terminal "command"` opens the terminal section and runs it; `--file F` puts a file in the message; `--say /diff` shows the changes.
+  `--page` opens the project settings, `--settings` those of the app, `--usage` that; `--demo` shows all of Jarvis; `--terminal "command"` opens the terminal section and runs it; `--file F` puts a file in the message; `--say /diff` shows the changes.
 - Closing the real app: `pwsh -File tools/close.ps1`; own `--home`.
 
 ## Not checked
@@ -50,7 +51,6 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 
 ## Known gaps
 - Terminal tests time out on a busy PC (a game): `cargo test -- --test-threads=4`. Leftovers: `docs/archive/2026-12-24.md`.
-- Archive 2026-12-23, "Handoff, v0.19.0", v0.34.
 
 ## Open questions (for the owner)
 - Which screens next: plugins, hooks, memory, export?

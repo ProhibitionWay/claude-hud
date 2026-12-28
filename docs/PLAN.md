@@ -157,9 +157,9 @@ Claude directly, not only following the conversations of the PC.
 | Several windows, dragging tabs, keyboard shortcuts, tray icon, Direct3D | no meaning on a phone |
 | Install, update and sign in Claude on the PC | done at the PC; the phone shows that it is needed |
 
-**Without the PC** (open, the owner decides): Anthropic allows no app of others to use the login of a Claude plan
+**Without the PC** (owner, 2026-12-28: Claude's own app is used then; ours only says that the PC can't be reached): Anthropic allows no app of others to use the login of a Claude plan
 (https://code.claude.com/docs/en/legal-and-compliance), so an app of ours can talk to Claude by itself only with an API key, which is billed apart from the plan. Such a chat has no
-projects, tools or history of the PC. Claude HUD has nothing like it, so it would also break the rule above. Suggestion: not built; Claude's own app stays for that.
+projects, tools or history of the PC. Claude HUD has nothing like it, so it would also break the rule above. So it is not built.
 
 ### What stands in the way (read in v0.82.1)
 - The keeper gives a conversation to one window: `attach` says "another window has it" (`claude-link/src/keeper.rs`, `serve`), and `Held::app` holds one

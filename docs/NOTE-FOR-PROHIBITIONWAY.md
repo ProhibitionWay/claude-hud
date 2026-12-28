@@ -1,5 +1,9 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-28: "Resolve" is called "Do" (v0.82.1)
+
+Asked for by OmicronVega. In the TODO list "Resolve" is now called "Do". Groups have the same two buttons as items, "Tidy" and "Do", in place of "Tidy" and "Resolve Group". They do the same as before.
+
 ## 2026-12-28: "Tidy" beside "Resolve" in the TODO list (v0.82.0)
 
 Asked for by OmicronVega. A click has the Claude of the open tab check the item, or the whole group: no longer needed, and that is proven, it is removed; still needed, it is updated with what Claude found;

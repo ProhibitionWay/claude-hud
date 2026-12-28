@@ -9195,7 +9195,7 @@ fn with_todos(cwd: &Path, dir: &Path, text: &str, items: serde_json::Value) -> S
 }
 
 #[test]
-fn the_resolve_buttons_fit_in_each_look() {
+fn the_todo_buttons_fit_in_each_look() {
     for look in crate::theme::Look::ALL.map(|l| l.0) {
         let (dir, [one]) = folders(["one"]);
         let text = "- Lamps\n- A door that never closes when somebody stands in it\n- Rain\n";
@@ -9207,12 +9207,12 @@ fn the_resolve_buttons_fit_in_each_look() {
         w.run_steps(12);
         w.get_by_label("Bugs  ·  3").click();
         w.run_steps(20);
-        let right = ["Resolve: Lamps", "Resolve: Rain"].map(|l| w.get_by_label(l).rect().right());
+        let right = ["Do: Lamps", "Do: Rain"].map(|l| w.get_by_label(l).rect().right());
         assert!(right[0] == right[1] && right[0] < w.state().shown_at.left(), "{right:?}");
-        let gap = w.get_by_label("Resolve: Lamps").rect().left() - w.get_by_label("Tidy: Lamps").rect().right();
+        let gap = w.get_by_label("Do: Lamps").rect().left() - w.get_by_label("Tidy: Lamps").rect().right();
         assert!((0.0..8.0).contains(&gap), "side by side: {gap}");
         // The whole group in one message: then none of its items can be queued a second time.
-        let all = w.get_by_label("Resolve Group: Bugs");
+        let all = w.get_by_label("Do Group: Bugs");
         assert!((all.rect().right() - right[0]).abs() < 2.0, "{:?} {right:?}", all.rect());
         let title =
             w.get_by(|n| n.label().is_some_and(|l| l.starts_with("Bugs ") && l.ends_with("· 3") || l == "Bugs  ·  3"));
@@ -9227,7 +9227,7 @@ fn the_resolve_buttons_fit_in_each_look() {
         let tidy = w.get_by_label("Tidy Group: Bugs").rect();
         assert!(title.right() - edge <= tidy.left() && tidy.right() <= all.rect().left(), "{title:?} {tidy:?}");
         w.state_mut().chat.busy = true;
-        w.get_by_label("Resolve Group: Bugs").click();
+        w.get_by_label("Do Group: Bugs").click();
         w.run_steps(4);
         assert_eq!(w.state().timed.len(), 1);
         let text = &w.state().timed[0].text;
@@ -9280,16 +9280,16 @@ fn the_todo_list_stands_under_the_name_and_can_be_switched_off() {
     w.run_steps(4);
     let shown = crate::view::SHOWN.with_borrow(|s| s.last().cloned());
     assert!(shown.is_some_and(|s| s.contains("TODO.md")), "a click opens the file");
-    assert!(w.query_by_label("Resolve Group: Bugs").is_none(), "not for one item");
-    // "Resolve": a message for the conversation on screen once it is idle, one for each item. A draft stays.
+    assert!(w.query_by_label("Do Group: Bugs").is_none(), "not for one item");
+    // "Do": a message for the conversation on screen once it is idle, one for each item. A draft stays.
     w.state_mut().chat.busy = true;
     w.state_mut().input = "a draft".into();
-    w.get_by_label("Resolve: Repair the lamps").click();
+    w.get_by_label("Do: Repair the lamps").click();
     w.run_steps(4);
     w.get_by_label("Queued: Repair the lamps").click();
     w.get_by_label("Later  ·  1").click();
     w.run_steps(12);
-    w.get_by_label("Resolve: Write the store page").click();
+    w.get_by_label("Do: Write the store page").click();
     w.run_steps(4);
     let waits = &w.state().timed;
     assert!(waits.len() == 2 && waits.iter().all(|m| m.idle && m.here.is_some() && m.problem.is_none()));
@@ -9301,7 +9301,7 @@ fn the_todo_list_stands_under_the_name_and_can_be_switched_off() {
     // Taken back there, it can be clicked again.
     w.state_mut().timed.remove(0);
     w.run_steps(4);
-    assert!(w.query_by_label("Resolve: Repair the lamps").is_some());
+    assert!(w.query_by_label("Do: Repair the lamps").is_some());
     assert!(w.query_by_label("Queued: Write the store page").is_some());
     w.state_mut().start.no_todos = true;
     w.run_steps(4);
@@ -10163,7 +10163,7 @@ fn a_long_title_of_a_todo_group_makes_room_for_its_button() {
         w.get_by_label_contains("… · 2").click();
         w.run_steps(20);
         assert!(w.query_by_label("Interface and long texts  ·  2").is_some(), "{look:?}");
-        assert!(w.query_by_label("Resolve Group: Interface and long texts").is_none(), "{look:?}");
+        assert!(w.query_by_label("Do Group: Interface and long texts").is_none(), "{look:?}");
     }
 }
 
@@ -10195,8 +10195,8 @@ fn the_todo_buttons_cover_nothing_in_the_smallest_panel() {
         assert!(edge < 180.0, "{look:?} it can be made small: {edge}");
         let title = w.get_by_label_contains("… · 2").rect();
         let button = |label: &str| w.get_by_label(label).rect();
-        let group = [button("Tidy Group: Interface and long texts"), button("Resolve Group: Interface and long texts")];
-        let item = [button("Tidy: Lamps"), button("Resolve: Lamps")];
+        let group = [button("Tidy Group: Interface and long texts"), button("Do Group: Interface and long texts")];
+        let item = [button("Tidy: Lamps"), button("Do: Lamps")];
         let words = w.get_by_label("Lamps").rect();
         // The title has an empty edge around it.
         assert!(

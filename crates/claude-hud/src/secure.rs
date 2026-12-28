@@ -1633,6 +1633,8 @@ impl Secure {
     #[cfg(test)]
     pub fn quiet(&mut self) {
         self.partner.asked = PRACTICE.len();
+        // Nor what it has ready.
+        (self.partner.post, self.partner.due) = Default::default();
     }
 
     /// As if the other app knew only requests.

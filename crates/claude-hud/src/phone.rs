@@ -2,7 +2,7 @@
 //! and asks it to do things from a fixed list (`app/phone.rs`, `window/phone.rs`), so PC and phone never disagree. Off until
 //! the owner switches it on, and it listens only on the addresses they choose.
 
-use crate::{afar, screen, settings::Store, theme};
+use crate::{screen, settings::Store, theme};
 use claude_line::{Key, Line, News, PHONE, Peer, Port, port_of, relay::Room, unhex};
 use eframe::egui::{self, Color32, RichText, Ui};
 use serde_json::{Value, json};
@@ -24,8 +24,6 @@ const RELAY_PORT: u16 = 47_831;
 const RELAY: &str = "claudehud.duckdns.org:47831";
 /// So long a code can be used.
 const CODE: Duration = Duration::from_secs(300);
-/// With one who is not here: it goes over a chat, and then the number comes back.
-const AFAR: Duration = Duration::from_secs(900);
 /// No more often than this a phone hears what has changed.
 pub const PAUSE: Duration = Duration::from_millis(120);
 /// The addresses of this PC are looked at again after this.
@@ -158,8 +156,6 @@ struct Pairs {
     /// The name the phone gave when its owner said that the numbers are the same.
     theirs: Option<String>,
     ours: bool,
-    /// It was asked for by a command: the number has to come the same way, and it ends by itself.
-    afar: bool,
     problem: Option<String>,
 }
 
@@ -180,7 +176,6 @@ pub struct Phones {
     pub all: Vec<Phone>,
     open: Option<(Vec<IpAddr>, Port, Option<Room>)>,
     looked: Option<Instant>,
-    wishes: Option<Receiver<afar::Wish>>,
     pairs: Option<Pairs>,
     problem: Option<String>,
     pub tx: Sender<(u64, Value)>,
@@ -244,7 +239,6 @@ impl Phones {
             all: Vec::new(),
             open: None,
             looked: None,
-            wishes: None,
             pairs: None,
             problem: None,
             tx,
@@ -263,58 +257,6 @@ impl Phones {
             }
         }
         p
-    }
-
-    /// Adding a phone from afar, by a command.
-    pub fn hears(mut self, name: Option<String>) -> Phones {
-        self.wishes = name.map(|n| afar::listen(n, self.wake()));
-        self
-    }
-
-    /// A command of `afar.rs`.
-    pub fn wished(&mut self, v: &Value) -> Result<String, String> {
-        match v["do"].as_str() {
-            Some("add") => {
-                if let Some(relay) = v["relay"].as_str() {
-                    let relay = relay_at(relay).ok_or("This is no address of a relay: a name, or a name and :port")?;
-                    self.typed.clone_from(&relay);
-                    (self.far, self.relay) = (true, relay);
-                }
-                // The owner is not here to press the switch, and has asked for this.
-                (self.on, self.looked) = (true, None);
-                self.keep();
-                self.pair_for(AFAR);
-                let Some(p) = self.pairs.as_mut().filter(|_| self.problem.is_none()) else {
-                    return Err(self.problem.clone().unwrap_or("There is no code".into()));
-                };
-                p.afar = true;
-                let code = p.code.clone();
-                self.log("A phone", "may be added from afar, by a command on this PC");
-                Ok(format!(
-                    "{code}\n\nThis code counts once, for 15 minutes. In the Claude HUD app on the phone: paste it, press \"Yes, the \
-                     same\", and tell the 12 digits that it shows. Then: --phone-number \"the digits\". They have to come from the owner."
-                ))
-            }
-            Some("number") => {
-                let digits = |t: &str| t.chars().filter(char::is_ascii_digit).collect::<String>();
-                let told = digits(v["number"].as_str().unwrap_or_default());
-                let Some(p) = self.pairs.as_mut().filter(|p| p.afar) else {
-                    return Err("No phone is being added from afar. Make a code first.".into());
-                };
-                let Some((number, _)) = &p.number else { return Err("No phone has used the code yet.".into()) };
-                // One guess: somebody else may be at the other end.
-                if digits(number) != told {
-                    self.pairs = None;
-                    self.log("A phone", "was refused: the number was not the same");
-                    return Err("That is not the number. For safety the code is void now. Make a new one.".into());
-                }
-                // It may have left before the yes there. Whoever tells the number has seen it on the phone.
-                p.theirs.get_or_insert_with(|| "Phone".into());
-                self.same_number();
-                Ok("The phone was added.".into())
-            }
-            _ => Err("This version does not know this wish.".into()),
-        }
     }
 
     fn file(&self) -> Option<PathBuf> {
@@ -454,10 +396,6 @@ impl Phones {
     }
 
     pub fn start_pairing(&mut self) {
-        self.pair_for(CODE);
-    }
-
-    fn pair_for(&mut self, time: Duration) {
         self.pairs = None;
         self.listen();
         let (address, wake) = (self.address(), self.wake());
@@ -465,7 +403,7 @@ impl Phones {
             self.problem = Some("This PC has no address in the networks that are chosen".into());
             return;
         };
-        let Some((line, invitation, own)) = port.invite(PHONE, address, time, wake) else { return };
+        let Some((line, invitation, own)) = port.invite(PHONE, address, CODE, wake) else { return };
         self.problem = None;
         let code = invitation.written();
         self.pairs = Some(Pairs {
@@ -473,11 +411,10 @@ impl Phones {
             qr: square(&code),
             code,
             own,
-            until: Instant::now() + time,
+            until: Instant::now() + CODE,
             number: None,
             theirs: None,
             ours: false,
-            afar: false,
             problem: None,
         });
     }
@@ -545,25 +482,17 @@ impl Phones {
                     p.theirs = Some(name.collect());
                 }
                 News::Failed(why) => p.problem = Some(why),
-                // It went to the background, where its owner tells the number: it calls again as one that is known.
-                News::Gone if p.theirs.is_some() || p.afar && p.number.is_some() => {}
+                // It went to the background after its yes: it calls again as one that is known.
+                News::Gone if p.theirs.is_some() => {}
                 News::Gone => p.problem = Some("The phone has ended it. Make a new code.".into()),
                 _ => {}
             }
-        }
-        if p.afar && p.until + AFAR < Instant::now() {
-            self.pairs = None;
         }
         self.finish_pairing();
     }
 
     /// Everything that phones have asked for since the last time. To be called often.
     pub fn tick(&mut self) -> Vec<(u64, Value)> {
-        let wishes: Vec<afar::Wish> = self.wishes.iter().flat_map(Receiver::try_iter).collect();
-        for (wish, back) in wishes {
-            let said = self.wished(&wish);
-            let _ = back.try_send(said.map_or_else(|e| json!({"error": e}), |said| json!({"said": said})));
-        }
         self.listen();
         self.pair();
         for (id, answer) in self.rx.try_iter() {
@@ -707,9 +636,6 @@ impl Phones {
                 if let Some(why) = &p.problem {
                     ui.label(RichText::new(why).color(theme::warn()));
                 } else if let Some((number, _)) = &p.number {
-                    if p.afar {
-                        ui.label("This phone is being added by a command on this PC, from afar");
-                    }
                     ui.label("Is this number on the phone too?");
                     ui.label(RichText::new(number).heading().color(theme::accent()));
                     if p.ours {

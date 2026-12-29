@@ -9,8 +9,9 @@ user:** it is for everybody, but off until they switch on Settings > Phone > "Fr
 
 - **New crate** `claude-relay` (no new package), the program on that server. PC and phone side: `claude-line/src/relay.rs`. Don't change what is said on the wire
   without ProhibitionWay: the server has to change with it.
-- **Adding a phone while nobody is at the PC:** `--add-phone`, `--phone-number` (`afar.rs`, `docs/PHONE.md`). The number has to come from the person with the phone;
-  never let the command tell it.
+- **Gone again in v0.88.1:** `--add-phone` and `--phone-number` (`afar.rs`). Any program of the user could switch the phone connection on with them. Now a phone is added only at the PC,
+  with a yes on both sides.
+- Since phone app v0.4.0 it can stay connected in the background and notify when Claude has a question (`docs/PHONE.md`, "In the background"); Android asks first.
 - A phone can know several PCs. New scripts: `tools/relay-build.ps1`, `tools/relay-install.ps1` (only for a server).
 
 ## New, 2026-12-29: Claude can make assets (v0.87.0)

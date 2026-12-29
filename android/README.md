@@ -21,17 +21,22 @@ Nothing has to be opened in the router. Claude HUD v0.88.0 and newer can also us
 
 **Update:** install the newer `.apk` over the old one; the phone stays added.
 
+**In the background:** at the first connection Android asks whether the app may notify you. With a yes it stays connected while you use another app and tells you
+when Claude has a question; tap the notification to go to that tab. Android shows a small "Connected" notification meanwhile. It needs some battery:
+**Settings > In the background > Off**. Swiping the app away ends it. If questions come late, exempt the app from the battery saving of your phone.
+
 ## Safety
 
 - Nothing on the PC listens until you switch it on, and only phones you have added get an answer. All traffic is encrypted between phone and PC. No server is between,
   unless you switch on the relay; it passes the traffic on and can't read it.
+- A notification names the tab, never the question. If your lock screen hides private content, it says only "Claude needs you".
 - The app asks for your fingerprint or PIN when it opens.
 - From the phone you can allow a step once, never "always", and never switch Claude to a mode in which it asks less.
 - Phone lost? On the PC: **Settings > Phone > Remove**.
 
 ## Not in the app
 
-Terminal screens, plugins and sign-in, admin rights, notifications. The app shows what is there when you open it.
+Terminal screens, plugins and sign-in, admin rights.
 
 ## For developers
 

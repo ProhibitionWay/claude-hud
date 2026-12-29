@@ -10,9 +10,9 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 
 ## Next steps
 1. **Phone app** (`docs/PHONE.md`): https://github.com/ProhibitionWay/claude-hud-phone, v0.1.1. The owner tries it. The key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup.
-2. **Making assets**: branch `local/phone-and-assets` (worktree `target/ag`, never to GitHub) = v0.86.0 + `claude-hud-ag` + our fixes. The owner's app is an older
-   build of it (v0.84.0), switched on, projects off. All kinds work, 3D by two repairs of ComfyUI: `docs/ASSETS.md` there, "Tried". Next: ask whether the
-   merged build replaces the app (v0.86.0 deletes all in Secure Chat after 24 h: tell first). "Get it now!" would remove asset generation.
+2. **Making assets**: branch `local/phone-and-assets` (worktree `target/ag`, never to GitHub) = v0.86.0 + `claude-hud-ag` + our fixes. It runs as the owner's app
+   since 2026-12-29, switched on, projects off. All kinds work, 3D by two repairs of ComfyUI: `docs/ASSETS.md` there, "Tried". A new release: merge it there,
+   test, ask, `tools/build.ps1` and `update.ps1 -From` of the worktree. "Get it now!" would remove asset generation.
 3. What the owner saw in the app. "Gaps found": `docs/PARITY.md`.
 
 ## Where things are (`crates/claude-hud/src`)

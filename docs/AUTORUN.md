@@ -28,7 +28,7 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
    - Mode, "Get it done" and the limit come from the settings of the project (owner, 2026-12-23), so `auto.json` was left out in the merge.
    - An Auto-Run conversation that is opened again, was stopped or paused shows **Continue** next to Send and does nothing before.
    - A conversation the usage limit stopped goes on 10 seconds after the reset (a minute until v0.72.0), in every mode but Off. If the limit
-     still holds then, it is tried again after 30 s, 1, 2, 4 and 5 min (`TRY_AGAIN`). Finished ones, and Auto-Run ones that wait for an answer, do not go on. A reset more than 6 hours away (the limit of the week) is left to the owner.
+     still holds then, it is tried again after 30 s, 1, 2, 4 and 5 min (`TRY_AGAIN`). Finished ones, and Auto-Run ones that wait for an answer, do not go on. A reset more than 6 hours away is left to the owner, but for that of the week see "The weekly limit" below.
    - The tab: a yellow ring until the reset; its hover text names the mode, how full it is, or what it waits for.
    - The cross of the app: since `docs/KEEPER.md` the conversations go on without the window (a setting), so it asks only if a `!command` runs.
 
@@ -80,6 +80,15 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   makes the next wait longer (15, 30, 45, then 55 minutes: later the cache is gone and the look dear). `STAYS OPEN` as the last line: a server,
   not checked again until other tasks run. The time is a setting, also per project ("Check background jobs"). In the terminal Claude set
   itself a timer every 5 minutes: on 2026-12-23 about 90 wake-ups only looked, 2 to 3% of that day's use.
+- The weekly limit (OmicronVega69420, 2026-12-28: "Stop at 98% by default. Global setting."; after the reset "Go on by themselves"). A setting for all
+  projects, not per project: the limit belongs to the account. **On for everyone at 98%**, "Off" is there (`Choices::week`, `Auto::see_week`). Not in the mode Off.
+  - Reached in the middle of a turn: Claude is told once a week to finish its step, save, note what is left and end its turn (`WEEK_STOPS`). Then it waits (`Auto::wait_for_week`),
+    and goes on 10 seconds after the reset (`WEEK_OVER`), also in a keeper. AUTO-RUN DONE as the last line: nothing is left, nothing goes on.
+  - Until then nothing goes on by itself: no next step, no compaction, no helpers, no health check. What the owner writes is done (`WEEK_ASKED`); what waited before still waits.
+  - It goes on earlier if the owner sets a higher number or Off. It does not if they stopped it.
+  - After a restart of the PC the pause is read from the conversation's file, as the message has the time of the reset in it (`Auto::told`), up to a day after the reset, and only if
+    nobody wrote since. An Auto-Run one that had ended its step by itself was never told: that one shows Continue.
+  - Only the limit `seven_day`. Claude's own timers and messages the owner has set for a time still come through.
 - The sign for "done" comes only once nothing goes on by itself (`Chat::stopped`): no work in the background, no wait for the reset.
 
 ## Seen on 2.1.357

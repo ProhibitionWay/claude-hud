@@ -2317,11 +2317,13 @@ impl App {
                     match chat {
                         Ok(chat) => {
                             self.chat = Chat { busy: false, session_id: Some(id.clone()), ..*chat };
+                            self.chat.read_pause();
                             self.wants_in(self.chat.task).tune(&mut self.chat.auto);
                             self.chat.auto.reopened = true;
                             self.launch(Some(id));
                             if std::mem::take(&mut self.start.went_over)
                                 && self.chat.was_at_work()
+                                && self.chat.auto.waits().is_none()
                                 && let Some(s) = &self.session
                             {
                                 s.say(&self.chat.auto.went_over());
@@ -2346,6 +2348,7 @@ impl App {
                         }
                     };
                     let mut chat = Chat { busy: false, session_id: Some(id), ..*chat };
+                    chat.read_pause();
                     chat.task = self.task_of(chat.session_id.as_deref());
                     self.wants_in(chat.task).tune(&mut chat.auto);
                     chat.auto.reopened = true;
@@ -3696,7 +3699,7 @@ impl App {
         };
         let clock = |s: u64| format!("{}:{:02}", s / 60, s % 60);
         let more = match (mood, self.busy_since, self.chat.auto.waits()) {
-            (Mood::Limit, _, Some(left)) => format!("{} min left", left.as_secs().div_ceil(60)),
+            (Mood::Limit, _, Some(left)) => format!("{} left", autorun::time(left)),
             (Mood::Background, ..) => format!("{} running", self.chat.tasks.len()),
             (Mood::Idle | Mood::Offline, ..) => String::new(),
             // Of this action, not of the whole turn.
@@ -5158,7 +5161,7 @@ fn command_of(text: &str) -> Option<&str> {
 pub fn compose(chat: &mut Chat, text: String, pictures: Vec<Picture>, waits: bool) -> Value {
     let command = command_of(&text);
     let mut shells = if command.is_some() { Vec::new() } else { chat.take_shells() };
-    chat.auto.spoken();
+    chat.spoken();
     if command.is_none() {
         shells.extend(chat.auto.news());
     }

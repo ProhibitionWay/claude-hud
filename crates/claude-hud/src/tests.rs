@@ -4509,6 +4509,228 @@ fn what_the_usage_limit_stopped_goes_on_after_the_reset() {
     assert_eq!(off.auto.waits(), None);
 }
 
+/// The limit of the week as Claude tells it with a reply.
+fn week(used: f64, resets: u64) -> serde_json::Value {
+    json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":resets,
+        "unifiedWindows":{"seven_day":{"utilization":used,"resetsAt":resets}}}})
+}
+
+fn tool_use() -> serde_json::Value {
+    json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"ls"}}]}})
+}
+
+fn in_seconds() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
+#[test]
+fn before_the_weekly_limit_claude_stops_at_a_good_place_and_goes_on_after_the_reset() {
+    let resets = in_seconds() + 3 * 86_400;
+    let ended = |text: &str| json!({"type":"result","result":text});
+    for mode in [Mode::Compact, Mode::Run] {
+        let mut chat = auto(mode);
+        chat.auto.news();
+        chat.spoken();
+        chat.busy = true;
+        assert_eq!(happens(&mut chat, &week(0.97, resets)), None);
+        assert!(!happens(&mut chat, &tool_use()).is_some_and(|t| t.contains("weekly")), "not yet");
+        happens(&mut chat, &week(0.98, resets));
+        let sent = happens(&mut chat, &tool_use()).unwrap();
+        assert!(
+            sent.starts_with("[Claude HUD] The weekly limit is at 98%. ") && sent.contains("Save the work"),
+            "{sent}"
+        );
+        assert_eq!(happens(&mut chat, &tool_use()), None, "told once");
+        // Another second in the reset is still the same week.
+        happens(&mut chat, &week(0.99, resets + 1));
+        assert_eq!(happens(&mut chat, &tool_use()), None);
+        assert_eq!(happens(&mut chat, &ended("Saved. The tests are left.\n\nAUTO-RUN WAITING: the reset")), None);
+        let said = notes(&chat).iter().filter(|n| n.contains("in 3 d 0 h")).count();
+        assert_eq!(said, 1, "{:?}", notes(&chat));
+        assert!(!chat.busy && !chat.needs_owner() && !chat.at_rest() && chat.mood() == Mood::Limit);
+        assert_eq!(chat.after_reset(), None, "not before the reset");
+        // The owner can still write. That is done, and the rest goes on waiting.
+        chat.spoken();
+        chat.busy = true;
+        assert_eq!(happens(&mut chat, &tool_use()), None);
+        assert_eq!(happens(&mut chat, &ended("The tests are left.")), None);
+        assert!(chat.auto.waits().is_some_and(|w| w > Duration::from_secs(2 * 86_400)));
+        // Also in a keeper and in the window that comes back.
+        chat.auto = Auto::read(&chat.auto.written());
+        assert_eq!(chat.after_reset(), None);
+        chat.auto.later();
+        assert_eq!(chat.after_reset(), None, "the 5-hour limit has reset, that of the week has not");
+        assert!(chat.auto.waits().is_some_and(|w| w > Duration::from_secs(2 * 86_400)));
+        chat.limits[0].resets = Some(in_seconds() - 1);
+        chat.auto.later();
+        let Some(Do::Send(sent)) = chat.after_reset() else { panic!() };
+        assert!(sent.contains("pause for the weekly limit is over") && chat.busy, "{sent}");
+        assert_eq!(sent.contains("Then go on with the next step"), mode == Mode::Run);
+        chat.busy = false;
+        assert_eq!(chat.after_reset(), None, "once");
+        // The next week counts anew.
+        chat.busy = true;
+        happens(&mut chat, &week(0.01, resets + 7 * 86_400));
+        assert!(!happens(&mut chat, &tool_use()).is_some_and(|t| t.contains("weekly")));
+        happens(&mut chat, &week(0.985, resets + 7 * 86_400));
+        assert!(happens(&mut chat, &tool_use()).unwrap().contains("weekly limit is at 98%"));
+    }
+}
+
+#[test]
+fn only_what_is_left_waits_for_the_next_week() {
+    let resets = in_seconds() + 3 * 86_400;
+    let ended = |text: &str| json!({"type":"result","result":text});
+    let full = |mode: Mode| {
+        let mut chat = auto(mode);
+        chat.auto.news();
+        happens(&mut chat, &week(0.5, resets));
+        happens(&mut chat, &week(0.98, resets));
+        chat
+    };
+    // Told to stop, but it was done.
+    let mut chat = full(Mode::Compact);
+    assert!(happens(&mut chat, &tool_use()).is_some());
+    assert_eq!(happens(&mut chat, &ended("All of it works.\n\nAUTO-RUN DONE")), None);
+    assert_eq!(chat.auto.waits(), None);
+    let mut chat = full(Mode::Compact);
+    assert!(happens(&mut chat, &tool_use()).is_some());
+    let not_yet = "I haven't ended with AUTO-RUN DONE, since three files are left.";
+    happens(&mut chat, &json!({"type":"assistant","message":{"content":[{"type":"text","text":not_yet}]}}));
+    assert_eq!(happens(&mut chat, &ended(not_yet)), None);
+    assert!(chat.auto.waits().is_some());
+    // A new question of the owner is answered, with a word on the limit, and nothing waits after it.
+    let mut chat = full(Mode::Compact);
+    chat.spoken();
+    let sent = happens(&mut chat, &tool_use()).unwrap();
+    assert!(sent.contains("what the user has just asked") && !sent.contains("Start nothing new"), "{sent}");
+    assert_eq!(happens(&mut chat, &ended("It is in main.rs.")), None);
+    assert_eq!(chat.auto.waits(), None);
+    // Unless a part of it does.
+    chat.spoken();
+    assert_eq!(happens(&mut chat, &ended("Half of it.\n\nAUTO-RUN WAITING: the reset")), None);
+    assert!(chat.auto.waits().is_some());
+    // The first message of a new conversation, before anything is known of the limit.
+    let mut chat = auto(Mode::Compact);
+    chat.spoken();
+    happens(&mut chat, &week(0.99, resets));
+    assert!(happens(&mut chat, &tool_use()).unwrap().contains("what the user has just asked"));
+    // Auto-Run does not take the next step, and does after the reset. One that is done does nothing.
+    let mut chat = full(Mode::Run);
+    assert_eq!(happens(&mut chat, &ended("Step 3 is done.")), None);
+    assert!(chat.auto.waits().is_some());
+    let mut chat = full(Mode::Run);
+    assert_eq!(happens(&mut chat, &ended("AUTO-RUN DONE")), None);
+    assert_eq!(chat.auto.waits(), None);
+    // The owner stops it: it stays so.
+    let mut chat = full(Mode::Compact);
+    assert!(happens(&mut chat, &tool_use()).is_some());
+    happens(&mut chat, &json!({"type":"result","terminal_reason":"aborted_streaming"}));
+    assert_eq!(chat.auto.waits(), None);
+    // The limit ran out all the same.
+    let mut chat = full(Mode::Compact);
+    happens(&mut chat, &json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":resets}}));
+    happens(&mut chat, &json!({"type":"result","is_error":true,"result":"You've hit your weekly limit"}));
+    assert!(chat.auto.waits().is_some_and(|w| w > Duration::from_secs(2 * 86_400)) && !chat.needs_owner());
+    // Compacted just then: it catches up after the reset, not before.
+    let mut chat = full(Mode::Compact);
+    assert_eq!(compacted(&mut chat, "manual", 500), None);
+    chat.limits.clear();
+    chat.auto.later();
+    let Some(Do::Send(sent)) = chat.after_reset() else { panic!() };
+    assert!(sent.contains("pause for the weekly limit is over") && sent.contains("Catch up now"), "{sent}");
+    // The reset came while it brought its step to an end.
+    let mut chat = full(Mode::Run);
+    assert!(happens(&mut chat, &tool_use()).is_some());
+    chat.limits[0].resets = Some(in_seconds() - 1);
+    assert_eq!(happens(&mut chat, &ended("Saved.")), None);
+    assert!(chat.auto.waits().is_some_and(|w| w <= Duration::from_secs(10)));
+}
+
+#[test]
+fn how_much_of_the_week_may_be_used_is_a_setting() {
+    let resets = in_seconds() + 3 * 86_400;
+    let told = |stop: u64, mode: Mode, used: f64| {
+        let mut chat = auto(mode);
+        chat.auto.stop = stop;
+        chat.auto.news();
+        happens(&mut chat, &week(0.1, resets));
+        happens(&mut chat, &week(used, resets));
+        happens(&mut chat, &tool_use()).is_some_and(|t| t.contains("weekly limit"))
+    };
+    assert!(told(80, Mode::Compact, 0.8) && !told(80, Mode::Compact, 0.79) && told(99, Mode::Run, 0.99));
+    assert!(!told(0, Mode::Run, 0.99) && !told(98, Mode::Off, 0.99), "switched off, and where the app says nothing");
+    // It waits, and the owner allows more: it goes on at once.
+    for stop in [0, 99] {
+        let mut chat = auto(Mode::Compact);
+        happens(&mut chat, &week(0.1, resets));
+        happens(&mut chat, &week(0.98, resets));
+        assert!(happens(&mut chat, &tool_use()).is_some());
+        happens(&mut chat, &json!({"type":"result","result":"Saved."}));
+        assert_eq!(chat.after_reset(), None);
+        chat.auto.stop = stop;
+        assert!(matches!(chat.after_reset(), Some(Do::Send(_))), "{stop}");
+    }
+    // In the settings, for all projects.
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = window(Start { store: store.clone(), ..no_claude() });
+    w.run_steps(3);
+    assert_eq!(w.state().chat.auto.stop, 98);
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    group(&mut w, "Working by itself");
+    let role = egui::accesskit::Role::ComboBox;
+    for (choice, stop) in [("at 90%", 90), ("Off", 0)] {
+        w.get_by_role_and_label(role, "Stop before weekly limit").scroll_to_me();
+        w.run_steps(12);
+        w.get_by_role_and_label(role, "Stop before weekly limit").click();
+        w.run_steps(12);
+        w.get_all_by_label(choice).last().unwrap().click();
+        w.run_steps(12);
+        assert_eq!(store.defaults().unwrap().week, Some(stop));
+        assert_eq!(w.state().chat.auto.stop, stop, "at once, also in open conversations");
+    }
+    let own = Choices { week: Some(80), ..Choices::default() };
+    assert_eq!(own.over(&Choices { week: Some(95), ..Choices::default() }).week, Some(95), "not for one project");
+}
+
+#[test]
+fn a_pause_for_the_week_is_still_known_after_a_restart_of_the_pc() {
+    let user = |text: &str| json!({"type":"user","message":{"role":"user","content":text}}).to_string();
+    let said = |text: &str| json!({"type":"assistant","message":{"content":[{"type":"text","text":text}]}}).to_string();
+    let stop = |resets: u64| {
+        let mut chat = auto(Mode::Compact);
+        happens(&mut chat, &week(0.1, resets));
+        happens(&mut chat, &week(0.98, resets));
+        happens(&mut chat, &tool_use()).unwrap()
+    };
+    let from_file = |lines: &[String]| {
+        let mut chat = auto(Mode::Compact);
+        lines.iter().for_each(|l| chat.apply_saved(l));
+        chat.busy = false;
+        chat.read_pause();
+        chat
+    };
+    let resets = in_seconds() + 3 * 86_400;
+    // As Claude Code writes what it was told in the middle of a turn.
+    let queued =
+        |text: &str| json!({"type":"attachment","attachment":{"type":"queued_command","prompt":text}}).to_string();
+    let told = queued(&stop(resets));
+    let mut chat = from_file(&[user("Build it"), told.clone(), said("Saved. The tests are left.")]);
+    assert!(chat.auto.waits().is_some_and(|w| w > Duration::from_secs(2 * 86_400)));
+    chat.auto.later();
+    let Some(Do::Send(over)) = chat.after_reset() else { panic!() };
+    // It has gone on since, was done, or the owner wrote or stopped it.
+    for more in [user(&over), said("Saved.\n\nAUTO-RUN DONE"), user("Leave it"), user("[Request interrupted by user]")]
+    {
+        assert_eq!(from_file(&[user("Build it"), told.clone(), more.clone()]).auto.waits(), None, "{more}");
+    }
+    // The reset was long ago: an old conversation that is opened does not begin to work.
+    let old = stop(resets).replace(&resets.to_string(), &(in_seconds() - 2 * 86_400).to_string());
+    assert_eq!(from_file(&[user("Build it"), queued(&old), said("Saved.")]).auto.waits(), None);
+}
+
 #[test]
 fn questions_that_can_wait_do_not_come_right_after_a_reset() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
@@ -4934,6 +5156,40 @@ fn live_auto_run_does_one_step_after_the_other_and_ends() {
     let chat = &w.state().chat;
     assert!(notes(chat).iter().filter(|n| **n == "Auto-Run is on.").count() >= 2, "{:?}", notes(chat));
     assert!(texts(chat).last().unwrap().contains("AUTO-RUN DONE"), "{:?}", texts(chat));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses a little Haiku. Needs an account of which at least 1% of the week is used.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_the_weekly_limit_pauses_the_work_and_it_goes_on_after_the_reset() {
+    let dir = project();
+    let there = |n: usize| dir.path().join(format!("{n}.txt")).exists();
+    let mut w = haiku(dir.path(), "Write");
+    let work = "Write six files, 1.txt to 6.txt, each with a short poem of 8 lines about its number. Write them strictly one after \
+        the other: one file with each tool call, never two calls at once.";
+    w.state_mut().say(work.into());
+    wait(&mut w, |a| there(1) && a.chat.limits.iter().any(|l| l.name == "seven_day"));
+    w.state_mut().chat.auto.stop = 1;
+    wait(&mut w, |a| !a.chat.busy);
+    let chat = &w.state().chat;
+    println!("{:?}\n{:?}", notes(chat), texts(chat));
+    assert!(!there(6), "it stopped before the end: {:?}", texts(chat));
+    assert!(chat.auto.waits().is_some() && !chat.needs_owner(), "{:?}", notes(chat));
+    // The PC starts again: only the file is left.
+    let id = chat.session_id.clone().unwrap();
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+    drop(w);
+    let mut w = haiku(dir.path(), "Write");
+    let file = crate::history::file_of(&w.state().start.cwd, &id).unwrap();
+    w.state_mut().resume(id, file);
+    wait(&mut w, |a| a.session.is_some());
+    w.run_steps(10);
+    assert!(w.state().chat.auto.waits().is_some() && !w.state().chat.busy, "{:?}", notes(&w.state().chat));
+    w.state_mut().chat.auto.later();
+    wait(&mut w, |a| !a.chat.busy && there(6));
+    println!("{:?}\n{:?}", notes(&w.state().chat), texts(&w.state().chat));
+    assert!((1..=6).all(there));
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 

@@ -70,7 +70,7 @@ impl App {
         let mood = chat.mood();
         let since = (now.saturating_sub(chat.action_time()).as_millis() as u64 + 500) / 1000;
         let more = match (mood, auto.waits()) {
-            (Mood::Limit, Some(left)) => format!("{} min left", left.as_secs().div_ceil(60)),
+            (Mood::Limit, Some(left)) => format!("{} left", autorun::time(left)),
             (Mood::Background, _) => format!("{} running", chat.tasks.len()),
             _ => String::new(),
         };

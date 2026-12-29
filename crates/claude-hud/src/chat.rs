@@ -328,6 +328,7 @@ impl Chat {
         }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
         self.auto.timed = !self.timers.at(now).is_empty();
+        self.auto.see_week(&self.limits);
         let step = self.auto.step(moment, &self.tasks, autorun::used_up(&self.limits))?;
         self.take(step)
     }
@@ -337,8 +338,24 @@ impl Chat {
         !self.asks.is_empty() || !self.busy && !self.ended && self.tasks.is_empty() && self.auto.needs()
     }
 
+    /// The owner said something: Claude may go on by itself again.
+    pub fn spoken(&mut self) {
+        self.auto.see_week(&self.limits);
+        self.auto.spoken();
+    }
+
+    /// Read from its file: it goes on after the pause for the weekly limit only if nobody has said anything since.
+    pub fn read_pause(&mut self) {
+        let told = |i: &Item| matches!(i, Item::Note { text, .. } if text.starts_with(autorun::WEEK_AT));
+        let Some(at) = self.items.iter().rposition(told) else { return };
+        if self.items[at..].iter().any(|i| matches!(i, Item::User { .. })) {
+            self.auto.week_over();
+        }
+    }
+
     /// What to say once the usage limit has reset. It counts as sent.
     pub fn after_reset(&mut self) -> Option<Do> {
+        self.auto.see_week(&self.limits);
         if self.busy || !self.asks.is_empty() {
             return None;
         }
@@ -533,7 +550,7 @@ impl Chat {
         let Some(at) = self.waiting.iter().position(|w| w.uuid == uuid) else { return };
         let w = self.waiting.remove(at);
         self.busy = true;
-        self.auto.spoken(); // "send now" stopped a turn, which must not hold Auto-Run
+        self.spoken(); // "send now" stopped a turn, which must not hold Auto-Run
         if w.whole {
             self.items.push(Item::User { text: w.text, pictures: w.pictures, uuid: Some(w.uuid) });
         } // else the echo brings it, with its pictures
@@ -896,6 +913,13 @@ impl Chat {
         if v["interruptedByShutdown"] == true {
             return self.note("Claude ended here in the middle of its work", false);
         }
+        // Sent while Claude was at work: the pause for the weekly limit has to be known again.
+        let queued = v["attachment"]["prompt"].as_str().filter(|_| v["attachment"]["type"] == "queued_command");
+        let pause =
+            |t: &&str| t.strip_prefix(autorun::TAG).is_some_and(|t| t.trim_start().starts_with(autorun::WEEK_AT));
+        if let Some(text) = queued.filter(pause) {
+            return self.user_text(text.to_owned(), Vec::new(), None, false);
+        }
         if v["type"] == "user" || v["type"] == "assistant" {
             self.apply(Event::parse(line));
         }
@@ -972,7 +996,7 @@ impl Chat {
             "" if pictures.is_empty() => {}
             _ => {
                 if replay {
-                    self.auto.spoken(); // written on the phone
+                    self.spoken(); // written on the phone
                 }
                 self.items.push(Item::User { text, pictures, uuid });
             }

@@ -49,7 +49,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 
 ## Known gaps
 - `a_task_from_secure_chat_starts…` fails about 1 in 40 (its fake leaves an empty file): cause not known.
-- `a_picture_shows…` (`desk.rs`) once failed in 2 of 4 full runs ("1 colours"), in none of 2 on 2026-12-29: cause not known.
+- `a_picture_shows…` (`desk.rs`) once failed in 2 of 4 full runs ("1 colours"), in 0 of 2 on 2026-12-29: cause not known.
 
 ## Open questions (for the owner)
 - Which screens next: plugins, hooks, memory, export?

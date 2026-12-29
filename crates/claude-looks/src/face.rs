@@ -6,7 +6,7 @@ use crate::{
     theme,
     vector::{Drawing, on_circle, shine},
 };
-use eframe::egui::{Color32, Mesh, Pos2, Rect, Vec2, pos2, vec2};
+use egui::{Color32, Mesh, Pos2, Rect, Vec2, pos2, vec2};
 
 /// Lines from top to bottom, in the side panel and at the start.
 const LINES: usize = 50;

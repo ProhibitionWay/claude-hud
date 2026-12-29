@@ -4,7 +4,7 @@ use crate::{
     theme,
     vector::{Drawing, on_circle},
 };
-use eframe::egui::{self, Color32, Pos2, RichText, Ui, pos2, vec2};
+use egui::{self, Color32, Pos2, RichText, Ui, pos2, vec2};
 use std::time::Duration;
 
 /// The height it needs in the side panel.

@@ -25,7 +25,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 - `checks.rs`: `docs/CHECKS.md`. `autorun.rs`: `docs/AUTORUN.md` and `docs/archive/2026-12-23.md`, "Map line, autorun".
 - `alone.rs`, `claude-link/src/keeper.rs`, `link.rs`, `pipe.rs`, `console.rs`, `tray.rs`: the keeper (`--keep`) outlives the app: `docs/KEEPER.md`.
 - `chat.rs` events to items (no drawing), `Chat::waiting`: sent but not read yet (`App::waiting` draws, `take_back`), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
-- `theme.rs` the looks (`Look`, `Palette`; colours are functions, `wear` switches; icons: `icon.rs`, `Window::dress`); `plain.rs` draws "Claude terminal"; `App::narrow`: side panel collapsed; `App::assets`: pictures at the right.
+- `crates/claude-looks` (also drawn by the phone): `theme.rs` the looks (`Look`, `Palette`; colours are functions, `wear` switches; icons: `icon.rs`, `Window::dress`); `plain.rs` draws "Claude terminal"; `App::narrow`: side panel collapsed; `App::assets`: pictures at the right.
 - `timed.rs` messages sent at a set time (`App::keep_time`, `Window::wake_timed`; saved in `timed\`). `timers.rs`: Claude's own timers. `turns.rs`: one test at a time (`docs/CHECKS.md`).
 - `cleanup.rs`: "Cleanup": what Claude is told; `App::ask_to_clean`. `overview.rs`, `find.rs` (search), `watch.rs`, `away.rs`. `setup.rs`: first start. `release.rs`: self-update, new commits (`docs/RESTART.md`). The rest: `docs/archive/2026-12-23.md`.
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in

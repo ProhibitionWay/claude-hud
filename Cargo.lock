@@ -699,6 +699,7 @@ dependencies = [
  "base64",
  "claude-line",
  "claude-link",
+ "claude-looks",
  "claude-media",
  "eframe",
  "egui_commonmark",
@@ -737,6 +738,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "claude-looks"
+version = "0.82.1"
+dependencies = [
+ "egui",
+ "serde_json",
+]
+
+[[package]]
 name = "claude-media"
 version = "0.82.1"
 dependencies = [
@@ -753,6 +762,8 @@ name = "claude-phone"
 version = "0.82.1"
 dependencies = [
  "claude-line",
+ "claude-looks",
+ "egui",
  "serde_json",
 ]
 

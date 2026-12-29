@@ -1,6 +1,6 @@
 //! Clean shapes with soft edges, all in one mesh, so that light can run out along them and the whole can be bent.
 
-use eframe::egui::{Color32, Mesh, Pos2, Vec2, pos2, vec2};
+use egui::{Color32, Mesh, Pos2, Vec2, pos2, vec2};
 use std::f32::consts::TAU;
 
 pub struct Drawing {

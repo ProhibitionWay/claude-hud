@@ -10,17 +10,13 @@ mod away;
 mod changes;
 mod chat;
 mod checks;
-mod clawd;
 mod cleanup;
 mod commands;
-mod face;
 mod find;
 mod form;
 mod gauges;
 mod history;
-mod icon;
 mod intro;
-mod jarvis;
 mod live;
 mod marks;
 mod notify;
@@ -34,7 +30,6 @@ mod review;
 mod rewind;
 mod rules;
 mod screen;
-mod season;
 mod secure;
 mod select;
 mod servers;
@@ -45,18 +40,17 @@ mod table;
 mod terminal;
 #[cfg(test)]
 mod tests;
-mod theme;
 mod timed;
 mod timers;
 mod todos;
 mod turns;
-mod vector;
 mod view;
 mod watch;
 mod window;
 
 use app::Start;
 use claude_link::keep::Keep;
+use claude_looks::{clawd, face, icon, jarvis, season, theme, vector};
 use std::{
     path::PathBuf,
     sync::{Arc, atomic::AtomicBool},

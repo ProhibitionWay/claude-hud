@@ -1,4 +1,7 @@
 //! The line to Claude HUD on the PC, for the phone app (`android/lib/line.dart`). Text goes both ways as JSON.
+//! And its looks, so that both draw the same.
+
+mod picture;
 
 use claude_line::{Invitation, Line, News, PHONE, Peer};
 use serde_json::{Value, json};

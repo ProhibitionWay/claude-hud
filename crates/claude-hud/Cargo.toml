@@ -9,6 +9,7 @@ default-run = "claude-hud"
 [dependencies]
 claude-line = { path = "../claude-line" }
 claude-link = { path = "../claude-link" }
+claude-looks = { path = "../claude-looks" }
 claude-media = { path = "../claude-media" }
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "persistence", "system_fonts", "wgpu_no_default_features"] }
 wgpu = { version = "30", default-features = false, features = ["dx12", "std", "wgsl"] }

@@ -10,4 +10,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 claude-line = { path = "../claude-line" }
+claude-looks = { path = "../claude-looks" }
+egui = { version = "0.38.1", default-features = false }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }

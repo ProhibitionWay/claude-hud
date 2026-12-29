@@ -1,10 +1,10 @@
 //! Gives the exe its icon and version.
 
-#[path = "src/icon.rs"]
+#[path = "../claude-looks/src/icon.rs"]
 mod icon;
 
 fn main() {
-    println!("cargo::rerun-if-changed=src/icon.rs");
+    println!("cargo::rerun-if-changed=../claude-looks/src/icon.rs");
     println!("cargo::rerun-if-changed=build.rs");
     let file = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("app.ico");
     std::fs::write(&file, ico(&[16, 24, 32, 48, 64, 256])).unwrap();

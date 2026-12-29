@@ -2,7 +2,7 @@
 //! Claude with its dates, colours and speed, and Claude keeps it in `.claude.json`. We only read it there, so it comes and
 //! goes here as it does in the terminal.
 
-use eframe::egui::{self, Color32, FontId, Painter, Rect, Vec2};
+use egui::{self, Color32, FontId, Painter, Rect, Vec2};
 use serde_json::Value;
 use std::{
     path::PathBuf,

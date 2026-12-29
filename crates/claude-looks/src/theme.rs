@@ -1,6 +1,6 @@
 //! Colours and fonts of the HUD look.
 
-use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
+use egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Visuals};
 use std::{cell::Cell, sync::Arc};
 
 /// How the whole app looks. The owner picks it in the settings.
@@ -385,9 +385,49 @@ fn cut(shape: &mut egui::Shape, pixels: f32) {
     *shape = egui::Shape::convex_polygon(points, r.fill, r.stroke);
 }
 
+/// Only which colours are used from now on.
+pub fn set(look: Look) {
+    LOOK.set(look);
+}
+
+/// The colours by name, for the phone app.
+pub fn palette() -> [(&'static str, Color32); 27] {
+    let p = now();
+    [
+        ("eye", p.eye),
+        ("accent", p.accent),
+        ("dim", p.dim),
+        ("warn", p.warn),
+        ("admin", p.admin),
+        ("bad", p.bad),
+        ("good", p.good),
+        ("card", p.card),
+        ("text", p.text),
+        ("strong", p.strong),
+        ("strip", p.strip),
+        ("edge", p.edge),
+        ("deep", p.deep),
+        ("back", p.back),
+        ("line", p.line),
+        ("marked", p.marked),
+        ("chosen", p.chosen),
+        ("fill", p.fill),
+        ("button", p.buttons[0]),
+        ("pressed", p.buttons[2]),
+        ("said", said()),
+        ("rule", rule()),
+        ("bash", bash()),
+        // As `plain::hue` takes them for the bars.
+        ("bar_bad", ansi(1)),
+        ("bar_good", ansi(2)),
+        ("bar_warn", ansi(3)),
+        ("bar_ahead", ansi(6)),
+    ]
+}
+
 /// Another look, at once.
 pub fn wear(ctx: &egui::Context, look: Look) {
-    LOOK.set(look);
+    set(look);
     ctx.set_fonts(fonts(look));
     let p = look.palette();
     ctx.all_styles_mut(|s| {

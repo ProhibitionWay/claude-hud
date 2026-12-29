@@ -2,16 +2,16 @@
 //! place of Jarvis. There each state has a movement of its own; at rest Clawd watches the mouse, and hunts it when it comes near.
 
 use crate::{
+    Sign,
     jarvis::{self, Mood},
     season::{self, noise},
     theme,
 };
-use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
+use egui::{Align2, Color32, FontId, Mesh, Painter, Pos2, Rect, Ui, Vec2, pos2, vec2};
 use std::{f32::consts::TAU, time::Duration};
 
 /// As Claude 2.1.357 draws it. Each character is two pixels wide and two high, and a pixel is twice as high as wide.
 /// `blocks` is the same shape, taken apart to move.
-#[cfg(test)]
 pub const DRAWN: [&str; 3] = [" ▐▛███▛█ ", "▝▜██████▀", " ▝▝   ▝▝ "];
 
 /// The place in the side panel, and the width of one pixel in it.
@@ -90,12 +90,52 @@ fn draw(paint: &Painter, feet: Pos2, unit: f32, pose: &Pose, light: f32) {
 }
 
 fn fill(paint: &Painter, feet: Pos2, unit: f32, r: Rect, color: Color32) {
-    let pixel = paint.ctx().pixels_per_point();
+    paint.rect_filled(placed(feet, unit, r, paint.ctx().pixels_per_point()), 0.0, color);
+}
+
+/// On whole pixels of the screen.
+fn placed(feet: Pos2, unit: f32, r: Rect, pixel: f32) -> Rect {
     let on = |p: Pos2| {
         let p = feet + p.to_vec2() * unit;
         pos2((p.x * pixel).round() / pixel, (p.y * pixel).round() / pixel)
     };
-    paint.rect_filled(Rect::from_min_max(on(r.min), on(r.max)), 0.0, color);
+    Rect::from_min_max(on(r.min), on(r.max))
+}
+
+/// How Clawd stands at `t` when nobody plays with it, and with what.
+fn scene(mood: Mood, t: f32) -> (Pose, Vec<Thing>) {
+    match game(t) {
+        Some((game, since)) if mood == Mood::Idle => play(game, since),
+        _ => act(mood, t),
+    }
+}
+
+/// The picture for the phone app, where there is no mouse to hunt. The signs are drawn by who calls.
+pub fn picture(mood: Mood, t: f32, place: Rect, pixels_per_point: f32) -> (Mesh, Vec<Sign>) {
+    let unit = place.width() / PLACE.y * UNIT;
+    let feet = place.center() + vec2(0.0, FEET * unit);
+    let (mut mesh, mut signs) = (Mesh::default(), Vec::new());
+    let mut stand = |feet: Pos2, unit: f32, pose: &Pose, light: f32| {
+        for (r, eye) in blocks(pose) {
+            let color = if eye { theme::deep() } else { theme::accent() };
+            mesh.add_colored_rect(placed(feet, unit, r, pixels_per_point), color.gamma_multiply(light));
+        }
+    };
+    let (pose, things) = scene(mood, t);
+    stand(feet, unit, &pose, if mood == Mood::Offline { 0.6 } else { 1.0 });
+    for thing in &things {
+        if let Thing::Small(pose) = thing {
+            stand(feet + pose.at * unit, unit * SMALL, &Pose { at: Vec2::ZERO, ..*pose }, 1.0);
+        }
+    }
+    for thing in things {
+        match thing {
+            Thing::Block(r, tone) => mesh.add_colored_rect(placed(feet, unit, r, pixels_per_point), tone.color()),
+            Thing::Sign(at, text, tone) => signs.push((feet + at * unit, text, tone.color())),
+            Thing::Small(_) => {}
+        }
+    }
+    (mesh, signs)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -491,15 +531,13 @@ pub fn show(ui: &mut Ui, mood: Mood, more: &str, light: f32) -> Rect {
             ui.ctx().request_repaint();
             (pose, Vec::new())
         }
-        (None, Mood::Idle) => match game(t) {
-            Some((game, since)) => play(game, since),
-            None => {
-                let (mut pose, things) = act(mood, t);
+        (None, _) => {
+            let (mut pose, things) = scene(mood, t);
+            if mood == Mood::Idle && game(t).is_none() {
                 pose.eyes = mouse.map_or(Vec2::ZERO, |m| (m - body) / 90.0);
-                (pose, things)
             }
-        },
-        (None, _) => act(mood, t),
+            (pose, things)
+        }
     };
     draw(&paint, feet, UNIT, &pose, if mood == Mood::Offline { 0.6 } else { 1.0 });
     for thing in things {

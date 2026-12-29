@@ -23,8 +23,24 @@ there. The owner's laptop is not for running the models: here only the concept i
 (dev.to/furkangozukara, one picture, RTX 5090), but can invent things on the unseen back. It is built on TRELLIS.2, so its raw meshes need the same
 clean-up. In ComfyUI both share one workflow with a switch. Hunyuan3D 2.1 is out: its licence leaves out regions.
 
-**Not proven:** no model was ever run. `Basis::Estimate` marks needs worked out from file sizes, `Basis::Stated` those of the makers. Pixal3D on
-AMD was tried by nobody we know of; for TRELLIS.2, on which it is built, users report it. Which ACE-Step text models a workflow needs has to be seen with the workflow.
+**Not proven:** `Basis::Estimate` marks needs worked out from file sizes, `Basis::Stated` those of the makers.
+
+**Tried 2026-12-28** on an RX 9070 XT (16 GB), 64 GB, ComfyUI 0.50.0, one at a time by `--make-asset` (time with the start of ComfyUI; 1.4 GB in use before):
+
+| Model | Made | Time | Peak | Result |
+|---|---|---|---|---|
+| Z-Image Turbo | 1024x1024 | 71 s | 15.2 GB | good |
+| Stable Audio 3 medium | 6 s | 17 s | 6.9 GB | good (the owner listened) |
+| ACE-Step 1.5 XL Turbo | 25 s | 29 s | 15.3 GB | good (the owner listened) |
+| Wan 2.2 14B (fp8) | 3 s, 624x624, from a picture | 255 s | 15.2 GB | good |
+| Pixal3D (bf16) | 20,000 triangles | 385 s | 15.3 GB | **bad**, twice |
+
+The peak is what ComfyUI takes when it is there, not what a model needs, so `models.rs` keeps its numbers.
+
+**Pixal3D on AMD:** (1) `UnwrapMesh` failed with `HIPBLAS_STATUS_ALLOC_FAILED`: repaired by `assets/patch.rs`, which changes one line of ComfyUI before
+it starts. (2) Open: seed 516366431 gave half a robot, cut along a plane; seed 42 a whole one with noise for colors, but for a slice. ComfyUI logged
+"invalid value encountered in cast" with the textures. The mesh check does not notice bad colors. Nodes and values are those of the makers' template
+(compared), but that takes the int8 model. Not known: which step makes the invalid numbers.
 
 ## Built: the page in the settings (`crates/claude-hud/src/assets.rs`)
 
@@ -45,7 +61,7 @@ model of each kind, licenses with a condition, why not a better one, and the siz
 - **Tried 2026-12-28** on the owner's desktop (RX 9070 XT, 16 GB; 64 GB; cable), only through the page: 101 GB in 28 minutes, 106 GB on the drive,
   `tar.exe` unpacks the real package, `--check-assets` 17 times `ok` in 15 s with ComfyUI on the card. Once "could not be put in its place: Access is
   denied": the rename in `unpack` is tried only once, and at that time a size count (`du`) of ours read in the folder (likely, not proven; Defender was on
-  too). "Continue the setup..." went on without loading the package again.
+  too). Since then `put` tries it again for a minute. "Continue the setup..." went on without loading the package again.
 - The question always names mobile data, and warns if Windows calls the connection metered (`hardware.rs`, `metered`). Windows often does not know:
   the owner's metered Wi-Fi was "Unrestricted".
 
@@ -78,7 +94,7 @@ model of each kind, licenses with a condition, why not a better one, and the siz
   off at first, never for tasks through Secure Chat). A change starts Claude again once it is idle.
 - ACE-Step with only the 0.6B text model has no composer (`generate_audio_codes: false`), and gets the file twice: ComfyUI's loader for one file
   takes it for another model (`comfy/sd.py`, `QWEN3_06B`). While it is made such a text model takes about 3 GB more.
-- Tested with a stand-in for ComfyUI (`engine_fixture.rs`), once with a real Claude (Haiku). **Not tried:** the real ComfyUI and any model.
+- Tested with a stand-in for ComfyUI (`engine_fixture.rs`), once with a real Claude (Haiku). **Not tried:** ACE-Step
   XL Turbo with the 1.7B text model: the makers' template takes 4B.
 
 ## To try on a PC that may run models (branch `claude-hud-ag`)

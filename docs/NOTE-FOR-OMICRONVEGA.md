@@ -15,6 +15,11 @@ From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" an
 - Also in it: a queued message that a phone takes back to edit is not lost any more. Phone app v0.4.0 can stay connected in the background and notify when Claude has a question
   (`docs/PHONE.md`, "In the background"); Android asks first.
 
+## New, 2026-12-29: pictures on the phone (v0.90.0)
+
+Pictures, sent files and sounds never loaded on the phone. Fixed with phone app v0.6.0, which needs v0.90.0 on the PC: **tell your user to update both.** The conversation
+shows small thumbnails; a tap loads the whole picture.
+
 ## New, 2026-12-29: project settings on the phone (v0.89.0)
 
 Phone app v0.5.0, side panel > "Project settings": asset generation, name, context limit, background jobs, checks, skills. A new setting of a project belongs in

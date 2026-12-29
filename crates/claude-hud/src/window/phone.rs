@@ -306,7 +306,10 @@ impl Window {
                 self.phones.view(id).into_iter().for_each(|view| view.takes |= done.is_ok());
                 Some(done)
             }
-            "more" => Some(key.ok_or_else(gone).and_then(|k| self.phone_app(k)).and_then(|a| a.phone_more(v))),
+            "more" => match key.ok_or_else(gone).and_then(|k| self.phone_app(k)).and_then(|a| a.phone_more(v)) {
+                Ok(work) => later(work),
+                Err(e) => Some(Err(e)),
+            },
             _ => Some(key.ok_or_else(gone).and_then(|k| self.phone_app(k)).and_then(|a| a.phone_do(what, v))),
         }
     }

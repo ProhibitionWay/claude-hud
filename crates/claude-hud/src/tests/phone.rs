@@ -452,3 +452,39 @@ fn a_message_goes_back_to_the_phone_that_wants_it_and_not_to_the_pc() {
     assert_eq!(w.state().input, "of the PC");
     assert!(w.state().chat.waiting.is_empty() && w.state().chat.to_phone.is_empty());
 }
+
+#[test]
+fn a_phone_gets_small_pictures_and_all_of_one_on_request() {
+    let (dir, [project]) = folders(["project"]);
+    let (exe, store) = (answering(dir.path()), Store(Some(dir.path().join("kept"))));
+    let (mut w, mut phone, _) = with_phone(Start { exe, store, ..Start::default() });
+    w.state_mut().open_folder(project);
+    w.run_steps(6);
+    let key = w.state().active().map(|at| w.state().pane.open[at].key).unwrap();
+    let picture = |red: u8| {
+        let a = claude_media::attach_pixels(1000, 500, [red, 40, 30, 255].repeat(1000 * 500)).unwrap();
+        base64::Engine::decode(&base64::prelude::BASE64_STANDARD, a.base64).unwrap()
+    };
+    let coded = |bytes: Vec<u8>| base64::Engine::encode(&base64::prelude::BASE64_STANDARD, bytes);
+    let blocks: Vec<_> =
+        [10, 200].map(|red| json!({"type": "image", "source": {"type": "base64", "data": coded(picture(red))}})).into();
+    for v in [
+        json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"l1","name":"look","input":{}}]}}),
+        json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"l1","content": blocks}]}}),
+    ] {
+        w.state_mut().event(Event::parse(&v.to_string()));
+    }
+    let item = w.state().chat.items.iter().position(|i| matches!(i, Item::Tool(t) if t.name == "look")).unwrap();
+    let mut more = |nth: u32, small: bool| {
+        phone
+            .ask(&mut w, json!({"do": "more", "key": key, "what": "picture", "item": item, "nth": nth, "small": small}))
+    };
+    for (nth, red) in [(0, 10), (1, 200)] {
+        assert_eq!(more(nth, false).unwrap()["data"], coded(picture(red)), "all of it");
+        let small = more(nth, true).unwrap()["data"].as_str().unwrap().to_owned();
+        let (size, rgba) = claude_media::preview(&small, 1000).unwrap();
+        assert_eq!(size, [400, 200]);
+        assert!(rgba[0].abs_diff(red) < 6, "picture {nth}: {}", rgba[0]);
+    }
+    assert!(more(2, true).is_err());
+}

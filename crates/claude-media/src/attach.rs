@@ -5,7 +5,7 @@ use crate::{
     picture,
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
-use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage, codecs::jpeg::JpegEncoder};
 use std::{io::Cursor, path::Path};
 
 /// Longest side in pixels.
@@ -39,6 +39,26 @@ pub fn preview(base64: &str, side: u32) -> Result<([usize; 2], Vec<u8>), String>
 /// As [`preview`], of a file.
 pub fn preview_file(path: &std::path::Path, side: u32) -> Result<([usize; 2], Vec<u8>), String> {
     Ok(raw(crate::picture(path)?, side))
+}
+
+/// A picture file as a small one, for a phone: a JPEG of a few kilobytes, or a PNG if one can see through it.
+pub fn thumbnail(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    const SIDE: u32 = 400;
+    let mut from = ImageReader::new(Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+    from.limits(Limits::default());
+    let mut from = from.into_decoder().map_err(|e| e.to_string())?;
+    let turned = from.orientation().map_err(|e| e.to_string())?;
+    let mut image = DynamicImage::from_decoder(from).map_err(|e| e.to_string())?;
+    image.apply_orientation(turned);
+    let small = shrink(image, SIDE).into_rgba8();
+    let mut out = Vec::new();
+    if small.pixels().any(|p| p.0[3] < 255) {
+        small.write_to(&mut Cursor::new(&mut out), ImageFormat::Png).map_err(|e| e.to_string())?;
+    } else {
+        let rgb = DynamicImage::from(small).into_rgb8();
+        JpegEncoder::new_with_quality(&mut out, 78).encode_image(&rgb).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
 }
 
 /// How large [`preview`] will make it, without making it.

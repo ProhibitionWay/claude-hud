@@ -2,9 +2,13 @@
 
 use super::*;
 use crate::{cleanup, phone::tone, todos::Task as TodoTask};
+use base64::{Engine, prelude::BASE64_STANDARD};
 use claude_link::request;
 
 mod choices;
+
+/// Makes an answer, on a thread.
+pub type Work = Box<dyn FnOnce() -> Result<Value, String> + Send>;
 
 /// Letters of a result that go to the phone at once; all of it on request.
 const FEW: usize = 1500;
@@ -323,34 +327,44 @@ impl App {
         }
     }
 
-    /// Something of an item that did not go along: `picture` or `file` with its place, or `whole`.
-    pub fn phone_more(&self, v: &Value) -> Result<Value, String> {
+    /// Something of an item that did not go along: `picture` or `file` with its place, or `whole`. With `small` a
+    /// picture comes as a thumbnail. The work is for a thread: a large file takes its time.
+    pub fn phone_more(&self, v: &Value) -> Result<Work, String> {
         const GONE: &str = "It is not there any more";
         let at = |k: &str| v[k].as_u64().and_then(|n| usize::try_from(n).ok());
         let item = at("item").and_then(|i| self.chat.items.get(i)).ok_or(GONE)?;
-        let nth = at("n").unwrap_or(0);
+        // Not `n`: that is the number of the request.
+        let nth = at("nth").unwrap_or(0);
+        let small = v["small"] == true;
         match (v["what"].as_str(), item) {
-            (Some("picture"), Item::User { pictures, .. }) => picture_of(pictures.get(nth).ok_or(GONE)?),
+            (Some("picture"), Item::User { pictures, .. }) => picture_of(pictures.get(nth).ok_or(GONE)?, small),
             (Some("picture"), Item::Tool(t)) => {
                 let blocks = t.result.iter().flat_map(|r| r.content.as_array().into_iter().flatten());
                 let data = blocks.filter(|b| b["type"] == "image").nth(nth);
-                picture_of(data.and_then(|b| b["source"]["data"].as_str()).ok_or(GONE)?)
+                picture_of(data.and_then(|b| b["source"]["data"].as_str()).ok_or(GONE)?, small)
             }
             // Only what Claude has sent to the owner, never a path the phone names.
             (Some("file"), Item::Tool(t)) => {
-                const MOST: u64 = 15_000_000;
+                // The thumbnail of a larger one can still go.
+                let most = if small { 60_000_000 } else { 15_000_000 };
                 let file = chat::sent(t).into_iter().nth(nth).ok_or(GONE)?;
-                let size = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
-                if size > MOST {
-                    return Err("This file is too big for the phone".into());
-                }
-                let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
-                let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                Ok(json!({"name": name, "data": base64::Engine::encode(&base64::prelude::BASE64_STANDARD, bytes)}))
+                Ok(Box::new(move || {
+                    let size = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
+                    if size > most {
+                        return Err("This file is too big for the phone".into());
+                    }
+                    let mut bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+                    if small {
+                        bytes = claude_media::thumbnail(&bytes)?;
+                    }
+                    let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    Ok(json!({"name": name, "data": BASE64_STANDARD.encode(bytes)}))
+                }))
             }
             (Some("whole"), Item::Tool(t)) => {
                 let result = t.result.as_ref().map(|r| r.text.as_str());
-                Ok(json!({"input": t.input, "result": result}))
+                let whole = json!({"input": t.input, "result": result});
+                Ok(Box::new(move || Ok(whole)))
             }
             _ => Err(GONE.into()),
         }
@@ -622,9 +636,16 @@ impl App {
     }
 }
 
-fn picture_of(data: &str) -> Result<Value, String> {
+fn picture_of(data: &str, small: bool) -> Result<Work, String> {
     if data == claude_link::keep::NOT_LOADED || data.is_empty() {
         return Err("This picture is not in memory. Open it on the PC first".into());
     }
-    Ok(json!({"data": data}))
+    let data = data.to_owned();
+    Ok(Box::new(move || {
+        if !small {
+            return Ok(json!({"data": data}));
+        }
+        let bytes = BASE64_STANDARD.decode(data).map_err(|e| e.to_string())?;
+        Ok(json!({"data": BASE64_STANDARD.encode(claude_media::thumbnail(&bytes)?)}))
+    }))
 }

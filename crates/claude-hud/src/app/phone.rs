@@ -77,9 +77,9 @@ impl App {
         let waiting = chat.waiting.iter().map(|w| {
             json!({"uuid": w.uuid, "text": w.text, "pictures": w.pictures.len(), "edit": w.whole && w.back.is_none()})
         });
-        let tasks = chat.tasks.iter().map(|t| {
-            json!({"id": t.id, "kind": t.kind, "about": t.about, "started": t.started, "stopping": t.stopping})
-        });
+        let tasks = chat.tasks.iter().map(
+            |t| json!({"id": t.id, "kind": t.kind, "about": t.about, "started": t.started, "stopping": t.stopping}),
+        );
         let parked = self.parked.iter().map(|p| {
             json!({"at": p.generation, "title": p.chat.title(), "doing": p.chat.doing_or("Ready"), "asks": p.chat.needs_owner(), "busy": p.chat.busy})
         });
@@ -265,7 +265,9 @@ impl App {
                 json!({"k": "user", "text": text, "pictures": pictures.len(), "back": uuid.is_some()})
             }
             Item::Text(text) => json!({"k": "text", "text": text}),
-            Item::Thinking(text) => json!({"k": "thinking", "text": if self.start.detail == Detail::Normal { cut(text).0 } else { text.clone() }}),
+            Item::Thinking(text) => {
+                json!({"k": "thinking", "text": if self.start.detail == Detail::Normal { cut(text).0 } else { text.clone() }})
+            }
             Item::Note { text, error } => json!({"k": "note", "text": text, "error": error}),
             Item::Shell(s) => json!({"k": "shell", "command": s.command, "runs": s.output.is_none()}),
             Item::Tool(t) => {
@@ -276,7 +278,8 @@ impl App {
                     long |= more;
                     text
                 };
-                let mut v = json!({"k": "tool", "name": name, "about": about, "outcome": format!("{:?}", chat::outcome(t))});
+                let mut v =
+                    json!({"k": "tool", "name": name, "about": about, "outcome": format!("{:?}", chat::outcome(t))});
                 if let Some(command) = t.input["command"].as_str() {
                     v["command"] = short(command).into();
                 }
@@ -390,7 +393,8 @@ impl App {
             "new_chat" => self.new_chat(),
             "resume" => {
                 let id = text("id");
-                let saved = self.sessions.iter().find(|s| s.id == id).ok_or("This conversation is not there any more")?;
+                let saved =
+                    self.sessions.iter().find(|s| s.id == id).ok_or("This conversation is not there any more")?;
                 if saved.open_elsewhere && !self.is_ours(saved) {
                     return Err("It is open in another window on the PC".into());
                 }
@@ -414,7 +418,9 @@ impl App {
             "effort" => {
                 let value = text("value");
                 let mut all = self.info["models"].as_array().into_iter().flatten();
-                if !all.any(|m| m["supportedEffortLevels"].as_array().is_some_and(|l| l.iter().any(|l| *l == value.as_str()))) {
+                if !all.any(|m| {
+                    m["supportedEffortLevels"].as_array().is_some_and(|l| l.iter().any(|l| *l == value.as_str()))
+                }) {
                     return Err("Claude does not know this effort".into());
                 }
                 self.set_effort(value);
@@ -458,7 +464,8 @@ impl App {
             }
             "stop_task" => self.stop_task(&text("id")),
             "ask_me" => {
-                let ready = self.session.is_some() && !self.chat.ended && self.chat.asks.is_empty() && self.switching.is_none();
+                let ready =
+                    self.session.is_some() && !self.chat.ended && self.chat.asks.is_empty() && self.switching.is_none();
                 if ready && let Some(text) = self.chat.auto.ask_me(self.chat.busy) {
                     self.act(self.generation, Do::Send(text));
                     self.chat.busy = true;
@@ -500,7 +507,8 @@ impl App {
                 let text = match title {
                     None => todos::message_group(task, group, &self.start.cwd),
                     Some(title) => {
-                        let item = group.items.iter().find(|i| i.title == title && Some(i.line as u64) == number("line"));
+                        let item =
+                            group.items.iter().find(|i| i.title == title && Some(i.line as u64) == number("line"));
                         todos::message(task, item.ok_or("The list has changed")?, &group.name, &self.start.cwd)
                     }
                 };
@@ -579,7 +587,8 @@ impl App {
                 let answers: Option<Vec<(String, String)>> = all
                     .map(|(i, q)| {
                         let answer = given.get(i)?.as_str()?.trim();
-                        (!answer.is_empty()).then(|| (q["question"].as_str().unwrap_or_default().to_owned(), answer.to_owned()))
+                        (!answer.is_empty())
+                            .then(|| (q["question"].as_str().unwrap_or_default().to_owned(), answer.to_owned()))
                     })
                     .collect();
                 request::answer_questions(ask, &answers.ok_or("Not all questions are answered")?)

@@ -130,7 +130,12 @@ const GLOBAL: [Card; 13] = [
          Restart by itself when a new version of the app is there",
     ),
     card(Group::Secure, One::Secure, "SECURE CHAT", "Show Secure Chat at the top requests friend person"),
-    card(Group::Phone, One::Phone, "PHONE", "Let my phone connect Android app pair code Tailscale home network Add a phone Remove"),
+    card(
+        Group::Phone,
+        One::Phone,
+        "PHONE",
+        "Let my phone connect Android app pair code Tailscale home network Add a phone Remove",
+    ),
     card(
         Group::Queue,
         One::Queue,

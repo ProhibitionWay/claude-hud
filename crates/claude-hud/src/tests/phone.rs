@@ -192,16 +192,26 @@ fn a_phone_answers_but_never_makes_claude_ask_less() {
     ask(&mut w, "q2", "AskUserQuestion", questions);
     phone.wait(&mut w, "questions", |p| p.tab["ask"]["kind"] == "questions");
     assert!(phone.ask(&mut w, json!({"do": "answer", "key": key, "id": "q2", "value": "yes"})).is_err());
-    assert!(phone.ask(&mut w, json!({"do": "answer", "key": key, "id": "q2", "value": "answers", "answers": [""]})).is_err());
+    assert!(
+        phone
+            .ask(&mut w, json!({"do": "answer", "key": key, "id": "q2", "value": "answers", "answers": [""]}))
+            .is_err()
+    );
     phone.ask(&mut w, json!({"do": "answer", "key": key, "id": "q2", "value": "answers", "answers": ["B"]})).unwrap();
     assert!(w.state().chat.asks.is_empty());
 
-    w.state_mut().modes = ["plan", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions"].map(String::from).into();
+    w.state_mut().modes =
+        ["plan", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions"].map(String::from).into();
     w.state_mut().chat.mode = Some("default".into());
     w.state_mut().mine.mode = Some("acceptEdits".into());
-    for (mode, may) in
-        [("plan", true), ("default", true), ("acceptEdits", true), ("auto", false), ("dontAsk", false), ("bypassPermissions", false)]
-    {
+    for (mode, may) in [
+        ("plan", true),
+        ("default", true),
+        ("acceptEdits", true),
+        ("auto", false),
+        ("dontAsk", false),
+        ("bypassPermissions", false),
+    ] {
         assert_eq!(phone.ask(&mut w, json!({"do": "mode", "key": key, "value": mode})).is_ok(), may, "{mode}");
     }
     for (what, more) in [
@@ -236,7 +246,9 @@ fn a_file_from_a_phone_stays_in_its_folder() {
     let file = PathBuf::from(put.trim_start_matches("@\"").trim_end_matches('"'));
     assert_eq!(file.parent(), crate::phone::inbox(&store).as_deref());
     assert_eq!(std::fs::read_to_string(file).unwrap(), "hello");
-    for (name, safe) in [("a.txt", "a.txt"), ("..", "file"), ("", "file"), ("nul.txt", "file"), ("C:\\x\\y.png", "C__x_y.png")] {
+    for (name, safe) in
+        [("a.txt", "a.txt"), ("..", "file"), ("", "file"), ("nul.txt", "file"), ("C:\\x\\y.png", "C__x_y.png")]
+    {
         assert_eq!(crate::window::phone::file_name(name), safe, "{name}");
     }
 }

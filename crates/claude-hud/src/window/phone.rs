@@ -15,7 +15,8 @@ fn gone() -> String {
 
 /// The name a file from a phone gets here: only a name, never a way to another folder.
 pub fn file_name(name: &str) -> String {
-    let name: String = name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
+    let name: String =
+        name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
     let name = name.trim_matches([' ', '.']);
     let plain = matches!(Path::new(name).components().collect::<Vec<_>>().as_slice(), [Component::Normal(_)]);
     let tail: String = name.chars().rev().take(80).collect::<Vec<_>>().into_iter().rev().collect();
@@ -62,7 +63,11 @@ impl Window {
         let pane = pane.map_or(&mut self.pane, |i| &mut self.others[i]);
         let p = &mut pane.open[at];
         let raise = p.raise.is_some();
-        let why = if raise { "This project needs admin rights. Windows asks for them on the PC" } else { "The project is starting" };
+        let why = if raise {
+            "This project needs admin rights. Windows asks for them on the PC"
+        } else {
+            "The project is starting"
+        };
         p.app.as_mut().ok_or_else(|| why.to_owned())
     }
 
@@ -251,8 +256,12 @@ impl Window {
                     ("diff", Some(folder)) => later(Box::new(move || {
                         const LINES: usize = 600;
                         let row = |f: &changes::File| {
-                            let lines: Vec<Value> =
-                                f.lines.iter().take(LINES).map(|l| json!([l.sign.to_string(), l.number, l.text])).collect();
+                            let lines: Vec<Value> = f
+                                .lines
+                                .iter()
+                                .take(LINES)
+                                .map(|l| json!([l.sign.to_string(), l.number, l.text]))
+                                .collect();
                             json!({"path": f.path, "kind": format!("{:?}", f.kind), "plus": f.plus, "minus": f.minus,
                                 "lines": lines, "more": f.lines.len().saturating_sub(LINES), "note": f.note})
                         };
@@ -277,9 +286,11 @@ impl Window {
                 if self.phones.view(id).is_some_and(phone::View::earlier) {
                     return Some(Ok(Value::Null));
                 }
-                Some(key.ok_or_else(gone).and_then(|k| self.phone_app(k)).and_then(|a| {
-                    if a.chat.earlier { a.phone_do("earlier", v) } else { Ok(Value::Null) }
-                }))
+                Some(
+                    key.ok_or_else(gone)
+                        .and_then(|k| self.phone_app(k))
+                        .and_then(|a| if a.chat.earlier { a.phone_do("earlier", v) } else { Ok(Value::Null) }),
+                )
             }
             "take_back" => {
                 let done = key.ok_or_else(gone).and_then(|k| self.phone_app(k)).and_then(|a| a.phone_do(what, v));

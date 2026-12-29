@@ -197,7 +197,9 @@ fn addresses(home: bool, tailscale: bool) -> Vec<IpAddr> {
     let mut found: Vec<IpAddr> = Vec::new();
     for a in all {
         let fits = match kind(a) {
-            Some(true) => home && out.is_none_or(|o| o == IpAddr::V4(a) || !matches!(o, IpAddr::V4(o) if kind(o) == Some(true))),
+            Some(true) => {
+                home && out.is_none_or(|o| o == IpAddr::V4(a) || !matches!(o, IpAddr::V4(o) if kind(o) == Some(true)))
+            }
             Some(false) => tailscale,
             None => false,
         };
@@ -271,9 +273,11 @@ impl Phones {
     /// With the keys of the phones, so only this user of this PC can read it.
     fn keep(&mut self) {
         let Some(file) = self.file() else { return };
-        let phone = |p: &Phone| json!({"id": p.id, "name": p.name, "peer": p.peer.written(), "added": p.added, "seen": p.seen});
+        let phone =
+            |p: &Phone| json!({"id": p.id, "name": p.name, "peer": p.peer.written(), "added": p.added, "seen": p.seen});
         let all: Vec<Value> = self.all.iter().map(phone).collect();
-        let v = json!({"on": self.on, "home": self.home, "tailscale": self.tailscale, "port": self.port, "phones": all});
+        let v =
+            json!({"on": self.on, "home": self.home, "tailscale": self.tailscale, "port": self.port, "phones": all});
         let kept = claude_link::secret::hide(v.to_string().as_bytes())
             .ok_or_else(|| std::io::Error::other("Windows could not encrypt it"))
             .and_then(|b| {
@@ -402,7 +406,16 @@ impl Phones {
         line.say(json!({"t": "paired"}));
         let id = self.all.iter().map(|p| p.id).max().unwrap_or(0) + 1;
         self.log(&name, "was added");
-        self.all.push(Phone { id, name, peer, added: now(), seen: now(), line: None, there: false, view: View::default() });
+        self.all.push(Phone {
+            id,
+            name,
+            peer,
+            added: now(),
+            seen: now(),
+            line: None,
+            there: false,
+            view: View::default(),
+        });
         self.keep();
         self.listen();
     }

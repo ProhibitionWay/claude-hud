@@ -2989,6 +2989,7 @@ impl App {
             text: task.text.clone(),
             of: Some(task.key),
             about: task.about.clone(),
+            ends: Some(task.ends),
             ..Timed::default()
         });
     }
@@ -3014,6 +3015,15 @@ impl App {
         timed::sort(&mut self.timed);
         if let Err(e) = timed::write(&self.start.store, &self.start.cwd, &self.timed) {
             self.chat.note(format!("The timed messages could not be saved: {e}"), true);
+        }
+    }
+
+    /// What came through Secure Chat and has had its day.
+    pub fn fade_timed(&mut self, now: u64) {
+        let was = self.timed.len();
+        self.timed.retain(|m| !m.is_over(now));
+        if was != self.timed.len() {
+            self.keep_timed();
         }
     }
 

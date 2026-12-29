@@ -2,6 +2,7 @@
 //! What comes from the other side is never believed: what it may say depends on what was said before, and all else is refused.
 
 use super::{MOST, clean, files};
+use crate::timed::now;
 use serde_json::{Value, json};
 
 /// The longest conditions of one round, in bytes.
@@ -14,6 +15,8 @@ const OPEN: usize = 50;
 const KEPT: usize = 300;
 /// So many of those are still there after a restart of the app.
 const SAVED: usize = 50;
+/// So long, in seconds, all is kept after it was sent. The owner can't change that: both have to be able to rely on it.
+pub const DAY: u64 = 86_400;
 
 /// A file that belongs to a message or a result: what the other side is told of it. It is fetched later, piece by piece.
 #[derive(Debug, Clone, PartialEq)]
@@ -180,9 +183,37 @@ pub struct Deal {
     pub files: Vec<Gift>,
     /// One bit for each: it is here and checked, or the other side has said that it has it.
     pub arrived: u32,
+    /// When this version or its conditions were sent, in seconds.
+    pub at: u64,
+    /// The same for the result.
+    pub came: u64,
 }
 
 impl Deal {
+    /// When its text goes.
+    pub fn ends(&self) -> u64 {
+        self.at + DAY
+    }
+
+    /// When its files go: with the message or the result they belong to.
+    pub fn files_end(&self) -> u64 {
+        if self.result.is_some() { self.came + DAY } else { self.ends() }
+    }
+
+    /// Its text is gone, and the rest is there because of the result.
+    pub fn faded(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    /// When nothing is left of it. A result may still come of what was approved, but not for ever.
+    fn over(&self) -> u64 {
+        match self.result {
+            Some(_) => self.came + DAY,
+            None if self.state == State::Approved => self.at + 2 * DAY,
+            None => self.at + DAY,
+        }
+    }
+
     pub fn finished(&self) -> bool {
         !matches!(self.state, State::Here | State::There)
     }
@@ -216,6 +247,8 @@ impl Deal {
             stopped: None,
             files: Vec::new(),
             arrived: 0,
+            at: now(),
+            came: 0,
         }
     }
 
@@ -231,7 +264,8 @@ impl Deal {
         };
         json!({"mine": self.key.0, "id": self.key.1, "rev": self.rev, "text": self.text, "agreed": self.agreed, "open": self.open,
             "state": state, "before": self.before, "accepted": self.accepted, "hidden": self.hidden, "result": self.result,
-            "stopped": self.stopped, "files": listed(&self.files), "arrived": self.arrived})
+            "stopped": self.stopped, "files": listed(&self.files), "arrived": self.arrived,
+            "at": self.at, "came": self.came})
     }
 
     fn read(v: &Value) -> Option<Deal> {
@@ -262,11 +296,15 @@ impl Deal {
                 _ => Vec::new(),
             },
             arrived: v["arrived"].as_u64().and_then(|a| u32::try_from(a).ok()).unwrap_or_default(),
+            // From before there was a time: it begins now.
+            at: v["at"].as_u64().unwrap_or_else(now),
+            came: v["came"].as_u64().unwrap_or_else(now),
         })
     }
 
     fn next(&mut self, text: String, accept: bool) {
         self.rev += 1;
+        self.at = now();
         self.stopped = None;
         let open = self.open.take();
         self.accepted = accept && open.is_some();
@@ -312,6 +350,30 @@ impl Deals {
     pub fn read(v: &Value) -> Option<Deals> {
         let all = v["all"].as_array()?.iter().map(Deal::read).collect::<Option<_>>()?;
         Some(Deals { all, last: v["last"].as_u64()? })
+    }
+
+    /// Takes out what was sent more than a day ago. Gives what is gone as a whole, and what has lost only its text.
+    pub fn fade(&mut self, now: u64) -> (Vec<Key>, Vec<Key>) {
+        // The clock was set back: nothing stays longer because of that.
+        self.all.iter_mut().for_each(|d| (d.at, d.came) = (d.at.min(now), d.came.min(now)));
+        let gone: Vec<_> = self.all.iter().filter(|d| d.over() <= now).map(|d| d.key).collect();
+        self.all.retain(|d| !gone.contains(&d.key));
+        let mut bare = Vec::new();
+        for d in self.all.iter_mut().filter(|d| d.ends() <= now && !d.faded()) {
+            (d.text, d.agreed, d.open) = (String::new(), Vec::new(), None);
+            (d.before, d.stopped) = (None, None);
+            bare.push(d.key);
+        }
+        (gone, bare)
+    }
+
+    pub fn remove(&mut self, key: Key) {
+        self.all.retain(|d| d.key != key);
+    }
+
+    /// When the next of it goes.
+    pub fn next_end(&self) -> Option<u64> {
+        self.all.iter().map(|d| if d.faded() { d.over() } else { d.over().min(d.ends()) }).min()
     }
 
     /// Nothing that is open can go on.
@@ -383,7 +445,7 @@ impl Deals {
     pub fn conditions(&mut self, id: u64, rev: u32, text: &str) -> Option<Wire> {
         let text = fit(text, MOST_CONDITIONS)?;
         let d = self.here((false, id), rev).filter(|d| d.agreed.len() < ROUNDS)?;
-        (d.open, d.state) = (Some(text.clone()), State::There);
+        (d.open, d.state, d.at) = (Some(text.clone()), State::There, now());
         Some(Wire::Conditions { id, rev, text })
     }
 
@@ -410,7 +472,7 @@ impl Deals {
     pub fn result(&mut self, id: u64, rev: u32, text: &str, files: Vec<Gift>) -> Option<Wire> {
         let text = fit(text, MOST)?;
         let d = self.done((false, id), rev)?;
-        (d.result, d.files) = (Some(text.clone()), files.clone());
+        (d.result, d.files, d.came) = (Some(text.clone()), files.clone(), now());
         Some(Wire::Result { id, rev, text, files })
     }
 
@@ -425,6 +487,21 @@ impl Deals {
         all.find(|d| d.key == key && d.rev == rev && d.state == State::Approved && d.result.is_none())
     }
 
+    /// The same as `take`, for something that was sent so many seconds ago: it does not begin anew because it came late.
+    pub fn take_late(&mut self, wire: Wire, age: u64) -> Result<Key, &'static str> {
+        let (result, sent) = (matches!(wire, Wire::Result { .. }), now().saturating_sub(age));
+        let has_time = matches!(wire, Wire::Ask { .. } | Wire::Conditions { .. } | Wire::Say { .. });
+        let key = self.take(wire)?;
+        for d in self.all.iter_mut().filter(|d| d.key == key) {
+            if result {
+                d.came = sent;
+            } else if has_time {
+                d.at = sent;
+            }
+        }
+        Ok(key)
+    }
+
     /// Something from the other side. An error: it can't say that now, and nothing has changed.
     pub fn take(&mut self, wire: Wire) -> Result<Key, &'static str> {
         match wire {
@@ -433,7 +510,7 @@ impl Deals {
                 let hidden = clean(&text).1;
                 let text = fit(&text, MOST_CONDITIONS).filter(|_| text.len() <= MOST).ok_or("Conditions of no use")?;
                 let d = self.waiting(id, rev)?;
-                (d.open, d.state, d.hidden) = (Some(text), State::Here, hidden);
+                (d.open, d.state, d.hidden, d.at) = (Some(text), State::Here, hidden, now());
                 Ok(d.key)
             }
             Wire::Approved { id, rev } => {
@@ -469,7 +546,7 @@ impl Deals {
                 let hidden = clean(&text).1;
                 let text = fit(&text, MOST).filter(|_| text.len() <= 2 * MOST).ok_or("A result of no use")?;
                 let d = self.done((true, id), rev).ok_or("A result of nothing")?;
-                (d.result, d.hidden, d.files) = (Some(text), hidden, files);
+                (d.result, d.hidden, d.files, d.came) = (Some(text), hidden, files, now());
                 Ok(d.key)
             }
             Wire::Withdrawn { id } => {
@@ -779,6 +856,63 @@ mod tests {
         assert!(b.take(back).is_err());
         a.take(yes).unwrap();
         assert_eq!(states(&a, &b), (State::Approved, State::Approved));
+    }
+
+    #[test]
+    fn a_day_after_it_was_sent_nothing_is_left() {
+        let (mut a, mut b) = two();
+        let start = a.all[0].at;
+        a.say("hi", vec![]).unwrap();
+        assert_eq!(a.next_end(), Some(start + DAY));
+        assert_eq!(a.fade(start + DAY - 2), (vec![], vec![]));
+        assert_eq!(a.fade(start + DAY + 5), (vec![(true, 1), (true, 2)], vec![]));
+        assert!(a.all.is_empty() && a.next_end().is_none());
+
+        // Approved: the text goes, and a result can still come. That has a day of its own.
+        let (mut a, _) = two();
+        a.take(b.approve(1, 1).unwrap()).unwrap();
+        for d in [&mut a, &mut b] {
+            assert_eq!(d.fade(start + DAY + 5), (vec![], vec![(d.all[0].key)]));
+            assert!(d.all[0].faded() && !d.written().to_string().contains("make a file"));
+            assert_eq!(d.fade(start + DAY + 5), (vec![], vec![]), "said once");
+        }
+        a.take(b.result(1, 1, "done", vec![]).unwrap()).unwrap();
+        a.all[0].came = start + DAY + 60;
+        assert!(a.fade(start + 2 * DAY + 59).0.is_empty());
+        assert_eq!(a.fade(start + 2 * DAY + 60).0, [(true, 1)]);
+        // None comes.
+        let (mut a, mut b) = two();
+        a.take(b.approve(1, 1).unwrap()).unwrap();
+        assert_eq!(a.fade(start + 2 * DAY + 5).0, [(true, 1)]);
+
+        // The new version of a request is sent anew, and so are conditions.
+        let (mut a, mut b) = two();
+        (a.all[0].at, b.all[0].at) = (5, 5);
+        a.take(b.conditions(1, 1, "short").unwrap()).unwrap();
+        assert!(a.all[0].at > 5 && b.all[0].at > 5);
+        (a.all[0].at, b.all[0].at) = (5, 5);
+        b.take(a.accept(1, 1).unwrap()).unwrap();
+        assert!(a.all[0].at > 5 && b.all[0].at > 5);
+        // An answer is no new text.
+        (a.all[0].at, b.all[0].at) = (5, 5);
+        a.take(b.approve(1, 2).unwrap()).unwrap();
+        assert_eq!((a.all[0].at, b.all[0].at), (5, 5));
+    }
+
+    #[test]
+    fn a_late_message_and_a_wrong_clock_do_not_make_it_stay_longer() {
+        let mut a = Deals::default();
+        a.take_late(Wire::Say { id: 1, text: "x".into(), files: vec![] }, 5000).unwrap();
+        let now = now();
+        assert!(a.all[0].at.abs_diff(now - 5000) < 5);
+        // Set back by a year: a day from then on, and no more.
+        let back = now - 365 * DAY;
+        assert!(a.fade(back).0.is_empty());
+        assert_eq!(a.fade(back + DAY).0, [(false, 1)]);
+        // One that was kept before there was a time.
+        let mut v = two().0.written();
+        v["all"][0].as_object_mut().unwrap().remove("at");
+        assert!(Deals::read(&v).unwrap().all[0].at.abs_diff(now) < 5);
     }
 
     #[test]

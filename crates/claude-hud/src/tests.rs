@@ -11341,6 +11341,20 @@ fn a_request_for_an_open_chat_waits_until_claude_is_idle() {
     later(&mut w);
     assert!(app(&w).is_empty());
     w.get_by_label("It runs in your chat \"one\", and the sender was told.");
+
+    // One that waits there for a day goes, and so does what is on the page. The owner's own messages stay.
+    w.state_mut().app_mut().unwrap().chat.busy = true;
+    approve(&mut w, 3);
+    let own = crate::timed::Timed { idle: true, text: "my next one".into(), ..Default::default() };
+    w.state_mut().pane.open[0].app.as_mut().unwrap().timed.push(own);
+    assert_eq!(app(&w).len(), 2);
+    crate::timed::LATER.set(crate::secure::deal::DAY + 5);
+    w.run_steps(4);
+    let left = app(&w);
+    assert!(left.len() == 1 && left[0].text == "my next one");
+    assert!(crate::timed::read(&store, &one).iter().all(|m| m.of.is_none()));
+    assert!(w.state().secure.deals.get((false, 3)).is_none());
+    w.get_by_label_contains("Everything here fades 24 hours after it was sent");
 }
 
 /// The owner picks a chat that is open. It stays the one for the next requests until its tab is closed.

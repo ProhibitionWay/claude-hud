@@ -4,6 +4,7 @@
 //! Claude and what is to be started. Only its clear yes lets it through. A message is only for the other owner: no Claude reads it.
 //! An approved request runs in a chat the owner has open, with what is allowed there, or starts a new conversation that asks before
 //! each change: the owner says which.
+//! Nothing stays: a day after it was sent all of it goes, at both ends (`Secure::fade`). There is no setting for that.
 //! The connection to the other PC is in `line`. To try it all there is a practice partner in here.
 
 pub mod deal;
@@ -11,10 +12,10 @@ pub mod files;
 pub use claude_line as line;
 pub mod transfer;
 
-use crate::{theme, view};
+use crate::{gauges, theme, timed::now, view};
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
-use claude_link::{Block, Event, Options, Session};
-use deal::{Deal, Deals, Gift, Key, MOST_CONDITIONS, State, Wire};
+use claude_link::{Block, Event, Options, Session, gone};
+use deal::{DAY, Deal, Deals, Gift, Key, MOST_CONDITIONS, State, Wire};
 use eframe::egui::{
     self, Align, Color32, Frame, Label, Layout, Margin, Panel, RichText, ScrollArea, Stroke, TextEdit, Ui, vec2,
 };
@@ -22,7 +23,7 @@ use line::{Invitation, Line, News, Peer};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     hash::{BuildHasher, Hasher},
     ops::Range,
     path::{Path, PathBuf},
@@ -39,6 +40,8 @@ use transfer::{Now, Transfer};
 /// The longest message, in bytes.
 pub const MOST: usize = 8 * 1024;
 const PATIENCE: Duration = Duration::from_secs(180);
+/// At least so often, in seconds, it is looked whether something has had its day.
+const LOOK_AGAIN: u64 = 300;
 
 /// A request that Claude has written. It leaves only if the owner sends it.
 struct Draft {
@@ -48,6 +51,8 @@ struct Draft {
     folder: PathBuf,
     text: String,
     note: Option<(&'static str, String)>,
+    /// When Claude wrote it, in seconds.
+    at: u64,
 }
 
 /// So many wait at the same time.
@@ -391,6 +396,8 @@ pub struct Task {
     pub mark: u64,
     /// When it began, in seconds. Files from before are none it has made.
     since: u64,
+    /// When its text has had its day, wherever it waits until then.
+    pub ends: u64,
 }
 
 /// A project a task can run in.
@@ -421,6 +428,8 @@ struct Run {
     went: bool,
     /// See `Task`.
     since: u64,
+    /// When the result was written, or the task began.
+    at: u64,
 }
 
 /// So many tasks are remembered.
@@ -440,6 +449,7 @@ impl Task {
             admin: false,
             mark: any(),
             since: 0,
+            ends: u64::MAX,
         }
     }
 }
@@ -539,13 +549,15 @@ pub struct Secure {
     pub claude_asks: bool,
     drafts: Vec<Draft>,
     asked: VecDeque<Asked>,
-    /// What Claude has written: one that comes back says it again.
+    /// What Claude has written, only as hashes: one that comes back says it again, also after the text has had its day.
     seen: VecDeque<String>,
     back: Option<Back>,
     desks: Vec<Desk>,
     partner: Partner,
     /// A new request.
     pub draft: String,
+    /// What it was when it was last looked at, and when the owner changed it last.
+    draft_was: (String, u64),
     /// The same as in `Desk`, about the draft.
     note: Option<(&'static str, String)>,
     /// The owner's own list, with commas between.
@@ -555,7 +567,7 @@ pub struct Secure {
     jobs: Vec<Job>,
     last_job: u64,
     /// What a check has stopped. The same text is not checked again until it gets through.
-    stopped: Vec<(String, String)>,
+    stopped: Vec<(String, String, u64)>,
     task: Option<Task>,
     runs: Vec<Run>,
     /// The project whose open chat does the requests, until the owner chooses another one, closes it or ends Secure Chat.
@@ -581,6 +593,8 @@ pub struct Secure {
     takes_stops: bool,
     /// The same for files.
     takes_files: bool,
+    /// Their app deletes all after a day, too.
+    they_fade: bool,
     transfer: Transfer,
     /// Files the owner has chosen in the window of Windows.
     picked: (Sender<Vec<PathBuf>>, Receiver<Vec<PathBuf>>),
@@ -608,7 +622,16 @@ pub struct Secure {
     /// So many were sent and so many heard since then. What they have not heard yet is kept.
     sent: u64,
     heard: u64,
-    outbox: VecDeque<(u64, Wire)>,
+    /// With the time each was sent.
+    outbox: VecDeque<(u64, Wire, u64)>,
+    /// When something has to go next, or is to be looked for.
+    look_at: u64,
+    /// It was looked just now: what waits in the projects has to be looked through too.
+    looked: bool,
+    /// The times are not in the file yet.
+    no_times: bool,
+    /// The folder is that of the owner, and what was kept there could be read.
+    is_kept: bool,
     tx: Sender<(u64, Result<String, String>)>,
     rx: Receiver<(u64, Result<String, String>)>,
 }
@@ -626,15 +649,24 @@ impl Secure {
         let is_kept = folder.is_some();
         let folder = folder.map_or_else(|| std::env::temp_dir().join("claude-hud"), Path::to_path_buf);
         let file = folder.join("secure.bin");
+        if is_kept {
+            gone::mend(&file);
+            // As versions before did it.
+            let _ = gone::wipe(&file.with_extension("new"));
+        }
         let kept = std::fs::read(&file).ok().and_then(|b| claude_link::secret::show(&b));
         let kept = kept.and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_default();
+        let is_kept = is_kept && (kept.is_object() || !file.exists());
         let peer = Peer::read(&kept["peer"]);
         let text = |name: &str| kept[name].as_str().unwrap_or_default().to_owned();
         let port = text("port");
         let talk = &kept["talk"];
         let number = |name: &str| talk[name].as_u64();
         let old = peer.as_ref().and_then(|_| {
-            let post = talk["outbox"].as_array()?.iter().map(|o| Some((o[0].as_u64()?, Wire::read(&o[1])?)));
+            let post = talk["outbox"]
+                .as_array()?
+                .iter()
+                .map(|o| Some((o[0].as_u64()?, Wire::read(&o[1])?, o[2].as_u64().unwrap_or_else(now))));
             Some((
                 (number("run")?, number("sent")?, number("heard")?),
                 Deals::read(&talk["deals"])?,
@@ -648,8 +680,12 @@ impl Secure {
         let wake = ctx.clone();
         let mut transfer = Transfer::new(folder.join("Secure Chat files"), move || wake.request_repaint());
         if is_kept {
+            let since = kept["files"].as_object().into_iter().flatten();
+            transfer.since = since.filter_map(|(name, at)| Some((name.clone(), at.as_u64()?))).collect();
+            transfer.rooms = ["Secure Chat", "Secure Chat practice"].map(|name| folder.join(name)).into();
             transfer.tidy(deals.all.iter());
         }
+        let draft = if peer.is_some() { text("draft") } else { String::new() };
         let runs = talk["runs"].as_array().into_iter().flatten().filter(|_| run != new).filter_map(Run::read).collect();
         let mut secure = Secure {
             ctx: ctx.clone(),
@@ -673,11 +709,12 @@ impl Secure {
                 .filter_map(Asked::read)
                 .collect(),
             // Of this connection only: another one may bring the same words.
-            seen: if run == new { VecDeque::new() } else { texts(&talk["seen"]) },
+            seen: if run == new { VecDeque::new() } else { hashes(&talk["seen"]) },
             back: None,
             desks: Vec::new(),
             partner: Partner::default(),
-            draft: if peer.is_some() { text("draft") } else { String::new() },
+            draft_was: (draft.clone(), kept["draft_at"].as_u64().unwrap_or_else(now)),
+            draft,
             note: None,
             never,
             list_open: false,
@@ -699,6 +736,7 @@ impl Secure {
             takes_stops: false,
             takes_messages: false,
             takes_files: false,
+            they_fade: false,
             transfer,
             picked: channel(),
             file,
@@ -717,6 +755,10 @@ impl Secure {
             sent,
             heard,
             outbox,
+            look_at: 0,
+            looked: false,
+            no_times: kept.is_object() && kept["files"].is_null(),
+            is_kept,
             tx,
             rx,
         };
@@ -758,7 +800,7 @@ impl Secure {
         let text = clean(&text).0.trim().to_owned();
         if self.deals.get(self.runs[at].key).is_some_and(open) && self.runs[at].given != text {
             let run = &mut self.runs[at];
-            (run.result, run.given, run.ready, run.waits) = (text.clone(), text, true, false);
+            (run.result, run.given, run.ready, run.waits, run.at) = (text.clone(), text, true, false, now());
             let (key, auto) = (run.key, run.auto);
             if self.gather(key) && auto {
                 self.not_by_itself(Some(key));
@@ -803,22 +845,20 @@ impl Secure {
     fn keep(&mut self) {
         let talk = (self.side == Side::Person).then(|| {
             json!({"run": self.run, "their_run": self.their_run, "sent": self.sent, "heard": self.heard,
-                "outbox": self.outbox.iter().map(|(n, w)| json!([n, w.written()])).collect::<Vec<_>>(),
+                "outbox": self.outbox.iter().map(|(n, w, at)| json!([n, w.written(), at])).collect::<Vec<_>>(),
                 "deals": self.deals.written(), "runs": self.runs.iter().map(Run::written).collect::<Vec<_>>(),
                 "drafts": self.drafts.iter().map(Draft::written).collect::<Vec<_>>(),
                 "asked": self.asked.iter().map(Asked::written).collect::<Vec<_>>(), "seen": self.seen})
         });
         let all = json!({"talk": talk, "peer": self.peer.as_ref().map(Peer::written), "who": self.who, "address": self.address, "port": self.port,
             "draft": self.draft, "unseen": self.unseen, "chat": self.chat.as_ref().map(|c| c.to_string_lossy()),
-            "chat_admin": self.chat_admin, "by_itself": self.by_itself, "claude_asks": self.claude_asks});
+            "draft_at": self.draft_was.1, "files": self.transfer.since, "chat_admin": self.chat_admin, "by_itself": self.by_itself, "claude_asks": self.claude_asks});
         let hidden = claude_link::secret::hide(all.to_string().as_bytes());
         let kept = hidden.ok_or_else(|| "Windows could not encrypt it".to_owned()).and_then(|b| {
             if let Some(folder) = self.file.parent() {
                 std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
             }
-            // First beside it: a crash must not leave half a file.
-            let new = self.file.with_extension("new");
-            std::fs::write(&new, b).and_then(|()| std::fs::rename(&new, &self.file)).map_err(|e| e.to_string())
+            gone::replace(&self.file, &b).map_err(|e| e.to_string())
         });
         if let Err(why) = kept {
             self.trouble =
@@ -919,7 +959,7 @@ impl Secure {
     fn greet(&mut self) {
         if let Some(line) = &self.line {
             line.say(json!({"t": "hello", "run": self.run, "knows": self.their_run, "heard": self.heard,
-                "can": ["result", "stopped", "say", "files"]}));
+                "can": ["result", "stopped", "say", "files", "fades"]}));
         }
     }
 
@@ -1000,11 +1040,12 @@ impl Secure {
                 let can = |what: &str| v["can"].as_array().is_some_and(|c| c.iter().any(|c| c == what));
                 (self.takes_results, self.takes_stops) = (can("result"), can("stopped"));
                 (self.takes_messages, self.takes_files) = (can("say"), can("files"));
+                self.they_fade = can("fades");
                 let known = if v["knows"].as_u64() == Some(self.run) { v["heard"].as_u64()? } else { 0 };
                 self.outbox.retain(|o| o.0 > known);
                 self.there = true;
-                for (n, wire) in self.outbox.clone() {
-                    self.post(n, &wire);
+                for (n, wire, at) in self.outbox.clone() {
+                    self.post(n, &wire, at);
                 }
                 self.transfer.again();
                 if self.takes_files {
@@ -1027,7 +1068,11 @@ impl Secure {
                         return None;
                     }
                     self.heard = n;
-                    self.hear(Wire::read(&v["wire"])?);
+                    // An app from before that does not say how old it is.
+                    let (wire, age) = (Wire::read(&v["wire"])?, v["age"].as_u64().unwrap_or(0));
+                    if age < DAY {
+                        self.hear_late(wire, age);
+                    }
                     // Before it is confirmed: then the other side forgets it.
                     self.keep();
                 }
@@ -1106,9 +1151,10 @@ impl Secure {
         }
     }
 
-    fn post(&self, n: u64, wire: &Wire) {
+    /// How old it is goes with it, and not the time: the clocks of the two PCs may differ.
+    fn post(&self, n: u64, wire: &Wire, at: u64) {
         if let Some(line) = &self.line {
-            line.say(json!({"t": "wire", "n": n, "wire": wire.written()}));
+            line.say(json!({"t": "wire", "n": n, "wire": wire.written(), "age": now().saturating_sub(at)}));
         }
     }
 
@@ -1126,6 +1172,7 @@ impl Secure {
             }
         }
         self.files();
+        self.fade();
         if self.side != Side::Practice {
             return;
         }
@@ -1147,6 +1194,112 @@ impl Secure {
         self.ctx.request_repaint();
     }
 
+    /// What was sent more than a day ago goes, here as at the other end, whatever is on screen and also while Secure Chat is
+    /// switched off.
+    fn fade(&mut self) {
+        let now = now();
+        if self.draft != self.draft_was.0 {
+            self.draft_was = (self.draft.clone(), now);
+        }
+        // Not later either if the clock was set back.
+        if now < self.look_at && self.look_at <= now + LOOK_AGAIN {
+            return self.ctx.request_repaint_after(Duration::from_secs(self.look_at - now));
+        }
+        // Before both have said yes nothing is written.
+        if matches!(self.side, Side::Agree(..)) {
+            return;
+        }
+        let is_old = |at: &mut u64| {
+            *at = (*at).min(now);
+            *at + DAY <= now
+        };
+        let mut gone = Vec::new();
+        for r in &mut self.runs {
+            let old = is_old(&mut r.at) && (r.ready || !r.given.is_empty());
+            let d = self.deals.get(r.key);
+            // A result that was not sent, and a request that Claude never got.
+            if d.is_none_or(|d| old && d.result.is_none() || r.waits && d.ends() <= now) {
+                gone.push(r.key);
+            }
+        }
+        gone.iter().for_each(|key| self.deals.remove(*key));
+        let (old, bare) = self.deals.fade(now);
+        gone.extend(old);
+        self.partner.deals.fade(now);
+        for key in &gone {
+            self.stop(Some(*key));
+            self.runs.iter().filter(|r| r.key == *key).for_each(|r| self.transfer.forget_made(r.mark));
+            self.transfer.forget(*key);
+        }
+        self.runs.retain(|r| !gone.contains(&r.key));
+        self.asked.retain(|a| !gone.contains(&(true, a.id)));
+        self.desks.retain(|d| !gone.contains(&d.key) && !bare.contains(&d.key));
+        let mut changed = !gone.is_empty() || !bare.is_empty() || std::mem::take(&mut self.no_times);
+        let was = self.drafts.len() + self.stopped.len();
+        self.drafts.retain_mut(|d| !is_old(&mut d.at));
+        self.stopped.retain_mut(|s| !is_old(&mut s.2));
+        changed |= was != self.drafts.len() + self.stopped.len();
+        for (_, wire, at) in &mut self.outbox {
+            // Both ends count what was sent, so something still has to go in its place. No request has this number.
+            if is_old(at) && *wire != NOTHING {
+                (*wire, changed) = (NOTHING, true);
+            }
+        }
+        if is_old(&mut self.draft_was.1) && !self.draft.is_empty() {
+            self.draft.clear();
+            self.draft_was.0.clear();
+            changed = true;
+        }
+        let mut next = [self.deals.next_end(), None];
+        if self.is_kept {
+            let (new, end) = self.transfer.sweep(now, &self.folders());
+            changed |= new;
+            next[1] = end;
+        }
+        if changed {
+            self.forget_typed();
+            let new = |d: &&Deal| d.result.is_some() == d.key.0 && (d.key.0 || d.state == State::Said);
+            self.fresh = self.fresh.min(self.deals.all.iter().filter(new).count());
+            if self.talks() {
+                self.unseen &= !self.deals.all.is_empty() || !self.drafts.is_empty();
+            }
+            if self.is_kept {
+                self.keep();
+            }
+        }
+        let next = next.into_iter().flatten().min().unwrap_or(u64::MAX);
+        self.look_at = next.clamp(now + 1, now + LOOK_AGAIN);
+        self.looked = true;
+        self.ctx.request_repaint_after(Duration::from_secs(self.look_at - now));
+    }
+
+    /// Since the last time: what waits in the lists of the projects has to be looked through too.
+    pub fn looked(&mut self) -> bool {
+        std::mem::take(&mut self.looked)
+    }
+
+    /// Ctrl+Z in the field would bring it back.
+    fn forget_typed(&mut self) {
+        self.note = None;
+        let id = egui::Id::unique(FIELD);
+        if let Some(mut typed) = egui::text_edit::TextEditState::load(&self.ctx, id) {
+            typed.clear_undoer();
+            typed.store(&self.ctx, id);
+        }
+    }
+
+    /// The folders that belong to a message or a task: since when, and whether Claude is still at work there.
+    fn folders(&self) -> HashMap<PathBuf, (u64, bool)> {
+        let files = self.deals.all.iter().filter(|d| !d.files.is_empty());
+        let files = files.map(|d| (self.transfer.folder(d), (d.files_end() - DAY, false)));
+        let made = self.runs.iter().map(|r| {
+            let sent = self.deals.get(r.key).filter(|d| d.result.is_some());
+            let at = sent.map_or(r.at, |d| d.came);
+            (self.transfer.made(r.mark), (at, sent.is_none() && r.given.is_empty() && !r.ready))
+        });
+        files.chain(made).collect()
+    }
+
     fn practice(&mut self) {
         (self.side, self.partner, self.deals) = (Side::Practice, Partner::default(), Deals::default());
         self.desks.clear();
@@ -1155,9 +1308,15 @@ impl Secure {
     }
 
     fn hear(&mut self, wire: Wire) {
+        self.hear_late(wire, 0);
+    }
+
+    /// Something that was sent so many seconds ago.
+    fn hear_late(&mut self, wire: Wire, age: u64) {
+        self.look_at = 0;
         // What does not fit is thrown away, and nothing changes.
         let result = matches!(wire, Wire::Result { .. } | Wire::Say { .. });
-        if let Ok(key) = self.deals.take(wire) {
+        if let Ok(key) = self.deals.take_late(wire, age) {
             self.fresh += usize::from(result);
             self.is_new();
             if let Some(d) = self.deals.get(key).filter(|d| !d.files.is_empty()).cloned() {
@@ -1192,10 +1351,11 @@ impl Secure {
             }
             Side::Person => {
                 self.sent += 1;
-                self.outbox.push_back((self.sent, wire.clone()));
+                let at = now();
+                self.outbox.push_back((self.sent, wire.clone(), at));
                 self.keep();
                 if self.there {
-                    self.post(self.sent, &wire);
+                    self.post(self.sent, &wire, at);
                 }
             }
             _ => {}
@@ -1302,7 +1462,7 @@ impl Secure {
         let Some(text) = self.reading(&what) else { return };
         self.note_of(&what, None);
         let explain = matches!(what, What::Explain(..));
-        if !explain && let Some((_, why)) = self.stopped.iter().find(|s| s.0 == text) {
+        if !explain && let Some((_, why, _)) = self.stopped.iter().find(|s| s.0 == text) {
             let why = why.clone();
             self.not_by_itself(what.of());
             return self.note_of(&what, Some((STOPPED, why)));
@@ -1406,7 +1566,7 @@ impl Secure {
                 self.is_new();
                 return self.note_of(&job.what, Some((NOT_BY_ITSELF, why)));
             }
-            self.stopped.push((job.text, why.clone()));
+            self.stopped.push((job.text, why.clone(), now()));
             if let What::Start(key, rev) = job.what {
                 self.tell_stopped(key, rev, &why);
             }
@@ -1431,7 +1591,9 @@ impl Secure {
                     let text = came_back(&job.text, files.as_deref());
                     let (practice, open) = (self.side == Side::Practice, true);
                     let (rev, about) = (d.rev, first_line(&job.text));
-                    let task = Task { key, rev, text, about, practice, folder: None, open, admin, mark: 0, since: 0 };
+                    let ends = d.files_end();
+                    let task =
+                        Task { key, rev, text, about, practice, folder: None, open, admin, mark: 0, since: 0, ends };
                     self.back = Some(Back { key, folder, task });
                 }
                 None
@@ -1461,7 +1623,8 @@ impl Secure {
                 let unread = self.by_itself && folder.is_none();
                 let text = order(&job.text, open.then_some(mark), unread, made.as_deref());
                 let about = first_line(&job.text);
-                self.task = Some(Task { key, rev, text, about, practice, folder, open, admin, mark, since });
+                let ends = self.deals.get(key).map_or(0, Deal::ends);
+                self.task = Some(Task { key, rev, text, about, practice, folder, open, admin, mark, since, ends });
                 None
             }
             What::Explain(..) => None,
@@ -1484,10 +1647,10 @@ impl Secure {
     /// Claude has written a request in this chat. It waits on the page.
     pub fn wants_to_ask(&mut self, name: String, folder: PathBuf, text: String) {
         let text = clean(&text).0.trim().to_owned();
-        if !self.may_ask() || text.is_empty() || self.seen.contains(&text) {
+        if !self.may_ask() || text.is_empty() || self.seen.contains(&hash(&text)) {
             return;
         }
-        self.seen.push_back(text.clone());
+        self.seen.push_back(hash(&text));
         self.seen.drain(..self.seen.len().saturating_sub(RUNS));
         // While it works there for the other person, that request may have made it write this one.
         let works = |r: &Run| r.chat.is_some() && !r.waits && r.given.is_empty();
@@ -1498,7 +1661,7 @@ impl Secure {
             );
             self.note = Some(("A REQUEST OF YOUR CLAUDE IS NOT SHOWN", why));
         } else if self.drafts.len() < DRAFTS {
-            self.drafts.push(Draft { id: any(), name, folder, text, note: None });
+            self.drafts.push(Draft { id: any(), name, folder, text, note: None, at: now() });
         }
         self.is_new();
         self.save();
@@ -1563,6 +1726,7 @@ impl Secure {
                         auto: self.by_itself && task.folder.is_none(),
                         went: false,
                         since: task.since,
+                        at: now(),
                     });
                     if !task.practice {
                         self.chat = task.folder.clone().filter(|_| task.open);
@@ -1595,9 +1759,10 @@ impl Secure {
         {
             line.say(json!({"t": "bye"}));
         }
-        if self.peer.take().is_some() {
-            self.who.clear();
-            self.keep();
+        let had = self.peer.take().is_some();
+        if had && self.is_kept {
+            // What came stays until its day is over, and that has begun already.
+            self.transfer.sweep(now(), &self.folders());
         }
         (self.own, self.they_agree, self.there, self.trouble) = (None, false, false, None);
         // The next one is somebody new, who learns nothing about this one.
@@ -1617,8 +1782,15 @@ impl Secure {
         (self.fresh, self.unseen) = (0, false);
         (self.takes_results, self.takes_stops) = (false, false);
         (self.takes_messages, self.takes_files) = (false, false);
+        self.they_fade = false;
         self.stopped.clear();
         self.draft.clear();
+        self.forget_typed();
+        // Only now: nothing of it may stay in the file.
+        if had {
+            self.who.clear();
+            self.keep();
+        }
     }
 
     /// As if somebody were at the other end.
@@ -1627,6 +1799,7 @@ impl Secure {
         (self.side, self.there, self.held) = (Side::Person, true, true);
         (self.takes_results, self.takes_stops) = (true, true);
         (self.takes_messages, self.takes_files) = (true, true);
+        self.they_fade = true;
     }
 
     /// The practice partner asks nothing by itself: its first request comes after 1.5 seconds, wherever a slow test is then.
@@ -1640,7 +1813,7 @@ impl Secure {
     /// As if the other app knew only requests.
     #[cfg(test)]
     pub fn older(&mut self) {
-        (self.takes_messages, self.takes_files) = (false, false);
+        (self.takes_messages, self.takes_files, self.they_fade) = (false, false, false);
     }
 
     #[cfg(test)]
@@ -1846,6 +2019,11 @@ impl Secure {
                 "Checked at both ends",
                 "A locked Claude without tools, files or internet reads a request before it leaves, and again before it starts. \
                  If it says no, nothing happens, even if you approved it.",
+            ),
+            (
+                "Nothing stays",
+                "Everything fades 24 hours after it was sent, files too, on both PCs. What you want to keep has to be saved \
+                 elsewhere before that.",
             ),
             (
                 "Private things stay here",
@@ -2088,6 +2266,13 @@ impl Secure {
 
     fn requests(&mut self, ui: &mut Ui, places: &[Place], clicked: &mut Option<Click>) {
         ui.add_space(8.0);
+        ui.vertical_centered(|ui| {
+            ui.label(small(FADES));
+            if self.side == Side::Person && self.there && !self.they_fade {
+                ui.label(small(OLDER).color(theme::warn()));
+            }
+        });
+        ui.add_space(4.0);
         for d in self.deals.all.clone() {
             ui.push_id(d.key, |ui| {
                 let (left, right) = if d.key.0 { (90.0, 0.0) } else { (0.0, 90.0) };
@@ -2132,7 +2317,11 @@ impl Secure {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| ui.label(RichText::new(state).color(color)));
         });
         // Never as Markdown: no links, no pictures.
-        ui.add(Label::new(&d.text).wrap());
+        if d.faded() {
+            ui.label(small("The text has faded: it was sent more than 24 hours ago."));
+        } else {
+            ui.add(Label::new(&d.text).wrap());
+        }
         if said {
             self.came_or_went(ui, d, clicked);
         }
@@ -2341,6 +2530,7 @@ impl Secure {
             ui.horizontal_wrapped(|ui| {
                 ui.label(&f.name);
                 ui.label(small(bytes(f.size)));
+                time_left(ui, d.files_end());
                 match self.transfer.now(d.key, i) {
                     _ if d.has(i) => {
                         ui.label(small(if d.sends() { "They have it" } else { "Here" }).color(theme::good()));
@@ -2383,10 +2573,13 @@ impl Secure {
     /// The files that are about to go. The owner can take each out.
     fn about_to_go(&self, ui: &mut Ui, of: Option<Key>, clicked: &mut Option<Click>) {
         let Some(p) = self.transfer.pack(of) else { return };
+        let run = self.runs.iter().find(|r| Some(r.key) == of);
+        let ends = run.map_or_else(|| self.transfer.pack_ends(of), |r| r.at + DAY);
         for (f, warning) in &p.files {
             ui.horizontal_wrapped(|ui| {
                 ui.label(&f.name);
                 ui.label(small(bytes(f.size)));
+                time_left(ui, ends);
                 let about = "Opens a copy in the program Windows uses for it. What you change there does not go";
                 if ui.small_button("View").on_hover_text(about).clicked() {
                     *clicked = Some(Click::View(of, f.name.clone()));
@@ -2424,7 +2617,9 @@ impl Secure {
             if self.by_itself && self.runs[at].auto {
                 ui.label(small("The result goes back by itself once Claude is done."));
             }
-            self.runs[at].ready = r.on_hover_text(about).clicked();
+            if r.on_hover_text(about).clicked() {
+                (self.runs[at].ready, self.runs[at].at) = (true, now());
+            }
             return;
         }
         ui.add_space(4.0);
@@ -2690,7 +2885,7 @@ impl Secure {
         ui.add_space(6.0);
         note(ui, self.note.as_ref());
         let at_work = self.jobs.iter().any(|j| j.what.of().is_none());
-        let id = egui::Id::unique("secure draft");
+        let id = egui::Id::unique(FIELD);
         let area = ScrollArea::vertical().id_salt("secure draft").max_height(150.0);
         let hint = "Write a message, or something for their Claude to do";
         let enter = area.show(ui, |ui| message(ui, id, &mut self.draft, hint, !at_work)).inner;
@@ -2761,6 +2956,26 @@ impl Secure {
         });
         ui.add_space(6.0);
     }
+}
+
+/// The field for a new message.
+const FIELD: &str = "secure draft";
+const FADES: &str =
+    "Everything here fades 24 hours after it was sent, files too, on both PCs. Save elsewhere what you want to keep.";
+const OLDER: &str = "Their app is older: there it all stays until it is updated.";
+/// Goes in place of what faded before it was delivered. An app that gets it knows of no such request, and nothing happens.
+const NOTHING: Wire = Wire::Withdrawn { id: 0 };
+
+/// Beside a file: how long it is still there.
+fn time_left(ui: &mut Ui, ends: u64) {
+    let left = ends.saturating_sub(now());
+    let text = if left < 60 { "fades now".into() } else { format!("fades in {}", gauges::span(left)) };
+    ui.label(small(text)).on_hover_text("24 hours after it was sent it is deleted. To keep it, save it elsewhere");
+    ui.ctx().request_repaint_after(Duration::from_secs(60));
+}
+
+fn hash(text: &str) -> String {
+    <sha2::Sha256 as sha2::Digest>::digest(text).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A number nobody has had before. Small enough for every reader of JSON, with room to count on.
@@ -2941,13 +3156,16 @@ fn with_names(text: &str, files: &[Gift]) -> String {
     }
 }
 
-fn texts(v: &Value) -> VecDeque<String> {
-    v.as_array().into_iter().flatten().filter_map(|t| t.as_str().map(str::to_owned)).collect()
+/// Versions before kept the texts themselves.
+fn hashes(v: &Value) -> VecDeque<String> {
+    let is_hash = |t: &str| t.len() == 64 && t.chars().all(|c| c.is_ascii_hexdigit());
+    let one = |t: &str| if is_hash(t) { t.to_owned() } else { hash(t) };
+    v.as_array().into_iter().flatten().filter_map(|t| t.as_str().map(one)).collect()
 }
 
 impl Draft {
     fn written(&self) -> Value {
-        json!({"id": self.id, "name": self.name, "folder": self.folder.to_string_lossy(), "text": self.text})
+        json!({"id": self.id, "name": self.name, "folder": self.folder.to_string_lossy(), "text": self.text, "at": self.at})
     }
 
     fn read(v: &Value) -> Option<Draft> {
@@ -2958,6 +3176,7 @@ impl Draft {
             folder: text("folder")?.into(),
             text: text("text")?,
             note: None,
+            at: v["at"].as_u64().unwrap_or_else(now),
         })
     }
 }
@@ -3010,7 +3229,7 @@ fn below<T>(reply: &str, is: impl Fn(&str) -> Option<T>) -> Option<(T, String)> 
 impl Run {
     fn written(&self) -> Value {
         json!({"mark": self.mark, "mine": self.key.0, "id": self.key.1, "result": self.result, "ready": self.ready,
-            "given": self.given, "chat": self.chat, "waits": self.waits, "auto": self.auto, "went": self.went, "since": self.since})
+            "given": self.given, "chat": self.chat, "waits": self.waits, "auto": self.auto, "went": self.went, "since": self.since, "at": self.at})
     }
 
     fn read(v: &Value) -> Option<Run> {
@@ -3025,6 +3244,7 @@ impl Run {
             auto: v["auto"] == true && v["chat"].is_null(),
             went: v["went"] == true,
             since: v["since"].as_u64().unwrap_or(u64::from(u32::MAX)),
+            at: v["at"].as_u64().unwrap_or_else(now),
         })
     }
 }
@@ -3712,6 +3932,203 @@ mod tests {
         assert!(a.deals.all[1].has(0));
         a.end();
         assert!(got.exists());
+    }
+
+    /// So much later for this test, and what was kept, as text.
+    fn later(seconds: u64) {
+        crate::timed::LATER.set(crate::timed::LATER.get() + seconds);
+    }
+
+    fn kept(dir: &Path) -> String {
+        let all = claude_link::secret::show(&std::fs::read(dir.join("secure.bin")).unwrap()).unwrap();
+        String::from_utf8(all).unwrap()
+    }
+
+    #[test]
+    fn a_day_later_no_trace_is_left() {
+        let (exe, dir) = (Path::new("no-such.exe"), tempfile::tempdir().unwrap());
+        let files = dir.path().join("Secure Chat files");
+        let mut s = Secure::new(&egui::Context::default(), Some(dir.path()), String::new());
+        s.connected();
+        // Something of each kind, with the word in it.
+        s.say("kiwi said");
+        s.hear(Wire::Say { id: 50, text: "kiwi heard".into(), files: vec![practice_file().0] });
+        std::fs::create_dir_all(files.join("received message 50")).unwrap();
+        std::fs::write(files.join("received message 50/practice.png"), "kiwi").unwrap();
+        s.claude_asks = true;
+        s.wants_to_ask("one".into(), "C:/one".into(), "kiwi of claude".into());
+        let (mark, made) = runs(&mut s, false);
+        std::fs::write(made.join("a.txt"), "kiwi").unwrap();
+        s.result(mark, "kiwi is done".into());
+        packed(&mut s, Some((false, 1)));
+        asked(&mut s, 2, "kiwi asked");
+        s.desk((false, 2), 1).draft = "kiwi if".into();
+        said(&mut s, What::Start((false, 2), 1), "VERDICT: STOP\nkiwi");
+        asked(&mut s, 3, "kiwi to explain");
+        s.give(What::Explain((false, 3), 1), exe, false);
+        s.draft = "kiwi half".into();
+        s.say("kiwi on its way");
+        s.tick();
+        s.keep();
+        assert!(kept(dir.path()).matches("kiwi").count() >= 9 && s.jobs.len() == 1 && !s.outbox.is_empty());
+
+        // Just before that it is all there, and closing the app does not begin it anew.
+        later(DAY - 60);
+        s.tick();
+        assert_eq!((s.deals.all.len(), s.drafts.len(), s.runs.len()), (6, 1, 1));
+        let mut again = Secure::new(&egui::Context::default(), Some(dir.path()), String::new());
+        again.fade();
+        // Without a real connection nothing is taken over from the file but the times of its folders.
+        assert!(again.deals.all.is_empty() && made.exists() && files.join("received message 50").exists());
+        assert_eq!(again.transfer.since, {
+            let mut since = s.transfer.since.clone();
+            since.retain(|name, _| !name.contains("to send"));
+            since
+        });
+        s.draft = "written later".into();
+        s.tick();
+        later(61);
+        s.tick();
+        assert!(s.deals.all.is_empty() && s.drafts.is_empty() && s.runs.is_empty() && s.desks.is_empty());
+        assert!(s.stopped.is_empty() && s.jobs.is_empty() && s.note.is_none() && s.waiting() == 0 && !s.unseen);
+        assert!(s.outbox.iter().all(|o| o.1 == NOTHING));
+        assert_eq!(s.draft, "written later", "it has a day of its own");
+        let text = kept(dir.path());
+        assert!(!text.contains("kiwi") && text.contains("written later"), "{text}");
+        let end = Instant::now() + Duration::from_secs(30);
+        while std::fs::read_dir(&files).unwrap().count() > 0 {
+            assert!(Instant::now() < end);
+            thread::sleep(Duration::from_millis(5));
+        }
+        // A chat that comes back says it again.
+        s.wants_to_ask("one".into(), "C:/one".into(), "kiwi of claude".into());
+        s.result(mark, "kiwi is done".into());
+        assert!(s.drafts.is_empty() && s.runs.is_empty());
+        later(DAY);
+        s.tick();
+        assert!(s.draft.is_empty() && !kept(dir.path()).contains("written later"));
+    }
+
+    #[test]
+    fn a_result_that_comes_late_has_a_day_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Secure::new(&egui::Context::default(), Some(dir.path()), String::new());
+        s.connected();
+        let (mark, made) = runs(&mut s, false);
+        later(DAY + 60);
+        s.tick();
+        // Claude is still at work: only the text is gone.
+        assert!(s.deals.all[0].faded() && made.is_dir() && s.runs.len() == 1);
+        std::fs::write(made.join("a.png"), files::tests::PNG).unwrap();
+        s.result(mark, "Here it is.".into());
+        packed(&mut s, Some((false, 1)));
+        let files = s.transfer.ready(Some((false, 1))).unwrap();
+        said(&mut s, What::Send(Out::Result((false, 1), 1, "Here it is.".into(), files)), "VERDICT: OK");
+        later(DAY - 60);
+        s.look_at = 0;
+        s.tick();
+        assert!(s.deals.all[0].result.is_some() && made.is_dir());
+        assert!(dir.path().join("Secure Chat files/sent result 1/a.png").exists());
+        later(61);
+        s.look_at = 0;
+        s.tick();
+        assert!(s.deals.all.is_empty() && !made.exists() && s.runs.is_empty());
+        assert!(!dir.path().join("Secure Chat files/sent result 1").exists());
+        // One that waited in a chat for a day, and Claude never got it.
+        asked(&mut s, 2, "make a picture");
+        said(&mut s, What::Start((false, 2), 1), "VERDICT: OK");
+        let mut task = s.task().unwrap();
+        task.open = true;
+        assert!(task.ends.abs_diff(now() + DAY) < 5);
+        s.started(&task, Ok("one".into()));
+        later(DAY + 5);
+        s.tick();
+        assert!(s.deals.all.is_empty() && s.runs.is_empty());
+    }
+
+    #[test]
+    fn what_was_kept_before_there_was_a_time_gets_a_day_from_then_on() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Secure Chat files/made 5")).unwrap();
+        let old = json!({"talk": null, "peer": null, "who": "", "draft": ""});
+        std::fs::write(dir.path().join("secure.bin"), claude_link::secret::hide(old.to_string().as_bytes()).unwrap())
+            .unwrap();
+        let start = || {
+            let mut s = Secure::new(&egui::Context::default(), Some(dir.path()), String::new());
+            s.fade();
+        };
+        let there = || dir.path().join("Secure Chat files/made 5").exists();
+        start();
+        assert!(there() && kept(dir.path()).contains("made 5"));
+        later(DAY - 60);
+        start();
+        assert!(there());
+        later(61);
+        start();
+        assert!(!there());
+        // A file that can't be read is left alone.
+        std::fs::write(dir.path().join("secure.bin"), "damaged").unwrap();
+        std::fs::create_dir_all(dir.path().join("Secure Chat files/made 6")).unwrap();
+        start();
+        assert_eq!(std::fs::read(dir.path().join("secure.bin")).unwrap(), b"damaged");
+    }
+
+    #[test]
+    fn two_apps_go_on_after_one_was_away_for_more_than_a_day() {
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut a, mut b) = met(one.path(), two.path());
+        a.agree();
+        b.agree();
+        until(&mut a, &mut b, |a, b| a.there && b.there && a.they_fade && b.they_fade);
+        said(&mut a, What::Send(Out::Ask("the first".into(), None)), "VERDICT: OK");
+        a.say("hello");
+        until(&mut a, &mut b, |a, b| b.deals.all.len() == 2 && a.outbox.is_empty());
+        let key = b.deals.all[0].key;
+        drop(b);
+        until_gone(&mut a);
+        // Nobody gets these two in time.
+        let (first, second) = (a.deals.say("faded one", vec![]).unwrap(), a.deals.withdraw(key.1).unwrap());
+        a.tell(first);
+        a.tell(second);
+        later(DAY - 100);
+        let late = a.deals.say("in time", vec![]).unwrap();
+        a.tell(late);
+        later(200);
+        a.tick();
+        assert_eq!(a.deals.all.len(), 1);
+        assert!(a.outbox.len() == 3 && a.outbox[0].1 == NOTHING && a.outbox[1].1 == NOTHING);
+        assert!(!kept(one.path()).contains("faded one"));
+        // It is started again: what it had is over too, and it gets the third, with the time it was sent.
+        let mut b = at_home(two.path());
+        assert_eq!(b.deals.all.len(), 2);
+        b.tick();
+        assert!(b.deals.all.is_empty() && !kept(two.path()).contains("the first"));
+        until(&mut a, &mut b, |a, b| a.outbox.is_empty() && b.deals.all.len() == 1);
+        let d = &b.deals.all[0];
+        assert!(
+            d.text == "in time" && d.at.abs_diff(a.deals.all[0].at) < 10 && now() - d.at >= 190,
+            "{}",
+            now() - d.at
+        );
+        // Both still count alike.
+        b.say("still here");
+        until(&mut a, &mut b, |a, b| a.deals.all.len() == 2 && b.outbox.is_empty() && b.there);
+        // It goes at both ends at the same time.
+        later(DAY - 150);
+        until(&mut a, &mut b, |a, b| a.deals.all.len() == 1 && b.deals.all.len() == 1);
+        assert_eq!(a.deals.all[0].text, "still here");
+        // Ended: nothing stays in the file either.
+        a.end();
+        assert!(!kept(one.path()).contains("still here"));
+    }
+
+    fn until_gone(s: &mut Secure) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while s.there {
+            assert!(Instant::now() < end);
+            s.tick();
+            thread::sleep(Duration::from_millis(2));
+        }
     }
 
     #[test]

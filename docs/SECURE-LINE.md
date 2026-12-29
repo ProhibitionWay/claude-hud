@@ -118,7 +118,22 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   the own user's word.
 - **What this does not find:** a file that was there before and is saved anew on purpose; what is hidden well inside a picture, a sound or a model; names of folders inside
   binary files such as `.blend` or `.fbx`. The page tells the owner to look at the files first.
-- Open requests and the last 50 finished ones are kept encrypted in `secure.bin`, so a restart or an update is like a broken line.
+- Open requests and the last 50 finished ones are kept encrypted in `secure.bin`, so a restart or an update is like a broken line. Until they fade:
+- **Everything fades 24 hours after it was sent** (OmicronVega, 2026-12-28; no setting, on purpose: both owners have to be able to rely on it). `Secure::fade` looks at the start,
+  whenever something is due and every 5 minutes, also while Secure Chat is switched off.
+  - What goes: messages, requests, conditions, results, drafts, what is still on its way, what waits in the list of a project (`Timed::ends`), and files: received ones, copies that
+    were sent or are about to go, what Claude made for a request, and what lies in the folders "Secure Chat" and "Secure Chat practice". Beside each file stands how long it is still there.
+  - A new version of a request and conditions are sent anew, so their 24 hours begin again. A result has 24 hours of its own. If it is still awaited when the text of its request fades, an
+    entry without any text stays for one more day at most, so that the result can be delivered.
+  - Each app deletes for itself. The age of a message goes over the line (`"age"`), not the time: a wrong clock at the other end changes nothing, and what comes late does not begin anew.
+  - The apps count what they send, and a gap makes the other one hang up. So in place of something that faded before it was delivered, `NOTHING` goes: a withdrawal of a request that
+    never was, which older apps understand too.
+  - What was there before v0.86.0 has no time: its 24 hours begin when that version first runs.
+  - Files are overwritten with zeros, renamed and then deleted (`claude_link::gone`), and so is each earlier version of `secure.bin` whenever it is saved. A link is only taken away, never what
+    it leads to, and a file that has a second name elsewhere is not overwritten. A file that a program has open goes with a later look.
+  - **What this can't do:** while the app is closed nothing is deleted, only at its next start. An older app keeps everything (`hello`, `"can": ["fades"]`; the page says so). An SSD may
+    keep old blocks that no program can reach. Copies, pictures of the screen, and lists of Windows and other programs of what was opened last are not touched.
+    The conversations of Claude Code in which a request ran stay, with its text (OmicronVega's choice). Of a request that Claude wrote a hash stays, so that it is not shown again.
 - The chat stays until one of the owners disconnects: after a restart or a broken line the apps find each other again by themselves. The page opens again if it
   was open, and what was written but not sent is kept in `secure.bin` too.
 - Something new makes the tab blink until its owner looks at the page. If the app is not in front, it also gives the sign chosen in the settings (taskbar, sound).

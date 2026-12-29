@@ -65,6 +65,7 @@ fn frames_have_the_right_colour_time_and_side_up() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("v.mp4");
     make_video(&file);
+    assert!(Video::open(&file.canonicalize().unwrap()).is_ok(), "the long form of a path too");
     let mut v = Video::open(&file).unwrap();
     assert_eq!(v.size, (320, 180));
     assert!((v.seconds - 3.0).abs() < 0.15, "{}", v.seconds);

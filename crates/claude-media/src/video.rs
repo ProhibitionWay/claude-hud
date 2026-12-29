@@ -46,6 +46,11 @@ impl Video {
     fn try_open(path: &Path) -> windows::core::Result<Video> {
         start()?;
         let full = std::path::absolute(path)?;
+        // `canonicalize` gives `\\?\C:\...`, which Windows' player takes for a place in the network.
+        let full = match full.to_str().and_then(|p| p.strip_prefix(r"\\?\")) {
+            Some(plain) if plain.as_bytes().get(1) == Some(&b':') => plain.into(),
+            _ => full,
+        };
         // SAFETY: COM calls with valid arguments; every result is checked.
         unsafe {
             let mut options = None;

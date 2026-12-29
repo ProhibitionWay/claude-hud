@@ -97,6 +97,8 @@ impl Engine {
         let lock = wait_for_turn(root, watch)?;
         watch.say("Starting ComfyUI");
         let failed = |e: std::io::Error| format!("ComfyUI did not start: {e}");
+        // If it fails, all but the 3D models work the same: `Repair::flaw` tells it with those.
+        let _ = super::patch::mend(root);
         let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|l| l.local_addr()).map_err(failed)?.port();
         let log = fs::File::create(root.join(LOG)).map_err(failed)?;
         let at = root.join("ComfyUI");

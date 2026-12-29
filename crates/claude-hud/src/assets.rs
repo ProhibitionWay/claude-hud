@@ -4,7 +4,9 @@
 mod get;
 
 use crate::{screen::switch, settings, theme};
-use claude_media::assets::{Choice, Maker, Plan, Specs, Terms, engine, look, metered, pick, windows_build};
+use claude_media::assets::{
+    Choice, Maker, Plan, Repair, Specs, Terms, UNKNOWN, engine, look, metered, pick, repair, windows_build,
+};
 use eframe::egui::{self, RichText, Ui};
 use get::{Now, Order, Setup};
 use std::{
@@ -29,6 +31,8 @@ pub struct Assets {
     metered: bool,
     /// Whether something of the setup is in the folder, and whether it is all. Looked at once a second, while the page is open.
     there: Option<(Instant, bool, bool)>,
+    /// How our repair of ComfyUI is doing. Looked at with `there`.
+    repair: Option<Repair>,
     /// In place of the real folder of the drive.
     #[cfg(test)]
     pub instead: Option<PathBuf>,
@@ -113,6 +117,7 @@ impl Assets {
     fn look_there(&mut self, root: &Path) -> (bool, bool) {
         if self.there.is_none_or(|t| t.0.elapsed() > Duration::from_secs(1)) {
             self.there = Some((Instant::now(), get::is_there(root), get::is_done(root)));
+            self.repair = Some(repair(root));
         }
         self.there.map_or((false, false), |t| (t.1, t.2))
     }
@@ -239,6 +244,9 @@ impl Assets {
         }
         if done {
             ui.label(RichText::new(format!("Set up in {}", root.display())).color(theme::good()));
+            if self.repair == Some(Repair::Unknown) {
+                ui.label(RichText::new(UNKNOWN).color(theme::warn()));
+            }
             ui.label("Now switch it on for a project: Project settings, Asset generation.");
         } else if self.setup.now() == Now::Nothing {
             ui.label(format!("The setup in {} is not finished.", root.display()));

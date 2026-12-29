@@ -6,6 +6,7 @@ use super::{
     flows::{self, CUTS, Wish},
     mesh::Mesh,
     models::{Kind, MODELS, Model},
+    patch::{Repair, repair},
     wave::Wave,
 };
 use crate::{Look, is_picture, look, picture};
@@ -365,7 +366,8 @@ impl Studio {
         let what = format!("{} works", task.model.name);
         let made = engine.run(&flows::flow(task.model, &task.wish), &what, watch);
         input.into_iter().for_each(|f| drop(fs::remove_file(f)));
-        let made = made?;
+        let flaw = if task.model.kind == Kind::Model3d { repair(&self.root).flaw() } else { None };
+        let made = made.map_err(|why| flaw.map_or(why.clone(), |f| format!("{why}\n{f}")))?;
         let done = self.deliver(&task, &made[0]);
         clean(&made);
         done.map(|(about, seen)| {
@@ -534,5 +536,10 @@ pub fn check(root: &Path, watch: &dyn Watch) -> Result<Vec<(String, Vec<String>)
         let wrong = wrong.into_iter().filter(|w| !lacks(w)).collect();
         (format!("{}{}", m.name, if there { "" } else { " (not set up here)" }), wrong)
     };
-    Ok(MODELS.iter().map(one).collect())
+    let mut found: Vec<_> = MODELS.iter().map(one).collect();
+    let mended = repair(root);
+    if mended != Repair::NotNeeded {
+        found.push(("The repair for AMD".into(), mended.flaw().map(str::to_owned).into_iter().collect()));
+    }
+    Ok(found)
 }

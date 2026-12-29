@@ -9318,6 +9318,16 @@ fn what_another_copy_of_the_app_has_set_up_is_used_once_the_switch_is_on() {
     until(&mut w, &|w| w.start.studio.is_some());
     assert_eq!(w.state().start.studio.as_ref(), Some(&root), "projects can use it");
     assert_eq!(saved(&mut w), root.to_string_lossy());
+
+    // Set up for AMD, but with a ComfyUI that our repair does not know.
+    let told = |w: &Harness<'static, Window>| w.query_by_label_contains("3D models may not work").is_some();
+    assert!(!told(&w));
+    let hip = root.join("ComfyUI/python_embeded/Lib/site-packages/torch/lib/c10_hip.dll");
+    std::fs::create_dir_all(hip.parent().unwrap()).unwrap();
+    std::fs::write(hip, "").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    w.run_steps(4);
+    assert!(told(&w));
 }
 
 #[test]

@@ -9,9 +9,9 @@ without breaking.
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
-1. Building: the phone app (`docs/PLAN.md`, "Phase 6"). Merge v0.82.2 before a release. Owner exe: "Get it now!".
-2. What the owner saw in the app. "Gaps found" in `docs/PARITY.md`, if the owner names one.
-3. The two changes of 2026-12-28 (notices, "Where does it go?") were taken out again: the owner did not want them.
+1. **Phone app** (go of the owner): the PC side is built and tested, `docs/PLAN.md` "As built". Next: `android/` (Flutter): all a phone can, the 3 looks. Merge v0.82.2 before a release.
+2. What the owner saw in the app. "Gaps found": `docs/PARITY.md`.
+3. Notices and "Where does it go?" were taken out again: not wanted.
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of
@@ -46,11 +46,11 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 
 ## Not checked
 - The "Admin" switch with a real yes to Windows: `docs/KEEPER.md`, "Real check".
-- Older ones: archive 2026-12-25 and 28, "Not checked".
+- Older: archive 2026-12-25 and 28.
 
 ## Known gaps
 - Terminal tests time out on a busy PC (a game): `cargo test -- --test-threads=4`. Leftovers: `docs/archive/2026-12-24.md`.
-- Archive 2026-12-23, "Handoff, v0.19.0", v0.34.
+- Archive 2026-12-23.
 
 ## Open questions (for the owner)
 - Which screens next: plugins, hooks, memory, export?

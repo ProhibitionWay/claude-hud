@@ -8,7 +8,7 @@
 
 pub mod deal;
 pub mod files;
-pub mod line;
+pub use claude_line as line;
 pub mod transfer;
 
 use crate::{theme, view};

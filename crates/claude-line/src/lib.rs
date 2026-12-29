@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use snow::{Builder, HandshakeState, StatelessTransportState};
 use std::{
     io::{self, Read, Write},
-    net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs},
+    net::{IpAddr, Shutdown, TcpListener, TcpStream, ToSocketAddrs},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -20,7 +20,20 @@ use std::{
 };
 
 const PATTERN: &str = "Noise_XKpsk0_25519_ChaChaPoly_SHA256";
-const PROLOGUE: &[u8] = b"claude-hud secure chat 1";
+
+/// What a line is for. Two that are for something else never understand each other.
+#[derive(Clone, Copy)]
+pub struct Talk {
+    prologue: &'static [u8],
+    /// The longest message, in bytes.
+    longest: usize,
+}
+
+/// More than a request with all its conditions needs.
+pub const CHAT: Talk = Talk { prologue: b"claude-hud secure chat 1", longest: 256 * 1024 };
+/// With the pictures that go along.
+pub const PHONE: Talk = Talk { prologue: b"claude-hud phone 1", longest: 24 * 1024 * 1024 };
+
 /// So long a stranger may take to say something that is right.
 const GREETING: Duration = Duration::from_secs(10);
 /// So many are heard at the same time before they are known.
@@ -30,8 +43,6 @@ const SILENCE: Duration = Duration::from_secs(60);
 const AGAIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 /// Of one piece on the line, without what the encryption adds.
 const PIECE: usize = 60_000;
-/// The longest message, in bytes: more than a request with all its conditions needs.
-const LONGEST: usize = 256 * 1024;
 
 pub type Key = [u8; 32];
 
@@ -206,6 +217,7 @@ struct Shared {
     /// The invitation was used.
     used: AtomicBool,
     strangers: AtomicUsize,
+    talk: Talk,
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -238,7 +250,7 @@ pub struct Line {
 }
 
 impl Line {
-    fn new(wake: impl Fn() + Send + Sync + 'static) -> Line {
+    fn new(talk: Talk, wake: impl Fn() + Send + Sync + 'static) -> Line {
         let (tx, news) = sync_channel(64);
         let shared = Shared {
             news: tx,
@@ -246,6 +258,7 @@ impl Line {
             stop: AtomicBool::new(false),
             used: AtomicBool::new(false),
             strangers: AtomicUsize::new(0),
+            talk,
             wake: Box::new(wake),
         };
         Line { shared: Arc::new(shared), news }
@@ -260,22 +273,34 @@ impl Line {
     ) -> Option<(Line, Invitation, Key)> {
         let pair = Builder::new(PATTERN.parse().ok()?).generate_keypair().ok()?;
         let (own, key, secret) = (key(&pair.private)?, key(&pair.public)?, random()?);
-        let line = Line::new(wake);
+        let line = Line::new(CHAT, wake);
         line.listen(place(&address), port, Access::invited(own, None, &secret), Some(Instant::now() + time));
         Some((line, Invitation { address, key, secret }, own))
     }
 
     /// Calls the one who invited, once.
     pub fn accept(invitation: &Invitation, wake: impl Fn() + Send + Sync + 'static) -> Option<(Line, Key)> {
+        Line::accept_for(CHAT, invitation, wake)
+    }
+
+    pub fn accept_for(
+        talk: Talk,
+        invitation: &Invitation,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Option<(Line, Key)> {
         let own = key(&Builder::new(PATTERN.parse().ok()?).generate_keypair().ok()?.private)?;
-        let line = Line::new(wake);
+        let line = Line::new(talk, wake);
         line.call(invitation.address.clone(), Access::invited(own, Some(invitation.key), &invitation.secret), false);
         Some((line, own))
     }
 
     /// To the person who is known already, again and again.
     pub fn again(peer: &Peer, wake: impl Fn() + Send + Sync + 'static) -> Line {
-        let line = Line::new(wake);
+        Line::again_for(CHAT, peer, wake)
+    }
+
+    pub fn again_for(talk: Talk, peer: &Peer, wake: impl Fn() + Send + Sync + 'static) -> Line {
+        let line = Line::new(talk, wake);
         if peer.hosts {
             line.listen(place(&peer.address), port_of(&peer.address).unwrap_or(0), Access::Known(peer.clone()), None);
         } else {
@@ -319,10 +344,10 @@ impl Line {
                 let (shared, access) = (shared.clone(), access.clone());
                 thread::spawn(move || {
                     // On Windows it takes this over from the one that listens.
-                    let met = stream.set_nonblocking(false).ok().and_then(|()| greet(&stream, &access, true));
+                    let met = stream.set_nonblocking(false).ok().and_then(|()| greet(&stream, &[(&access, shared.talk)], true));
                     shared.strangers.fetch_sub(1, Ordering::Relaxed);
                     // Whoever is wrong hears nothing: the line is just closed.
-                    if let Some(met) = met {
+                    if let Some((_, met)) = met {
                         serve(&shared, stream, &access, met, true);
                     }
                 });
@@ -334,14 +359,17 @@ impl Line {
         let shared = self.shared.clone();
         thread::spawn(move || {
             while !shared.stopped() {
-                let to = address.to_socket_addrs().map(Iterator::collect::<Vec<_>>).unwrap_or_default();
-                let stream = to.iter().find_map(|a| TcpStream::connect_timeout(a, Duration::from_secs(8)).ok());
+                // More than one, with commas between them: at home, and on the way.
+                let all: Vec<&str> = address.split(',').collect();
+                let time = Duration::from_secs(if all.len() > 1 { 3 } else { 8 });
+                let to: Vec<_> = all.iter().filter_map(|a| a.to_socket_addrs().ok()).flatten().collect();
+                let stream = to.iter().find_map(|a| TcpStream::connect_timeout(a, time).ok());
                 let why = match stream {
                     None => {
                         "Nobody can be reached at the address. The other app has to be open, and its port open in the router."
                     }
-                    Some(stream) => match greet(&stream, &access, false) {
-                        Some(met) => {
+                    Some(stream) => match greet(&stream, &[(&access, shared.talk)], false) {
+                        Some((_, met)) => {
                             serve(&shared, stream, &access, met, false);
                             ""
                         }
@@ -393,6 +421,153 @@ impl Drop for Line {
     }
 }
 
+/// Somebody who may come in through a [`Port`], and until when.
+struct Guest {
+    access: Access,
+    shared: Arc<Shared>,
+    until: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Open {
+    stop: AtomicBool,
+    guests: Mutex<Vec<Guest>>,
+    strangers: AtomicUsize,
+    /// Why it does not listen, by its place.
+    problems: Mutex<Vec<(IpAddr, String)>>,
+}
+
+impl Open {
+    fn guests(&self) -> std::sync::MutexGuard<'_, Vec<Guest>> {
+        self.guests.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Those that are still wanted.
+    fn welcome(&self) -> Vec<(Access, Arc<Shared>)> {
+        let mut all = self.guests();
+        all.retain(|g| {
+            let late = g.until.is_some_and(|u| Instant::now() > u);
+            let used = g.shared.used.load(Ordering::Relaxed);
+            if late && !used {
+                // Not `tell`: nobody may read it any more, and this must not wait.
+                let _ = g.shared.news.try_send((0, News::Failed("The time is over and nobody used the code.".into())));
+                (g.shared.wake)();
+            }
+            !late && !used && !g.shared.stopped()
+        });
+        all.iter().map(|g| (g.access.clone(), g.shared.clone())).collect()
+    }
+
+    fn listen(self: &Arc<Self>, place: IpAddr, port: u16) {
+        let say = |problem: Option<String>| {
+            let mut all = self.problems.lock().unwrap_or_else(PoisonError::into_inner);
+            all.retain(|p| p.0 != place);
+            all.extend(problem.map(|p| (place, p)));
+        };
+        while !self.stop.load(Ordering::Relaxed) {
+            let listener = match TcpListener::bind((place, port)).and_then(|l| l.set_nonblocking(true).map(|()| l)) {
+                Ok(l) => l,
+                Err(e) => {
+                    say(Some(e.to_string()));
+                    let end = Instant::now() + AGAIN;
+                    while !self.stop.load(Ordering::Relaxed) && Instant::now() < end {
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    continue;
+                }
+            };
+            say(None);
+            while !self.stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => self.meet(stream),
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        self.welcome();
+                        thread::sleep(Duration::from_millis(100));
+                    }
+                    // One who was gone before we took them, or this address is not there any more.
+                    Err(_) => {
+                        thread::sleep(Duration::from_millis(500));
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    fn meet(self: &Arc<Self>, stream: TcpStream) {
+        if self.strangers.fetch_add(1, Ordering::Relaxed) >= STRANGERS {
+            self.strangers.fetch_sub(1, Ordering::Relaxed);
+            return;
+        }
+        let open = self.clone();
+        thread::spawn(move || {
+            let all = open.welcome();
+            let who: Vec<_> = all.iter().map(|(access, shared)| (access, shared.talk)).collect();
+            let met = stream.set_nonblocking(false).ok().and_then(|()| greet(&stream, &who, true));
+            open.strangers.fetch_sub(1, Ordering::Relaxed);
+            // Whoever is wrong hears nothing. One that was removed meanwhile does not come in either.
+            if let Some((at, met)) = met
+                && !all[at].1.stopped()
+            {
+                serve(&all[at].1, stream, &all[at].0, met, true);
+            }
+        });
+    }
+}
+
+/// One port for several who may come in, each with a [`Line`] of their own. It listens only on the addresses it is given.
+pub struct Port {
+    open: Arc<Open>,
+}
+
+impl Port {
+    pub fn open(places: &[IpAddr], port: u16) -> Port {
+        let open = Arc::new(Open::default());
+        for place in places.iter().copied() {
+            let open = open.clone();
+            thread::spawn(move || open.listen(place, port));
+        }
+        Port { open }
+    }
+
+    /// Why it does not listen somewhere.
+    pub fn problems(&self) -> Vec<(IpAddr, String)> {
+        self.open.problems.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// `address`: what the invitation says. Dropping the line takes the invitation back.
+    pub fn invite(
+        &self,
+        talk: Talk,
+        address: String,
+        time: Duration,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Option<(Line, Invitation, Key)> {
+        let pair = Builder::new(PATTERN.parse().ok()?).generate_keypair().ok()?;
+        let (own, key, secret) = (key(&pair.private)?, key(&pair.public)?, random()?);
+        let line = Line::new(talk, wake);
+        self.let_in(&line, Access::invited(own, None, &secret), Some(Instant::now() + time));
+        Some((line, Invitation { address, key, secret }, own))
+    }
+
+    /// Somebody who is known. Dropping the line ends it at once, and they do not come in again.
+    pub fn expect(&self, talk: Talk, peer: &Peer, wake: impl Fn() + Send + Sync + 'static) -> Line {
+        let line = Line::new(talk, wake);
+        self.let_in(&line, Access::Known(peer.clone()), None);
+        line
+    }
+
+    fn let_in(&self, line: &Line, access: Access, until: Option<Instant>) {
+        self.open.guests().push(Guest { access, shared: line.shared.clone(), until });
+    }
+}
+
+impl Drop for Port {
+    fn drop(&mut self) {
+        self.open.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Two apps on the same PC need nobody from outside.
 fn place(address: &str) -> &'static str {
     if address.starts_with("127.0.0.1:") { "127.0.0.1" } else { "0.0.0.0" }
@@ -426,44 +601,57 @@ struct Met {
     hash: Vec<u8>,
 }
 
-fn greet(stream: &TcpStream, access: &Access, hosts: bool) -> Option<Met> {
+/// Which of them it is, for the one who listens: whose secret fits the first message.
+fn greet(stream: &TcpStream, all: &[(&Access, Talk)], hosts: bool) -> Option<(usize, Met)> {
     stream.set_write_timeout(Some(GREETING)).ok()?;
     let _ = stream.set_nodelay(true);
     let end = Instant::now() + GREETING;
-    let (own, theirs, secret) = access.keys();
-    let build = Builder::new(PATTERN.parse().ok()?).prologue(PROLOGUE).ok()?;
-    let build = build.local_private_key(own).ok()?.psk(0, secret).ok()?;
-    let mut shake = if hosts {
-        build.build_responder().ok()?
-    } else {
-        build.remote_public_key(theirs?).ok()?.build_initiator().ok()?
+    let build = |(access, talk): &(&Access, Talk)| {
+        let (own, theirs, secret) = access.keys();
+        let build = Builder::new(PATTERN.parse().ok()?).prologue(talk.prologue).ok()?;
+        let build = build.local_private_key(own).ok()?.psk(0, secret).ok()?;
+        if hosts {
+            build.build_responder().ok()
+        } else {
+            build.remote_public_key(theirs?).ok()?.build_initiator().ok()
+        }
     };
     // The sizes are fixed, so a stranger can't make this PC wait for more.
-    let read = |shake: &mut HandshakeState, size: usize| {
+    let read = |size: usize| {
         let mut message = vec![0; size];
-        fill(stream, &mut message, end).ok()?;
-        shake.read_message(&message, &mut [0; 64]).ok().filter(|n| *n == 0)
+        fill(stream, &mut message, end).ok().map(|()| message)
+    };
+    let take = |shake: &mut HandshakeState, message: &[u8]| {
+        shake.read_message(message, &mut [0; 64]).ok().filter(|n| *n == 0)
     };
     let write = |shake: &mut HandshakeState| {
         let mut message = [0; 128];
         let n = shake.write_message(&[], &mut message).ok()?;
         (&*stream).write_all(&message[..n]).ok()
     };
-    if hosts {
-        read(&mut shake, 48)?;
+    let (at, shake) = if hosts {
+        let first = read(48)?;
+        let fits = |(at, one)| {
+            let mut shake = build(one)?;
+            take(&mut shake, &first).map(|_| (at, shake))
+        };
+        let (at, mut shake) = all.iter().enumerate().find_map(fits)?;
         write(&mut shake)?;
-        read(&mut shake, 64)?;
+        take(&mut shake, &read(64)?)?;
+        (at, shake)
     } else {
+        let mut shake = build(all.first()?)?;
         write(&mut shake)?;
-        read(&mut shake, 48)?;
+        take(&mut shake, &read(48)?)?;
         write(&mut shake)?;
-    }
+        (0, shake)
+    };
     let found = key(shake.get_remote_static()?)?;
-    if theirs.is_some_and(|t| *t != found) {
+    if all[at].0.keys().1.is_some_and(|t| *t != found) {
         return None;
     }
     let hash = shake.get_handshake_hash().to_vec();
-    Some(Met { line: shake.into_stateless_transport_mode().ok()?, theirs: found, hash })
+    Some((at, Met { line: shake.into_stateless_transport_mode().ok()?, theirs: found, hash }))
 }
 
 /// One way of the line. Each piece has its own number, so none can be left out, repeated or put elsewhere.
@@ -471,6 +659,7 @@ struct Way<'a> {
     stream: &'a TcpStream,
     line: &'a StatelessTransportState,
     pieces: u64,
+    longest: usize,
 }
 
 impl Way<'_> {
@@ -500,7 +689,7 @@ impl Way<'_> {
             self.pieces += 1;
             let (more, piece) = plain[..n].split_first()?;
             all.extend(piece);
-            if all.len() > LONGEST {
+            if all.len() > self.longest {
                 return None;
             }
             if *more == 0 {
@@ -542,8 +731,8 @@ fn serve(shared: &Arc<Shared>, stream: TcpStream, access: &Access, met: Met, hos
     if invited && shared.used.swap(true, Ordering::Relaxed) {
         return;
     }
-    let mut out = Way { stream: &stream, line: &met.line, pieces: 0 };
-    let mut back = Way { stream: &stream, line: &met.line, pieces: 0 };
+    let mut out = Way { stream: &stream, line: &met.line, pieces: 0, longest: shared.talk.longest };
+    let mut back = Way { stream: &stream, line: &met.line, pieces: 0, longest: shared.talk.longest };
     let first = if invited {
         let Some((number, secret)) = compare(&met, &mut out, &mut back, hosts) else {
             shared.tell(0, News::Failed("The connection broke off. Make a new invitation.".into()));
@@ -697,6 +886,42 @@ mod tests {
         assert!(host.news().is_none(), "the owner is not bothered, and the invitation still counts");
         let (guest, _) = Line::accept(&invitation, || {}).unwrap();
         assert!(matches!((wait(&host), wait(&guest)), (News::Number { .. }, News::Number { .. })));
+    }
+
+    #[test]
+    fn several_phones_come_in_at_one_port_until_they_are_removed() {
+        let at = free();
+        let port = Port::open(&["127.0.0.1".parse().unwrap()], at);
+        let pair = || {
+            let address = format!("127.0.0.1:1,127.0.0.1:{at}");
+            let (host, invitation, own) = port.invite(PHONE, address, Duration::from_secs(60), || {}).unwrap();
+            let (guest, mine) = Line::accept_for(PHONE, &invitation, || {}).unwrap();
+            let (News::Number { number: a, theirs, secret }, News::Number { number: b, .. }) =
+                (wait(&host), wait(&guest))
+            else {
+                panic!("no number")
+            };
+            assert_eq!(a, b);
+            // It counts once.
+            let (third, _) = Line::accept_for(PHONE, &invitation, || {}).unwrap();
+            assert!(matches!(wait(&third), News::Failed(_)));
+            let host = Peer { hosts: true, address: String::new(), own, theirs, secret };
+            (host, Peer { hosts: false, address: invitation.address, own: mine, theirs: invitation.key, secret })
+        };
+        let (one, two) = (pair(), pair());
+        let (a, b) = (port.expect(PHONE, &one.0, || {}), port.expect(PHONE, &two.0, || {}));
+        // The right keys on a line for something else.
+        assert!(matches!(wait(&Line::again_for(CHAT, &one.1, || {})), News::Failed(_)));
+        assert!(a.news().is_none());
+        let (x, y) = (Line::again_for(PHONE, &one.1, || {}), Line::again_for(PHONE, &two.1, || {}));
+        assert_eq!((wait(&a), wait(&b), wait(&x), wait(&y)), (News::There, News::There, News::There, News::There));
+        assert!(y.say(json!({"t": "from two"})) && x.say(json!({"t": "from one"})));
+        assert_eq!((wait(&a), wait(&b)), (News::Heard(json!({"t": "from one"})), News::Heard(json!({"t": "from two"}))));
+        drop(a);
+        assert_eq!(wait(&x), News::Gone);
+        assert!(matches!(wait(&x), News::Failed(_)), "a removed phone does not come in again");
+        assert!(b.say(json!({"t": "still here"})));
+        assert_eq!(wait(&y), News::Heard(json!({"t": "still here"})));
     }
 
     /// Somebody who has got hold of the invitation, and gives the guest one of their own.

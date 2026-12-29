@@ -1,5 +1,7 @@
 //! One open project: session list on the left, conversation in the middle, input below. `window.rs` holds the open ones.
 
+mod phone;
+
 use crate::{
     attach::{self, Pick, Picture},
     autorun::{self, Auto, Moment},
@@ -497,7 +499,7 @@ pub struct App {
     raised: f32,
     /// Claude's answer to `initialize`: commands, models, ...
     info: Value,
-    modes: Vec<String>,
+    pub modes: Vec<String>,
     /// The settings of this project.
     pub mine: Choices,
     /// They are on screen, in the settings of the window.

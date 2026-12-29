@@ -128,7 +128,7 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired an
    (v0.16.0, `notify.rs`, owner's choice 2026-12-23): when Claude asks or is done and the window is not in use, the taskbar button
    flashes; sound is off; all of it under Settings. A Windows pop-up is not built (it needs the app registered with Windows).
 
-## Phase 6: Android companion app (plan, 2026-12-28; nothing is built)
+## Phase 6: Android companion app (go of the owner, 2026-12-28; being built)
 
 **Goal:** the owner reads, writes and answers the conversations of this PC from an Android phone, with an app installed from our GitHub Releases
 page. The PC has to be on. No port of the desktop app: `claude.exe`, the projects and the builds stay on the PC, Claude's login too.
@@ -167,6 +167,14 @@ projects, tools or history of the PC. Claude HUD has nothing like it, so it woul
 - The pipe refuses other computers on purpose (`pipe.rs`, `PIPE_REJECT_REMOTE_CLIENTS`). That stays so.
 - `secure/line.rs` has pairing, Noise (`snow`) and a number to compare, but it is inside the desktop program, and one `Line` is for one peer.
 - `claude-link` needs Windows, so the phone can't use it whole. `event.rs` and `request.rs` have no Windows in them.
+
+### As built (2026-12-28; it replaces parts 1 to 3 below)
+The phone talks to the **window** (`Window::logic` runs also while it is hidden), not to the keeper: one state for PC and phone, so nobody takes a
+conversation from the other, and queue, TODO list, Auto-Run and "Chat" without a project are the functions the PC uses. The price: the app has to be
+open on the PC. Done: `crates/claude-line` (the line of Secure Chat, plus `Port`: several phones at one port), `crates/claude-phone` (C functions
+for Dart), `phone.rs` (pairing, settings "Phone", what is new for a phone), `app/phone.rs` (state, items, the fixed list of actions),
+`window/phone.rs` (tabs, chat without a project, search, changes, files), `tests/phone.rs`. **Next:** `android/` in Flutter.
+Not possible from the phone: `!commands`, "Always allow", freer permission modes than the PC chose, terminal screens, forms of MCP servers.
 
 ### Parts
 1. **Keeper, two new requests:** `watch` (all lines so far, then what comes, beside the window that has it) and `say_too` (a line for Claude from a

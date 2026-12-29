@@ -1,3 +1,5 @@
+mod phone;
+
 use crate::{
     app::{Again, App, Sign, Start, Tab},
     attach,

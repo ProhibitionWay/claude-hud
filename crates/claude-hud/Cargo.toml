@@ -7,6 +7,7 @@ publish.workspace = true
 default-run = "claude-hud"
 
 [dependencies]
+claude-line = { path = "../claude-line" }
 claude-link = { path = "../claude-link" }
 claude-media = { path = "../claude-media" }
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "persistence", "system_fonts", "wgpu_no_default_features"] }
@@ -20,7 +21,7 @@ flate2 = "1.1"
 similar = "3"
 alacritty_terminal = "0.26"
 regex = "1"
-snow = { version = "0.10.3", default-features = false, features = ["std", "use-chacha20poly1305", "use-curve25519", "use-getrandom", "use-sha2"] }
+qrcode = { version = "0.14", default-features = false }
 sha2 = "0.11"
 getrandom = "0.4"
 

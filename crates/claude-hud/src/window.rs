@@ -1,6 +1,8 @@
 //! The window: a tab for each open project, the start page, and what counts for all of them.
 //! Every project is an `App` with its own Claude, conversations, message and terminal. It goes on while another is on screen.
 
+pub mod phone;
+
 use crate::{
     alert::{Alert, Wishes},
     app::{App, Shared, Sign, Start, name_of, save_png},
@@ -433,6 +435,7 @@ pub struct Window {
     /// The sign for a Play-Test.
     pub alert: Alert,
     pub secure: Secure,
+    pub phones: crate::phone::Phones,
     frames_until_shot: u32,
     /// A new version of the app is ready to go over into.
     pub newer: bool,
@@ -513,6 +516,7 @@ impl Window {
             live: None,
             alert: Alert::new(Wishes::default()),
             secure: Secure::new(ctx, base.store.0.as_deref(), base.never_send.clone()),
+            phones: crate::phone::Phones::new(ctx, base.store.0.clone()),
             frames_until_shot: 60,
             newer: false,
             releases: News::new(&base),
@@ -2723,6 +2727,7 @@ impl Window {
                     self.pane.secure &= secure;
                 }
             }
+            One::Phone => self.phones.settings(ui),
             One::Queue => {
                 if self.shared.defaults.checks.turns != Some(true) {
                     let text = "It counts in projects that have \"One test at a time\" on, under Checks.";
@@ -3038,6 +3043,7 @@ impl eframe::App for Window {
             let result = self.hand_over(&back.task, &back.folder);
             self.secure.gave_back(&back, result);
         }
+        self.serve_phones();
         self.sync();
         self.tell_admin();
         if ctx.input(|i| !i.events.is_empty()) {

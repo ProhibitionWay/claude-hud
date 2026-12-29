@@ -1,0 +1,265 @@
+//! A phone as the app on it speaks, over the real line, with the window and a small stand-in for Claude.
+
+use super::*;
+use claude_line::{Invitation, Line, News, PHONE, Peer};
+use serde_json::Value;
+
+struct Phone {
+    line: Line,
+    tab: Value,
+    hub: Value,
+    items: Vec<Value>,
+    answers: Vec<Value>,
+    gone: bool,
+    asked: u64,
+}
+
+type W = Harness<'static, Window>;
+
+impl Phone {
+    fn new(line: Line) -> Phone {
+        Phone { line, tab: json!({}), hub: json!({}), items: Vec::new(), answers: Vec::new(), gone: false, asked: 0 }
+    }
+
+    /// As `android/lib/pc.dart` takes it.
+    fn hear(&mut self) {
+        while let Some(news) = self.line.news() {
+            let v = match news {
+                News::Heard(v) => v,
+                News::Gone => {
+                    self.gone = true;
+                    continue;
+                }
+                _ => continue,
+            };
+            let into = |all: &mut Value| {
+                for (k, new) in v["set"].as_object().into_iter().flatten() {
+                    all[k] = new.clone();
+                }
+            };
+            match v["t"].as_str().unwrap() {
+                "hub" => into(&mut self.hub),
+                "tab" => into(&mut self.tab),
+                "items" => {
+                    let at = (v["from"].as_u64().unwrap() - v["first"].as_u64().unwrap()) as usize;
+                    self.items.truncate(at);
+                    self.items.extend(v["list"].as_array().unwrap().iter().cloned());
+                }
+                "answer" => self.answers.push(v),
+                _ => {}
+            }
+        }
+    }
+
+    fn wait(&mut self, w: &mut W, what: &str, done: impl Fn(&Phone) -> bool) {
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            w.step();
+            self.hear();
+            if done(self) {
+                return;
+            }
+            assert!(Instant::now() < end, "{what}: {} {} {:?} {:?}", self.hub, self.tab, self.items, self.answers);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn ask(&mut self, w: &mut W, mut v: Value) -> Result<Value, String> {
+        self.asked += 1;
+        let n = self.asked;
+        v["n"] = n.into();
+        assert!(self.line.say(v.clone()));
+        self.wait(w, &v.to_string(), |p| p.answers.iter().any(|a| a["n"] == n));
+        let a = self.answers.iter().find(|a| a["n"] == n).unwrap();
+        a["error"].as_str().map_or_else(|| Ok(a["v"].clone()), |e| Err(e.to_owned()))
+    }
+
+    fn said(&self, k: &str) -> Vec<&str> {
+        self.items.iter().filter(|i| i["k"] == k).filter_map(|i| i["text"].as_str()).collect()
+    }
+}
+
+/// Adds a phone as the owner does: a code, the same number on both, yes on both.
+fn pair(w: &mut W) -> Peer {
+    w.state_mut().phones.start_pairing();
+    let invitation = Invitation::read(w.state().phones.code().unwrap()).unwrap();
+    let (line, own) = Line::accept_for(PHONE, &invitation, || {}).unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut peer = None;
+    loop {
+        w.step();
+        match line.news() {
+            Some(News::Number { number, theirs, secret }) => {
+                peer = Some((number, Peer { hosts: false, address: invitation.address.clone(), own, theirs, secret }));
+            }
+            Some(News::Heard(v)) if v["t"] == "paired" => return peer.unwrap().1,
+            Some(News::Failed(e)) => panic!("{e}"),
+            _ => {}
+        }
+        if let Some((number, _)) = &peer
+            && w.state().phones.number() == Some(number)
+        {
+            assert!(w.state().phones.all.len() < 2, "not before both have said yes");
+            line.say(json!({"t": "yes", "name": "Pixel"}));
+            w.state_mut().phones.same_number();
+        }
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn with_phone(start: Start) -> (W, Phone, Peer) {
+    let mut w = windows(start, Restart::Nothing, Kept::default(), None);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    w.state_mut().phones.for_test(port);
+    w.run_steps(3);
+    let peer = pair(&mut w);
+    let mut phone = Phone::new(Line::again_for(PHONE, &peer, || {}));
+    phone.wait(&mut w, "connected", |p| p.hub["tabs"].is_array());
+    (w, phone, peer)
+}
+
+#[test]
+fn a_phone_chats_without_a_project_and_the_pc_stays_as_it_is() {
+    let (dir, [project]) = folders(["project"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let exe = answering(dir.path());
+    let (mut w, mut phone, peer) = with_phone(Start { exe, store: store.clone(), ..Start::default() });
+    w.state_mut().open_folder(project.clone());
+    w.run_steps(6);
+    w.state_mut().input = "half a message".into();
+
+    let key = phone.ask(&mut w, json!({"do": "chat", "text": "hello"})).unwrap();
+    phone.ask(&mut w, json!({"do": "see", "key": key})).unwrap();
+    phone.wait(&mut w, "answered", |p| p.said("text") == ["answer 1"] && p.tab["busy"] == false);
+    assert_eq!(phone.said("user"), ["hello"]);
+    assert_eq!(phone.tab["chatting"], true);
+    phone.ask(&mut w, json!({"do": "say", "key": key, "text": "and more"})).unwrap();
+    phone.wait(&mut w, "second", |p| p.said("text") == ["answer 1", "answer 2"]);
+    // Words from the list of projects begin another conversation.
+    phone.ask(&mut w, json!({"do": "chat", "text": "something else"})).unwrap();
+    phone.wait(&mut w, "another", |p| p.said("user") == ["something else"] && p.said("text") == ["answer 1"]);
+
+    assert_eq!(on_screen(&w), project, "the PC shows what it showed");
+    assert_eq!(w.state().input, "half a message");
+    let names: Vec<_> = phone.hub["tabs"].as_array().unwrap().iter().map(|t| t["name"].clone()).collect();
+    assert_eq!(names, ["project", "Chat"]);
+
+    // It is known again after a restart of the app, and cut off once it is removed.
+    let kept = crate::phone::Phones::new(&egui::Context::default(), store.0.clone());
+    assert!(kept.on && kept.all.len() == 1 && kept.all[0].name == "Pixel");
+    assert!(!std::fs::read(store.0.unwrap().join("phones.dat")).unwrap().windows(5).any(|b| b == b"Pixel"));
+    let id = w.state().phones.all[0].id;
+    w.state_mut().phones.remove(id);
+    phone.wait(&mut w, "cut off", |p| p.gone);
+    let again = Line::again_for(PHONE, &peer, || {});
+    let end = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < end {
+        w.step();
+        assert!(!matches!(again.news(), Some(News::There)));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_phone_answers_but_never_makes_claude_ask_less() {
+    let (dir, [project, other]) = folders(["project", "other"]);
+    let (exe, store) = (answering(dir.path()), Store(Some(dir.path().join("kept"))));
+    let (mut w, mut phone, _) = with_phone(Start { exe, store, ..Start::default() });
+    w.state_mut().open_folder(project);
+    w.run_steps(6);
+    let key = w.state().active().map(|at| w.state().pane.open[at].key).unwrap();
+    phone.ask(&mut w, json!({"do": "see", "key": key})).unwrap();
+    let ask = |w: &mut W, id: &str, tool: &str, input: Value| {
+        let v = json!({"type":"control_request","request_id":id,"request":{"subtype":"can_use_tool","tool_name":tool,"input":input,
+            "permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]}});
+        w.state_mut().event(Event::parse(&v.to_string()));
+    };
+    let long = format!("echo {}", "x".repeat(5000));
+    ask(&mut w, "q1", "Bash", json!({"command": long}));
+    phone.wait(&mut w, "asked", |p| p.tab["ask"]["id"] == "q1");
+    assert_eq!(phone.tab["ask"]["fields"][0], json!(["command", long]), "all of the command is in sight");
+    assert!(!phone.tab["ask"].to_string().contains("acceptEdits"), "nothing is offered for always");
+    assert_eq!(phone.hub["tabs"][0]["sign"], "asks");
+    assert!(phone.ask(&mut w, json!({"do": "answer", "key": key, "id": "q1", "value": "always"})).is_err());
+    assert_eq!(w.state().chat.asks.len(), 1);
+    phone.ask(&mut w, json!({"do": "answer", "key": key, "id": "q1", "value": "yes"})).unwrap();
+    assert!(w.state().chat.asks.is_empty());
+    let late = phone.ask(&mut w, json!({"do": "answer", "key": key, "id": "q1", "value": "yes"}));
+    assert!(late.unwrap_err().contains("already"));
+
+    let questions = json!({"questions": [{"question": "Which?", "options": [{"label": "A"}, {"label": "B"}]}]});
+    ask(&mut w, "q2", "AskUserQuestion", questions);
+    phone.wait(&mut w, "questions", |p| p.tab["ask"]["kind"] == "questions");
+    assert!(phone.ask(&mut w, json!({"do": "answer", "key": key, "id": "q2", "value": "yes"})).is_err());
+    assert!(phone.ask(&mut w, json!({"do": "answer", "key": key, "id": "q2", "value": "answers", "answers": [""]})).is_err());
+    phone.ask(&mut w, json!({"do": "answer", "key": key, "id": "q2", "value": "answers", "answers": ["B"]})).unwrap();
+    assert!(w.state().chat.asks.is_empty());
+
+    w.state_mut().modes = ["plan", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions"].map(String::from).into();
+    w.state_mut().chat.mode = Some("default".into());
+    w.state_mut().mine.mode = Some("acceptEdits".into());
+    for (mode, may) in
+        [("plan", true), ("default", true), ("acceptEdits", true), ("auto", false), ("dontAsk", false), ("bypassPermissions", false)]
+    {
+        assert_eq!(phone.ask(&mut w, json!({"do": "mode", "key": key, "value": mode})).is_ok(), may, "{mode}");
+    }
+    for (what, more) in [
+        ("say", json!({"text": "!del *"})),
+        ("say", json!({"text": "/permissions"})),
+        ("say", json!({"text": "/login"})),
+        ("timed", json!({"text": "!del *", "idle": true})),
+        ("model", json!({"value": "no-such"})),
+        ("raw", json!({"line": {"type": "control_request"}})),
+        ("open", json!({"folder": other.to_string_lossy()})),
+        ("more", json!({"what": "file", "item": 0, "path": "C:/Windows/win.ini"})),
+    ] {
+        let mut v = json!({"do": what, "key": key});
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        assert!(phone.ask(&mut w, v.clone()).is_err(), "{v}");
+    }
+    // The owner sees at the PC what a phone has asked for.
+    let log = std::fs::read_to_string(dir.path().join("kept").join("phones.log")).unwrap();
+    assert!(log.contains("Pixel: say project !del *") && log.contains("answer project yes"), "{log}");
+}
+
+#[test]
+fn a_file_from_a_phone_stays_in_its_folder() {
+    let (dir, [project]) = folders(["project"]);
+    let (exe, store) = (answering(dir.path()), Store(Some(dir.path().join("kept"))));
+    let (mut w, mut phone, _) = with_phone(Start { exe, store: store.clone(), ..Start::default() });
+    w.state_mut().open_folder(project);
+    w.run_steps(6);
+    let key = w.state().pane.open[0].key;
+    let v = json!({"do": "upload", "key": key, "name": "..\\..\\evil note.txt", "data": "aGVsbG8="});
+    let put = phone.ask(&mut w, v).unwrap()["put"].as_str().unwrap().to_owned();
+    let file = PathBuf::from(put.trim_start_matches("@\"").trim_end_matches('"'));
+    assert_eq!(file.parent(), crate::phone::inbox(&store).as_deref());
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "hello");
+    for (name, safe) in [("a.txt", "a.txt"), ("..", "file"), ("", "file"), ("nul.txt", "file"), ("C:\\x\\y.png", "C__x_y.png")] {
+        assert_eq!(crate::window::phone::file_name(name), safe, "{name}");
+    }
+}
+
+#[test]
+fn a_phone_gets_only_what_is_new() {
+    let mut v = crate::phone::View::default();
+    let item = |n: usize| json!({"i": n});
+    assert_eq!(v.from((1, 1), 200), 120, "the end of a long conversation first");
+    let all: Vec<Value> = (120..200).map(item).collect();
+    let first = v.items(all.clone()).unwrap();
+    assert_eq!((first["from"].clone(), first["list"].as_array().unwrap().len()), (json!(120), 80));
+    assert_eq!(v.from((1, 1), 201), 120);
+    let next = v.items(all.iter().cloned().chain([item(200)]).collect()).unwrap();
+    assert_eq!((next["from"].clone(), next["list"].clone()), (json!(200), json!([{"i": 200}])));
+    assert!(v.earlier());
+    assert_eq!(v.from((1, 1), 201), 40);
+    assert!(v.earlier());
+    assert_eq!(v.from((1, 1), 201), 0);
+    assert!(!v.earlier(), "the rest is only in the file");
+    assert_eq!(v.from((1, 2), 3), 0, "another conversation");
+    assert_eq!(v.live("ab", "").unwrap()["text"], "ab");
+    assert_eq!(v.live("abc", "").unwrap(), json!({"t": "live", "add": true, "text": "c", "thinking": ""}));
+    assert!(v.live("abc", "").is_none());
+    assert_eq!(v.live("", "").unwrap(), json!({"t": "live", "text": "", "thinking": ""}));
+}

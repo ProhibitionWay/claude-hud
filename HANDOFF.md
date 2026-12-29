@@ -3,15 +3,14 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.82.1; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.84.0; 6 (phone) in its first version; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
 
 **The owner works on this app inside this app**: the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
-1. **Phone app** (`docs/PLAN.md` "As built"): `android/lib` is written, never run. Next: `tools/phone.ps1 -All -Apk`, emulator without a window
-   against a debug `--home` with `CLAUDE_HUD_PHONE_TRY=<file for the code>`, Dart tests, key, `release.ps1`. Ask about v0.83.0 of origin.
-   `a_phone_answers_but_never…` failed once in 6 runs: cause not known.
+1. **Phone app**: `docs/PHONE.md`. v0.84.0 (PC) and its own repository claude-hud-phone (app). Wait for what the owner finds on the real phone: QR code by camera,
+   Wi-Fi, Tailscale, the question of the Windows firewall. The key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup by the owner.
 2. What the owner saw in the app. "Gaps found": `docs/PARITY.md`.
 
 ## Where things are (`crates/claude-hud/src`)
@@ -36,13 +35,13 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
   `desk.rs` + `desk/` hidden programs (`window_open`, `_read`, `_do`, `_look`, `_close`; `--desk-helper`).
 
 ## Git
-- News for the collaborator's Claude: `docs/NOTE-FOR-OMICRONVEGA.md`; from theirs: `docs/NOTE-FOR-PROHIBITIONWAY.md`.
+- News for the collaborator's Claude: `docs/NOTE-FOR-OMICRONVEGA.md`; theirs: `docs/NOTE-FOR-PROHIBITIONWAY.md`.
 
 ## Checked
 - `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
 - Picture of the window, always hidden:
   `pwsh -File tools/hidden.ps1 '"<folder>" --model haiku --say "..." --shot "out.png"'`;
-  `--page` opens the project settings, `--settings` those of the app; `--demo` shows all of Jarvis; `--terminal "command"` opens the terminal section and runs it; `--file F` puts a file in the message; `--say /diff` shows the changes.
+  more: `--page`, `--settings`, `--demo`, `--terminal "command"`, `--file F`, `--say /diff` (`main.rs`).
 - Closing the real app: `pwsh -File tools/close.ps1`; own `--home`.
 
 ## Not checked
@@ -50,8 +49,9 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 - Older: archive 2026-12-25 and 28.
 
 ## Known gaps
-- Terminal tests time out on a busy PC (a game): `cargo test -- --test-threads=4`. Leftovers: `docs/archive/2026-12-24.md`.
-- Archive 2026-12-23.
+- `a_task_from_secure_chat_starts…` fails about 1 in 40 (its fake leaves an empty file): cause not known.
+- Terminal tests time out on a busy PC: `-- --test-threads=4`. Leftovers: archive 2026-12-24.
+
 
 ## Open questions (for the owner)
 - Which screens next: plugins, hooks, memory, export?

@@ -12,7 +12,7 @@ use crate::{
     live::{self, Live},
     release::{self, Getting, News, Release},
     review,
-    screen::{self, One},
+    screen::{self, Group, One},
     secure::{Place, Secure, Task},
     servers::{Ask, Server},
     settings::{self, Choices, Known, Page, Part},
@@ -1932,6 +1932,11 @@ impl Window {
                         ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
                         self.focus();
                     }
+                    if self.phones.on && phone_button(ui, &self.phones).clicked() {
+                        self.pane.settings = !(self.pane.settings && self.pane.place.shows(Group::Phone));
+                        self.pane.place.show(Group::Phone);
+                        self.look();
+                    }
                     if update_button(ui, self.releases.works()).clicked() && !self.releases.works() {
                         self.check_and_get();
                     }
@@ -3265,6 +3270,29 @@ fn secure_tab(ui: &mut Ui, on: bool, waiting: usize, new: bool) -> egui::Respons
     paint.galley(egui::pos2(rect.left() + 28.0, rect.center().y - text.size().y / 2.0), text, color);
     let about = if new { "Something new has come" } else { "Requests between you and one person you know" };
     r.on_hover_text(about)
+}
+
+/// The way to the page "Phone". The little phone is lit while one is connected.
+fn phone_button(ui: &mut Ui, phones: &crate::phone::Phones) -> egui::Response {
+    let there: Vec<&str> = phones.all.iter().filter(|p| p.there).map(|p| p.name.as_str()).collect();
+    let color = ui.visuals().text_color();
+    let text = egui::WidgetText::from(RichText::new("Phone").color(color));
+    let text = text.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Button);
+    let (rect, r) = ui.allocate_exact_size(vec2(text.size().x + 34.0, TAB.y), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Phone"));
+    let style = if r.hovered() { ui.visuals().widgets.hovered } else { ui.visuals().widgets.inactive };
+    let paint = ui.painter();
+    paint.rect(rect, style.corner_radius, style.bg_fill, style.bg_stroke, egui::StrokeKind::Inside);
+    let lit = if there.is_empty() { theme::dim() } else { theme::good() };
+    let body = Rect::from_center_size(rect.left_center() + vec2(15.0, 0.0), vec2(9.0, 15.0));
+    paint.rect_stroke(body, 2.0, Stroke::new(1.4, lit), egui::StrokeKind::Inside);
+    paint.hline(body.center().x - 1.5..=body.center().x + 1.5, body.bottom() - 3.2, Stroke::new(1.2, lit));
+    paint.galley(egui::pos2(rect.left() + 25.0, rect.center().y - text.size().y / 2.0), text, color);
+    r.on_hover_text(if there.is_empty() {
+        "No phone is connected".to_owned()
+    } else {
+        format!("Connected: {}", there.join(", "))
+    })
 }
 
 /// Two arrows that chase each other in a circle, and do so while it `works`.

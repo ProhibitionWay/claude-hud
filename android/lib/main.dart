@@ -1,4 +1,4 @@
-/// Claude HUD on the phone: the conversations of the PC. See `docs/PLAN.md`, phase 6.
+/// Claude HUD on the phone: the conversations of the PC. See `docs/PHONE.md`.
 library;
 
 import 'dart:async';

@@ -64,6 +64,16 @@ impl Phone {
         }
     }
 
+    fn wait_for(&mut self, w: &mut W, done: impl Fn(&W) -> bool) {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !done(w) {
+            assert!(Instant::now() < end, "it did not happen");
+            w.step();
+            self.hear();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn ask(&mut self, w: &mut W, mut v: Value) -> Result<Value, String> {
         self.asked += 1;
         let n = self.asked;
@@ -200,8 +210,8 @@ fn a_phone_answers_but_never_makes_claude_ask_less() {
     phone.ask(&mut w, json!({"do": "answer", "key": key, "id": "q2", "value": "answers", "answers": ["B"]})).unwrap();
     assert!(w.state().chat.asks.is_empty());
 
-    w.state_mut().modes =
-        ["plan", "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions"].map(String::from).into();
+    // As the fake Claude tells them.
+    phone.wait_for(&mut w, |w| w.state().modes.len() == 6);
     w.state_mut().chat.mode = Some("default".into());
     w.state_mut().mine.mode = Some("acceptEdits".into());
     for (mode, may) in [
@@ -274,4 +284,29 @@ fn a_phone_gets_only_what_is_new() {
     assert_eq!(v.live("abc", "").unwrap(), json!({"t": "live", "add": true, "text": "c", "thinking": ""}));
     assert!(v.live("abc", "").is_none());
     assert_eq!(v.live("", "").unwrap(), json!({"t": "live", "text": "", "thinking": ""}));
+}
+
+#[test]
+fn the_phone_button_is_at_the_top_while_it_is_switched_on() {
+    let (dir, [project]) = folders(["project"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = windows(Start { store, secure: Some(false), ..no_claude() }, Restart::Nothing, Kept::default(), None);
+    w.state_mut().open_folder(project);
+    w.run_steps(12);
+    assert!(w.query_by_label("Phone").is_none(), "it is off at first");
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    w.state_mut().phones.for_test(port);
+    w.run_steps(12);
+    let (phone, chat) = (w.get_by_label("Phone").rect(), w.get_by_label("Secure Chat").rect());
+    assert!(phone.right() <= chat.left() && chat.left() - phone.right() < 20.0, "{phone:?} {chat:?}");
+    w.get_by_label("Phone").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("Let my phone connect").is_some());
+    // Again: it closes. In the menu at the left of the page is a "Phone" too.
+    w.get_all_by_label("Phone").min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap().click();
+    w.run_steps(12);
+    assert!(w.query_by_label("Let my phone connect").is_none());
+    w.state_mut().phones.on = false;
+    w.run_steps(12);
+    assert!(w.query_by_label("Phone").is_none());
 }

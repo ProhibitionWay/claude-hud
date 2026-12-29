@@ -128,7 +128,7 @@ Owner's choices: egui, all Rust. JARVIS HUD look with a short Marvel-inspired an
    (v0.16.0, `notify.rs`, owner's choice 2026-12-23): when Claude asks or is done and the window is not in use, the taskbar button
    flashes; sound is off; all of it under Settings. A Windows pop-up is not built (it needs the app registered with Windows).
 
-## Phase 6: Android companion app (go of the owner, 2026-12-28; being built)
+## Phase 6: Android companion app (go of the owner, 2026-12-28; first version built)
 
 **Goal:** the owner reads, writes and answers the conversations of this PC from an Android phone, with an app installed from our GitHub Releases
 page. The PC has to be on. No port of the desktop app: `claude.exe`, the projects and the builds stay on the PC, Claude's login too.
@@ -173,7 +173,8 @@ The phone talks to the **window** (`Window::logic` runs also while it is hidden)
 conversation from the other, and queue, TODO list, Auto-Run and "Chat" without a project are the functions the PC uses. The price: the app has to be
 open on the PC. Done: `crates/claude-line` (the line of Secure Chat, plus `Port`: several phones at one port), `crates/claude-phone` (C functions
 for Dart), `phone.rs` (pairing, settings "Phone", what is new for a phone), `app/phone.rs` (state, items, the fixed list of actions),
-`window/phone.rs` (tabs, chat without a project, search, changes, files), `tests/phone.rs`. **Next:** `android/` in Flutter.
+`window/phone.rs` (tabs, chat without a project, search, changes, files), `tests/phone.rs`, and `android/` in Flutter, tried in the emulator with Haiku.
+How it all works, is built and published: `docs/PHONE.md`.
 Not possible from the phone: `!commands`, "Always allow", freer permission modes than the PC chose, terminal screens, forms of MCP servers.
 
 ### Parts

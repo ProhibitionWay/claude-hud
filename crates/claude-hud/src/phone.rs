@@ -232,7 +232,7 @@ impl Phones {
             only_here: None,
         };
         p.read();
-        // For a try with the emulator (`tools/phone.ps1 -Try`), which finds this PC under an address of its own.
+        // For a try with the emulator (`docs/PHONE.md`, "Try"), which finds this PC under an address of its own.
         if cfg!(debug_assertions)
             && let Some(file) = std::env::var_os("CLAUDE_HUD_PHONE_TRY")
         {
@@ -519,7 +519,7 @@ impl Phones {
     pub fn settings(&mut self, ui: &mut Ui) {
         let was = (self.on, self.home, self.tailscale);
         let text = "Your phone shows the conversations of this app, and you can write, answer and start chats there. It works while \
-                    this app is open on this PC. Off: nothing listens.";
+                    this app is open on this PC. While it is on, \"Phone\" is at the top. Off: nothing listens.";
         screen::switch(ui, &mut self.on, "Let my phone connect", text);
         if self.on {
             ui.checkbox(&mut self.home, "At home: the network this PC is in");

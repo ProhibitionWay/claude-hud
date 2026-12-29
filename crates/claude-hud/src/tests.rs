@@ -5069,7 +5069,10 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 "#;
     std::fs::write(dir.join("fake.ps1"), script).unwrap();
     let exe = dir.join("fake.cmd");
-    std::fs::write(&exe, "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0fake.ps1\"\r\n").unwrap();
+    // The window asks for the modes too, and that answer may come late.
+    let help = "@if \"%1\"==\"--help\" (echo --permission-mode ^<mode^> ^(choices: \"plan\", \"default\", \"acceptEdits\", \"auto\", \"dontAsk\", \"bypassPermissions\"^)& exit /b)";
+    let run = "@powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0fake.ps1\"";
+    std::fs::write(&exe, format!("{help}\r\n{run}\r\n")).unwrap();
     exe
 }
 

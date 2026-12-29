@@ -20,7 +20,7 @@ android {
         applicationId = "dev.claudehud.phone"
         // Before 9 the lock with fingerprint or PIN works differently.
         minSdk = 28
-        // From 37 on Android asks before an app may reach the home network: `docs/PLAN.md`, phase 6.
+        // From 37 on Android asks before an app may reach the home network.
         targetSdk = 36
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
@@ -41,6 +41,8 @@ android {
             keyPassword = all.getProperty("password")
         }
     }
+    // Flutter makes nothing for these, so the app could not start there.
+    packaging { jniLibs { excludes += listOf("lib/armeabi-v7a/**", "lib/x86/**") } }
     buildTypes {
         release { signingConfig = signingConfigs.getByName(if (key != null) "own" else "debug") }
     }

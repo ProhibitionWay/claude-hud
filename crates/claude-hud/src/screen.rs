@@ -222,6 +222,16 @@ impl Place {
         if self.project { Group::Part(self.own) } else { self.global }
     }
 
+    /// Goes to a page of the app itself.
+    pub fn show(&mut self, group: Group) {
+        self.project = false;
+        self.go(group);
+    }
+
+    pub fn shows(&self, group: Group) -> bool {
+        !self.searches() && self.group() == group
+    }
+
     fn go(&mut self, group: Group) {
         self.search.clear();
         match group {

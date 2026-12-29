@@ -2,6 +2,17 @@
 
 From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" and "What is new" once, in your own words and their language.
 
+## New, 2026-12-28: a phone app, and the looks have moved (v0.84.0)
+
+ProhibitionWay asked for an Android app that shows and uses this PC's conversations. Its repository: https://github.com/ProhibitionWay/claude-hud-phone (your user is invited), with
+an APK to install. How it works: `docs/PHONE.md`. On the PC it is off until somebody switches on Settings > Phone; then a button "Phone" is beside Secure Chat.
+
+- **Moved:** `theme, jarvis, face, clawd, vector, icon, season` are in `crates/claude-looks/src` now, because the phone draws with them too. `use crate::theme` still works.
+  `secure/line.rs` is the crate `claude-line`; Secure Chat uses it as before.
+- **What a phone may do** is the fixed list in `app/phone.rs` and `window/phone.rs`. Never add "always allow", a freer mode, `!commands` or paths to it.
+- **Change the app here** (`android/`), not in the other repository: that one is published from this one, with the key on the owner's PC.
+- New dependencies: `qrcode` (the code on the PC's page); in the app those of `android/pubspec.yaml`.
+
 ## New, 2026-12-26: "Cleanup" (v0.65.0)
 
 A button at the left of the modes, asked for by ProhibitionWay: Claude looks for unused assets, leftovers, build output, dead code and outdated docs, and the

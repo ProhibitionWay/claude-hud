@@ -3,17 +3,15 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.84.0; 6 (phone) in its first version; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`. Not native: `docs/PARITY.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.84.0; 6 (phone) in its first version; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`.
 
 **The owner works on this app inside this app**: the session you are in may run in it. Never stop a `claude-hud.exe` or
-keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
+keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
-1. **Phone app** (`docs/PHONE.md`): https://github.com/ProhibitionWay/claude-hud-phone, v0.1.1 (slow scrolling, theme buttons). The owner tries it; not checked:
-   real phone, QR by camera, Wi-Fi, Tailscale, firewall. The key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup by the owner.
-2. **Making assets**: branch `local/phone-and-assets` (v0.84.0 + `origin/claude-hud-ag` + two fixes, worktree `target/ag`, not to GitHub) runs as the owner's
-   app. Set up in `D:\Claude HUD assets`, `--check-assets` ok; no model was run yet. The owner switches it on; then `docs/ASSETS.md` there, "To try", 6 to 8.
-   Asked of the owner: should `unpack` (`assets/get.rs`) try its rename again for some seconds?
+1. **Phone app** (`docs/PHONE.md`): https://github.com/ProhibitionWay/claude-hud-phone, v0.1.1. The owner tries it (no real phone checked). The key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup by the owner.
+2. **Making assets**: branch `local/phone-and-assets` (worktree `target/ag`, never to GitHub) runs as the owner's app, switched on there, projects off.
+   Set up in `D:\Claude HUD assets`; results: `docs/ASSETS.md` there, "Tried": all good but 3D (comes out wrong on AMD, step unknown). After a "go": merge v0.86.0 into it. "Get it now!" would remove it.
 3. What the owner saw in the app. "Gaps found": `docs/PARITY.md`.
 
 ## Where things are (`crates/claude-hud/src`)
@@ -37,18 +35,17 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
   `desk.rs` + `desk/` hidden programs (`window_open`, `_read`, `_do`, `_look`, `_close`; `--desk-helper`).
 
 ## Git
-- News for the collaborator's Claude: `docs/NOTE-FOR-OMICRONVEGA.md`; theirs: `docs/NOTE-FOR-PROHIBITIONWAY.md`.
+- News for the collaborator: `docs/NOTE-FOR-OMICRONVEGA.md`; theirs: `docs/NOTE-FOR-PROHIBITIONWAY.md`.
 
 ## Checked
-- `cargo test`; live with a little Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
-- Picture of the window, always hidden:
+- `cargo test`; live with Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
+- Picture of the window, hidden:
   `pwsh -File tools/hidden.ps1 '"<folder>" --model haiku --say "..." --shot "out.png"'`;
   more: `--page`, `--settings`, `--demo`, `--terminal "command"`, `--file F`, `--say /diff` (`main.rs`).
 - Closing the real app: `pwsh -File tools/close.ps1`; own `--home`.
 
 ## Not checked
-- The "Admin" switch with a real yes to Windows: `docs/KEEPER.md`, "Real check".
-- Older: archive 2026-12-25, 28.
+- "Admin" with a real yes to Windows: `docs/KEEPER.md`. Older: archives.
 
 ## Known gaps
 - `a_task_from_secure_chat_starts…` fails about 1 in 40 (its fake leaves an empty file): cause not known.
@@ -56,4 +53,4 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 
 ## Open questions (for the owner)
 - Which screens next: plugins, hooks, memory, export?
-- A project with only a terminal in the keeper also starts a Claude (about 250 MB): change that?
+- A project with only a terminal also starts a Claude (250 MB): change that?

@@ -6,12 +6,13 @@ without breaking.
 **Phase:** 1 to 5 and 3e of the plan are built, v0.84.0; 6 (phone) in its first version; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`.
 
 **The owner works on this app inside this app**: the session you are in may run in it. Never stop a `claude-hud.exe` or
-keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` restarts the app (else it does so itself, Claude goes on).
+keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` restarts the app.
 
 ## Next steps
-1. **Phone app** (`docs/PHONE.md`): https://github.com/ProhibitionWay/claude-hud-phone, v0.1.1. The owner tries it (no real phone checked). The key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup by the owner.
-2. **Making assets**: branch `local/phone-and-assets` (worktree `target/ag`, never to GitHub) runs as the owner's app, switched on there, projects off.
-   Set up in `D:\Claude HUD assets`; results: `docs/ASSETS.md` there, "Tried": all good but 3D (comes out wrong on AMD, step unknown). After a "go": merge v0.86.0 into it. "Get it now!" would remove it.
+1. **Phone app** (`docs/PHONE.md`): https://github.com/ProhibitionWay/claude-hud-phone, v0.1.1. The owner tries it. The key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup.
+2. **Making assets**: branch `local/phone-and-assets` (worktree `target/ag`, never to GitHub) = v0.86.0 + `claude-hud-ag` + our fixes. The owner's app is an older
+   build of it (v0.84.0), switched on, projects off. All kinds work, 3D by two repairs of ComfyUI: `docs/ASSETS.md` there, "Tried". Next: ask whether the
+   merged build replaces the app (v0.86.0 deletes all in Secure Chat after 24 h: tell first). "Get it now!" would remove asset generation.
 3. What the owner saw in the app. "Gaps found": `docs/PARITY.md`.
 
 ## Where things are (`crates/claude-hud/src`)
@@ -49,7 +50,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 
 ## Known gaps
 - `a_task_from_secure_chat_starts…` fails about 1 in 40 (its fake leaves an empty file): cause not known.
-- Terminal tests time out on a busy PC: `-- --test-threads=4`. Leftovers: archive 2026-12-24.
+- Terminal tests time out on a busy PC: `-- --test-threads=4`.
 
 ## Open questions (for the owner)
 - Which screens next: plugins, hooks, memory, export?

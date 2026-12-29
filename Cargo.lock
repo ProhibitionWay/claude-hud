@@ -742,6 +742,7 @@ name = "claude-looks"
 version = "0.82.1"
 dependencies = [
  "egui",
+ "png",
  "serde_json",
 ]
 

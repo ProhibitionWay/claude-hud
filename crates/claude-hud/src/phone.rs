@@ -171,7 +171,7 @@ pub struct Phones {
     pub tx: Sender<(u64, Value)>,
     rx: Receiver<(u64, Value)>,
     /// For checks: only this PC itself can connect.
-    pub only_here: bool,
+    pub only_here: Option<&'static str>,
 }
 
 /// Which of the addresses belong to a home network, and which to Tailscale.
@@ -227,9 +227,19 @@ impl Phones {
             problem: None,
             tx,
             rx,
-            only_here: false,
+            only_here: None,
         };
         p.read();
+        // For a try with the emulator (`tools/phone.ps1 -Try`), which finds this PC under an address of its own.
+        if cfg!(debug_assertions)
+            && let Some(file) = std::env::var_os("CLAUDE_HUD_PHONE_TRY")
+        {
+            (p.on, p.only_here) = (true, Some("10.0.2.2"));
+            p.start_pairing();
+            if let Some(pairs) = &p.pairs {
+                let _ = std::fs::write(file, &pairs.code);
+            }
+        }
         p
     }
 
@@ -293,6 +303,9 @@ impl Phones {
     }
 
     fn written(&self, places: &[IpAddr]) -> String {
+        if let Some(place) = self.only_here {
+            return format!("{place}:{}", self.port);
+        }
         places.iter().map(|p| format!("{p}:{}", self.port)).collect::<Vec<_>>().join(",")
     }
 
@@ -313,7 +326,7 @@ impl Phones {
         }
         if self.looked.is_none_or(|at| at.elapsed() >= LOOK) {
             self.looked = Some(Instant::now());
-            let places = if self.only_here {
+            let places = if self.only_here.is_some() {
                 vec![Ipv4Addr::LOCALHOST.into()]
             } else {
                 addresses(self.home, self.tailscale)
@@ -366,7 +379,7 @@ impl Phones {
 
     #[cfg(test)]
     pub fn for_test(&mut self, port: u16) {
-        (self.on, self.only_here, self.port) = (true, true, port);
+        (self.on, self.only_here, self.port) = (true, Some("127.0.0.1"), port);
     }
 
     #[cfg(test)]

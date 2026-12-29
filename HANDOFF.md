@@ -9,9 +9,10 @@ without breaking.
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
-1. **Phone app** (go of the owner): the PC side is built and tested, `docs/PLAN.md` "As built". Next: `android/` (Flutter): all a phone can, the 3 looks. Merge v0.82.2 before a release.
+1. **Phone app** (go of the owner; `docs/PLAN.md` "As built"): `android/lib` has all pages in a first version, never run yet. Next: `tools/phone.ps1 -All -Apk`,
+   emulator without a window against `claude-hud --home <empty>` with `CLAUDE_HUD_PHONE_TRY=<file>` (debug build: this PC only, writes the pairing code), Dart tests,
+   key and `release.ps1`. Merge v0.83.0 of origin before a release (ask).
 2. What the owner saw in the app. "Gaps found": `docs/PARITY.md`.
-3. Notices and "Where does it go?" were taken out again: not wanted.
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of

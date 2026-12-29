@@ -43,7 +43,7 @@ any model by comparing with the processor; look again with a newer one:
 1. A batched `torch.linalg.solve` over about 25 MB fails: `UnwrapMesh` ended with `HIPBLAS_STATUS_ALLOC_FAILED`.
 2. `F.linear` gives wrong numbers from row 4,194,304 on in fp16 (row 1,048,576 in float32), without an error. The last layer of the decoders has a row for
    each voxel, sorted by place (the robot: 4,739,583). So all behind a flat plane was missing (seed 516366431) or had noise for colors (seed 42).
-With both, seed 42 is right all round (327 s, peak 15.4 GB). The mesh check notices missing parts, but not bad colors.
+With both, the same two seeds are right all round (327 and 360 s, peak 15.4 GB). The mesh check notices missing parts, but not bad colors.
 
 ## Built: the page in the settings (`crates/claude-hud/src/assets.rs`)
 

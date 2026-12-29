@@ -11,9 +11,9 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 ## Next steps
 1. **Phone app** (`docs/PHONE.md`): https://github.com/ProhibitionWay/claude-hud-phone, v0.1.1 (slow scrolling, theme buttons). The owner tries it; not checked:
    real phone, QR by camera, Wi-Fi, Tailscale, firewall. The key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup by the owner.
-2. **Making assets**: branch `local/phone-and-assets` (v0.84.0 + `origin/claude-hud-ag` + two fixes, worktree `target/ag`, not to GitHub); it runs as the
-   owner's app since 2026-12-28 20:39. The setup loads to `D:\Claude HUD assets`, by the hidden copy `target/try-merged` (only its page is pressed, never the
-   folder touched: a program that reads there made "put in its place" fail). Then `--check-assets`, report to the session "RC"; the owner switches it on.
+2. **Making assets**: branch `local/phone-and-assets` (v0.84.0 + `origin/claude-hud-ag` + two fixes, worktree `target/ag`, not to GitHub) runs as the owner's
+   app. Set up in `D:\Claude HUD assets`, `--check-assets` ok; no model was run yet. The owner switches it on; then `docs/ASSETS.md` there, "To try", 6 to 8.
+   Asked of the owner: should `unpack` (`assets/get.rs`) try its rename again for some seconds?
 3. What the owner saw in the app. "Gaps found": `docs/PARITY.md`.
 
 ## Where things are (`crates/claude-hud/src`)
@@ -48,7 +48,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 
 ## Not checked
 - The "Admin" switch with a real yes to Windows: `docs/KEEPER.md`, "Real check".
-- Older: archive 2026-12-25 and 28.
+- Older: archive 2026-12-25, 28.
 
 ## Known gaps
 - `a_task_from_secure_chat_starts…` fails about 1 in 40 (its fake leaves an empty file): cause not known.

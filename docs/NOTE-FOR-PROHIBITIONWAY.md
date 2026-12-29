@@ -1,5 +1,34 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-28: Secure Chat fades after 24 hours (v0.86.0). It deletes messages and files
+
+Asked for by OmicronVega. **Tell your owner before they update: 24 hours after this version first runs, everything that is in Secure Chat now is deleted on their PC, files too. What they want to keep they
+have to copy elsewhere before that** (`%APPDATA%\claude-hud\Secure Chat files`). There is no setting to turn it off, on purpose.
+
+- Before, open requests and the last 50 finished ones stayed, and files that came or that Claude made for a request stayed for ever.
+- Now everything fades 24 hours after it was sent, on both PCs: messages, requests, results, drafts and files, and what lies in the folders "Secure Chat" and "Secure Chat practice". Beside each file
+  stands how long it is still there.
+- Until your side has this version, your PC keeps everything as before, and our page says so. The two versions work together: tried with v0.85.0.
+- The conversations of Claude Code in which a request ran are not deleted, so its text stays there. While the app is closed nothing is deleted, only at its next start.
+- On disk the content is overwritten before it is deleted. An SSD may still keep old blocks that no program can reach.
+- For the phone, if Secure Chat ever goes there: it must not keep any of it, or delete it by the same rule.
+
+How it works: `docs/SECURE-LINE.md`, "Everything fades". Code: `Secure::fade`, `Deals::fade`, `Transfer::sweep`, `claude_link::gone`. No new package, no tokens.
+
+## 2026-12-28: Claude stops before the weekly limit and goes on after the reset (v0.85.0)
+
+Asked for by OmicronVega. **This is on for everyone, at 98% of the weekly limit.** Your owner can choose another number or "Off": Settings, Working by itself, "Stop before weekly limit". It counts for
+all projects, as the limit belongs to the account.
+
+- Before, work ran until the limit cut it off in the middle of a step, and after a weekly reset somebody had to start each conversation again.
+- Now each Claude that is at work is told once to finish its edit, save, note what is left and end its turn. Nothing goes on by itself until the reset. The owner can still write, and that is done.
+- After the weekly reset what was paused goes on by itself, while the app is open or its keeper runs. After a restart of the PC only once the conversation is open again.
+- Not in the auto mode "Off", and so not in tasks that came through Secure Chat.
+- It costs one short message for each conversation and week. Checked with real Haiku conversations: they paused, came back from their file and finished. A real weekly reset was not seen yet.
+
+Good to know: the loader skips messages that were sent while Claude was at work (`queued_command` in the saved file), also those of the owner. I read only the one for this pause from there. How it works:
+`docs/AUTORUN.md`, "The weekly limit". No new package.
+
 ## 2026-12-28: "Changes" also reads Mercurial projects (v0.83.0)
 
 Asked for by OmicronVega. The button "Changes" (Ctrl+D, `/diff`) knew only Git. Now it takes the nearest repository around the project's folder and asks `hg` if that is one of Mercurial; the view is the

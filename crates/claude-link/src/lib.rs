@@ -9,6 +9,7 @@ mod check;
 pub mod clock;
 pub mod console;
 mod event;
+pub mod gone;
 mod job;
 mod judge;
 pub mod keep;

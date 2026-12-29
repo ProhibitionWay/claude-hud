@@ -520,7 +520,8 @@ impl Window {
             not_kept: None,
             live: None,
             alert: Alert::new(Wishes::default()),
-            secure: Secure::new(ctx, base.store.0.as_deref(), base.never_send.clone()),
+            // A picture is taken beside the app that is open: it must not write, delete or connect in its place.
+            secure: Secure::new(ctx, base.store.0.as_deref().filter(|_| base.shot.is_none()), base.never_send.clone()),
             phones: crate::phone::Phones::new(ctx, base.store.0.clone()),
             frames_until_shot: 60,
             newer: false,
@@ -2738,7 +2739,7 @@ impl Window {
                 let mut secure = self.base.secure.is_some();
                 let text = "Requests between you and one person you know. You approve, set conditions or deny, and a Claude without \
                             tools, files or internet checks each one. While it is on and you are connected with somebody, this PC \
-                            waits for their call or calls them.";
+                            waits for their call or calls them. Everything in it fades 24 hours after it was sent.";
                 if switch(ui, &mut secure, "Show Secure Chat at the top", text).changed() {
                     self.base.secure = secure.then_some(false);
                     self.pane.secure &= secure;
@@ -3049,6 +3050,12 @@ impl eframe::App for Window {
             self.secure.open_now(&places);
         }
         self.secure.tick();
+        if self.secure.looked() && self.base.shot.is_none() {
+            let now = timed::now();
+            let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
+            panes.flat_map(|p| &mut p.open).filter_map(|p| p.app.as_mut()).for_each(|app| app.fade_timed(now));
+            timed::fade(&self.base.store, now);
+        }
         self.secure.send_results(&self.base.exe);
         if std::mem::take(&mut self.secure.sign) {
             self.shared.notify.give(ctx, ViewportId::ROOT);

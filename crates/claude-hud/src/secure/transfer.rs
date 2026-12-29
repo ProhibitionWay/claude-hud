@@ -3,15 +3,17 @@
 //! for each piece, and looks through the whole file again before it gets its name. Nothing is unpacked, and nothing opened by itself.
 
 use super::{
-    deal::{Deal, Gift, Key},
+    deal::{DAY, Deal, Gift, Key},
     files::{self, Checked},
 };
+use claude_link::gone;
 use std::{
+    collections::{BTreeMap, HashMap},
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         mpsc::{Receiver, Sender, channel},
     },
     thread,
@@ -74,6 +76,10 @@ enum Msg {
 
 pub struct Transfer {
     root: PathBuf,
+    /// Where tasks of the other person run that are in no project of the owner. What Claude makes there goes too.
+    pub rooms: Vec<PathBuf>,
+    /// Since when each of the folders here is there, by its path from the folder of the app.
+    pub since: BTreeMap<String, u64>,
     pub packs: Vec<Pack>,
     /// Copies the owner wants to look at, ready to be opened.
     pub views: Vec<Result<PathBuf, String>>,
@@ -85,11 +91,25 @@ pub struct Transfer {
 
 /// Until it is whole and checked it has an ending no file that may go has.
 const HALF: &str = ".part";
+/// What begins like this is on its way out, and is only still there until it is overwritten.
+const GONE: &str = "gone ";
+/// One at a time overwrites what is to go.
+static WIPES: Mutex<()> = Mutex::new(());
 
 impl Transfer {
     pub fn new(root: PathBuf, wake: impl Fn() + Send + Sync + 'static) -> Transfer {
         let (tx, rx) = channel();
-        Transfer { root, packs: Vec::new(), views: Vec::new(), coming: Vec::new(), wake: Arc::new(wake), tx, rx }
+        Transfer {
+            root,
+            rooms: Vec::new(),
+            since: BTreeMap::new(),
+            packs: Vec::new(),
+            views: Vec::new(),
+            coming: Vec::new(),
+            wake: Arc::new(wake),
+            tx,
+            rx,
+        }
     }
 
     /// Where the files of this message or result are: the copies that go, or what came.
@@ -107,7 +127,105 @@ impl Transfer {
         self.root.join(format!("made {mark}"))
     }
 
-    /// Copies that nothing needs any more. What came, and what Claude made, stays.
+    /// Takes a file or a folder away at once. That it is overwritten and deleted takes longer. False: a program has some of it open.
+    fn away(&self, path: &Path) -> bool {
+        let is_gone = self.put_away(path);
+        self.wipe();
+        is_gone
+    }
+
+    fn put_away(&self, path: &Path) -> bool {
+        let Ok(about) = fs::symlink_metadata(path) else { return true };
+        let to = self.root.join(format!("{GONE}{}", super::any()));
+        if fs::create_dir_all(&self.root).and_then(|()| fs::rename(path, to)).is_ok() {
+            return true;
+        }
+        // All of it that can go, goes.
+        if about.is_dir() {
+            for one in fs::read_dir(path).into_iter().flatten().flatten() {
+                self.put_away(&one.path());
+            }
+        }
+        fs::remove_dir(path).is_ok()
+    }
+
+    fn wipe(&self) {
+        let root = self.root.clone();
+        thread::spawn(move || {
+            let _one = WIPES.lock();
+            for one in fs::read_dir(root).into_iter().flatten().flatten() {
+                if one.file_name().to_string_lossy().starts_with(GONE) {
+                    // What can't go now is tried again with the next look round.
+                    let _ = gone::wipe(&one.path());
+                }
+            }
+        });
+    }
+
+    /// All files of this message or result go, here and on their way.
+    pub fn forget(&mut self, key: Key) {
+        self.coming.retain(|c| c.key != key);
+        self.take_out(Some(key), None);
+        self.put_away(&self.place(key, true));
+        self.away(&self.place(key, false));
+    }
+
+    /// The same for what Claude made for a task.
+    pub fn forget_made(&self, mark: u64) {
+        self.away(&self.made(mark));
+    }
+
+    /// Goes through all folders here: what is a day old goes. `owned`: when the time of those that belong to something began, and
+    /// whether Claude is still at work in it. For the others it began when they were first seen without that. Whether something is
+    /// new here, and when to look again.
+    pub fn sweep(&mut self, now: u64, owned: &HashMap<PathBuf, (u64, bool)>) -> (bool, Option<u64>) {
+        let (mut since, mut next, mut left) = (BTreeMap::new(), None, false);
+        let home = self.root.parent().unwrap_or(&self.root).to_path_buf();
+        for dir in std::iter::once(self.root.clone()).chain(self.rooms.clone()) {
+            for one in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let (path, name) = (one.path(), one.file_name());
+                if dir == self.root && name.to_string_lossy().starts_with(GONE) {
+                    left = true;
+                    continue;
+                }
+                // The settings of a project.
+                if dir != self.root && name.to_string_lossy().starts_with(".claude") {
+                    continue;
+                }
+                let id = path.strip_prefix(&home).unwrap_or(&path).to_string_lossy().into_owned();
+                let known = || (self.since.get(&id).copied().unwrap_or(now), false);
+                let (at, at_work) = owned.get(&path).copied().unwrap_or_else(known);
+                let at = at.min(now);
+                if !at_work && at + DAY <= now {
+                    self.coming.retain(|c| c.to.parent() != Some(&path));
+                    self.packs.retain(|p| p.folder != path);
+                    left = true;
+                    if self.put_away(&path) {
+                        continue;
+                    }
+                } else if !at_work {
+                    next = Some(next.unwrap_or(u64::MAX).min(at + DAY));
+                }
+                since.insert(id, at);
+            }
+        }
+        if left {
+            self.wipe();
+        }
+        let new = since != self.since;
+        self.since = since;
+        (new, next)
+    }
+
+    /// When the files that are about to go are deleted here, sent or not.
+    pub fn pack_ends(&self, of: Option<Key>) -> u64 {
+        let home = self.root.parent().unwrap_or(&self.root);
+        let folder = self.pack(of).and_then(|p| p.folder.strip_prefix(home).ok());
+        let since = folder.and_then(|f| self.since.get(&*f.to_string_lossy()));
+        since.copied().unwrap_or_else(crate::timed::now) + DAY
+    }
+
+    /// Copies that nothing needs any more. What came, and what Claude made, stays until its day is over.
     pub fn tidy<'a>(&mut self, deals: impl Iterator<Item = &'a Deal>) {
         let needed: Vec<_> = deals.filter(|d| d.sends() && !d.files.is_empty()).map(|d| self.folder(d)).collect();
         for folder in fs::read_dir(&self.root).into_iter().flatten().flatten() {
@@ -115,9 +233,10 @@ impl Transfer {
             let name = name.to_string_lossy();
             let copies = name.starts_with("sent ") || name.starts_with("to send ") || name.starts_with("to view ");
             if copies && !needed.contains(&path) && folder.file_type().is_ok_and(|t| t.is_dir()) {
-                let _ = fs::remove_dir_all(path);
+                self.put_away(&path);
             }
         }
+        self.wipe();
         self.packs.clear();
     }
 
@@ -176,7 +295,7 @@ impl Transfer {
                 let to = folder.join(&name);
                 let checked = copy(&path, &to).and_then(|()| files::check(&to, &name, &find));
                 if checked.is_err() {
-                    let _ = fs::remove_file(&to);
+                    let _ = gone::wipe(&to);
                 }
                 let _ = tx.send(Msg::Packed(folder.clone(), name, checked));
                 wake();
@@ -203,9 +322,13 @@ impl Transfer {
             Some(name) => {
                 let p = &mut self.packs[at];
                 p.files.retain(|f| f.0.name != name);
-                let _ = fs::remove_file(p.folder.join(name));
+                let file = p.folder.join(name);
+                self.away(&file);
             }
-            None => drop(fs::remove_dir_all(self.packs.remove(at).folder)),
+            None => {
+                let folder = self.packs.remove(at).folder;
+                self.away(&folder);
+            }
         }
     }
 
@@ -220,7 +343,7 @@ impl Transfer {
         let at = self.packs.iter().position(|p| p.of == of).ok_or("The files are gone")?;
         let to = self.place(key, true);
         // Only copies of the practice, whose numbers begin again each time.
-        let _ = fs::remove_dir_all(&to);
+        self.away(&to);
         fs::rename(&self.packs[at].folder, to).map_err(|e| format!("The files could not be put aside: {e}"))?;
         self.packs.remove(at);
         Ok(())
@@ -238,7 +361,7 @@ impl Transfer {
     /// The other side has it: the copy is of no use any more.
     pub fn has_it(&self, d: &Deal, file: usize) {
         if let Some(gift) = d.files.get(file).filter(|_| d.sends()) {
-            let _ = fs::remove_file(self.folder(d).join(&gift.name));
+            self.away(&self.folder(d).join(&gift.name));
             // Only once it is empty.
             let _ = fs::remove_dir(self.folder(d));
         }
@@ -317,10 +440,10 @@ impl Transfer {
 
     /// Nothing comes any more. What is whole and checked stays.
     pub fn end(&mut self) {
-        for c in self.coming.drain(..) {
+        for c in std::mem::take(&mut self.coming) {
             drop(c.out);
             if !matches!(c.load, Load::Checking) {
-                let _ = fs::remove_file(half(&c.to));
+                self.away(&half(&c.to));
             }
         }
     }
@@ -333,7 +456,7 @@ impl Transfer {
                 Msg::Packed(folder, name, checked) => {
                     let Some(p) = self.packs.iter_mut().find(|p| p.folder == folder) else {
                         // It was taken away meanwhile.
-                        let _ = fs::remove_dir_all(folder);
+                        self.away(&folder);
                         continue;
                     };
                     p.at_work -= 1;
@@ -446,7 +569,7 @@ fn finish(gift: &Gift, to: &Path) -> Result<(), String> {
         false => Err("it is not the file that was promised".into()),
     });
     if let Err(why) = checked {
-        let _ = fs::remove_file(&half);
+        let _ = gone::wipe(&half);
         return Err(format!("It was thrown away: {why}"));
     }
     fs::rename(&half, to).map_err(|e| format!("It can't be saved: {e}"))?;
@@ -596,6 +719,59 @@ mod tests {
         a.tidy([].iter());
         let left = |name: &str| a.root.join(name).exists();
         assert!(!left("to send 5") && !left("sent message 5") && left("received message 5") && left("made 5"));
+    }
+
+    #[test]
+    fn folders_go_a_day_after_their_time_began() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut t = Transfer::new(dir.path().join("files"), || {});
+        t.rooms = vec![dir.path().join("room")];
+        let old = [
+            "files/made 1",
+            "files/made 2",
+            "files/received message 3",
+            "files/to view 4",
+            "room/house",
+            "room/.claude",
+        ];
+        for name in old {
+            fs::create_dir_all(dir.path().join(name)).unwrap();
+            fs::write(dir.path().join(name).join("a.txt"), "content").unwrap();
+        }
+        let left = || old.iter().filter(|n| dir.path().join(n).exists()).copied().collect::<Vec<_>>();
+        let start = 1_000_000;
+        // One belongs to a message that is older, and in one Claude is still at work.
+        let owned = HashMap::from([
+            (dir.path().join(old[2]), (start - 100, false)),
+            (dir.path().join(old[1]), (start - 2 * DAY, true)),
+        ]);
+        assert_eq!(t.sweep(start, &owned), (true, Some(start - 100 + DAY)));
+        assert!(!t.sweep(start + 60, &owned).0, "nothing new to be kept");
+        assert_eq!(left().len(), 6);
+        // That message is forgotten meanwhile: its time goes on, also after a restart.
+        let since = t.since.clone();
+        let mut t = Transfer { since, ..t };
+        t.sweep(start - 100 + DAY, &HashMap::from([(dir.path().join(old[1]), (start - 2 * DAY, true))]));
+        assert_eq!(left(), [old[0], old[1], old[3], old[4], old[5]]);
+        // A program has one open: all else goes, and that with a later look.
+        let open = {
+            use std::os::windows::fs::OpenOptionsExt;
+            OpenOptions::new().read(true).share_mode(1).open(dir.path().join(old[3]).join("a.txt")).unwrap()
+        };
+        fs::write(dir.path().join(old[3]).join("b.txt"), "content").unwrap();
+        t.sweep(start + DAY, &HashMap::new());
+        assert_eq!(left(), [old[3], old[5]]);
+        assert!(!dir.path().join(old[3]).join("b.txt").exists());
+        drop(open);
+        t.sweep(start + DAY + 300, &HashMap::new());
+        assert_eq!(left(), [old[5]]);
+        // And nothing is left of them on the disk.
+        let end = Instant::now() + Duration::from_secs(30);
+        while fs::read_dir(&t.root).unwrap().count() > 0 {
+            assert!(Instant::now() < end);
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(t.since.is_empty());
     }
 
     #[test]

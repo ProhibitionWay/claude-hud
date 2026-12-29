@@ -18,13 +18,35 @@ const NUDGE: Duration = Duration::from_secs(600);
 /// So many replies in a row without any work, and it no longer goes on by itself.
 const EMPTY_ROUNDS: u8 = 3;
 /// After the usage limit resets, in seconds: it starts so much later, and only if the reset is not further away than this. The
-/// 5-hour limit is meant; one for the week leaves the owner time to think again.
+/// 5-hour limit is meant; for that of the week see [`Auto::wait_for_week`].
 const AFTER_RESET: u64 = 10;
 const FARTHEST_RESET: u64 = 6 * 3600;
 /// The limit can still hold a little after its reset. Then it is tried again after so many seconds, one after the other, and a failure
 /// later than `STILL_HOLDS` after the reset has another cause.
 const TRY_AGAIN: [u64; 5] = [30, 60, 120, 240, 300];
 const STILL_HOLDS: u64 = 15 * 60;
+/// So much of the limit of the week is used, in percent, and Claude stops at a good place, if nothing else is chosen. 0: never.
+pub const WEEK_STOP: u64 = 98;
+/// Read from its file later than this after the reset, a conversation no longer goes on by itself.
+const DAY: u64 = 24 * 3600;
+/// Starts what Claude is told then: the note in the conversation is this sentence.
+pub const WEEK_AT: &str = "The weekly limit is at ";
+/// Behind it stands the time, so that a conversation read from its file knows it too.
+const WEEK_RESETS: &str = "Only for the app, do not repeat it: the reset in seconds since 1970 is ";
+const WEEK_STOPS: &str = "A setting of the app has Claude pause here until the reset, so that no work breaks off in the middle.
+- Finish only the edit or command you are in, or bring it to a safe point. A step is that small: the rest of the job waits, also if it \
+would be quick. Start nothing new, no helper agents and no timer of your own. Stop agents \
+that would run for long, and have them hand over what they found.
+- Save the work as the project's rules say, and write into the handoff notes what is done, what is half done and what comes next.
+- Then end your turn with a few lines on what is left. The app wakes you after the reset, also if the user is away: do not ask them \
+for it. If nothing is left to do, end with the line AUTO-RUN DONE instead, and you are not woken.
+- If the user writes before that, do what they ask, and nothing beyond it.";
+/// The owner wrote although the limit was that far already.
+const WEEK_ASKED: &str = "Do what the user has just asked, and nothing beyond it: no extra helper agents, no other work. Go in small \
+    steps and save after each, so that nothing breaks off in the middle if the limit runs out. If a part has to wait for the reset, write \
+    it into the handoff notes and end your reply with the line AUTO-RUN WAITING: the app wakes you then.";
+const WEEK_OVER: &str = "The pause for the weekly limit is over. Go on exactly where you were. Days may have passed: first read your \
+    notes, and check what is half done, what no longer runs and what others have changed. Stay inside what the user already asked for.";
 /// The last line of a reply that ends or pauses the work.
 const DONE: &str = "AUTO-RUN DONE";
 const WAITING: &str = "AUTO-RUN WAITING";
@@ -415,6 +437,22 @@ pub struct Auto {
     returned: Option<Vec<String>>,
     /// Opened again in a mode that keeps working: waits for the owner's click.
     pub reopened: bool,
+    /// At so many percent of the limit of the week it stops. 0: never.
+    pub stop: u64,
+    /// That much is used now: the percent, and when the week starts again.
+    full: Option<(u64, u64)>,
+    /// How far the week is was heard at least once.
+    week_known: bool,
+    /// Claude was told so in the week that ends then.
+    week_told: Option<u64>,
+    /// The owner wrote when it was that far already: this turn does what they asked.
+    week_asked: bool,
+    /// Work is left that waits for the next week.
+    week_left: bool,
+    /// It waits since so many percent.
+    week_at: Option<u64>,
+    /// The conversation says so, for the week that ends then.
+    week_noted: Option<u64>,
 }
 
 impl Default for Auto {
@@ -472,6 +510,14 @@ impl Default for Auto {
             tries: 0,
             returned: None,
             reopened: false,
+            stop: WEEK_STOP,
+            full: None,
+            week_known: false,
+            week_told: None,
+            week_asked: false,
+            week_left: false,
+            week_at: None,
+            week_noted: None,
         }
     }
 }
@@ -516,7 +562,9 @@ impl Auto {
         });
         // One `json!` can't hold more.
         let away = json!({"park": self.park.written(), "short_rounds": self.short_rounds, "kept_back": self.kept_back, "sent_on": self.sent_on, "meanwhile": self.meanwhile, "rests": self.rests,
-            "asking": self.asking, "when_idle": self.when_idle, "tries": self.tries});
+            "asking": self.asking, "when_idle": self.when_idle, "tries": self.tries,
+            "stop": self.stop, "week_known": self.week_known, "week_told": self.week_told, "week_asked": self.week_asked,
+            "week_left": self.week_left, "week_at": self.week_at, "week_noted": self.week_noted});
         if let (Some(all), Value::Object(away)) = (all.as_object_mut(), away) {
             all.extend(away);
         }
@@ -582,6 +630,13 @@ impl Auto {
             returned: v["returned"]
                 .as_array()
                 .map(|all| all.iter().filter_map(|t| t.as_str().map(str::to_owned)).collect()),
+            stop: v["stop"].as_u64().unwrap_or(WEEK_STOP),
+            week_known: on("week_known"),
+            week_told: v["week_told"].as_u64(),
+            week_asked: on("week_asked"),
+            week_left: on("week_left"),
+            week_at: v["week_at"].as_u64(),
+            week_noted: v["week_noted"].as_u64(),
             ..Auto::default()
         }
     }
@@ -627,8 +682,65 @@ impl Auto {
             hold_run: self.hold_run,
             park: self.park,
             check: self.check,
+            stop: self.stop,
             ..Auto::default()
         }
+    }
+
+    /// How far the limit of the week is. Before every decision, and before the owner's words count.
+    pub fn see_week(&mut self, limits: &[Limit]) {
+        let now = seconds();
+        let week = limits.iter().find(|l| l.name == "seven_day");
+        let week = week.and_then(|l| Some((l.used, l.resets.filter(|r| *r > now)?)));
+        let on = self.stop > 0 && self.mode != Mode::Off;
+        // A little more, as 0.98 times 100 may come out just below 98.
+        let week = week.map(|(used, resets)| ((used * 100.0 + 1e-6) as u64, resets));
+        self.full = week.filter(|(used, _)| on && *used >= self.stop);
+        // Not known before, and that far already: it did not get there in the middle of this work.
+        if week.is_some() && !std::mem::replace(&mut self.week_known, true) {
+            self.week_asked |= self.full.is_some();
+        }
+        // The owner allows more than when it stopped.
+        if self.full.is_none() && self.week_at.is_some_and(|at| self.stop == 0 || at < self.stop) {
+            self.week_at = None;
+            self.resume_at = self.resume_at.map(|at| at.min(now));
+        }
+    }
+
+    /// What is left waits for the next week.
+    fn wait_for_week(&mut self, (used, resets): (u64, u64)) -> Option<Step> {
+        let at = resets + AFTER_RESET;
+        (self.week_left, self.week_at, self.resume_at) = (true, Some(used), Some(at));
+        if same_week(self.week_noted.replace(resets), resets) {
+            return None;
+        }
+        let wait = time(Duration::from_secs(at.saturating_sub(seconds())));
+        hold(&format!(
+            "{WEEK_AT}{used}%. This conversation waits for the reset and then goes on by itself, in {wait}. You can still write to \
+             Claude. When it stops is chosen in the settings, under \"Working by itself\"."
+        ))
+    }
+
+    /// The turn is over and the week too far for more.
+    fn week_ends(&mut self, full: (u64, u64), last: &str) -> Option<Step> {
+        let (done, waits) = (is_done(last), last.contains(WAITING));
+        let runs = self.mode.runs() && self.told_run && !waits;
+        // Told how to say that a part waits.
+        let asked = std::mem::take(&mut self.week_asked) && waits && same_week(self.week_told, full.1);
+        // One that was just compacted catches up then.
+        if !done && (self.week_left || self.compacted || runs || asked) {
+            return self.wait_for_week(full);
+        }
+        self.week_over();
+        None
+    }
+
+    /// Nothing waits for the next week, or no longer.
+    pub fn week_over(&mut self) {
+        if std::mem::take(&mut self.week_left) || self.week_at.is_some() {
+            self.resume_at = None;
+        }
+        (self.week_at, self.compacted) = (None, false);
     }
 
     fn over(&self) -> bool {
@@ -642,6 +754,10 @@ impl Auto {
             Event::Assistant { raw, blocks, parent: None, .. } => {
                 for b in blocks {
                     if let Block::Text(text) = b {
+                        // Also in one read from its file.
+                        if self.week_left && is_done(text.trim_end().lines().last().unwrap_or_default()) {
+                            self.week_over();
+                        }
                         self.collect(text);
                     }
                 }
@@ -680,6 +796,7 @@ impl Auto {
                 self.told_agents &= !self.agents;
                 self.told_requests &= !self.requests;
                 self.told_ask &= self.mode == Mode::Off;
+                self.week_told = None;
             }
             Event::RateLimit(v) => {
                 self.reset =
@@ -747,7 +864,15 @@ impl Auto {
 
     /// Claude was told to ask these. A conversation read from its file collects them all again, also those asked long ago.
     pub fn told(&mut self, text: &str) {
-        if let Some((_, list)) = text.split_once(ASK_NOW) {
+        if let Some((_, at)) = text.split_once(WEEK_RESETS) {
+            let digits: String = at.chars().take_while(char::is_ascii_digit).collect();
+            if let Some(resets) = digits.parse::<u64>().ok().filter(|r| seconds() < r.saturating_add(DAY)) {
+                (self.week_told, self.week_left) = (Some(resets), true);
+                self.resume_at = Some(resets + AFTER_RESET);
+            }
+        } else if text.contains(WEEK_OVER) {
+            self.week_over();
+        } else if let Some((_, list)) = text.split_once(ASK_NOW) {
             self.later.retain(|q| !list.lines().any(|l| l.strip_prefix("- ") == Some(q)));
             self.when_idle &= !self.later.is_empty();
         } else if text.contains(PARKED)
@@ -847,6 +972,14 @@ impl Auto {
 
     /// The owner said something: it may go on by itself again.
     pub fn spoken(&mut self) {
+        let now = seconds();
+        // What is left still waits, whatever they say meanwhile.
+        let pauses = self.full.is_some() || self.week_left && self.resume_at.is_some_and(|at| at > now);
+        (self.week_asked, self.week_left) = (pauses, self.week_left && pauses);
+        if self.week_at.take().is_some() {
+            // The catching up would come too late now.
+            self.compacted = false;
+        }
         self.present = true;
         (self.kept_back, self.sent_on, self.rests, self.short_rounds) = (false, None, false, 0);
         self.asked_again = false;
@@ -920,14 +1053,24 @@ impl Auto {
     /// The usage limit has reset: what to say.
     pub fn after_reset(&mut self, tasks: &[Task]) -> Option<String> {
         self.waits().filter(Duration::is_zero)?;
-        (self.resume_at, self.held) = (None, false);
+        if let Some(full) = self.full {
+            // The 5-hour limit has reset, but not that of the week.
+            self.wait_for_week(full);
+            return None;
+        }
+        let week = std::mem::take(&mut self.week_left);
+        (self.resume_at, self.held, self.week_at) = (None, false, None);
+        self.reopened &= !week;
+        let caught_up = std::mem::take(&mut self.compacted);
         if if self.mode.runs() { self.hold_run } else { self.hold_compact } {
             // Hours may have passed since the owner wrote.
             self.present = false;
             self.returned = Some(tasks.iter().map(|t| t.id.clone()).collect());
         }
         let then = if self.mode.runs() { THEN_RUN } else { "Finish it, then end your turn and wait for the user." };
-        Some(self.with_news(&format!("{RESET} {then}")))
+        let why = if week { WEEK_OVER } else { RESET };
+        let catch_up = if caught_up { format!(" {CATCH_UP}") } else { String::new() };
+        Some(self.with_news(&format!("{why}{catch_up} {then}")))
     }
 
     /// It would keep working, but stands still until the owner says something or clicks Continue.
@@ -986,6 +1129,20 @@ impl Auto {
             Moment::Other => None,
             Moment::Tool => {
                 self.worked = true;
+                if let Some((used, resets)) = self.full.filter(|_| !self.held) {
+                    if !same_week(self.week_told.replace(resets), resets) {
+                        if self.week_asked {
+                            return say(&format!("{WEEK_AT}{used}%. {WEEK_ASKED}"));
+                        }
+                        self.week_left = true;
+                        return say(&format!(
+                            "{WEEK_AT}{used}%. {WEEK_STOPS}\nThe reset is in {}. {WEEK_RESETS}{resets}.",
+                            time(Duration::from_secs(resets.saturating_sub(seconds())))
+                        ));
+                    }
+                    // To compact now would only use up more.
+                    return self.news().map(Step::Say);
+                }
                 if self.over() && !self.warned && !self.held {
                     self.warned = true;
                     // It says so too, and "never stop" right behind "end your turn" would confuse.
@@ -1028,6 +1185,14 @@ impl Auto {
                 self.needs = *moment == Moment::Failed;
                 let now = seconds();
                 let reset = self.reset.filter(|_| *moment == Moment::Failed && self.mode != Mode::Off);
+                if *moment == Moment::Broken {
+                    self.week_over();
+                } else if let Some(full) = self.full
+                    && (self.week_left || reset.is_some_and(|r| same_week(Some(r), full.1)))
+                {
+                    self.tries = 0;
+                    return self.wait_for_week(full);
+                }
                 if let Some(reset) = reset.filter(|r| (now..now + FARTHEST_RESET).contains(r)) {
                     self.tries = 0;
                     self.resume_at = Some(reset + AFTER_RESET);
@@ -1045,6 +1210,7 @@ impl Auto {
             Moment::Ended(text) => {
                 self.tries = 0;
                 let looked = std::mem::take(&mut self.looking);
+                let plan_used_up = plan_used_up || self.full.is_some();
                 let step = self.ended(text, tasks, plan_used_up, looked);
                 self.plan_look(text, tasks, looked, step.is_none() && !plan_used_up);
                 step
@@ -1059,6 +1225,21 @@ impl Auto {
         let asked = std::mem::take(&mut self.compacting);
         let prompted = std::mem::take(&mut self.prompted);
         self.asking = if prompted { 0 } else { self.asking.saturating_sub(1) };
+        let last = text.trim_end().lines().last().unwrap_or_default();
+        if !self.held {
+            if let Some(full) = self.full {
+                self.rests = self.mode.runs() && self.told_run && (last.contains(DONE) || last.contains(WAITING));
+                return self.week_ends(full, last);
+            }
+            // The week has started again while it came to its end, or the owner allows more now.
+            if is_done(last) {
+                self.week_left = false;
+            } else if self.week_left && self.mode != Mode::Off {
+                self.resume_at.get_or_insert(seconds() + AFTER_RESET);
+                return None;
+            }
+        }
+        self.week_asked = false;
         if std::mem::take(&mut self.compacted) {
             let then = match self.mode {
                 Mode::Off => return None,
@@ -1077,7 +1258,6 @@ impl Auto {
         if self.held {
             return None;
         }
-        let last = text.trim_end().lines().last().unwrap_or_default();
         // It waits for its turn, and the owner wants that time used.
         let turn = tasks.iter().find(|t| t.about.starts_with(crate::turns::MEANWHILE));
         let nothing = last.contains(NOTHING);
@@ -1184,6 +1364,11 @@ impl Auto {
 /// The last line says that the work is done or waits for the owner.
 pub fn has_stopped(text: &str) -> bool {
     text.trim_end().lines().last().is_some_and(|l| l.contains(DONE) || l.contains(WAITING))
+}
+
+/// This last line says so. "I haven't ended with AUTO-RUN DONE, since three files are left" (Haiku) does not.
+fn is_done(last: &str) -> bool {
+    last.trim_start_matches(|c: char| !c.is_alphanumeric()).starts_with(DONE)
 }
 
 fn say(text: &str) -> Option<Step> {
@@ -1322,10 +1507,19 @@ fn seconds() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
-/// 2 h 5 min
+/// 2 h 5 min, or 3 d 4 h
 pub fn time(t: Duration) -> String {
     let minutes = t.as_secs().div_ceil(60);
-    if minutes < 60 { format!("{minutes} min") } else { format!("{} h {} min", minutes / 60, minutes % 60) }
+    match minutes / 60 {
+        0 => format!("{minutes} min"),
+        hours @ 1..48 => format!("{hours} h {} min", minutes % 60),
+        hours => format!("{} d {} h", hours / 24, hours % 24),
+    }
+}
+
+/// Claude may tell the same reset a little differently each time.
+fn same_week(one: Option<u64>, other: u64) -> bool {
+    one.is_some_and(|one| one.abs_diff(other) < 3600)
 }
 
 fn ends() -> String {

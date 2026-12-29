@@ -9,10 +9,11 @@ without breaking.
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
-1. **Phone app** (`docs/PHONE.md`): v0.84.0 and https://github.com/ProhibitionWay/claude-hud-phone (v0.1.0) are out. Wait for what the owner finds on the
-   real phone: QR code by camera, Wi-Fi, Tailscale, the Windows firewall. The key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup by the owner.
-2. **Making assets** on this PC: branch `local/phone-and-assets` (v0.84.0 + `origin/claude-hud-ag`, worktree `target/ag`, never to GitHub). The owner says
-   in this session yes or no to replacing the app and to the licenses; the laptop session "RC" gets each result.
+1. **Phone app** (`docs/PHONE.md`): https://github.com/ProhibitionWay/claude-hud-phone, v0.1.1 (slow scrolling, theme buttons). The owner tries it; not checked:
+   real phone, QR by camera, Wi-Fi, Tailscale, firewall. The key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup by the owner.
+2. **Making assets**: branch `local/phone-and-assets` (v0.84.0 + `origin/claude-hud-ag` + two fixes, worktree `target/ag`, not to GitHub); it runs as the
+   owner's app since 2026-12-28 20:39. The setup loads to `D:\Claude HUD assets`, by the hidden copy `target/try-merged` (only its page is pressed, never the
+   folder touched: a program that reads there made "put in its place" fail). Then `--check-assets`, report to the session "RC"; the owner switches it on.
 3. What the owner saw in the app. "Gaps found": `docs/PARITY.md`.
 
 ## Where things are (`crates/claude-hud/src`)

@@ -70,9 +70,8 @@ model of each kind, licenses with a condition, why not a better one, and the siz
 
 ## Being built: workflows and tools (owner, 2026-12-28)
 
-**Goal:** finish engine, workflows, tools for Claude and the switch per project; push it to a separate GitHub repo **`claude-hud-ag`** (the owner's
-name for it; a repo can't be forked into the same account, and `gh` is not on the laptop, so the owner has to create it empty or sign in). The
-owner then tests real generation on their desktop through Claude there. Nothing is run on the laptop, no larger downloads (metered Wi-Fi).
+**Goal:** finish engine, workflows, tools for Claude and the switch per project; push it to the **branch `claude-hud-ag`** of `origin`
+(owner, 2026-12-28: a branch, no repo of its own; standing yes for this branch, never `main`, no release). The owner then tests real generation on their desktop through Claude there. Nothing is run on the laptop, no larger downloads (metered Wi-Fi).
 
 - The makers' own workflows (`Comfy-Org/workflow_templates`) and the node sources of ComfyUI v0.50.0 are in `%LOCALAPPDATA%\claude-hud-work\wf`
   (`conv.pl <file>.json` prints one readable; `src\` has the Python). Take node names and values from there.

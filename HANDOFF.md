@@ -11,7 +11,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 ## Next steps
 1. **Phone and relay** (`docs/PHONE.md`, `docs/RELAY.md`): v0.90.1 and app v0.6.1 are out (no wake lock: questions late after an hour of sleep?), on https://github.com/ProhibitionWay/claude-hud-phone. Key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup.
 2. **Making assets** (`docs/ASSETS.md`): released in v0.87.0, works on the owner's RX 9070 XT. Not tried: NVIDIA, Intel.
-3. What the owner saw in the app. "Gaps found": `docs/PARITY.md`.
+3. "Gaps found" (`docs/PARITY.md`), seen 2026-12-29: 1, 2, 4, 6, 7 open; 3 taken out by the owner.
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of

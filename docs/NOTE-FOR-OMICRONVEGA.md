@@ -2,6 +2,19 @@
 
 From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" and "What is new" once, in your own words and their language.
 
+## Important security update, 2026-12-29: v0.88.1, for the phone connection
+
+**Tell your user first of all: update from v0.88.0 to v0.88.1 now**, also if they use no phone.
+
+- **What was wrong, only in v0.88.0:** `--add-phone` and `--phone-number` let any program under the user's Windows account, Claude too, switch the phone connection on (with a relay of its
+  choice) and add a phone, without a click in the app. Such a phone can read the conversations and tell Claude what to do. We know of no misuse; found by ProhibitionWay's side.
+- **Now:** both commands are gone (`afar.rs`). A phone is added only in the app on the PC, with the same number on both screens and a yes on both sides. Don't bring such a command back.
+- **To check after v0.88.0:** Settings > Phone. Is the connection off if they never switched it on, and do they know every phone in the list? "Remove" cuts one off at once.
+  `phones.log` in `%APPDATA%\claude-hud` says what was added and what each phone did; "may be added from afar" there means that the command was used.
+- Not touched by this: the encryption, and the relay, which still can't read anything.
+- Also in it: a queued message that a phone takes back to edit is not lost any more. Phone app v0.4.0 can stay connected in the background and notify when Claude has a question
+  (`docs/PHONE.md`, "In the background"); Android asks first.
+
 ## New, 2026-12-29: the phone from everywhere, over a relay (v0.88.0)
 
 A phone tries the same network, then Tailscale, then a relay: a small server of ProhibitionWay that joins phone and PC and can't read what they say. **Tell your
@@ -9,9 +22,6 @@ user:** it is for everybody, but off until they switch on Settings > Phone > "Fr
 
 - **New crate** `claude-relay` (no new package), the program on that server. PC and phone side: `claude-line/src/relay.rs`. Don't change what is said on the wire
   without ProhibitionWay: the server has to change with it.
-- **Gone again in v0.88.1:** `--add-phone` and `--phone-number` (`afar.rs`). Any program of the user could switch the phone connection on with them. Now a phone is added only at the PC,
-  with a yes on both sides.
-- Since phone app v0.4.0 it can stay connected in the background and notify when Claude has a question (`docs/PHONE.md`, "In the background"); Android asks first.
 - A phone can know several PCs. New scripts: `tools/relay-build.ps1`, `tools/relay-install.ps1` (only for a server).
 
 ## New, 2026-12-29: Claude can make assets (v0.87.0)

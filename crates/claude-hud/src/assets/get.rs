@@ -17,7 +17,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const ENGINE: &str = "ComfyUI";
@@ -25,6 +25,8 @@ const ARCHIVE: &str = "engine.7z";
 const UNPACKING: &str = "engine.new";
 const BUSY: &str = "Claude is making something with it right now. Try again when that is done.";
 const NO_WINDOW: u32 = 0x0800_0000;
+/// So long it waits for others who read what was just unpacked.
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 60 });
 
 /// One file to get.
 #[derive(Debug, Clone)]
@@ -360,9 +362,21 @@ impl Work {
             return Err("In the package of ComfyUI is not what it should have.".to_owned().into());
         };
         clear(&to).map_err(failed)?;
-        fs::rename(inside, &to).map_err(failed)?;
+        self.put(&inside, &to, failed)?;
         clear(&new).map_err(failed)?;
         Ok(())
+    }
+
+    /// Windows does not move a folder while a program reads in it, as a virus scanner does with new files. So again for a while.
+    fn put(&self, from: &Path, to: &Path, failed: impl Fn(std::io::Error) -> String) -> Result<(), End> {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            match fs::rename(from, to) {
+                Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && Instant::now() < end => self.go_on()?,
+                done => return Ok(done.map_err(failed)?),
+            }
+            thread::sleep(Duration::from_millis(250));
+        }
     }
 
     /// Until it ends or the owner stops it. It ends with the app at the latest.

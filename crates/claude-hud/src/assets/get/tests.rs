@@ -1,7 +1,6 @@
 //! All with small files of our own from a local folder: no test loads ComfyUI or a model.
 
 use super::*;
-use std::time::Instant;
 
 fn hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
@@ -95,6 +94,38 @@ fn all_is_set_up_and_taken_away_again_without_a_trace() {
     setup.remove(order.root.clone(), || ());
     assert_eq!(wait(&setup), Now::Nothing);
     assert!(!order.root.exists());
+}
+
+/// As a virus scanner does with new files, or whoever counts how large a folder is.
+#[test]
+fn a_folder_in_which_somebody_reads_is_put_in_its_place_a_little_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = Work { now: Arc::default(), stop: Arc::default(), tell: Box::new(|| ()) };
+    let failed = |e: std::io::Error| format!("no: {e}");
+    for (n, folder) in [false, true].into_iter().enumerate() {
+        let (from, to) = (dir.path().join(format!("from{n}")), dir.path().join(format!("to{n}")));
+        fs::create_dir_all(from.join("in it")).unwrap();
+        fs::write(from.join("in it/file"), "x").unwrap();
+        let open: Box<dyn std::any::Any + Send> = if folder {
+            Box::new(fs::read_dir(from.join("in it")).unwrap())
+        } else {
+            Box::new(fs::File::open(from.join("in it/file")).unwrap())
+        };
+        assert_eq!(fs::rename(&from, &to).unwrap_err().kind(), std::io::ErrorKind::PermissionDenied);
+        let reader = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(600));
+            drop(open);
+        });
+        assert!(work.put(&from, &to, failed).is_ok());
+        assert!(to.join("in it/file").is_file() && !from.exists());
+        reader.join().unwrap();
+        // For ever it does not wait, and not after "Stop".
+        let _open = fs::File::open(to.join("in it/file")).unwrap();
+        assert!(matches!(work.put(&to, &from, failed), Err(End::Failed(why)) if why.starts_with("no: ")));
+        work.stop.store(true, Ordering::Relaxed);
+        assert!(matches!(work.put(&to, &from, failed), Err(End::Stopped)));
+        work.stop.store(false, Ordering::Relaxed);
+    }
 }
 
 /// Gives out one file, slowly if `slow`, and notes from which byte on it was asked for.

@@ -271,7 +271,7 @@ const SLOT: f32 = 16.0;
 const PLAY: std::ops::Range<f32> = 6.0..12.0;
 
 /// Which game it is in this stretch of time, and since when.
-fn game(t: f32) -> Option<(u32, f32)> {
+pub fn game(t: f32) -> Option<(u32, f32)> {
     let slot = (t / SLOT) as u32;
     let mine = noise(slot, 7) < 0.6;
     (mine && PLAY.contains(&(t % SLOT))).then(|| ((noise(slot, 8) * 4.0) as u32, t % SLOT - PLAY.start))

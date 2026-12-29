@@ -11,7 +11,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Permissions: allow, deny, always | Native | T L | "Always allow" keeps a rule for the project in the app; edits: for the conversation |
 | Questions, plan mode | Native | T L | |
 | Model, effort, permission mode | Native | T L | Settings, "Project settings" (Ctrl+,), the defaults for all projects under "Global settings"; Shift+Tab for one conversation |
-| Skills on and off | Native | T L | per project, with advice from a small Claude; `/skills` in the tab changes Claude's own files |
+| Skills on and off | Native | T L | per project, with advice from a small Claude (own and used skills always stay); `/skills` in the tab changes Claude's own files |
 | Slash commands, skills | Native | T L | reported by Claude, new ones appear by themselves |
 | `@files` and folders | Native | T L | menu from `git ls-files`, else the folder; Claude reads the file |
 | `@agent-Name` | Native | T | in the `@` menu; Claude notes it as `agent_mention` (tried by hand over the protocol) |
@@ -47,7 +47,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Permission rules | Native | T L | Settings, "Project settings" (`/permissions`), per project and as defaults; those in Claude's files are shown, changing them: Tab |
 | MCP servers | Native | T L | on or off per project and as defaults, how each is doing, reconnect (`servers.rs`); adding, removing, sign-in: Tab |
 | Plugins, hooks, memory, settings | Tab | - | hooks of the owner run in our sessions too |
-| Review of all changes (`/diff`) | Native | T | since the last commit, from git; a click on a line writes about it. Changes per turn: missing |
+| Review of all changes (`/diff`) | Native | T | since the last commit, from Git or Mercurial; a click on a line writes about it. Changes per turn: missing |
 | Copy an answer | Native | T | a button beside each reply |
 | Export | Tab | - | |
 | Voice | Native | T | microphone button; the dictation of Windows (`claude-media/src/voice.rs`), not Claude's own. Real speech: by hand, open |
@@ -60,7 +60,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | `--worktree` | Native | T | in the same place; made once and opened as a project tab. Removing one: `git worktree remove` |
 | Suggested next message | Native | T L | in the empty message field, Tab or Right takes it; a small request after each turn; off for all projects in the settings of the app |
 | Questions from MCP servers (elicitation) | Native | T L | forms and web pages (`form.rs`); a keeper from before v0.32 still refuses them |
-| To-do list | Not wanted (owner, 2026-12-23) | - | 2.1.357 does not give Claude those tools (`TaskCreate`...) unless `CLAUDE_CODE_ENABLE_TODO_TOOLS`/`_TASKS` is set |
+| To-do list | Not wanted (owner, 2026-12-23) | - | 2.1.357 does not give Claude those tools (`TaskCreate`...) unless `CLAUDE_CODE_ENABLE_TODO_TOOLS`/`_TASKS` is set. What is open in the project is another list: `docs/TODO-LIST.md` |
 | Updates | Native | T L | checked before use |
 
 ## Gaps found on 2026-12-23 (second look, 2.1.357; from our code, `--help` and the changelog, not tried live)

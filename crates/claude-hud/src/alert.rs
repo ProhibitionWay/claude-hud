@@ -5,7 +5,7 @@ use crate::{
     settings,
     settings::Store,
     theme,
-    turns::{self, Row},
+    turns::{self, Row, Seen, Word},
 };
 use claude_link::place::{self, Area, Handle};
 use eframe::egui::{
@@ -163,6 +163,8 @@ struct Notice {
     screen: Option<Area>,
     window: Option<Handle>,
     hold: u8,
+    /// Asks whether the owner is still there, before Claude closes it.
+    still: bool,
 }
 
 pub struct Alert {
@@ -172,8 +174,10 @@ pub struct Alert {
     notice: Option<Notice>,
     looked: Option<Instant>,
     looks: bool,
-    tx: Sender<Vec<Row>>,
-    rx: Receiver<Vec<Row>>,
+    tx: Sender<Seen>,
+    rx: Receiver<Seen>,
+    /// What conversations are still to be told, and since when.
+    pub words: Vec<(Word, Instant)>,
     /// Tried in the settings: the main window flashes too.
     tried: bool,
     #[cfg(test)]
@@ -191,6 +195,7 @@ impl Alert {
             looks: false,
             tx,
             rx,
+            words: Vec::new(),
             tried: false,
             #[cfg(test)]
             sounds: 0,
@@ -200,26 +205,32 @@ impl Alert {
     /// Also while the window is hidden. Returns the projects whose window is to flash; an empty name is the main window.
     pub fn tick(&mut self, ctx: &Context, store: &Store) -> Vec<String> {
         let mut flash = Vec::new();
-        while let Ok(rows) = self.rx.try_recv() {
+        while let Ok(seen) = self.rx.try_recv() {
             self.looks = false;
+            for w in seen.words {
+                // That the owner is back replaces that they went, if that did not get through.
+                self.words.retain(|old| old.0.project != w.project);
+                self.words.push((w, Instant::now()));
+            }
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-            flash.extend(self.told(&rows, now));
+            flash.extend(self.told(&seen.plays, now));
+            self.ask_still(&seen.plays, &seen.still, now);
         }
         if std::mem::take(&mut self.tried) {
             flash.push(String::new());
         }
-        if self.wishes.any() && store.0.is_some() {
+        if store.0.is_some() {
             if !self.looks && self.looked.is_none_or(|at| at.elapsed() >= EVERY) {
                 (self.looks, self.looked) = (true, Some(Instant::now()));
-                let (tx, ctx, store) = (self.tx.clone(), ctx.clone(), store.clone());
+                let (tx, ctx, store, signs) = (self.tx.clone(), ctx.clone(), store.clone(), self.wishes.any());
                 thread::spawn(move || {
-                    let _ = tx.send(turns::plays(&store));
+                    let _ = tx.send(turns::seen(&store, signs));
                     ctx.request_repaint();
                 });
             }
             ctx.request_repaint_after(EVERY);
         }
-        let over = |n: &Notice| !self.wishes.stay && n.since.elapsed() >= SHORT;
+        let over = |n: &Notice| !self.wishes.stay && !n.still && n.since.elapsed() >= SHORT;
         if self.notice.as_ref().is_some_and(over) {
             self.notice = None;
         }
@@ -265,13 +276,33 @@ impl Alert {
         projects
     }
 
+    /// Asks whether somebody is there. `still`: the projects whose Play-Test is closed soon. The question goes when it is answered or over.
+    fn ask_still(&mut self, rows: &[Row], still: &[String], now: u64) {
+        let asks = self.notice.as_ref().is_some_and(|n| n.still);
+        if still.is_empty() && asks {
+            self.notice = None;
+        }
+        let rows = rows.iter().filter(|r| still.contains(&r.project));
+        let test =
+            |r: &Row| Test { project: r.project.clone(), name: r.name.clone(), what: r.what.clone(), seen: Some(now) };
+        let tests: Vec<Test> = rows.map(test).collect();
+        if !asks && !tests.is_empty() {
+            self.notice = None;
+            self.give(tests);
+            if let Some(n) = &mut self.notice {
+                n.still = true;
+            }
+        }
+    }
+
     fn give(&mut self, new: Vec<Test>) {
         if self.wishes.notice {
             let mut tests = self.notice.take().map(|n| n.tests).unwrap_or_default();
             tests.retain(|t| t.seen.is_some() && !new.iter().any(|n| n.project == t.project));
             tests.extend(new);
             let since = Instant::now();
-            self.notice = Some(Notice { tests, since, screen: place::screen_in_use(), window: None, hold: FRAMES });
+            self.notice =
+                Some(Notice { tests, since, screen: place::screen_in_use(), window: None, hold: FRAMES, still: false });
         }
         if self.wishes.sound {
             #[cfg(test)]
@@ -300,7 +331,7 @@ impl Alert {
             .with_visible(notice.window.is_some() || ctx.embed_viewports());
         let id = ViewportId::from_hash_of(TITLE);
         let closed = ctx.show_viewport_immediate(id, builder, |ui, _| {
-            let closed = body(ui, &notice.tests, notice.since.elapsed());
+            let closed = body(ui, &notice.tests, notice.since.elapsed(), notice.still);
             closed || ui.input(|i| i.viewport().close_requested())
         });
         if notice.hold > 0 && !ctx.embed_viewports() {
@@ -358,7 +389,7 @@ impl Alert {
 }
 
 /// What stands in the notice. True: it was clicked.
-fn body(ui: &mut Ui, tests: &[Test], since: Duration) -> bool {
+fn body(ui: &mut Ui, tests: &[Test], since: Duration, still: bool) -> bool {
     let all = ui.ctx().viewport_rect();
     let all = if ui.ctx().embed_viewports() { ui.available_rect_before_wrap() } else { all };
     let anywhere = ui.interact(all, ui.scope_id().with("notice"), Sense::click());
@@ -371,16 +402,21 @@ fn body(ui: &mut Ui, tests: &[Test], since: Duration) -> bool {
     }
     let inside = egui::UiBuilder::new().max_rect(all.shrink2(egui::vec2(26.0, 20.0)));
     let clicked = ui.scope_builder(inside.layout(Layout::top_down(Align::Min)), |ui| {
-        ui.label(RichText::new("PLAY-TEST STARTING").size(20.0).strong().color(theme::accent()));
+        let title = if still { "STILL THERE?" } else { "PLAY-TEST STARTING" };
+        ui.label(RichText::new(title).size(20.0).strong().color(theme::accent()));
         let names: Vec<&str> = tests.iter().map(|t| t.name.as_str()).collect();
         let name = RichText::new(names.join(", ")).size(38.0).strong().color(theme::strong());
         ui.add(egui::Label::new(name).truncate().selectable(false));
         let what: Vec<&str> = tests.iter().map(|t| t.what.as_str()).filter(|w| !w.is_empty()).collect();
-        let text = format!("Claude opens it for you to try: {}", what.join(", "));
+        let text = if still {
+            "Move the mouse, or Claude closes this Play-Test in a minute".to_owned()
+        } else {
+            format!("Claude opens it for you to try: {}", what.join(", "))
+        };
         ui.add(egui::Label::new(RichText::new(text).color(theme::dim())).truncate().selectable(false));
         let size = egui::vec2(120.0, 36.0);
         let at = egui::Rect::from_min_size(ui.max_rect().max - size, size);
-        ui.put(at, egui::Button::new(RichText::new("Got it").size(18.0))).clicked()
+        ui.put(at, egui::Button::new(RichText::new(if still { "I'm here" } else { "Got it" }).size(18.0))).clicked()
     });
     clicked.inner || anywhere.clicked()
 }
@@ -419,6 +455,22 @@ mod tests {
         a.told(&[row("b", 1201)], 1204 + GONE);
         assert_eq!(names(&a), ["B"]);
         a.told(&[], 1204 + 3 * GONE);
+        assert!(a.notice.is_none());
+    }
+
+    #[test]
+    fn it_asks_whether_somebody_is_there_and_stops_when_they_are() {
+        let mut a = Alert::new(Wishes { stay: false, ..Wishes::default() });
+        let rows = [row("a", 100)];
+        a.told(&rows, 101);
+        a.ask_still(&rows, &[], 105);
+        assert!(!a.notice.as_ref().unwrap().still, "the sign for the start stays");
+        for now in [640, 645] {
+            a.ask_still(&rows, &["a".into()], now);
+            assert!(a.notice.as_ref().unwrap().still);
+        }
+        assert_eq!(a.sounds, 2, "one for the start, one for this");
+        a.ask_still(&rows, &[], 650);
         assert!(a.notice.is_none());
     }
 

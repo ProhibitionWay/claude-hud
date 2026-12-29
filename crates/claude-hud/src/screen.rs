@@ -115,7 +115,7 @@ const GLOBAL: [Card; 12] = [
         One::Select,
         "READING AND SELECTING",
         "Hold the conversation still while you select text Copy selected text by itself clipboard \
-         Show marks for your messages beside the conversation strip Show the project's TODO list in the side panel reminders",
+         Show marks for your messages beside the conversation strip Show the project's TODO list in the side panel reminders Haiku cost tokens",
     ),
     card(Group::Chats, One::Memory, "MEMORY", "Keep in memory of each conversation Messages Pictures compaction older"),
     card(
@@ -123,6 +123,7 @@ const GLOBAL: [Card; 12] = [
         One::Updates,
         "NEW VERSIONS OF THE APP",
         "Look for new versions of the app Check now Get new versions of the app by itself GitHub release \
+         Let Claude check each new version, and build it on this PC safe source \
          Restart by itself when a new version of the app is there",
     ),
     card(Group::Secure, One::Secure, "SECURE CHAT", "Show Secure Chat at the top requests friend person"),
@@ -130,8 +131,8 @@ const GLOBAL: [Card; 12] = [
         Group::Queue,
         One::Queue,
         "LIVE QUEUE",
-        "Show Live Queue Show when empty Times Tests at the same time Play-Tests go first Normal builds take a turn Packaged builds take a turn Packaged builds are Resource Heavy Work while waiting \
-         Longest turn Longest test Priority Resource Heavy taking turns",
+        "Show Live Queue Show when empty Times Queue order place in line longest wait least hardware time Tests at the same time Play-Tests go first Normal builds take a turn Packaged builds take a turn Packaged builds are Resource Heavy Work while waiting \
+         Longest turn Longest test Close a Play-Test without you away Priority Resource Heavy taking turns",
     ),
 ];
 

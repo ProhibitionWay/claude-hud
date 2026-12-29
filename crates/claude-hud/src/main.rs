@@ -29,6 +29,7 @@ mod parked;
 mod plain;
 mod queue;
 mod release;
+mod review;
 mod rewind;
 mod rules;
 mod screen;
@@ -206,6 +207,9 @@ fn main() -> eframe::Result {
     start.remote = start.shot.is_none();
     // Without a keeper the conversations would end with the window.
     start.own = own.clone().filter(|_| start.host.is_some());
+    if let Some(own) = own.clone().filter(|_| start.shot.is_none()) {
+        release::clean_up(own);
+    }
     let (next, host, to_icon) = (start.next.clone(), start.host.clone(), same.clone());
     let hosts: Vec<_> = start.host.iter().chain(&start.admin).cloned().collect();
     let host_here = host.clone();
@@ -269,6 +273,8 @@ fn main() -> eframe::Result {
             start.no_copy = text("copy_selected") == "false";
             start.no_marks = text("marks") == "false";
             start.no_todos = text("todos") == "false";
+            // Not for a picture or the demo.
+            start.makes_todos = start.shot.is_none() && !start.demo;
             view::set_volume(text("volume").parse().ok().filter(|v: &f32| v.is_finite()).unwrap_or(1.0));
             let many = |key: &'static str, first: usize| text(key).parse().unwrap_or(first);
             let first = Keep::default();

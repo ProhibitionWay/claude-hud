@@ -9,6 +9,7 @@ use crate::{
     intro,
     live::{self, Live},
     release::{self, Getting, News, Release},
+    review,
     screen::{self, One},
     secure::{Place, Secure, Task},
     servers::{Ask, Server},
@@ -761,7 +762,8 @@ impl Window {
         let version = format!("v{}", claude_link::dotted(new.version));
         let (text, color, about) = match &self.releases.getting {
             Getting::Failed(which, why) if *which == new.version => {
-                (format!("{version} did not work"), theme::bad(), format!("The app is as it was. {why}"))
+                let what = if why.starts_with(review::STOPPED) { "was stopped" } else { "did not work" };
+                (format!("{version} {what}"), theme::bad(), format!("The app is as it was. {why}"))
             }
             Getting::No | Getting::Failed(..) => {
                 let about = match (&self.releases.source, self.base.self_update) {
@@ -776,7 +778,13 @@ impl Window {
             }
             Getting::Busy => {
                 let about = "It is on its way, which can take some minutes. Go on meanwhile: the app restarts by itself after it";
-                ui.label(RichText::new(format!("Getting {version} …")).color(theme::good())).on_hover_text(about);
+                let what = match self.releases.step.load(std::sync::atomic::Ordering::Relaxed) {
+                    review::READING => "Claude checks",
+                    review::BUILDING => "Building",
+                    _ => "Getting",
+                };
+                ui.label(RichText::new(format!("{what} {version} …")).color(theme::good())).on_hover_text(about);
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
                 return;
             }
             // From here on it is as with every new exe: "Restart" beside this, or by itself.
@@ -791,7 +799,11 @@ impl Window {
         let r = ui.menu_button(RichText::new(text).color(color), |ui| {
             // Who builds it from the source was only irritated by it (OmicronVega, 2026-12-25).
             if self.releases.can_get() && self.releases.source.is_none() {
-                let about = "Gets it from GitHub, then the app restarts. Claude goes on meanwhile";
+                let about = if self.releases.build {
+                    "Claude reads what has changed and this PC builds it, then the app restarts. Claude goes on meanwhile"
+                } else {
+                    "Gets it from GitHub, then the app restarts. Claude goes on meanwhile"
+                };
                 get = ui.button("Get it now!").on_hover_text(about).clicked();
             }
             if let Some(page) = &new.page
@@ -811,7 +823,7 @@ impl Window {
     }
 
     fn get_release(&mut self, version: release::Version) {
-        let Some(work) = self.releases.get(version) else { return };
+        let Some(work) = self.releases.get(version, &self.base.exe) else { return };
         let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
         thread::spawn(move || {
             let _ = tx.send(Msg::Got(version, work()));
@@ -1266,6 +1278,20 @@ impl Window {
             let flash = ViewportCommand::RequestUserAttention(egui::UserAttentionType::Critical);
             self.ctx.send_viewport_cmd_to(id, flash);
         }
+        // One that can't be told now, as while its usage limit is reached, may be able to a little later.
+        const TRIES: Duration = Duration::from_secs(600);
+        let words = std::mem::take(&mut self.alert.words);
+        let left = words.into_iter().filter(|(w, since)| !self.tell_word(w) && since.elapsed() < TRIES).collect();
+        self.alert.words = left;
+    }
+
+    /// Tells the conversation that opened a Play-Test, or the one on screen in its project. False: not now.
+    pub fn tell_word(&mut self, w: &turns::Word) -> bool {
+        let all = self.pane.open.iter_mut().chain(self.others.iter_mut().flat_map(|p| p.open.iter_mut()));
+        let mut apps: Vec<&mut App> =
+            all.filter(|p| plain(&p.cwd) == w.project).filter_map(|p| p.app.as_mut()).collect();
+        let at = apps.iter().position(|a| a.has(&w.session)).unwrap_or(0);
+        apps.get_mut(at).is_some_and(|a| a.tell_by_itself(&w.session, &w.text))
     }
 
     fn wake_timed_here(&mut self) {
@@ -1708,6 +1734,7 @@ impl Window {
                 // Without a network what was known stays.
                 Msg::Got(version, done) => {
                     self.releases.at_once &= done.is_ok();
+                    self.releases.look_back();
                     self.releases.getting = done.map_or_else(|e| Getting::Failed(version, e), |()| Getting::Done);
                 }
                 Msg::Released(now) => {
@@ -2634,9 +2661,11 @@ impl Window {
                 let text = "A slim strip at the right edge, one mark for each message of yours. The mouse over a mark shows the \
                             message, a click goes there.";
                 switch_off(ui, &mut self.shared.no_marks, "Show marks for your messages beside the conversation", text);
-                let text = "Under the project's name: the open items of its TODO files as short titles, in groups. The app reads the \
-                            files itself, without Claude and without tokens.";
+                let text = "Under the project's name: what is open in it, in groups. A small Claude (Haiku) makes the list when a \
+                            conversation starts fresh, and is told the changes after a compaction. It uses tokens only then, and \
+                            only for the project on screen. Off: no list and no tokens.";
                 switch_off(ui, &mut self.shared.no_todos, "Show the project's TODO list in the side panel", text);
+                todo_costs(ui, &self.base.store);
             }
             One::Memory => {
                 ui.label("Keep in memory of each conversation");
@@ -2649,14 +2678,34 @@ impl Window {
             One::Updates => {
                 done.check |= look_for_news(ui, &self.releases);
                 explain(ui, "The app asks GitHub itself, so that costs no tokens. What it finds is shown at the top.");
-                let text = if self.releases.source.is_none() {
-                    "From the Releases page on GitHub, checked against its checksum. Off: a new version is only shown at the top, with \
-                     a button to get it."
+                let text = if self.releases.build {
+                    "Only after Claude has checked it, see below. Off: a new version is only shown at the top."
+                } else if self.releases.source.is_none() {
+                    "From GitHub, checked against its checksum. Off: a new version is only shown at the top, with a button to get it."
                 } else {
-                    "From the Releases page on GitHub, checked against its checksum, and only if all of your source is in it: what you \
+                    "From GitHub, checked against its checksum, and only if all of your source is in it: what you \
                      changed is never replaced. Off: a new version is only shown at the top."
                 };
                 switch(ui, &mut self.base.self_update, "Get new versions of the app by itself", text);
+                let text = "Before a new version is installed, a Claude without tools, files or internet reads all that has changed in its \
+                            code. If it finds nothing harmful, this PC builds the app from exactly that code, and the exe on GitHub is \
+                            not used. It needs git and Rust, some minutes and about 2 GB, and uses tokens for each new version. Claude \
+                            can miss something.";
+                if switch(
+                    ui,
+                    &mut self.releases.build,
+                    "Let Claude check each new version, and build it on this PC",
+                    text,
+                )
+                .changed()
+                {
+                    self.releases.choose_build();
+                }
+                if self.releases.build
+                    && let Some(last) = &self.releases.last
+                {
+                    ui.label(RichText::new(last).small().color(theme::dim()));
+                }
                 let text = if self.base.renew {
                     "At a quiet moment, never over a full-screen program. Claude goes on meanwhile, and your tabs and text come back."
                 } else {
@@ -3399,6 +3448,31 @@ pub fn make(name: &str, place: &str) -> Result<PathBuf, String> {
 /// One way to write a folder.
 pub fn plain(p: &Path) -> String {
     p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase()
+}
+
+/// What the TODO lists of the projects have cost so far.
+fn todo_costs(ui: &mut Ui, store: &settings::Store) {
+    let id = egui::Id::unique("todo costs");
+    let now = ui.input(|i| i.time);
+    let read = ui.data(|d| d.get_temp::<(f64, Arc<Vec<crate::todos::Spent>>)>(id));
+    let all = read.filter(|r| now - r.0 < 5.0).map(|r| r.1).unwrap_or_else(|| {
+        let all = Arc::new(crate::todos::spent(store));
+        ui.data_mut(|d| d.insert_temp(id, (now, all.clone())));
+        all
+    });
+    if all.is_empty() {
+        return;
+    }
+    let small = |text: String| RichText::new(text).small().color(theme::dim());
+    ui.label(small("What the lists have cost so far, at API prices:".into()));
+    egui::Grid::new("todo costs").num_columns(3).spacing([16.0, 2.0]).show(ui, |ui| {
+        for one in all.iter() {
+            ui.label(small(one.name.clone()));
+            ui.label(small(one.money()));
+            ui.label(small(one.told()));
+            ui.end_row();
+        }
+    });
 }
 
 /// The same folder, however it is written.

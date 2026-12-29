@@ -1,5 +1,70 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-28: "Changes" also reads Mercurial projects (v0.83.0)
+
+Asked for by OmicronVega. The button "Changes" (Ctrl+D, `/diff`) knew only Git. Now it takes the nearest repository around the project's folder and asks `hg` if that is one of Mercurial; the view is the
+same, and Git projects are read as before. If a folder is both, Git counts. Only `hg diff` and `hg status` are used. No new package, no tokens. Code: `changes::mercurial`, `claude_link::ansi` (Mercurial
+writes file names in the old encoding of Windows).
+
+## 2026-12-28: "Tidy" and "Do" check the code first (v0.82.2)
+
+Asked for by OmicronVega. Both already asked for research in the code, but loosely. Now the first step is to check in today's code whether the TODO is out of date; the TODO's own text, notes and commit
+messages are no proof. Claude says what it found and names the place (`todos::RESEARCH`). Only the text of the two messages has changed. Not measured: whether a click now costs more tokens.
+
+## 2026-12-28: "Resolve" is called "Do" (v0.82.1)
+
+Asked for by OmicronVega. In the TODO list "Resolve" is now called "Do". Groups have the same two buttons as items, "Tidy" and "Do", in place of "Tidy" and "Resolve Group". They do the same as before.
+
+## 2026-12-28: "Tidy" beside "Resolve" in the TODO list (v0.82.0)
+
+Asked for by OmicronVega. A click has the Claude of the open tab check the item, or the whole group: no longer needed, and that is proven, it is removed; still needed, it is updated with what Claude found;
+unclear, it stays with a note. No work is started, nothing is asked, and only the TODO file changes. "Resolve" is as before. Tokens only for what is clicked. More: `docs/TODO-LIST.md`.
+
+## 2026-12-28: old exes are deleted after an update (v0.81.1)
+
+Each update left the exe before it beside the app (`claude-hud.old.exe`, `claude-hud.old-<number>.exe`), about 30 MB each; here 26 had piled up. The new version deletes them shortly after it starts
+(`release::clean_up`, `docs/RESTART.md`), also those of earlier updates. Only files with exactly these names, in the folder of the app. Nothing to choose.
+
+## 2026-12-28: who is next in the Live Queue can go by time (v0.81.0)
+
+Asked for by OmicronVega. Settings, LIVE QUEUE, "Queue order": "Place in line" as before, "Longest wait first (past 3 hours)", or "Least hardware time first (past 3 hours)". **At first it is
+"Place in line", so nothing changes unless your owner chooses another one.** Priorities, and Play-Tests if they go first, still come before it. The list can show both times (Settings, LIVE QUEUE, "Times").
+They are noted from this version on, so the new orders are right after 3 hours. No tokens, no new package. How it works: `docs/CHECKS.md`, "Queue order".
+
+## 2026-12-28: automatic tests no longer show as Play-Tests (v0.80.1)
+
+A batch file that starts a named program behind another command (`python ask.py && Game.exe`) was not seen as a test: it took no turn, and its game stood in the list as a Play-Test, with the sign for
+one (`turns::script_holds`). Now each command of a line counts. If a start is still not recognised, the program counts as what its project had waited for (`turns::turn_for`). Nothing to choose.
+
+## 2026-12-28: Haiku writes the TODO list, and a Play-Test without the owner ends (v0.80.0)
+
+Asked for by OmicronVega, who agreed on the tokens with your owner. The list in the side panel was read from files with certain names, and shortened by rules. Now a small Claude (Haiku) finds the files in
+which a project keeps its open work, whatever they are called, and writes the list; after a compaction it is told only what has changed. How it works and what it costs: `docs/TODO-LIST.md`.
+
+**This uses tokens by itself:** once for each project when a conversation starts fresh (0.5 to 6 cents at API prices), then less than half a cent for an update, and nothing if nothing has changed. The cost
+stands under the mouse at "by Haiku" below the list and in Settings, Conversations; the switch there ends list and tokens. No new package.
+
+**"Resolve" is shorter, and there is "Resolve Group"** in each open group with two items or more: one message for all of them, worked on up to 8 at a time with one round of questions for each part. Both
+messages ask for the same research as before, but to search first, read what matters and start no helper agents (`todos::resolve`, `todos::resolve_group`).
+
+**Also: the skills advice** ("Ask Claude which to keep on") never says "Turn off" for a skill that lies in the project itself, or that was already used in it. The app looks both up in the project's
+`.claude` folder and in Claude's saved conversations, only reading and without tokens. In 25 tries with five projects Haiku alone had advised against 2 of 13 skills that had been used.
+
+**Also: a Play-Test without the owner is closed and waits** (Settings, LIVE QUEUE, "Close a Play-Test without you"). **Never at first, so nothing changes unless your owner sets the minutes.** After so many
+without mouse or keyboard, Claude is told to close the game it opened, stop and wait, and is told again when the owner is back: two short messages of tokens. How it works: `docs/CHECKS.md`, "One test at a time".
+
+## 2026-12-27: Claude can check each new version, and a result from a project never leaves unread (v0.79.0)
+
+Asked for by OmicronVega, so that neither side has to trust a release blindly. No new package.
+
+**1. Updates.** Settings, Updates: "Let Claude check each new version, and build it on this PC". **Off at first, so nothing changes and no tokens are used unless your owner ticks it.** With it a locked Claude
+reads all that has changed since the version that runs, and only after its yes the PC builds the app from exactly that code. The uploaded exe is not used then: its checksum only says that it is the one
+on GitHub, not what is in it. It needs git and Rust, about 2 GB, and here took 100 seconds the first time. How it works, and what it never installs: `docs/RESTART.md`. We suggest that you switch it on too: then both
+sides check what the other one publishes. Please try to get something harmful past it.
+
+**2. Secure Chat.** "Send the result back by itself" now counts only for requests that run in the folder "Secure Chat". Where Claude could read a project the result waits until its owner has read it.
+**This takes a part of that feature away**; if you need it, write to us. Where requests may run has not changed.
+
 ## 2026-12-27: files of open issues stand in the TODO list too (v0.78.0)
 
 The TODO list in the side panel (v0.74.0) found only files with "TODO" in the name or in a folder `TODOs`. Now it also takes `OpenIssues.md`, `open-issues.md` and `open_issues.md`, as `.md` or

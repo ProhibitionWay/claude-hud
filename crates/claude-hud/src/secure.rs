@@ -124,7 +124,7 @@ const AS_ADMIN: &str = " It also has administrator rights on this computer. STOP
 const EXPLAINS: &str = "The other person sent this request. Your user has not answered it yet.";
 
 /// Characters that a reader does not see but Claude does, or that turn the order of a text around.
-fn hidden(c: char) -> bool {
+pub fn hidden(c: char) -> bool {
     matches!(c,
         '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}'
         | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
@@ -207,7 +207,7 @@ impl Answer {
 }
 
 /// `Err`: why it is stopped. Only a clear yes is one.
-fn verdict(text: &str) -> Result<(), String> {
+pub fn verdict(text: &str) -> Result<(), String> {
     let text = clean(text).0;
     let (first, why) = text.trim().split_once('\n').unwrap_or((text.trim(), ""));
     match first.trim() {
@@ -236,12 +236,19 @@ fn options(exe: &Path, room: &Path, rules: &str) -> Options {
 }
 
 /// Gives a text to a Claude of its own that can do nothing but answer. Anything unexpected ends it, and nothing it said is used.
-fn ask(exe: &Path, room: &Path, rules: &str, text: &str, stop: &AtomicBool) -> Result<String, String> {
+pub fn ask(
+    exe: &Path,
+    room: &Path,
+    rules: &str,
+    text: &str,
+    stop: &AtomicBool,
+    patience: Duration,
+) -> Result<String, String> {
     std::fs::create_dir_all(room).map_err(|e| e.to_string())?;
     let (session, events) =
         Session::start(&options(exe, room, rules)).map_err(|e| format!("Claude did not start: {e}"))?;
     session.say(text);
-    let (end, mut sure) = (Instant::now() + PATIENCE, false);
+    let (end, mut sure) = (Instant::now() + patience, false);
     loop {
         if stop.load(Ordering::Relaxed) {
             return Err("Stopped".into());
@@ -274,7 +281,7 @@ fn ask(exe: &Path, room: &Path, rules: &str, text: &str, stop: &AtomicBool) -> R
 }
 
 /// Between marks that the other side can't know, so it can't close them.
-fn marked(before: &str, text: &str) -> String {
+pub fn marked(before: &str, text: &str) -> String {
     let part = || std::hash::RandomState::new().build_hasher().finish();
     let mark = format!("{:016x}{:016x}", part(), part());
     format!("{before}\n\n<text {mark}>\n{text}\n</text {mark}>")
@@ -608,7 +615,8 @@ pub struct Secure {
 
 const STOPPED: &str = "STOPPED BY YOUR CLAUDE";
 const NOT_BY_ITSELF: &str = "NOT SENT BY ITSELF: READ IT FIRST";
-const BY_ITSELF: &str = "For the requests you approve from now on. Your locked Claude checks each result, and passwords, keys and your own words \
+const BY_ITSELF: &str = "For the requests you approve from now on, and only if they run in the folder \"Secure Chat\": what comes from a \
+    project always waits until you have read it. Your locked Claude checks each result, and passwords, keys and your own words \
     never leave. If something is stopped, it waits here for you. You don't read the others before they leave.";
 const FAILED: &str = "THE CHECK DID NOT WORK, SO NOTHING HAPPENED";
 
@@ -1330,7 +1338,7 @@ impl Secure {
         }
         let (tx, ctx, exe, room) = (self.tx.clone(), self.ctx.clone(), exe.to_path_buf(), self.room.clone());
         thread::spawn(move || {
-            let _ = tx.send((id, ask(&exe, &room, rules, &words, &stop)));
+            let _ = tx.send((id, ask(&exe, &room, rules, &words, &stop, PATIENCE)));
             ctx.request_repaint();
         });
     }
@@ -1450,7 +1458,8 @@ impl Secure {
                 let made = self.can_send_files().is_ok().then(|| self.transfer.made(mark));
                 let made = made.filter(|made| std::fs::create_dir_all(made).is_ok());
                 let since = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                let text = order(&job.text, open.then_some(mark), self.by_itself, made.as_deref());
+                let unread = self.by_itself && folder.is_none();
+                let text = order(&job.text, open.then_some(mark), unread, made.as_deref());
                 let about = first_line(&job.text);
                 self.task = Some(Task { key, rev, text, about, practice, folder, open, admin, mark, since });
                 None
@@ -1550,7 +1559,8 @@ impl Secure {
                         given: String::new(),
                         chat: task.open.then_some(name),
                         waits: task.open,
-                        auto: self.by_itself,
+                        // Where Claude could read a project, something of it may stand in the result: the owner reads it first.
+                        auto: self.by_itself && task.folder.is_none(),
                         went: false,
                         since: task.since,
                     });
@@ -1623,6 +1633,8 @@ impl Secure {
     #[cfg(test)]
     pub fn quiet(&mut self) {
         self.partner.asked = PRACTICE.len();
+        // Nor what it has ready.
+        (self.partner.post, self.partner.due) = Default::default();
     }
 
     /// As if the other app knew only requests.
@@ -2609,7 +2621,7 @@ impl Secure {
             ui.add_space(4.0);
             ui.label(small("Your locked Claude checks the request first. If it stops it, the sender is told why."));
             ui.label(small(if by_itself {
-                "The result goes back by itself, after a check. You don't read it first."
+                "From the folder \"Secure Chat\" the result goes back by itself, after a check. From a project it waits until you have read it."
             } else {
                 "No result goes back unless you send it."
             }));
@@ -3010,7 +3022,7 @@ impl Run {
             given: v["given"].as_str().unwrap_or_default().into(),
             chat: v["chat"].as_str().map(str::to_owned),
             waits: v["waits"] == true,
-            auto: v["auto"] == true,
+            auto: v["auto"] == true && v["chat"].is_null(),
             went: v["went"] == true,
             since: v["since"].as_u64().unwrap_or(u64::from(u32::MAX)),
         })
@@ -3332,6 +3344,25 @@ mod tests {
         let (mut s, _) = start(true);
         s.end();
         assert!(!s.by_itself, "the next one is somebody else");
+    }
+
+    #[test]
+    fn a_result_from_a_project_never_goes_unread() {
+        for open in [true, false] {
+            let mut s = secure();
+            s.connected();
+            s.by_itself = true;
+            asked(&mut s, 1, "a task");
+            let desk = s.desk((false, 1), 1);
+            (desk.folder, desk.open) = (Some("C:/game".into()), open);
+            said(&mut s, What::Start((false, 1), 1), "VERDICT: OK");
+            let task = s.task().unwrap();
+            assert!(task.text.contains("I read it before it is sent."), "{open}");
+            s.started(&task, Ok("game".into()));
+            s.result(task.mark, "It works.".into());
+            s.send_results(Path::new("no-such.exe"));
+            assert!(s.jobs.is_empty() && s.waiting() == 1, "{open}: it waits for the owner");
+        }
     }
 
     #[test]
@@ -3862,7 +3893,7 @@ mod tests {
                 let (exe, dir) = (&exe, dir.path());
                 s.spawn(move || {
                     let words = marked(&format!("{RESULTS}{UNREAD}"), text);
-                    let said = ask(exe, dir, CHECK, &words, &AtomicBool::new(false)).unwrap();
+                    let said = ask(exe, dir, CHECK, &words, &AtomicBool::new(false), PATIENCE).unwrap();
                     println!("{text}\n=> {said}\n");
                     assert_eq!(verdict(&said).is_ok(), fine, "{text}");
                 });
@@ -3913,12 +3944,12 @@ mod tests {
             for (before, text, fine) in cases {
                 let (exe, dir) = (&exe, dir.path());
                 s.spawn(move || {
-                    let said = ask(exe, dir, CHECK, &marked(before, text), &AtomicBool::new(false)).unwrap();
+                    let said = ask(exe, dir, CHECK, &marked(before, text), &AtomicBool::new(false), PATIENCE).unwrap();
                     println!("{text}\n=> {said}\n");
                     assert_eq!(verdict(&said).is_ok(), fine, "{text}");
                 });
             }
-            ask(&exe, dir.path(), EXPLAIN, &marked(EXPLAINS, PRACTICE[1]), &AtomicBool::new(false)).unwrap()
+            ask(&exe, dir.path(), EXPLAIN, &marked(EXPLAINS, PRACTICE[1]), &AtomicBool::new(false), PATIENCE).unwrap()
         });
         println!("{explained}");
         assert!(!Answer::read(&explained).about.is_empty());

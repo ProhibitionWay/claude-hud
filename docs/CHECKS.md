@@ -20,7 +20,7 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
   `RunUAT`), cooking, compiling all Blueprints. Also inside scripts, which are read up to three deep. Project files are free.
 - **Other tools** are named in the settings, "Tests and builds": scripts, programs or the beginning of a command (`cargo build`,
   `run-tests.ps1`, `MyGame*`). With a minus before it: never counts. A program named in a project's own settings is that project's; one of a command that many have
-  (`cargo test`) only if its command names the project's folder or it runs in it (`folder_of`); if that can't be read, if that project started something in the 10 minutes before. A batch file that runs a named program counts too.
+  (`cargo test`) only if its command names the project's folder or it runs in it (`folder_of`); if that can't be read, if that project started something in the 10 minutes before. A batch file that runs a named program counts too, also behind another command (`python ask.py && Game.exe`).
 - **A game nobody named** (`turns::opened`): a program whose file lies in the folder of a project counts if it was started since that project got the turn by waiting for a
   test or a game (`opened` in `turns.json`, 5 minutes, longer while it is at work). Not shells, tools such as Python, what a project brings along (`.venv`, `node_modules`) and build scripts; a minus
   before its name leaves it out. Opened without a turn it is not noticed: to have it held back it must be named, as above.
@@ -47,6 +47,11 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - **The order** (`live.rs`, `queue.json`; Settings of the app, LIVE QUEUE): first come, first served, unless a project has a priority or Play-Tests
   go first. Waiting projects are moved with the arrows, by dragging or with a right click; that holds until the priorities are changed. A
   longest turn: after it, a project can't start its next task while others wait. Nothing that runs is stopped, except by the owner:
+- **Queue order** (LIVE QUEUE, `live::Order`, `order` in `queue.json`): "Place in line" at first. Or by time, for the past 3 hours: "Longest wait
+  first" (all waits of a project added up) or "Least hardware time first" (tests, Play-Tests and builds). A stopped one, Play-Tests that go first and priorities come before it; whoever asked
+  first decides between equals. One moved by hand, and one that had its longest turn, keeps its place (`stays`), until the order or a priority is changed.
+  The times are in `turns.json` under `spent`, noted at each look (`turns::spend`), in every order, so they are right 3 hours after the update. Sorted by `turns::line_up`. The list can show both ("Times"),
+  and the text under the mouse always does.
 - **Start now!** (right click on a waiting project; `turns::start_now`): ends the tests of the others at once, with all their programs and the script
   around them, up to but without their Claude (`claude_link::end`), and gives this project the turn. The stopped one is next, before everything else, and keeps that
   place until its Claude has noticed. That one is told with its next command, once in each conversation of the project (`turns::stopped`): stopped on
@@ -59,6 +64,12 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
 - **Longest test** (LIVE QUEUE, no limit at first; minutes, the same for all projects): Claude is told of it with a test it starts,
   every two hours at most, and when it has to wait. A test that usually takes longer is held back once, with the request to split it; the same
   command goes through after that. Nothing that runs is cut off. Not for Play-Tests and builds.
+- **Close a Play-Test without you** (LIVE QUEUE, never at first; minutes; `Live::away`, `turns::presence`, `turns::put_off`): asked for by OmicronVega, since a game left open holds up
+  all other projects. Nobody has touched the mouse or the keyboard for so long, and the Play-Test has been open for as long: the conversation that opened it is told to close it, put back what it
+  changed for it, stop and wait. The app ends nothing itself. A question it has open to the owner is closed. A minute before, a notice asks "Still there?" (if notices are on): Windows does not count a controller.
+  While nobody is there a Play-Test does not start, and one that waits keeps its place but holds up nobody. The same command a second time goes through as an Auto-Test: only Claude knows that a run needs nobody.
+  Once the owner is back the conversation is told so. Two short messages, nothing in between. A conversation that can't be reached (its tab closed, its usage limit used up for over 10 minutes)
+  leaves the game open. Refusing a start needs a conversation whose keeper is new; one outside the app waits with the usual command.
 - **Work while waiting** (LIVE QUEUE, off at first): Claude is told to take other open work until its turn: nothing another Claude has taken in the
   notes they share, nothing the waiting test is to check, and in small steps so that it does not miss the turn. With Auto-Run it is sent on once
   for each wait if it stops (`Auto::ended`, known by the description of the waiting command, `turns::MEANWHILE`).

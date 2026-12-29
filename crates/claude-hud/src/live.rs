@@ -14,11 +14,22 @@ pub enum Times {
     Finish,
     Start,
     Waited,
+    AllWaits,
+    Hardware,
     Off,
 }
 
 impl Times {
-    pub const ALL: [Times; 6] = [Times::Task, Times::Wait, Times::Finish, Times::Start, Times::Waited, Times::Off];
+    pub const ALL: [Times; 8] = [
+        Times::Task,
+        Times::Wait,
+        Times::Finish,
+        Times::Start,
+        Times::Waited,
+        Times::AllWaits,
+        Times::Hardware,
+        Times::Off,
+    ];
 
     /// Its key, what the settings call it, the title of the column, and what it means.
     pub fn told(self) -> (&'static str, &'static str, &'static str, &'static str) {
@@ -32,7 +43,46 @@ impl Times {
             Times::Finish => ("finish", "Time until it is done", "Est. done in", "Its wait and its task together"),
             Times::Start => ("start", "Time of day it starts", "Est. start", "When it is likely to be its turn"),
             Times::Waited => ("waited", "Waited so far", "Waited", "How long it has been in the queue. No estimate"),
+            Times::AllWaits => {
+                ("all_waits", "Waited in the past 3 hours", "Waited, 3 h", "All its waits of the past 3 hours together")
+            }
+            Times::Hardware => (
+                "hardware",
+                "Hardware time in the past 3 hours",
+                "Used, 3 h",
+                "How long it was at work in the past 3 hours: tests, Play-Tests and builds",
+            ),
             Times::Off => ("off", "None", "", "Only the order, and how long what runs has been running"),
+        }
+    }
+}
+
+/// Who comes first of those that are as important.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Order {
+    #[default]
+    Line,
+    Waited,
+    Held,
+}
+
+impl Order {
+    pub const ALL: [Order; 3] = [Order::Line, Order::Waited, Order::Held];
+
+    /// Its key, what the settings call it, and what it means.
+    pub fn told(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Order::Line => ("line", "Place in line", "First come, first served"),
+            Order::Waited => (
+                "waited",
+                "Longest wait first (past 3 hours)",
+                "All waits of a project in the past 3 hours are added up. The one that waited longest is next",
+            ),
+            Order::Held => (
+                "held",
+                "Least hardware time first (past 3 hours)",
+                "The project that was at work for the shortest time in the past 3 hours is next. Tests, Play-Tests and builds count",
+            ),
         }
     }
 }
@@ -43,6 +93,7 @@ pub struct Live {
     /// Shown also when nobody is there.
     pub empty: bool,
     pub times: Times,
+    pub order: Order,
     pub play_first: bool,
     /// Normal builds take a turn too. Else they wait for nobody, nobody waits for them, and they are not shown.
     pub builds: bool,
@@ -60,6 +111,10 @@ pub struct Live {
     pub longest: u64,
     /// How many minutes a test may take, as Claude is told. 0: no limit.
     pub test: u64,
+    /// After so many minutes without the mouse or the keyboard nobody is there to play. 0: that is not looked at.
+    pub away: u64,
+    /// Nobody is there now, by `away`. Not kept.
+    pub absent: bool,
     /// 1 comes before the others, -1 after them. By `window::plain`.
     pub ranks: BTreeMap<String, i64>,
 }
@@ -75,6 +130,7 @@ impl Live {
             hidden: v["hidden"] == true,
             empty: v["empty"] == true,
             times: Times::ALL.into_iter().find(|t| v["times"] == t.told().0).unwrap_or_default(),
+            order: Order::ALL.into_iter().find(|o| v["order"] == o.told().0).unwrap_or_default(),
             play_first: v["play_first"] == true,
             builds: v["free_builds"] == false,
             free_packages: v["free_packages"] == true,
@@ -84,14 +140,16 @@ impl Live {
             heavy: heavy.filter_map(|p| p.as_str().map(str::to_owned)).collect(),
             longest: v["longest"].as_u64().unwrap_or(0),
             test: v["test"].as_u64().unwrap_or(0),
+            away: v["away"].as_u64().unwrap_or(0),
+            absent: false,
             ranks: ranks.filter_map(|(p, r)| Some((p.clone(), r.as_i64()?))).collect(),
         }
     }
 
     pub fn written(&self) -> Value {
-        json!({"hidden": self.hidden, "empty": self.empty, "times": self.times.told().0, "play_first": self.play_first,
+        json!({"hidden": self.hidden, "empty": self.empty, "times": self.times.told().0, "order": self.order.told().0, "play_first": self.play_first,
             "free_builds": !self.builds, "free_packages": self.free_packages, "light_packages": self.light_packages, "work": self.work,
-            "same": self.same, "heavy": self.heavy, "longest": self.longest, "test": self.test, "ranks": self.ranks})
+            "same": self.same, "heavy": self.heavy, "longest": self.longest, "test": self.test, "away": self.away, "ranks": self.ranks})
     }
 
     pub fn give(&mut self, project: &str, rank: i64) {
@@ -103,6 +161,16 @@ impl Live {
 
     pub fn at_once(&self) -> usize {
         self.same.max(1) as usize
+    }
+
+    /// Whether nobody is there to play after so many seconds without the mouse or the keyboard.
+    pub fn gone(&self, untouched: u64) -> bool {
+        self.away > 0 && untouched >= self.away * 60
+    }
+
+    /// It needs the owner, who is not there: it does not start, and holds up nobody.
+    pub fn held(&self, kind: Kind) -> bool {
+        self.absent && kind == Kind::Play
     }
 
     /// Takes no turn.
@@ -135,7 +203,7 @@ impl Live {
 
     /// Whether the order may be another one with these.
     pub fn orders_as(&self, other: &Live) -> bool {
-        let order = |l: &Live| (l.play_first, l.builds, l.free_packages, l.ranks.clone());
+        let order = |l: &Live| (l.order, l.play_first, l.builds, l.free_packages, l.ranks.clone());
         order(self) == order(other)
     }
 }
@@ -164,6 +232,11 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
         choose(ui, "Times", "What the times beside the projects say", &mut live.times, &all, |t| t.told().0.to_owned());
     });
     grid(ui, "Taking turns", &mut |ui| {
+        let all = Order::ALL.map(|o| (o.told().0.to_owned(), o.told().1.to_owned(), o.told().2.to_owned()));
+        let about = "Who is next of those that wait. Priorities, and Play-Tests if they go first, come before this order. One that you move \
+                     by hand keeps its place. The times are noted only since version 0.81.0, so the two orders by time are right \
+                     once the app has run for 3 hours";
+        choose(ui, "Queue order", about, &mut live.order, &all, |o| o.told().0.to_owned());
         let name = |n: u64| if n == 1 { "1, one after the other".to_owned() } else { n.to_string() };
         let steps = [1, 2, 3, 4, 5, 6].map(|n| (n.to_string(), name(n), String::new()));
         let about = "So many projects may test or build at the same time. More at once need more memory, and slow each other down. A project that \
@@ -184,7 +257,12 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
         choose(ui, "Longest turn", about, &mut live.longest, &steps, |n| n.to_string());
         let about = "Claude is told that a test may take so many minutes, and to break longer ones into parts. One that usually takes longer \
                      is held back once, with that request. Nothing that runs is cut off. For Auto-Tests, not for Play-Tests or builds";
-        minutes(ui, "Longest test", about, &mut live.test);
+        minutes(ui, "Longest test", (about, "No limit"), &mut live.test);
+        let about = "If nobody has touched the mouse or the keyboard for so many minutes while a Play-Test runs, its Claude is told to close it, \
+                     stop and wait, and is told again when you are back. A minute before, a notice asks whether you are still there: a \
+                     controller does not count for Windows. Until you are back no Play-Test starts, and one that waits holds up nobody. \
+                     Costs the two short messages";
+        minutes(ui, "Close a Play-Test without you", (about, "Never"), &mut live.away);
     });
     grid(ui, "Builds", &mut |ui| {
         let about = "Off: a normal build for development (Compile) starts at once, also beside a test or another build, and is not in the \
@@ -238,20 +316,22 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
 }
 
 /// One line with a number to type or to drag.
-fn minutes(ui: &mut Ui, name: &str, about: &str, value: &mut u64) {
+/// `about`: the text under the mouse, and what stands there for 0.
+fn minutes(ui: &mut Ui, name: &str, (about, none): (&str, &'static str), value: &mut u64) {
     let label = ui.label(settings::name(ui, name)).on_hover_text(about);
     let number = egui::DragValue::new(value).range(0..=600).speed(0.2).update_while_editing(false);
-    let shown = number
-        .custom_formatter(|n, _| if n < 1.0 { "No limit".into() } else { format!("{n:.0} min") })
-        .custom_parser(|t| {
+    let shown =
+        number.custom_formatter(|n, _| if n < 1.0 { none.into() } else { format!("{n:.0} min") }).custom_parser(|t| {
             let digits: String = t.trim().chars().take_while(char::is_ascii_digit).collect();
             if digits.is_empty() {
-                t.trim().to_lowercase().starts_with("no").then_some(0.0)
+                t.trim().to_lowercase().starts_with(['n', 'N']).then_some(0.0)
             } else {
                 digits.parse().ok()
             }
         });
-    ui.add(shown).labelled_by(label.id).on_hover_text("Click to type the minutes, or drag. 0: no limit");
+    ui.add(shown)
+        .labelled_by(label.id)
+        .on_hover_text(format!("Click to type the minutes, or drag. 0: {}", none.to_lowercase()));
     ui.end_row();
 }
 
@@ -312,6 +392,12 @@ impl Known for Times {
     }
 }
 
+impl Known for Order {
+    fn of(key: &str) -> Option<Order> {
+        Order::ALL.into_iter().find(|o| o.told().0 == key)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -348,6 +434,11 @@ mod tests {
             live.test = 10;
             assert_eq!(Live::read(&live.written()), live);
             assert_eq!(live.ranks.len(), 1);
+        }
+        for order in Order::ALL {
+            let live = Live { order, ..Live::default() };
+            assert_eq!(Live::read(&live.written()), live);
+            assert_eq!(live.orders_as(&Live::default()), order == Order::Line);
         }
     }
 }

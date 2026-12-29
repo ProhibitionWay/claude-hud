@@ -1297,6 +1297,72 @@ fn changes_are_read_from_git_and_a_line_goes_to_the_message() {
     assert!(w.state().changes.is_none());
 }
 
+/// Without Mercurial on this computer there is nothing to check.
+#[test]
+fn changes_are_read_from_mercurial_too() {
+    let hg = |dir: &Path, args: &[&str]| {
+        let mut c = std::process::Command::new("hg");
+        // Not the settings of whoever runs the test.
+        c.args(args).current_dir(dir).env("HGPLAIN", "1").env("HGRCPATH", "").env("HGUSER", "t");
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    if std::process::Command::new("hg").arg("--version").output().is_err() {
+        return;
+    }
+    let dir = project();
+    let dir = dir.path();
+    // A Mercurial project inside a Git one: the nearest counts.
+    let inner = dir.join("inner");
+    std::fs::create_dir_all(inner.join("sub dir")).unwrap();
+    std::fs::create_dir(dir.join(".git")).unwrap();
+    let write = |f: &str, text: &[u8]| std::fs::write(inner.join(f), text).unwrap();
+    let short = |at: &Path| {
+        let all = changes::read(at).unwrap();
+        all.iter().map(|f| format!("{} {:?} +{} -{}", f.path, f.kind, f.plus, f.minus)).collect::<Vec<_>>()
+    };
+    hg(&inner, &["init", "."]);
+    for f in ["copied.txt", "gone.txt", "missing.txt", "named.txt", "sub dir/ü.txt"] {
+        write(f, "ö 1\n2\n".as_bytes());
+    }
+    write("raw.bin", &[0, 1]);
+    hg(&inner, &["add", "-q"]);
+    assert_eq!(short(&inner).len(), 6, "before the first commit");
+    hg(&inner, &["commit", "-m", "x"]);
+    assert!(short(&inner).is_empty());
+
+    hg(&inner, &["remove", "gone.txt"]);
+    std::fs::remove_file(inner.join("missing.txt")).unwrap();
+    hg(&inner, &["move", "named.txt", "other.txt"]);
+    hg(&inner, &["copy", "copied.txt", "a longer name.txt"]);
+    write("a longer name.txt", "ö 1\n2\n3\n".as_bytes());
+    write("raw.bin", &[0, 2]);
+    write("sub dir/ü.txt", "ö 1\nzwei\n".as_bytes());
+    write("sub dir/new ß.txt", b"1\n2\n");
+    let expected = [
+        "a longer name.txt New +1 -0",
+        "gone.txt Deleted +0 -2",
+        "missing.txt Deleted +0 -0",
+        "other.txt Renamed +0 -0",
+        "raw.bin Changed +0 -0",
+        "sub dir/new ß.txt New +2 -0",
+        "sub dir/ü.txt Changed +1 -1",
+    ];
+    assert_eq!(short(&inner), expected);
+    assert_eq!(short(&inner.join("sub dir")), ["new ß.txt New +2 -0", "ü.txt Changed +1 -1"], "from there");
+    let all = changes::read(&inner).unwrap();
+    assert!(all[2].note.unwrap().contains("hg remove") && all[4].note == Some("Not a text file"));
+    let lines: Vec<_> = all[6].lines.iter().map(|l| (l.sign, l.number, l.text.as_str())).collect();
+    assert_eq!(lines[1..], [(' ', 1, "ö 1"), ('-', 2, "2"), ('+', 2, "zwei")]);
+
+    let mut w = window(Start { exe: "no-such.exe".into(), cwd: inner.clone(), ..Start::default() });
+    w.run_steps(3);
+    w.get_by_label("Changes").click();
+    wait(&mut w, |a| a.changes.as_ref().is_some_and(|c| c.files.is_some()));
+    w.run_steps(12);
+    w.get_by_label("7 files");
+}
+
 #[test]
 fn every_state_of_claude_has_its_own_name() {
     let mut chat = Chat::default();
@@ -2212,9 +2278,11 @@ fn the_ring_of_the_start_lands_in_the_place_of_jarvis() {
 
     let (w, start, seen) = through(true, false, true);
     let first = seen[0].0;
-    assert!((first.center() - start.center()).length() < 12.0, "it goes on where it was: {start:?} {first:?}");
-    assert!(seen[0].1 < 0.1, "his place is still empty");
     let place = w.state().app().unwrap().jarvis_at.expect("he is on screen");
+    // Its clock runs before its first picture: a busy computer shows it a little later on its way.
+    let (gone, way) = (first.center().distance(start.center()), start.center().distance(place.center()));
+    assert!(gone < way / 3.0, "it goes on where it was: {start:?} {first:?}");
+    assert!(seen[0].1 < 0.1, "his place is still empty");
     let last = seen.iter().rfind(|s| s.0.is_positive()).unwrap().0;
     let far = |r: egui::Rect| r.center().distance(place.center());
     // How far it comes is checked in `intro.rs`: here a busy computer may show only a few pictures of it.
@@ -2261,8 +2329,8 @@ fn clawd_walks_in_jumps_into_its_place_and_hunts_the_mouse() {
         seen.extend(clawds(&w));
     }
     assert!(seen.is_sorted_by(|a, b| a.center().x >= b.center().x - 0.6), "from the right, never back: {seen:?}");
-    let middle = w.output().shapes.len();
-    assert!(middle > 0 && (seen.last().unwrap().center().x - 600.0).abs() < 30.0, "it stops in the middle");
+    // The last picture is already one of the jump: on a busy computer it may have left by then.
+    assert!(seen.iter().rev().take(2).any(|r| (r.center().x - 600.0).abs() < 30.0), "it stops in the middle");
     // Without a Claude it would sleep.
     w.state_mut().app_mut().unwrap().chat = Chat::default();
     let until = Instant::now() + intro::LANDING + Duration::from_millis(300);
@@ -2273,6 +2341,10 @@ fn clawd_walks_in_jumps_into_its_place_and_hunts_the_mouse() {
     }
     // On a busy computer the last picture may still be one of the way there.
     w.run_steps(2);
+    // Where it is at rest: in a game of its own (a nap, a jump) it is lower or higher, and is there again only in the next such game.
+    while crate::clawd::game(w.ctx.input(|i| i.time % 7200.0) as f32).is_some() {
+        w.step();
+    }
     let place = w.state().app().unwrap().jarvis_at.expect("it has room");
     let home = clawds(&w)[0];
     assert!(place.contains_rect(home), "{home:?} in {place:?}");
@@ -2289,10 +2361,11 @@ fn clawd_walks_in_jumps_into_its_place_and_hunts_the_mouse() {
     }
     assert!(far > 10.0, "it went only {far}");
     w.hover_at(egui::pos2(900.0, 300.0));
-    let end = Instant::now() + Duration::from_secs(10);
+    let mut steps = 0;
     while clawds(&w).first().is_none_or(|r| r.center().distance(home.center()) > 1.0) {
-        assert!(Instant::now() < end, "it does not go home");
+        assert!(steps < 400, "it does not go home: {:?}, {home:?}", clawds(&w));
         w.step();
+        steps += 1;
     }
 }
 
@@ -3621,6 +3694,64 @@ fn advice_is_read_only_for_skills_that_exist() {
     assert_eq!(advice.len(), 2);
     assert_eq!(advice["loop"], Advice { keep: false, why: "no".into() });
     assert!(advice["run"].keep && settings::answer("] no [", &skills).is_empty());
+}
+
+/// Haiku called a project's own skill "rarely needed" in 4 of 5 tries, though it had been used.
+#[test]
+fn own_and_used_skills_are_never_advised_against() {
+    let (dir, [one]) = folders(["one"]);
+    let put = |file: PathBuf, text: &str| {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    std::fs::create_dir_all(one.join(".hg")).unwrap();
+    let cwd = one.join("game");
+    put(cwd.join(".claude/skills/split/SKILL.md"), "x");
+    put(cwd.join(".claude/skills/empty/notes.md"), "x");
+    put(one.join(".claude/commands/ship.md"), "x");
+    put(dir.path().join(".claude/skills/outside/SKILL.md"), "x");
+    let own = settings::own_skills(&cwd);
+    assert_eq!(own, ["split".to_owned(), "ship".to_owned()].into(), "up to the root of the repository");
+
+    let claude = dir.path().join("claude");
+    crate::history::ELSEWHERE.set(Some(claude.clone()));
+    assert!(crate::history::skills_used(&cwd).is_empty());
+    let name: String = cwd.to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let call = |s: &str| json!({"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":s}}]}});
+    let user = |t: &str| json!({"type":"user","message":{"content":t}});
+    let quoted = json!({"type":"assistant","message":{"content":[{"type":"text","text":"<command-name>/quoted</command-name>"}]}});
+    let typed = user("<command-message>typed</command-message>\n<command-name>/typed</command-name>");
+    let lines = format!("{}\nhalf {{\n{typed}\n{quoted}\n{}", call("called"), user("the Skill unused"));
+    put(claude.join("projects").join(&name).join("a.jsonl"), &lines);
+    put(claude.join("projects").join(&name).join("a/subagents/agent-1.jsonl"), &call("helped").to_string());
+    put(claude.join("projects/other/b.jsonl"), &call("elsewhere").to_string());
+    let used = crate::history::skills_used(&cwd);
+    crate::history::ELSEWHERE.set(None);
+    assert_eq!(used, ["called", "typed", "helped"].map(str::to_owned).into());
+
+    let one = |keep| Advice { keep, why: "Haiku".into() };
+    let mut advice = [("split", false), ("typed", false), ("loop", false), ("called", true)]
+        .map(|(name, keep)| (name.to_owned(), one(keep)))
+        .into();
+    settings::stay(&mut advice, &own, &used);
+    assert_eq!(advice["split"], Advice { keep: true, why: "belongs to this project".into() });
+    assert_eq!(advice["typed"], Advice { keep: true, why: "was already used in this project".into() });
+    assert_eq!((&advice["loop"], &advice["called"]), (&one(false), &one(true)), "the rest is as Haiku said");
+}
+
+/// How long the look takes in real projects. Only reads.
+#[test]
+#[ignore = "reads the real conversations"]
+fn real_skills_used() {
+    for f in std::env::var("HUD_FOLDERS").unwrap().split(';') {
+        let start = Instant::now();
+        let used = crate::history::skills_used(Path::new(f));
+        println!(
+            "{f}: {:.1} s\n  used {used:?}\n  own {:?}",
+            start.elapsed().as_secs_f32(),
+            settings::own_skills(Path::new(f))
+        );
+    }
 }
 
 /// Off it costs far more than on, so nobody is led there without being told.
@@ -4952,6 +5083,8 @@ fn a_held_or_doubled_enter_does_not_hurry_what_it_just_queued() {
         w.run_steps(2);
     };
     let queue = |w: &mut Harness<'static, Window>, text: &str| {
+        // The end of the turn before may come a little after its answer: not in the middle of this.
+        w.run_steps(3);
         w.state_mut().chat.waiting.clear();
         w.state_mut().chat.busy = false;
         w.state_mut().say("slowly".into());
@@ -4989,6 +5122,78 @@ fn a_held_or_doubled_enter_does_not_hurry_what_it_just_queued() {
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(interrupts(), 1, "a press of its own");
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// The owner went away from a Play-Test, or is back: the conversation that opened it hears it, and no other.
+#[test]
+fn the_conversation_of_a_play_test_is_told_that_the_owner_has_gone() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    let mut w = window(Start { exe: answering(dir.path()), cwd: one.clone(), ..Start::default() });
+    w.run_steps(12);
+    let word = |w: &mut Harness<'static, Window>, session: &str, text: &str| {
+        let text = format!("[Claude HUD] {text}");
+        w.state_mut().tell_word(&crate::turns::Word {
+            project: crate::window::plain(&one),
+            session: session.into(),
+            text,
+        })
+    };
+    let heard = |c: &Chat, text: &str| {
+        c.items.iter().any(|i| match i {
+            Item::User { text: t, .. } | Item::Note { text: t, .. } => t.contains(text),
+            _ => false,
+        })
+    };
+    w.state_mut().say("first".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat).len() == 1);
+    w.state_mut().chat.session_id = Some("s1".into());
+
+    // A question to the owner would hold it up: it is closed.
+    let input =
+        json!({"questions":[{"question":"Does it look right?","header":"Look","multiSelect":false,"options":[]}]});
+    let ask = json!({"type":"control_request","request_id":"q","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":input}});
+    w.state_mut().event(Event::parse(&ask.to_string()));
+    assert_eq!(w.state().chat.asks.len(), 1);
+    assert!(word(&mut w, "s1", "Gone one."));
+    assert!(w.state().chat.asks.is_empty() && w.state().chat.busy);
+    wait(&mut w, |a| !a.chat.busy && heard(&a.chat, "Gone one."));
+
+    // Behind another conversation of the tab.
+    w.state_mut().say("slowly".into());
+    wait(&mut w, |a| a.chat.busy);
+    w.state_mut().new_chat();
+    w.state_mut().say("other".into());
+    wait(&mut w, |a| !a.chat.busy && a.parked.len() == 1);
+    assert!(word(&mut w, "s1", "Gone two."));
+    wait(&mut w, |a| !a.parked[0].chat.busy && heard(&a.parked[0].chat, "Gone two."));
+    assert!(!heard(&w.state().chat, "Gone two."));
+
+    // In a tab that is not on screen. Another project's tab is never told.
+    w.state_mut().open_folder(two);
+    w.run_steps(12);
+    assert!(word(&mut w, "s1", "Gone three."));
+    let told = |w: &Harness<'static, Window>| {
+        let a = w.state().pane.open[0].app.as_ref().unwrap();
+        a.parked.iter().any(|p| heard(&p.chat, "Gone three."))
+    };
+    let end = Instant::now() + Duration::from_secs(20);
+    while !told(&w) {
+        assert!(Instant::now() < end);
+        w.run_steps(1);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!heard(&w.state().chat, "Gone three."));
+
+    // Nearly used up it still gets through, used up not until the reset.
+    let now = crate::timed::now();
+    for (used, resets, goes) in [(1.0, now + 600, false), (0.97, now + 600, true), (1.0, now - 5, true)] {
+        let a = w.state_mut().pane.open[0].app.as_mut().unwrap();
+        let p = a.parked.iter_mut().find(|p| p.chat.session_id.as_deref() == Some("s1")).unwrap();
+        p.chat.limits = vec![Limit { name: "five_hour".into(), used, resets: Some(resets) }];
+        assert_eq!(word(&mut w, "s1", "Gone four."), goes, "{used} {resets}");
+    }
+    let elsewhere = crate::turns::Word { project: "c:\\nowhere".into(), session: "s1".into(), text: "x".into() };
+    assert!(!w.state_mut().tell_word(&elsewhere));
 }
 
 /// A keeper in this process, which ends once it holds nothing.
@@ -6223,6 +6428,41 @@ fn a_released_version_is_told_and_can_be_hidden() {
     w.state_mut().releases.latest = Some(crate::release::Release { version: [99, 1, 1], page: None, holds: false });
     w.run_steps(6);
     w.get_by_label("v99.1.1 is out");
+}
+
+#[test]
+fn claude_checks_new_versions_only_if_the_owner_wants_that() {
+    let dir = tempfile::tempdir().unwrap();
+    let start = || Start { store: crate::settings::Store(Some(dir.path().into())), ..no_claude() };
+    let mut w = window(start());
+    w.run_steps(6);
+    assert!(!w.state().releases.build, "off at first");
+    w.get_by_label("Settings").click();
+    w.run_steps(6);
+    w.get_by_label("Updates").click();
+    w.run_steps(12);
+    w.get_by_label("Let Claude check each new version, and build it on this PC").click();
+    w.run_steps(6);
+    assert!(crate::release::News::new(&start()).build, "also after the next start");
+    // How far it is, and that a no is told as one.
+    let news = &mut w.state_mut().releases;
+    news.latest = Some(crate::release::Release { version: [99, 1, 0], page: None, holds: false });
+    news.own = Some(dir.path().join("claude-hud.exe"));
+    news.getting = crate::release::Getting::Busy;
+    for (step, says) in [(0, "Getting v99.1.0 …"), (1, "Claude checks v99.1.0 …"), (2, "Building v99.1.0 …")] {
+        w.state().releases.step.store(step, std::sync::atomic::Ordering::Relaxed);
+        w.run_steps(3);
+        w.get_by_label(says);
+    }
+    let why = format!("{}it sends files away.", crate::review::STOPPED);
+    w.state_mut().releases.getting = crate::release::Getting::Failed([99, 1, 0], why);
+    w.run_steps(3);
+    w.get_by_label("v99.1.0 was stopped");
+    // Without a folder for it, the exe of the page is not taken instead.
+    let news = &mut w.state_mut().releases;
+    news.getting = crate::release::Getting::No;
+    let done = news.get([99, 1, 0], std::path::Path::new("claude.exe")).unwrap()();
+    assert!(done.unwrap_err().contains("no folder"));
 }
 
 #[test]
@@ -9015,73 +9255,178 @@ fn the_side_panel_starts_with_the_name_and_nothing_else() {
     assert_eq!(w.get_all_by_label("one").count(), 2, "on the tab and in the panel");
 }
 
+/// A project with a TODO list that a Claude has written before.
+fn with_todos(cwd: &Path, dir: &Path, text: &str, items: serde_json::Value) -> Store {
+    std::fs::write(cwd.join("TODO.md"), text).unwrap();
+    let store = Store(Some(dir.join("kept")));
+    let sources = json!([{"name": "TODO.md", "text": text}]);
+    let list = json!({"files": ["TODO.md"], "found": u32::MAX, "left": 0, "sources": sources, "items": items});
+    Store::write(store.beside(cwd, "todos"), &list).unwrap();
+    store
+}
+
 #[test]
-fn the_resolve_buttons_fit_in_each_look() {
+fn the_todo_buttons_fit_in_each_look() {
     for look in crate::theme::Look::ALL.map(|l| l.0) {
-        let (_dir, [one]) = folders(["one"]);
-        std::fs::write(
-            one.join("TODO.md"),
-            "## Bugs\n- Lamps\n- A door that never closes when somebody stands in it\n- Rain\n",
-        )
-        .unwrap();
-        let mut w = window(Start { cwd: one, look, ..no_claude() });
-        wait(&mut w, |a| !a.todos.is_empty());
+        let (dir, [one]) = folders(["one"]);
+        let text = "- Lamps\n- A door that never closes when somebody stands in it\n- Rain\n";
+        let long = "Close the door also when somebody stands in it for a long time";
+        let items = json!([["Bugs", "Lamps", 0, 1], ["Bugs", long, 0, 2], ["Bugs", "Rain", 0, 3]]);
+        let store = with_todos(&one, dir.path(), text, items);
+        let mut w = window(Start { cwd: one, look, store, ..no_claude() });
+        wait(&mut w, |a| !a.todos.groups.is_empty());
         w.run_steps(12);
         w.get_by_label("Bugs  ·  3").click();
         w.run_steps(20);
-        let right = ["Resolve: Lamps", "Resolve: Rain"].map(|l| w.get_by_label(l).rect().right());
+        let right = ["Do: Lamps", "Do: Rain"].map(|l| w.get_by_label(l).rect().right());
         assert!(right[0] == right[1] && right[0] < w.state().shown_at.left(), "{right:?}");
+        let gap = w.get_by_label("Do: Lamps").rect().left() - w.get_by_label("Tidy: Lamps").rect().right();
+        assert!((0.0..8.0).contains(&gap), "side by side: {gap}");
+        // The whole group in one message: then none of its items can be queued a second time.
+        let all = w.get_by_label("Do Group: Bugs");
+        assert!((all.rect().right() - right[0]).abs() < 2.0, "{:?} {right:?}", all.rect());
+        let title =
+            w.get_by(|n| n.label().is_some_and(|l| l.starts_with("Bugs ") && l.ends_with("· 3") || l == "Bugs  ·  3"));
+        let title = title.rect();
+        assert!(
+            title.y_range().contains(all.rect().center().y),
+            "on the line of the title: {title:?} {:?}",
+            all.rect()
+        );
+        // The title has an empty edge on its right.
+        let edge = w.ctx.global_style().spacing.button_padding.x;
+        let tidy = w.get_by_label("Tidy Group: Bugs").rect();
+        assert!(title.right() - edge <= tidy.left() && tidy.right() <= all.rect().left(), "{title:?} {tidy:?}");
+        w.state_mut().chat.busy = true;
+        w.get_by_label("Do Group: Bugs").click();
+        w.run_steps(4);
+        assert_eq!(w.state().timed.len(), 1);
+        let text = &w.state().timed[0].text;
+        assert!(
+            text.starts_with("Resolve the TODO group: Bugs (3 items)\nTODO.md, about line:\n- 1: Lamps\n- 2: Close"),
+            "{text}"
+        );
+        assert!(!text.contains("at a time") && text.contains("AskUserQuestion"), "{text}");
+        assert!(text.contains("search the shared notes") && !text.contains('{'), "{text}");
+        assert!(text.contains("First check whether it is out of date, in the code"), "{text}");
+        for label in ["Group queued: Bugs", "Queued: Lamps", "Queued: Rain"] {
+            assert!(w.query_by_label(label).is_some(), "{label}");
+        }
+        assert!(w.query_by_label_contains("Tidy").is_none(), "one of the two at a time");
+        // Taken back, the list can be tidied: no questions and no work.
+        w.state_mut().timed.clear();
+        w.run_steps(4);
+        w.get_by_label("Tidy: Rain").click();
+        w.run_steps(4);
+        assert!(w.query_by_label("Queued: Rain").is_some() && w.query_by_label("Tidy: Lamps").is_some());
+        w.get_by_label("Tidy Group: Bugs").click();
+        w.run_steps(4);
+        assert!(w.query_by_label("Group queued: Bugs").is_some());
+        let begins = [
+            "Bring this TODO up to date: Rain\nTODO.md, about line 3",
+            "Bring this group of TODOs up to date: Bugs (3 items)",
+        ];
+        for (m, begins) in w.state().timed.iter().zip(begins) {
+            assert!(m.idle && m.text.starts_with(begins) && !m.text.contains('{'), "{}", m.text);
+            assert!(m.text.contains("Do NOT start work") && !m.text.contains("AskUserQuestion"), "{}", m.text);
+            assert!(m.text.contains("First check whether it is out of date, in the code"), "{}", m.text);
+        }
     }
 }
 
 #[test]
 fn the_todo_list_stands_under_the_name_and_can_be_switched_off() {
-    let (_dir, [one]) = folders(["one"]);
-    std::fs::write(
-        one.join("TODO.md"),
-        "## Bugs\n- **Lamps go out:** after a while\n- [x] Old\n## Later\n- Store page\n",
-    )
-    .unwrap();
-    let mut w = window(Start { cwd: one.clone(), ..no_claude() });
-    wait(&mut w, |a| !a.todos.is_empty());
+    let (dir, [one]) = folders(["one"]);
+    let text = "## Bugs\n- **Lamps go out:** after a while\n- [x] Old\n## Later\n- Store page\n";
+    let items = json!([["Bugs", "Repair the lamps", 0, 2], ["Later", "Write the store page", 0, 5]]);
+    let store = with_todos(&one, dir.path(), text, items);
+    let mut w = window(Start { cwd: one.clone(), store, ..no_claude() });
+    wait(&mut w, |a| !a.todos.groups.is_empty());
     w.run_steps(12);
     let left = w.state().shown_at.left();
     assert!(w.get_by_label("TODO  ·  2").rect().right() < left);
-    assert!(w.query_by_label("Lamps go out").is_none(), "the groups are folded at first");
+    assert!(w.query_by_label("Repair the lamps").is_none(), "the groups are folded at first");
+    assert!(w.query_by_label("Update").is_none(), "a test starts no Claude");
     w.get_by_label("Bugs  ·  1").click();
     w.run_steps(12);
-    w.get_by_label("Lamps go out").click();
+    w.get_by_label("Repair the lamps").click();
     w.run_steps(4);
     let shown = crate::view::SHOWN.with_borrow(|s| s.last().cloned());
     assert!(shown.is_some_and(|s| s.contains("TODO.md")), "a click opens the file");
-    // "Resolve": a message for the conversation on screen once it is idle, one for each item. A draft stays.
+    assert!(w.query_by_label("Do Group: Bugs").is_none(), "not for one item");
+    // "Do": a message for the conversation on screen once it is idle, one for each item. A draft stays.
     w.state_mut().chat.busy = true;
     w.state_mut().input = "a draft".into();
-    w.get_by_label("Resolve: Lamps go out").click();
+    w.get_by_label("Do: Repair the lamps").click();
     w.run_steps(4);
-    w.get_by_label("Queued: Lamps go out").click();
+    w.get_by_label("Queued: Repair the lamps").click();
     w.get_by_label("Later  ·  1").click();
     w.run_steps(12);
-    w.get_by_label("Resolve: Store page").click();
+    w.get_by_label("Do: Write the store page").click();
     w.run_steps(4);
     let waits = &w.state().timed;
     assert!(waits.len() == 2 && waits.iter().all(|m| m.idle && m.here.is_some() && m.problem.is_none()));
-    assert!(
-        waits[0].text.starts_with(
-            "Resolve the TODO: Lamps go out\n\nFile: TODO.md\nUnder: Bugs\nIt begins: Lamps go out: after"
-        )
-    );
+    let begins =
+        "Resolve the TODO: Repair the lamps\nTODO.md, about line 2, under \"Bugs\", begins: Lamps go out: after";
+    assert!(waits[0].text.starts_with(begins), "{}", waits[0].text);
+    assert!(waits[0].text.contains("search the shared notes") && !waits[0].text.contains('{'), "{}", waits[0].text);
     assert_eq!(w.state().input, "a draft");
     // Taken back there, it can be clicked again.
     w.state_mut().timed.remove(0);
     w.run_steps(4);
-    assert!(w.query_by_label("Resolve: Lamps go out").is_some() && w.query_by_label("Queued: Store page").is_some());
+    assert!(w.query_by_label("Do: Repair the lamps").is_some());
+    assert!(w.query_by_label("Queued: Write the store page").is_some());
     w.state_mut().start.no_todos = true;
     w.run_steps(4);
     assert!(w.query_by_label("TODO  ·  2").is_none());
     let mut storage = Saved::default();
     eframe::App::save(w.state_mut(), &mut storage);
     assert_eq!(storage.0["todos"], "false");
+}
+
+#[test]
+fn the_todo_list_is_written_when_a_chat_starts_or_was_compacted() {
+    let (dir, [one, two]) = folders(["one", "two"]);
+    // Unchanged files need no Claude, so none is missed here.
+    let store = with_todos(&one, dir.path(), "- Lamps\n", json!([["Bugs", "Repair the lamps", 0, 1]]));
+    let start = || Start { store: store.clone(), makes_todos: true, ..no_claude() };
+    let mut w = window(Start { cwd: one.clone(), ..start() });
+    wait(&mut w, |a| !a.todos.groups.is_empty() && a.todos_due.is_none());
+    w.run_steps(12);
+    assert!(w.query_by_label("Nothing had to be changed").is_none(), "nobody has asked");
+    w.get_by_label("Update").click();
+    wait(&mut w, |a| a.todos_note.is_some());
+    w.run_steps(4);
+    assert!(w.query_by_label("Nothing had to be changed").is_some());
+    let key = store.beside(&one, "todos").unwrap().file_stem().unwrap().to_string_lossy().into_owned();
+    let cost = json!({key: {"name": "one", "usd": 0.0123, "read": 1, "written": 1, "lists": 1, "updates": 0}});
+    Store::write(Some(store.0.as_ref().unwrap().join("todos/spent.json")), &cost).unwrap();
+    let mut other = window(Start { cwd: one.clone(), ..start() });
+    wait(&mut other, |a| !a.todos.groups.is_empty());
+    other.run_steps(12);
+    assert!(other.query_by_label("by Haiku").is_some() && other.query_by_label("1.2 cents").is_none());
+    // Off screen it waits.
+    w.state_mut().start.no_todos = true;
+    w.state_mut().event(Event::parse(r#"{"type":"system","subtype":"compact_boundary"}"#));
+    w.run_steps(4);
+    assert_eq!(w.state().todos_due, Some(crate::todos::Why::Update));
+    w.state_mut().event(Event::parse(r#"{"type":"conversation_reset","trigger":"clear"}"#));
+    assert_eq!(w.state().todos_due, Some(crate::todos::Why::Fresh));
+    w.state_mut().start.no_todos = false;
+    w.run_steps(4);
+    assert_eq!(w.state().todos_due, None);
+    // Without a list one is made. A failure is said once, and only a click tries again.
+    let mut w = window(Start { cwd: two, ..start() });
+    wait(&mut w, |a| a.todos_note.is_some());
+    w.run_steps(12);
+    assert!(w.query_by_label_contains("The list could not be written: Claude did not start").is_some());
+    assert!(w.query_by_label("Make the list").is_some() && w.state().todos_due.is_none());
+    // The folders of the app itself are no projects.
+    let own = store.chat_folder().unwrap();
+    std::fs::create_dir_all(&own).unwrap();
+    let mut w = window(Start { cwd: own, ..start() });
+    w.run_steps(12);
+    assert!(w.query_by_label("TODO").is_none() && w.query_by_label("Make the list").is_none());
 }
 
 #[test]
@@ -9863,11 +10208,77 @@ fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
     w.key_press(egui::Key::Enter);
     w.run_steps(12);
     let live = store.live();
-    assert_eq!((live.test, live.at_once()), (10, 3), "{live:?}");
+    assert_eq!((live.test, live.at_once(), live.away), (10, 3, 0), "{live:?}");
     assert!(live.heavy.iter().eq(["c:\\b"]), "{live:?}");
     assert!(live.builds && live.light_packages && live.free_packages, "{live:?}");
     assert!(live.empty && !live.hidden && live.times == crate::live::Times::Wait, "{live:?}");
     assert_eq!((live.ranks.len(), kept().as_str()), (2, "cab"));
+}
+
+#[test]
+fn a_long_title_of_a_todo_group_makes_room_for_its_button() {
+    for look in crate::theme::Look::ALL.map(|l| l.0) {
+        let (dir, [one]) = folders(["one"]);
+        let name = "Interface and long texts";
+        let items = json!([[name, "Lamps", 0, 1], [name, "Rain", 0, 2]]);
+        let store = with_todos(&one, dir.path(), "- Lamps\n- Rain\n", items);
+        let mut w = window(Start { cwd: one, look, store, ..no_claude() });
+        wait(&mut w, |a| !a.todos.groups.is_empty());
+        w.run_steps(12);
+        w.get_by_label("Interface and long texts  ·  2").click();
+        w.run_steps(20);
+        let button = w.get_by_label("Tidy Group: Interface and long texts").rect();
+        let title = w.get_by_label_contains("… · 2").rect();
+        // The title has an empty edge on its right.
+        let edge = w.ctx.global_style().spacing.button_padding.x;
+        assert!(title.right() - edge <= button.left(), "{look:?} {title:?} {button:?}");
+        // It still folds with a click on the title.
+        w.get_by_label_contains("… · 2").click();
+        w.run_steps(20);
+        assert!(w.query_by_label("Interface and long texts  ·  2").is_some(), "{look:?}");
+        assert!(w.query_by_label("Do Group: Interface and long texts").is_none(), "{look:?}");
+    }
+}
+
+#[test]
+fn the_todo_buttons_cover_nothing_in_the_smallest_panel() {
+    for look in crate::theme::Look::ALL.map(|l| l.0) {
+        let (dir, [one]) = folders(["one"]);
+        let name = "Interface and long texts";
+        let items = json!([[name, "Lamps", 0, 1], [name, "Rain", 0, 2]]);
+        let store = with_todos(&one, dir.path(), "- Lamps\n- Rain\n", items);
+        let mut w = window(Start { cwd: one, look, store, ..no_claude() });
+        wait(&mut w, |a| !a.todos.groups.is_empty());
+        w.run_steps(12);
+        w.get_by_label("Interface and long texts  ·  2").click();
+        w.run_steps(20);
+        // The edge of the panel, dragged to the left.
+        let from = egui::pos2(w.get_by_label_contains("Collapse").rect().right() + 8.0, 400.0);
+        let to = egui::pos2(60.0, 400.0);
+        w.event(egui::Event::PointerMoved(from));
+        w.run_steps(2);
+        for (pos, pressed) in [(from, true), (to, false)] {
+            w.event(egui::Event::PointerMoved(pos));
+            w.run_steps(3);
+            let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+            w.event(egui::Event::PointerButton { pos, button, pressed, modifiers });
+            w.run_steps(12);
+        }
+        let edge = w.state().shown_at.left();
+        assert!(edge < 180.0, "{look:?} it can be made small: {edge}");
+        let title = w.get_by_label_contains("… · 2").rect();
+        let button = |label: &str| w.get_by_label(label).rect();
+        let group = [button("Tidy Group: Interface and long texts"), button("Do Group: Interface and long texts")];
+        let item = [button("Tidy: Lamps"), button("Do: Lamps")];
+        let words = w.get_by_label("Lamps").rect();
+        // The title has an empty edge around it.
+        assert!(
+            group.iter().all(|b| !b.intersects(title.shrink(4.0)) && b.right() < edge),
+            "{look:?} {title:?} {group:?}"
+        );
+        assert!(item.iter().all(|b| !b.intersects(words) && b.right() < edge), "{look:?} {words:?} {item:?}");
+        assert!(!group[0].intersects(group[1]) && !item[0].intersects(item[1]), "{look:?} {group:?} {item:?}");
+    }
 }
 
 /// A saved conversation with so many compactions: a message with a picture, one that Claude looked at and an answer in each part.
@@ -10377,6 +10788,15 @@ fn a_task_runs_where_the_owner_says_and_its_result_leaves_only_by_a_click() {
 
 #[test]
 fn a_result_goes_back_by_itself_if_the_owner_ticked_that() {
+    goes_back("In the folder \"Secure Chat\"", true);
+}
+
+#[test]
+fn a_result_from_a_project_waits_for_the_owner_also_with_that_tick() {
+    goes_back("New in one", false);
+}
+
+fn goes_back(place: &str, unread: bool) {
     use crate::secure::deal::Wire;
     let (dir, [one]) = folders(["one"]);
     let store = Store(Some(dir.path().join("kept")));
@@ -10400,16 +10820,24 @@ fn a_result_goes_back_by_itself_if_the_owner_ticked_that() {
         w.get_by_label(what).click();
         w.run_steps(4);
     }
-    w.get_by_label("The result goes back by itself, after a check. You don't read it first.");
+    w.get_by_label_contains("From a project it waits until you have read it.");
     let before = w.state().chat.task;
-    w.get_by_label("New in one").click();
+    w.get_by_label(place).click();
     fine(&mut w);
     wait(&mut w, |a| a.chat.task != before && answers(&a.chat).len() == 1 && !a.chat.busy);
     let end = json!({"type":"result","subtype":"success","is_error":false,"result":"Done.\n\nRESULT FOR THE SENDER\nIt works."});
     w.state_mut().event(Event::parse(&end.to_string()));
-    fine(&mut w);
+    if unread {
+        fine(&mut w);
+    }
     w.state_mut().pane.secure = true;
     w.run_steps(4);
+    if !unread {
+        assert!(!w.state_mut().secure.fine(), "nothing is on its way");
+        assert!(w.state().secure.deals.get((false, 1)).unwrap().result.is_none());
+        w.get_by_label("The result, not sent yet");
+        return assert_eq!(w.state().secure.waiting(), 1);
+    }
     assert_eq!(w.state().secure.deals.get((false, 1)).unwrap().result.as_deref(), Some("It works."));
     w.get_by_label("The result, sent by itself after the check:");
     assert_eq!(w.state().secure.waiting(), 0);

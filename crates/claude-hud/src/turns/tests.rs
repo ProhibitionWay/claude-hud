@@ -153,11 +153,89 @@ fn the_owner_says_who_comes_first() {
     assert_eq!(order(s), [C, "high", A, "low", "play"]);
     assert!(ask(s, "play", ("Start-ManualTest.ps1", Kind::Play), t, at_work(&[B]), &live).is_some());
     assert_eq!(order(s)[4], "play");
-    sort(s, &live);
+    sort(s, t, &live);
     assert_eq!(order(s), ["play", "high", C, A, "low"]);
     place(s, C, Some("play"));
     // The first one needs no gap if it asks itself.
     assert_eq!(ask(s, C, ("d.ps1", Kind::Auto), t + 1, Busy::new(), &live), None);
+}
+
+#[test]
+fn the_times_of_the_last_hours_can_decide() {
+    let t = 1_000_000;
+    let order = |s: &Value| s["queue"].as_array().unwrap().iter().map(|q| q["project"].clone()).collect::<Vec<_>>();
+    let runs = |p: &str, since: u64| Busy::from([(p.to_owned(), Work { what: "x".into(), since, kind: Kind::Auto })]);
+    let by = |order| Live { order, ..Live::default() };
+    let s = &mut json!({});
+    let look = |s: &mut Value, at: u64, busy: Busy, live: &Live| {
+        for q in s["queue"].as_array_mut().into_iter().flatten() {
+            q["seen"] = at.into();
+        }
+        super::queue(s, busy, at, live)
+    };
+    let asks = |s: &mut Value, p: &str, at: u64, busy: Busy, live: &Live| {
+        assert!(ask(s, p, ("x.ps1", Kind::Auto), at, busy, live).is_some());
+    };
+    let sums = |s: &Value, at: u64| [A, B, C].map(|p| (sum(s, p, "waited", at), sum(s, p, "held", at)));
+    // B waits 600 seconds while A runs, then runs itself for 100, with a short gap.
+    let line = by(Order::Line);
+    look(s, t, runs(A, t), &line);
+    asks(s, B, t, runs(A, t), &line);
+    look(s, t + 600, runs(A, t), &line);
+    s["queue"] = json!([]);
+    look(s, t + 650, runs(B, t + 610), &line);
+    look(s, t + 710, runs(B, t + 660), &line);
+    assert_eq!(sums(s, t + 710), [(0, 600), (600, 100), (0, 0)]);
+    // C runs. A asks first, then B: the line says A, all waits say B, the hardware time says B too.
+    asks(s, A, t + 720, runs(C, t + 715), &line);
+    asks(s, B, t + 730, runs(C, t + 715), &line);
+    assert_eq!(order(s), [A, B]);
+    let (waited, held) = (by(Order::Waited), by(Order::Held));
+    let q = look(s, t + 740, runs(C, t + 715), &waited);
+    assert_eq!(order(s), [B, A]);
+    assert_eq!((q.waiting[0].waited, q.waiting[0].held, q.at_work[0].held), (610, 100, 25));
+    sort(s, t + 740, &line);
+    assert_eq!(order(s), [A, B], "back to the line");
+    look(s, t + 745, runs(C, t + 715), &held);
+    assert_eq!(order(s), [B, A]);
+    // A project that never had it goes before both, also if it comes last.
+    asks(s, "new", t + 750, runs(C, t + 715), &held);
+    assert_eq!(order(s), [json!("new"), json!(B), json!(A)]);
+    // A priority goes before the times. One moved by hand keeps its place until something else is chosen.
+    let mut high = held.clone();
+    high.give(A, 1);
+    look(s, t + 755, runs(C, t + 715), &high);
+    assert_eq!(order(s), [json!(A), json!("new"), json!(B)]);
+    place(s, B, Some(A));
+    look(s, t + 760, runs(C, t + 715), &high);
+    assert_eq!(order(s), [json!(B), json!(A), json!("new")]);
+    sort(s, t + 760, &high);
+    assert_eq!(order(s), [json!(A), json!("new"), json!(B)]);
+    // It asked while its own test ran: it waits only from the end of that on.
+    let s = &mut json!({"queue": [{"project": A, "asked": t, "seen": t, "waits": true}]});
+    look(s, t + 100, runs(A, t - 50), &line);
+    look(s, t + 130, runs(B, t + 110), &line);
+    assert_eq!(sums(s, t + 130)[0], (30, 150));
+    // Only the last 3 hours count, and what is older is forgotten.
+    assert_eq!(sums(s, t + SPAN)[0].1, 100);
+    s["queue"] = json!([]);
+    look(s, t + 131 + SPAN, Busy::new(), &line);
+    assert_eq!(s["spent"], json!({}));
+}
+
+#[test]
+fn one_that_had_its_time_is_the_last_in_every_order() {
+    let t = 1_000_000;
+    let live = Live { longest: 10, order: Order::Held, ..Live::default() };
+    let s = &mut json!({"spent": {B: {"held": [[t - 5000, t - 1000]]}}});
+    let busy = || at_work(&[A]);
+    assert_eq!(ask(s, A, ("x.ps1", Kind::Auto), t, Busy::new(), &live), None);
+    assert!(ask(s, B, ("x.ps1", Kind::Auto), t + 5, busy(), &live).is_some());
+    assert!(ask(s, A, ("y.ps1", Kind::Auto), t + 601, busy(), &live).is_none(), "nobody waits any more");
+    assert!(ask(s, B, ("x.ps1", Kind::Auto), t + 602, busy(), &live).is_some());
+    assert!(ask(s, A, ("y.ps1", Kind::Auto), t + 603, busy(), &live).unwrap().contains("has had its 10 minutes"));
+    super::queue(s, busy(), t + 605, &live);
+    assert_eq!(s["queue"][0]["project"], B, "though A used less");
 }
 
 #[test]
@@ -252,7 +330,7 @@ fn the_owner_lets_one_start_now_and_the_stopped_one_is_next() {
     for later in [100, 500, 900] {
         assert!(!turn(s, C, t + later, b()));
     }
-    sort(s, &live);
+    sort(s, 1_000_000, &live);
     let other = "c:\\four";
     assert!(ask(s, other, ("play.bat", Kind::Play), t + 901, b(), &live).is_some());
     assert_eq!(order(s), [A, other, C]);
@@ -399,7 +477,7 @@ fn builds_can_be_left_out() {
     }
     turn(s, A, t + 1, at_work(&["other"]));
     s["started"][C] = json!({"at": t, "what": "Build.ps1", "kind": "Compile"});
-    sort(s, &live);
+    sort(s, 1_000_000, &live);
     let left: Vec<_> = s["queue"].as_array().unwrap().iter().map(|q| q["project"].clone()).collect();
     assert_eq!(left, [A, B], "one that has no waiting command is gone at once");
     assert!(s["started"][C].is_null());
@@ -409,7 +487,7 @@ fn builds_can_be_left_out() {
     // As the hook asks it.
     let dir = tempfile::tempdir().unwrap();
     let store = Store(Some(dir.path().to_owned()));
-    let start = |command: &str| before(&store, dir.path(), command, dir.path(), ("cargo build, cargo test", ""));
+    let start = |command: &str| before(&store, dir.path(), command, dir.path(), ("cargo build, cargo test", ""), None);
     store.keep_live(&EVERY).unwrap();
     assert!(start("cargo build --release").is_some());
     store.keep_live(&live).unwrap();
@@ -528,6 +606,12 @@ fn a_command_that_starts_a_test_or_a_build_is_known() {
     write("stop.ps1", "Get-Process | Where-Object Path -like '*ServerTwo.exe' | Stop-Process");
     let also = Also::read("RunMine, cargo build, Server*, -note2");
     write("note2.ps1", "& UnrealEditor.exe -game");
+    write(
+        "measure.bat",
+        "@echo off\nset LOG=a.log\ncall :run 0\nexit /b\n:run\npython ask.py >> %LOG% 2>&1 && out\\Server.exe >> %LOG% 2>&1",
+    );
+    write("asks.bat", "echo Server.exe && rem\npython ask.py && tasklist | findstr Server.exe");
+    assert_eq!(starts("cmd //c 'measure.bat'", dir.path(), &also), Some(("measure.bat".into(), Kind::Auto)));
     let known = |command: &str| starts(command, dir.path(), &also).is_some();
     for yes in [
         "& ./Build.ps1 2>&1 | Select-Object -Last 3",
@@ -560,6 +644,7 @@ fn a_command_that_starts_a_test_or_a_build_is_known() {
         "& ./index.ps1",
         "& ./note.ps1; python note.py",
         "& ./note2.ps1",
+        "cmd /c asks.bat",
         "& ./stop.ps1",
         "$U=\"C:\\UE\\UnrealBuildTool.exe\"; & $U -ProjectFiles -game",
         "Get-Process UnrealEditor,ServerTwo",
@@ -667,6 +752,15 @@ fn a_command_that_many_projects_have_is_only_that_of_one_that_just_started_somet
         busy(&state, &[p], now, 0, &EVERY)[A].kind
     };
     assert_eq!((kind("host.exe"), kind("cargo.exe")), (Kind::Play, Kind::Auto), "nobody plays with a tool");
+    // Started in a way that was not recognised: then it is what its project got the turn for.
+    for (wants, at, is) in [("Auto-Test", 60, Kind::Auto), ("Play-Test", 60, Kind::Play), ("Auto-Test", 40, Kind::Play)]
+    {
+        let mut state = state.clone();
+        grant(&mut state, A, &json!({"kind": wants}), now - at);
+        let line = "target\\debug\\host.exe".into();
+        let p = Program { pid: 1, name: "host.exe".into(), line, born: now - 50, folder: None, file: None };
+        assert_eq!(busy(&state, &[p], now, 0, &EVERY)[A].kind, is, "{wants} {at}");
+    }
 }
 
 #[test]
@@ -863,7 +957,7 @@ fn a_packaged_build_waits_for_its_turn_and_runs_alone() {
 fn as_the_hook_asks_a_packaged_build_takes_a_turn_and_a_normal_one_does_not() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store(Some(dir.path().to_owned()));
-    let start = |command: &str| before(&store, dir.path(), command, dir.path(), ("", "")).map(|s| s.kind);
+    let start = |command: &str| before(&store, dir.path(), command, dir.path(), ("", ""), None).map(|s| s.kind);
     let (build, pack) = ("& C:\\UE\\Build.bat Game Win64 Shipping", "& C:\\UE\\RunUAT.bat BuildCookRun -cook");
     assert_eq!((start(build), start(pack)), (None, Some(Kind::Package)));
     store.keep_live(&Live { builds: true, free_packages: true, ..Live::default() }).unwrap();
@@ -878,4 +972,99 @@ fn real_scripts() {
         let kind = script_starts(Path::new(file), &Also::default(), 0, &mut HashSet::new());
         println!("{:<10} {file}", kind.map_or("-", Kind::name));
     }
+}
+
+fn play(project: &str, since: u64) -> Row {
+    Row { project: project.into(), what: "try".into(), kind: Some(Kind::Play), since: Some(since), ..Row::default() }
+}
+
+#[test]
+fn without_the_owner_a_play_test_waits_and_holds_up_nobody() {
+    let present = Live { away: 10, ..Live::default() };
+    let away = Live { absent: true, ..present.clone() };
+    assert!(present.gone(600) && !present.gone(599) && !Live::default().gone(u64::MAX));
+    let mut state = json!({});
+    let none = Busy::new;
+    assert!(
+        ask(&mut state, "a", ("try", Kind::Play), 1000, none(), &away).unwrap().contains("nobody is there to play")
+    );
+    assert_eq!(ask(&mut state, "b", ("tests", Kind::Auto), 1001, none(), &away), None, "it is passed over");
+    // Both wait for a third one: the test goes, the game keeps its place.
+    let mut state = json!({});
+    ask(&mut state, "c", ("tests", Kind::Auto), 1000, none(), &present);
+    ask(&mut state, "a", ("try", Kind::Play), 1001, at_work(&["c"]), &present).unwrap();
+    ask(&mut state, "b", ("tests", Kind::Auto), 1002, at_work(&["c"]), &present).unwrap();
+    for p in ["a", "b"] {
+        assert!(!super::turn(&mut state, p, 1300, at_work(&["c"]), &away));
+    }
+    let mut got = Vec::new();
+    for now in (1305..1340).step_by(5) {
+        for p in ["a", "b"] {
+            // The command that waits ends with its turn.
+            if !got.contains(&p) && super::turn(&mut state, p, now, none(), &away) {
+                got.push(p);
+            }
+        }
+    }
+    assert_eq!(got, ["b"]);
+    assert_eq!(state["queue"][0]["project"], "a");
+    // Back again it is its turn once the other one is done.
+    state["granted"] = json!({});
+    let got = (1700..1740).step_by(5).any(|now| {
+        state["queue"][0]["seen"] = now.into();
+        super::turn(&mut state, "a", now, none(), &present)
+    });
+    assert!(got);
+}
+
+#[test]
+fn a_play_test_is_put_off_once_unless_it_needs_nobody() {
+    let away = Live { away: 10, absent: true, ..Live::default() };
+    let present = Live { absent: false, ..away.clone() };
+    let mut state = json!({});
+    assert_eq!(put_off(&mut state, "a", "try", "s1", &present), Ok(false));
+    let told = put_off(&mut state, "a", "try", "s1", &away).unwrap_err();
+    assert!(told.contains("for 10 minutes") && told.contains("as soon as the user is back"));
+    // They come back: the conversation is told, once.
+    let (words, still) = presence(&mut state, &[], 2000, 3, &present);
+    assert_eq!((words.len(), words[0].session.as_str(), still.len()), (1, "s1", 0));
+    assert!(words[0].text.contains("is back") && words[0].text.contains("(try)"));
+    assert!(presence(&mut state, &[], 2005, 3, &present).0.is_empty());
+    // The same command again: automatic. It stays so until they are back, and nobody is told anything.
+    put_off(&mut state, "a", "try", "s1", &away).unwrap_err();
+    for _ in 0..3 {
+        assert_eq!(put_off(&mut state, "a", "try", "s1", &away), Ok(true));
+    }
+    assert!(put_off(&mut state, "a", "another", "s1", &away).is_err());
+    assert_eq!(put_off(&mut state, "a", "another", "s1", &away), Ok(true));
+    assert!(presence(&mut state, &[], 2010, 3, &present).0.is_empty());
+}
+
+#[test]
+fn an_open_play_test_is_closed_when_the_owner_has_gone() {
+    let live = Live { away: 10, ..Live::default() };
+    let mut state = json!({"player": {"a": "s1"}});
+    let rows = [play("a", 1000)];
+    let mut see = |rows: &[Row], now: u64, untouched: u64| presence(&mut state, rows, now, untouched, &live);
+    // Gone for long when it opens: from then on they have the whole time.
+    assert_eq!(see(&rows, 1500, 560), (vec![], vec![]));
+    assert_eq!(see(&rows, 1545, 5000), (vec![], vec!["a".to_owned()]), "asked a minute before");
+    assert_eq!(see(&rows, 1550, 2), (vec![], vec![]), "they moved the mouse");
+    let (words, still) = see(&rows, 1700, 600);
+    assert_eq!((words.len(), words[0].session.as_str(), still.len()), (1, "s1", 0));
+    assert!(words[0].text.contains("close what you opened"));
+    assert_eq!(see(&rows, 1705, 605), (vec![], vec![]), "once");
+    assert_eq!(see(&[], 1800, 700), (vec![], vec![]), "closed, and still nobody there");
+    assert_eq!(see(&[], 1900, 0).0.len(), 1, "back");
+    // One that Claude left open for a reason: no word about it.
+    let rows = [play("a", 3000)];
+    assert_eq!(see(&rows, 4000, 700).0.len(), 1);
+    assert_eq!(see(&rows, 4200, 0), (vec![], vec![]));
+    // Back while Claude is still closing it: it must not wait for a word that never comes.
+    assert_eq!(see(&rows, 5000, 700).0.len(), 1);
+    let (words, _) = see(&rows, 5030, 0);
+    assert!(words.len() == 1 && words[0].text.contains("still open, leave it open"));
+    // Switched off nothing of this happens.
+    let off = Live::default();
+    assert_eq!(presence(&mut state, &rows, 9000, 9000, &off), (vec![], vec![]));
 }

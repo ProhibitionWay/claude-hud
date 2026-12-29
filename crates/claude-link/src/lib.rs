@@ -4,6 +4,7 @@
 //! [`Event::Broken`], so a Claude update can add messages without breaking the app.
 
 mod admin;
+pub mod ansi;
 mod check;
 pub mod clock;
 pub mod console;

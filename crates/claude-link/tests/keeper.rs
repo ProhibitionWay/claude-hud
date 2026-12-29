@@ -428,7 +428,8 @@ fn the_icon_ends_all() {
     busy.say("hi");
     let (idle, _more) = admin.start("two", &o, &json!({})).unwrap();
     let pids = [busy.pid(), idle.pid()];
-    assert!(pids.iter().all(|p| is_running(*p)));
+    let known = claude_link::programs(|name| o.exe.ends_with(name));
+    assert!(pids.iter().all(|pid| known.iter().any(|p| p.pid == *pid)), "{known:?}");
 
     click.send(Click::Quit).unwrap();
     let mut lines = std::io::BufRead::lines(std::io::BufReader::new(app));
@@ -438,7 +439,9 @@ fn the_icon_ends_all() {
     drop((busy, idle, lines));
     ours.join().unwrap().unwrap();
     theirs.join().unwrap().unwrap();
-    assert!(!pids.iter().any(|p| is_running(*p)));
+    // That takes seconds: by now a new program may have the number of one that has ended.
+    let left = claude_link::programs(|name| o.exe.ends_with(name));
+    assert!(!left.iter().any(|p| pids.contains(&p.pid)), "{left:?}");
 }
 
 /// The keeper here has no admin rights; it only has the name of one that does.

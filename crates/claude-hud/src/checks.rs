@@ -944,8 +944,12 @@ impl Judge {
         if note.is_some() {
             self.log("TURN stopped", session, "the owner let another project go first");
         }
-        let start = turns::before(&self.store, &self.project, &command, &folder, (&checks.turns_also, &all));
+        let start =
+            turns::before(&self.store, &self.project, &command, &folder, (&checks.turns_also, &all), Some(session));
         match start.as_ref().map(|s| (&s.what, &s.wait, &s.long)) {
+            Some((what, ..)) if start.as_ref().is_some_and(|s| s.away.is_some()) => {
+                self.log("TURN put off", session, &format!("{what}: nobody is there to play"));
+            }
             Some((what, Some(why), _)) => self.log("TURN waits", session, &format!("{what}: {why}")),
             Some((what, None, Some(_))) => self.log("TURN too long", session, what),
             Some((what, None, None)) => self.log("TURN", session, what),

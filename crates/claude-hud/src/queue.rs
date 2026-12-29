@@ -70,6 +70,8 @@ fn time(r: &Row, at_work: bool, times: Times, now: u64) -> String {
         (Times::Task, false, usual) => usual.map_or_else(|| "no data".into(), about),
         (Times::Finish, true, Some(_)) if !r.more => about(r.left),
         (Times::Start, true, _) => r.since.map(day).unwrap_or_default(),
+        (Times::AllWaits, ..) => clock(r.waited),
+        (Times::Hardware, ..) => clock(r.held),
         (_, true, _) | (Times::Waited, ..) => so_far_text,
         (Times::Wait | Times::Finish, false, _) if r.next => "now".into(),
         (Times::Start, false, _) if r.next => "now".into(),
@@ -106,8 +108,9 @@ pub fn show(ui: &mut Ui, queue: &Queue, here: &str) -> Option<Act> {
         n => format!("Up to {n} projects"),
     };
     let hint = format!(
-        "{most} at a time tests or builds on this PC, and this is the place of this project.\n{meant}. \
-         Another choice: Settings, LIVE QUEUE"
+        "{most} at a time tests or builds on this PC, and this is the place of this project.\n{meant}.\n\
+         Queue order: {}. Other choices: Settings, LIVE QUEUE",
+        queue.live.order.told().1
     );
     let rect = ui.allocate_exact_size(egui::vec2(ui.available_width(), LINE), Sense::hover());
     let name = RichText::new(format!("Live Queue{mine}")).small().strong().color(theme::accent());
@@ -308,6 +311,7 @@ fn more(queue: &Queue, r: &Row, now: u64, at_work: bool) -> String {
         Some(usual) => format!("Usually takes {}, from earlier runs", about(usual)),
         None => "What it usually takes is known after its first run".into(),
     });
+    lines.push(format!("In the past 3 hours: waited {}, hardware used {}", clock(r.waited), clock(r.held)));
     if !at_work && !r.next {
         lines.push("Drag it, use the arrows, or right-click to change the order".into());
     }
@@ -356,8 +360,8 @@ mod tests {
     #[test]
     fn the_times_say_what_was_chosen() {
         let now = 1_000_000;
-        let run = Row { since: Some(now - 125), usual: Some(720), left: 595, ..Row::default() };
-        let wait = Row { since: Some(now - 60), usual: Some(180), left: 640, ..Row::default() };
+        let run = Row { since: Some(now - 125), usual: Some(720), left: 595, held: 4000, ..Row::default() };
+        let wait = Row { since: Some(now - 60), usual: Some(180), left: 640, waited: 90, ..Row::default() };
         let blind = Row { usual: None, more: true, ..wait.clone() };
         let next = Row { next: true, ..wait.clone() };
         let all = |t| [time(&run, true, t, now), time(&wait, false, t, now), time(&blind, false, t, now)];
@@ -365,6 +369,8 @@ mod tests {
         assert_eq!(all(Times::Wait), ["2:05", "~11 min", "~11 min+"]);
         assert_eq!(all(Times::Finish), ["~10 min", "~14 min", "~11 min+"]);
         assert_eq!(all(Times::Waited), ["2:05", "1:00", "1:00"]);
+        assert_eq!(all(Times::AllWaits), ["0:00", "1:30", "1:30"]);
+        assert_eq!(all(Times::Hardware), ["1:06:40", "0:00", "0:00"]);
         assert_eq!(all(Times::Off), ["2:05", "", ""]);
         let at = |s| time_of_day::shown(time_of_day::local(s).unwrap());
         assert_eq!(all(Times::Start), [at(now - 125), at(now + 640), format!("{}+", at(now + 640))]);

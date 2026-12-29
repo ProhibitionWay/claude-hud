@@ -3,7 +3,7 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.90.1; 6 (phone): several PCs, relay; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`.
+**Phase:** 1 to 6 (phone, several PCs, relay) and 3e of the plan are built, v0.90.1; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`.
 
 **The owner works on this app inside this app**: the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` restarts the app.
@@ -38,7 +38,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 - News for the collaborator: `docs/NOTE-FOR-OMICRONVEGA.md`; theirs: `docs/NOTE-FOR-PROHIBITIONWAY.md`.
 
 ## Checked
-- `cargo test`; live with Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
+- `cargo test` (terminal tests time out: `-- --test-threads=4`); live with Haiku: `cargo test -p claude-hud -- --ignored`, `cargo test -p claude-link --test live -- --ignored`.
 - Picture of the window, hidden:
   `pwsh -File tools/hidden.ps1 '"<folder>" --model haiku --say "..." --shot "out.png"'`;
   more: `--page`, `--settings`, `--demo`, `--terminal "command"`, `--file F`, `--say /diff` (`main.rs`).
@@ -49,8 +49,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 
 ## Known gaps
 - `a_task_from_secure_chat_starts…` fails about 1 in 40 (its fake leaves an empty file): cause not known.
-- `a_picture_shows…` (`desk.rs`) failed in 2 of 4 full runs ("1 colours"), never alone: cause not known.
-- Terminal tests time out on a busy PC: `-- --test-threads=4`.
+- `a_picture_shows…` (`desk.rs`) once failed in 2 of 4 full runs ("1 colours"), in none of 2 on 2026-12-29: cause not known.
 
 ## Open questions (for the owner)
 - Which screens next: plugins, hooks, memory, export?

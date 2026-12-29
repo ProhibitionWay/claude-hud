@@ -6,7 +6,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 
 | Feature | Where | Tested | Notes |
 |---|---|---|---|
-| Chat, streaming, stop | Native | T L | Stop button itself by hand: open |
+| Chat, streaming, stop | Native | T L | Stop button also by hand, 2026-12-29 |
 | Tool cards, diffs, folded steps | Native | T | |
 | Permissions: allow, deny, always | Native | T L | "Always allow" keeps a rule for the project in the app; edits: for the conversation |
 | Questions, plan mode | Native | T L | |
@@ -19,7 +19,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Paste, drop, pick a picture | Native | T L | longest side 1568 px; a file copied in Explorer can't be pasted, drop it |
 | Pictures in the chat | Native | T | the owner's and those in results; larger under the mouse, a click shows one large, where the mouse wheel zooms and dragging moves it |
 | All pictures of a conversation in a list | Native | T | a panel at the right, collapsed at first; the newest at the bottom, click and menu as in the chat. Sounds that Claude sends (`SendUserFile`) stand among them as squares with a button to play, stop and replay; the mouse wheel over one changes the volume of all (`Cache::square`, `Cache::wheel`, `sound.rs`) |
-| PDF | Native | - | mention it with `@` |
+| PDF | Native | L | mention it with `@` (tried 2026-12-29) |
 | `!command` | Native | T L | runs in PowerShell; Claude gets the result with the next message, not at once |
 | Messages while Claude works | Native | T L | above the field, grey until Claude reads them; Up or Edit takes one back (`cancel_async_message`), Enter or Send now stops the step (`interrupt` with `send_now`) |
 | Marks for the own messages beside the conversation | Native | T | on at first: "Show marks for your messages beside the conversation". A click brings that message to the top (`marks.rs`) |
@@ -31,12 +31,12 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Parked questions, while the owner is away or always | Native | T L | ours, off at first: "Park questions" in the settings, `docs/AUTORUN.md` |
 | One test or big build at a time over all projects | Native | T | ours, off at first: "One test at a time" under CHECKS in the settings, `docs/CHECKS.md`. The queue is shown above the mascot (`queue.rs`) |
 | Timers that Claude sets itself | Native | T L | ours: a line above the message field with the next time. Read from the answers of `CronCreate`, `CronList`, `CronDelete` and `ScheduleWakeup`, so no tokens (`timers.rs`) |
-| `#` | Native | - | no special key: Claude reads it as a message and saves the memory itself (tried over the protocol) |
+| `#` | Native | L | no special key: Claude reads it as a message and saves the memory itself (tried over the protocol) |
 | Conversations: list, resume, search, new | Native | T L | |
 | `/clear`, `/compact`, `/context`, `/usage` | Native | T | |
 | Usage limits, context share, cost, pace | Native | T | bars left of the message field (`gauges.rs`) |
 | Compacting by itself at a limit, working by itself | Native | T L | app default and per project; `docs/AUTORUN.md` |
-| Going on after the usage limit resets | Native | T | what the limit stopped; never seen with a real reset yet |
+| Going on after the usage limit resets | Native | T L | what the limit stopped; after 15 real 5-hour resets from 2026-12-24 to 29 the app sent "go on" by itself |
 | Several conversations at work at once | Native | T L | one that works goes on when another is opened: "At work" |
 | Several projects open | Native | T L | a tab each, with its own Claude, message and terminal; the tab shows asks, working, done |
 | Going on while the app is closed | Native | T | conversations and terminals, a setting; icon by the clock: `docs/KEEPER.md` |
@@ -67,16 +67,11 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 
 1. **"Tab" needs an idle Claude.** `open_tab` refuses while Claude works or asks, so `/btw`, `/background`, `/export`, `/memory` and `/status`
    can't be used mid-turn as in the terminal. `side_question` is in Claude's `capabilities`, so `/btw` could be native.
-2. **The tab ends what runs in the background.** It closes Claude first and checks `busy` and questions, but not `chat.tasks`.
-3. Built 2026-12-28 (`chat.rs`, `notice`): steps blocked without asking, notices of Claude Code and of hooks, another model that took over. Seen for real:
-   only `permission_denied`; the others are built from the types of the Agent SDK. Still ignored: `memory_recall`, `task_progress`, `hook_*`.
+2. **Opening the terminal tab ends what runs in the background.** `open_tab` closes Claude first and checks `busy` and questions, but not `chat.tasks`.
+3. Not wanted (owner, 2026-12-28; built and taken out the same day): notices of Claude Code and of hooks, steps blocked without asking.
 4. **No trust question.** With `-p` Claude skips it, and settings files with mistakes are ignored without a word (`--help`). We show neither.
 5. Built 2026-12-23 (`watch.rs`): a click on background work shows its output, or the steps of the agent.
 6. **Recall (Up)** knows this conversation only; the terminal has a search through earlier prompts (Ctrl+R). Search in the text (Ctrl+F: this chat,
    the project, all) is built (`find.rs`).
-7. **Smaller:** `/diff` per turn and for several repositories; a session of another account (`--allow-account-switch`); background sessions
+7. **Smaller:** `/diff` for several repositories; a session of another account (`--allow-account-switch`); background sessions
    (`claude agents`, `attach`); plugins' own panes (mods).
-
-## Next, in this order
-
-1. Phase 5 in the plan. The rest of the list above works in the tab.

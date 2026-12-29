@@ -115,4 +115,4 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   (`claude_link::hide_windows`): it waits up to 5 seconds for Claude, and the window hung there that long. Measured on the real app: gone
   after 0.01 s. Hooks that wait in the background are one reason why Claude ends slowly.
 - Not checked: the phone notification from inside the app, a real long Auto-Run, a real conversation at 400k, and a real reset of the
-  usage limit: the test uses what Claude Code 2.1.357 reported in a terminal when the limit was used up.
+  weekly limit. Resets of the 5-hour limit are seen (`docs/PARITY.md`); the test uses what Claude Code 2.1.357 reported in a terminal when it was used up.

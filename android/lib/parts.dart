@@ -48,7 +48,7 @@ class Press extends StatelessWidget {
         ),
       ),
     );
-    final button = Semantics(button: true, toggled: on ? true : null, enabled: go != null, child: child);
+    final button = Semantics(container: true, button: true, toggled: on ? true : null, enabled: go != null, child: child);
     return about == null ? button : Tooltip(message: about!, child: button);
   }
 }

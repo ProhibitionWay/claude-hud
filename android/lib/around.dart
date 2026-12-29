@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -156,7 +157,7 @@ class _StatusState extends State<Status> {
   Widget build(BuildContext context) {
     final s = context.skin, t = widget.pc.tab;
     final since = widget.pc.since;
-    final time = since == null ? 0 : DateTime.now().difference(since).inSeconds;
+    final time = since == null ? 0 : max(0, DateTime.now().difference(since).inSeconds);
     final doing = '${t['doing'] ?? ''}'.replaceAll(RegExp(r'…$'), '');
     return Row(children: [
       Figure(mood: '${t['mood'] ?? 'Idle'}', size: 38),

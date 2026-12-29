@@ -121,6 +121,9 @@ class Pc {
   bool _chosen = false;
   int _sees = 0;
 
+  /// The number of the last wish to see a tab.
+  int _seeing = 0;
+
   Draft get draft => drafts.putIfAbsent(key.value, Draft.new);
   String get name => hub['pc'] as String? ?? 'PC';
 
@@ -232,7 +235,7 @@ class Pc {
         final set = v['set'] as Json;
         if (set.containsKey('since')) {
           final s = set['since'] as int?;
-          since = s == null ? null : DateTime.now().subtract(Duration(seconds: s));
+          since = s == null ? null : DateTime.fromMillisecondsSinceEpoch(s * 1000);
         }
         tab.put(set);
       case 'items' when _seen:
@@ -249,6 +252,8 @@ class Pc {
       case 'answer':
         final waits = _asked.remove(v['n']);
         final error = v['error'] as String?;
+        // What comes before this is still of the tab before; what comes after it may be here already.
+        if (v['n'] == _seeing && error == null) _seen = key.value != null;
         error == null ? waits?.complete(v['v']) : waits?.completeError(Refused(error));
     }
   }
@@ -288,10 +293,9 @@ class Pc {
   Future<void> _see(int turn) async {
     final to = key.value;
     try {
-      final n = _say('see', {'key': to});
-      // What comes before the answer is still of the tab before.
-      await n;
-      if (turn == _sees) _seen = to != null;
+      final done = _say('see', {'key': to});
+      _seeing = _n;
+      await done;
       if (turn == _sees) problem.value = null;
     } on Refused catch (e) {
       if (turn != _sees || reach.value != Reach.there) return;
@@ -306,10 +310,11 @@ class Pc {
   Future<dynamic> _say(String what, Json more) {
     final n = ++_n;
     final done = Completer<dynamic>.sync();
+    _asked[n] = done;
     if (reach.value != Reach.there || !(_call?.say({'n': n, 'do': what, ...more}) ?? false)) {
+      _asked.remove(n);
       return Future.error(const Refused("The PC can't be reached"));
     }
-    _asked[n] = done;
     return done.future.timeout(const Duration(seconds: 90), onTimeout: () {
       _asked.remove(n);
       throw const Refused('The PC gives no answer');

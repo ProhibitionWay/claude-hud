@@ -4,6 +4,7 @@ library;
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'around.dart';
@@ -29,10 +30,14 @@ class _HomeState extends State<Home> {
   final _talk = GlobalKey<ConversationState>();
   final _bars = ValueNotifier(false);
 
+  /// A panel is open at the side. Flutter does not tell Android by itself that "back" is for it.
+  final _panel = ValueNotifier(false);
+
   Pc get pc => widget.pc;
 
   @override
   void dispose() {
+    _panel.dispose();
     _bars.dispose();
     super.dispose();
   }
@@ -53,16 +58,19 @@ class _HomeState extends State<Home> {
       _page.currentState?.openEndDrawer();
     });
     return ListenableBuilder(
-      listenable: pc.key,
+      listenable: Listenable.merge([pc.key, _panel]),
       builder: (context, _) => PopScope(
         // Back closes nothing by mistake: from the page for a new tab it goes to a tab.
-        canPop: pc.key.value != null || pc.hub.list('tabs').isEmpty,
+        canPop: !_panel.value && (pc.key.value != null || pc.hub.list('tabs').isEmpty),
         onPopInvokedWithResult: (done, _) {
+          if (_panel.value) return _shut();
           final tabs = pc.hub.list('tabs');
           if (!done && tabs.isNotEmpty) pc.see(tabs.first['key'] as int);
         },
         child: Scaffold(
           key: _page,
+          onDrawerChanged: (open) => _panel.value = open,
+          onEndDrawerChanged: (open) => _panel.value = open,
           drawer: wide ? null : Drawer(width: min(330, size.width * 0.88), child: side()),
           endDrawer: pc.key.value == null ? null : Drawer(width: min(330, size.width * 0.88), child: Commands(pc, leave: _shut)),
           drawerEdgeDragWidth: 28,
@@ -372,7 +380,8 @@ class ConversationState extends State<Conversation> {
 
   void _scrolled() {
     final p = _scroll.position;
-    _follows = p.pixels >= p.maxScrollExtent - 40;
+    // Only a finger leaves the end. New lines and the keyboard move the page too.
+    if (p.userScrollDirection != ScrollDirection.idle) _follows = p.pixels >= p.maxScrollExtent - 40;
     _away.value = p.pixels < p.maxScrollExtent - 400;
     if (p.pixels <= p.minScrollExtent + 300) _earlier();
   }
@@ -417,18 +426,24 @@ class ConversationState extends State<Conversation> {
       SelectionArea(
         child: Scrollbar(
           controller: _scroll,
-          child: CustomScrollView(
-            controller: _scroll,
-            center: _middle,
-            // The middle begins at the lower edge: what is above it fills the screen.
-            anchor: 1,
-            slivers: [
-              if (talk.first > 0 || pc.tab['earlier'] == true)
-                const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(14), child: Center(child: Busy()))),
-              SliverList.builder(itemCount: above.length, itemBuilder: (_, n) => unit(above[above.length - 1 - n])),
-              SliverList.builder(key: _middle, itemCount: below.length, itemBuilder: (_, n) => unit(below[n])),
-              SliverToBoxAdapter(child: _live(s)),
-            ],
+          child: NotificationListener<ScrollMetricsNotification>(
+            onNotification: (_) {
+              if (_follows) _down();
+              return false;
+            },
+            child: CustomScrollView(
+              controller: _scroll,
+              center: _middle,
+              // The middle begins at the lower edge: what is above it fills the screen.
+              anchor: 1,
+              slivers: [
+                if (talk.first > 0 || pc.tab['earlier'] == true)
+                  const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(14), child: Center(child: Busy()))),
+                SliverList.builder(itemCount: above.length, itemBuilder: (_, n) => unit(above[above.length - 1 - n])),
+                SliverList.builder(key: _middle, itemCount: below.length, itemBuilder: (_, n) => unit(below[n])),
+                SliverToBoxAdapter(child: _live(s)),
+              ],
+            ),
           ),
         ),
       ),

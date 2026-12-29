@@ -100,12 +100,12 @@ model of each kind, licenses with a condition, why not a better one, and the siz
 - Tested with a stand-in for ComfyUI (`engine_fixture.rs`), once with a real Claude (Haiku). **Not tried:** ACE-Step
   XL Turbo with the 1.7B text model: the makers' template takes 4B.
 
-## To try on a PC that may run models (branch `claude-hud-ag`)
+## To try on a PC that may run models
 
 For the owner's Claude there. It downloads tens of GB: not on a metered connection. Tell the owner before each step that takes long.
 
-1. Needs Git, Rust (MSVC) and the C++ Build Tools of Visual Studio. `git clone -b claude-hud-ag https://github.com/ProhibitionWay/claude-hud`, then
-   `cargo build --release`. In an existing clone: `git fetch origin`, `git switch claude-hud-ag`.
+1. Needs Git, Rust (MSVC) and the C++ Build Tools of Visual Studio. `git clone https://github.com/ProhibitionWay/claude-hud`, then
+   `cargo build --release`. In an existing clone: `git fetch origin`, `git switch main`.
 2. `target\release\claude-hud.exe --hardware` through a pipe or into a file: are the parts and the models right for this PC?
 3. Start `target\release\claude-hud.exe --home C:\claude-hud-test <a test project>`: own settings, beside the app that runs. Under Settings, Updates
    turn off "Get new versions of the app by itself": a release has none of this yet.

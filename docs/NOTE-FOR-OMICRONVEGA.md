@@ -2,6 +2,17 @@
 
 From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" and "What is new" once, in your own words and their language.
 
+## New, 2026-12-29: Claude can make assets (v0.87.0)
+
+Pictures, videos, 3D models, sound effects and music, made on the user's own PC by free models that ComfyUI runs. Off until somebody switches on Settings >
+Asset generation, and then once more for each project. **Tell your user:** the setup downloads up to about 100 GB, only after its button and the licenses.
+How it works, and what was tried: `docs/ASSETS.md`.
+
+- **On AMD cards two lines of ComfyUI are changed** before it starts (`claude-media/src/assets/patch.rs`), as AMD's software miscalculates large lists. Only the
+  known lines, and the original stays beside. A newer ComfyUI in `models.rs`: look there first, else the page says that 3D may not work.
+- **Not tried:** NVIDIA and Intel cards. If your user has one and wants to try: "To try on a PC that may run models" in `docs/ASSETS.md`, from step 4 on, in the app itself.
+- Your v0.85.0 and v0.86.0 are in it unchanged. No new package; more features of the `windows` crate.
+
 ## New, 2026-12-28: a phone app, and the looks have moved (v0.84.0)
 
 ProhibitionWay asked for an Android app that shows and uses this PC's conversations. Its repository: https://github.com/ProhibitionWay/claude-hud-phone (your user is invited), with

@@ -210,7 +210,7 @@ impl fmt::Display for Plan {
             if let super::Terms::Condition(text) = m.terms {
                 writeln!(f, "{:<14}   {text}", "")?;
             }
-            if amd && m.only_nvidia_proven {
+            if amd && m.unproven_on.contains(&super::Maker::Amd) {
                 writeln!(f, "{:<14}   not proven on cards of this maker", "")?;
             }
             if let Some((next, why)) = c.better.last() {

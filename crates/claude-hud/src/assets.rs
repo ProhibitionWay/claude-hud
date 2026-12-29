@@ -366,7 +366,7 @@ fn one(ui: &mut Ui, choice: &Choice, maker: Option<Maker>) {
     if let Terms::Condition(text) = model.terms {
         lines.push((format!("License: {text}"), theme::warn()));
     }
-    if model.only_nvidia_proven && maker.is_some_and(|m| m != Maker::Nvidia) {
+    if maker.is_some_and(|m| model.unproven_on.contains(&m)) {
         lines.push(("Not proven on graphics cards of this maker".into(), theme::warn()));
     }
     if let Some((better, why)) = choice.better.last() {

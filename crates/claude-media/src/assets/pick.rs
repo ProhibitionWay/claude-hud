@@ -16,7 +16,7 @@ const RAM_SOLD: f64 = 0.85;
 /// The engine with its Python and PyTorch, unpacked. Ours, generous: the ones for AMD are the largest.
 const ENGINE: u64 = 15_000_000_000;
 /// Never filled: Windows and the projects of the owner need room too.
-const SPARE: u64 = 20_000_000_000;
+pub const SPARE: u64 = 20_000_000_000;
 /// Without a graphics card only from here on.
 const CPU_CORES: u32 = 6;
 

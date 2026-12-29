@@ -29,7 +29,22 @@ AMD was tried by nobody we know of; for TRELLIS.2, on which it is built, users r
 ## Built: the page in the settings (`crates/claude-hud/src/assets.rs`)
 
 "Asset generation" under Global settings: one switch, off at first (`make_assets`). Off: not even the hardware is looked at. On: this PC, the best
-model of each kind, licenses with a condition, why not a better one, and the size. It installs nothing, and Claude gets no tool from it yet.
+model of each kind, licenses with a condition, why not a better one, and the size. The switch installs nothing, and Claude gets no tool from it yet.
+
+## Built: the setup (`crates/claude-hud/src/assets/get.rs`)
+
+- **Only from the button** "Set up...", which first names size, folder and all licenses, and has to be agreed to. The switch alone downloads nothing.
+- Gets ComfyUI portable for the maker of the card (`models.rs`, `engine`: version, size, SHA-256 pinned; AMD needs Windows 11), then the models, small
+  ones first. Folder: `%LOCALAPPDATA%\claude-hud\assets`, or `X:\Claude HUD assets` on another drive; kept as `assets_folder`.
+- With Windows' own `curl.exe` (goes on where it stopped) and `tar.exe` (reads `.7z`). A file has the ending `.part` until its SHA-256 is right.
+  `claude-hud-assets.json` in the folder says what is ours and finished; `setup.lock` keeps a second window out.
+- Models are in `models\`, beside ComfyUI, told to it by `extra_model_paths.yaml`: a newer ComfyUI does not need them again.
+- "Remove all of it..." deletes only what is on that list, and ComfyUI's folder whole. Files of others stay.
+- While it downloads, the app does not restart by itself. Closing the app stops it; "Continue the setup..." goes on.
+- Tests use small files and a small server of their own; in a test the real ones can't be loaded.
+- **Not tried:** the real package of ComfyUI with `tar.exe` (large dictionary), and starting it. Not on the owner's laptop (metered Wi-Fi, 2026-12-28): on another PC.
+- The question always names mobile data, and warns if Windows calls the connection metered (`hardware.rs`, `metered`). Windows often does not know:
+  the owner's metered Wi-Fi was "Unrestricted".
 
 ## What others do, for the next steps (looked up 2026-12-27)
 
@@ -47,8 +62,26 @@ model of each kind, licenses with a condition, why not a better one, and the siz
 
 ## Next
 
-1. The setup, started by a button on that page and never by the switch alone: ComfyUI portable for the maker of the card, then the files with their SHA-256, to stop and to go on; taking all of it away again.
+1. Start and stop ComfyUI from the app, only while it is needed (`--listen 127.0.0.1`, a free port).
 2. The tools for Claude, only in projects where it is on (as `code` is only there in Unreal projects), and the workflows as fixed files.
 3. To be tried on a PC that may run models, NVIDIA and AMD.
 4. Later, on strong PCs: Direct3D-V3 (MIT) sharpens a finished mesh but takes its texture away, so a texture model has to follow:
    GameAsset-Tex-4B (Apache 2.0, names only NVIDIA from 12 GB).
+
+## Being built: workflows and tools (owner, 2026-12-28)
+
+**Goal:** finish engine, workflows, tools for Claude and the switch per project; push it to a separate GitHub repo **`claude-hud-ag`** (the owner's
+name for it; a repo can't be forked into the same account, and `gh` is not on the laptop, so the owner has to create it empty or sign in). The
+owner then tests real generation on their desktop through Claude there. Nothing is run on the laptop, no larger downloads (metered Wi-Fi).
+
+- The makers' own workflows (`Comfy-Org/workflow_templates`) and the node sources of ComfyUI v0.50.0 are in `%LOCALAPPDATA%\claude-hud-work\wf`
+  (`conv.pl <file>.json` prints one readable; `src\` has the Python). Take node names and values from there.
+- Templates: `image_z_image_turbo_int8` (KSampler 8 steps, cfg 1, res_multistep/simple, AuraFlow shift 3, CLIP type lumina2), `image_qwen_Image_2512`
+  (50 steps, cfg 4, euler/simple, shift 3.1, 1328 x 1328, type qwen_image), `video_wan2_2_5B_ti2v` (20, cfg 5, uni_pc, shift 8, 1280 x 704, 121 frames, 24 fps),
+  `text_to_video_wan` (1.3B: 30, cfg 6, 832 x 480, 16 fps), `video_wan2_2_14B_i2v` (two KSamplerAdvanced, 4 steps with the fast LoRAs, cfg 1, shift 5),
+  `3d_pixal3d_trellis2_image_to_model`, `audio_stable_audio_3_medium` (8 steps, cfg 1, lcm; without its prompt writer Qwen 3.5),
+  `audio_ace_step_1_5_split` (8 steps, shift 3), `audio_ace_step1_5_xl_turbo`, `..._xl_sft` (50 steps, cfg 7). The XL templates use the 4B text model.
+- Open: ACE-Step with only the 0.6B text model. `ace15.py` falls back to `qwen3_06b` for the audio codes; which loader takes one file, or
+  `generate_audio_codes: false`, has to be looked up (`comfy/sd.py` from 2309, `nodes_ace.py`).
+- Wanted: `claude-hud --check-assets`: starts ComfyUI and compares every workflow with its `/object_info`, without making anything. The first thing to run
+  on the desktop.

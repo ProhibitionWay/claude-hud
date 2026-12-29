@@ -1,6 +1,8 @@
 //! The hardware as Windows' own tools tell it, and which models come out for PCs we do not have.
 
-use claude_media::assets::{Basis, Card, Cpu, Drive, Gpu, Kind, MODELS, Maker, Miss, Plan, Specs, card, look, pick};
+use claude_media::assets::{
+    Basis, Card, Cpu, Drive, Gpu, Kind, MODELS, Maker, Miss, Plan, Specs, card, engine, look, pick,
+};
 use serde_json::Value;
 use std::process::Command;
 
@@ -256,6 +258,16 @@ fn live_the_files_are_as_in_the_table() {
         let all: Vec<_> = repos.iter().map(|repo| (*repo, s.spawn(move || ask(repo)))).collect();
         all.into_iter().map(|(repo, t)| (repo, t.join().unwrap())).collect()
     });
+    // The packages of the engine, as GitHub tells them.
+    let url = format!("https://api.github.com/repos/Comfy-Org/ComfyUI/releases/tags/{}", engine(None).version);
+    let out = Command::new("curl").args(["-sSfL", "-m", "40", &url]).output().unwrap();
+    let page: Value = serde_json::from_slice(&out.stdout).unwrap();
+    for maker in [Some(Maker::Nvidia), Some(Maker::Amd), Some(Maker::Intel), None] {
+        let own = engine(maker);
+        let there = page["assets"].as_array().unwrap().iter().find(|a| a["browser_download_url"] == own.url).unwrap();
+        assert_eq!(there["size"], own.bytes);
+        assert_eq!(there["digest"], format!("sha256:{}", own.sha256));
+    }
     for f in MODELS.iter().flat_map(|m| m.files) {
         let list = lists.iter().find(|l| l.0 == f.repo).unwrap().1.as_array().unwrap();
         let there = list.iter().find(|e| e["path"] == f.path).unwrap_or_else(|| panic!("{} is gone", f.path));

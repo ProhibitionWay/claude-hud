@@ -7,6 +7,6 @@ mod models;
 mod pick;
 
 pub use cards::{Card, Maker, card};
-pub use hardware::{Cpu, Drive, Gpu, Specs, look};
-pub use models::{Basis, File, Kind, MODELS, Model, Terms};
-pub use pick::{Choice, Miss, Plan, pick};
+pub use hardware::{Cpu, Drive, Gpu, Specs, free_on, look, metered, windows_build};
+pub use models::{Basis, ENGINE_VERSION, File, Kind, MODELS, Model, Package, Terms, engine};
+pub use pick::{Choice, Miss, Plan, SPARE, pick};

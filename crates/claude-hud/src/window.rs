@@ -839,6 +839,9 @@ impl Window {
         if self.setup.as_ref().is_some_and(Setup::works) {
             return Some("Claude is being set up");
         }
+        if self.assets.setup.works() {
+            return Some("the models for assets are being downloaded");
+        }
         if self.panes().any(|p| !p.words.trim().is_empty()) {
             return Some("there are words on a new tab that were not sent");
         }
@@ -2726,7 +2729,7 @@ impl Window {
                     self.pane.secure &= secure;
                 }
             }
-            One::Assets => self.assets.show(ui, &mut self.base.make_assets),
+            One::Assets => self.assets.show(ui, &mut self.base.make_assets, &mut self.base.assets_folder),
             One::Queue => {
                 if self.shared.defaults.checks.turns != Some(true) {
                     let text = "It counts in projects that have \"One test at a time\" on, under Checks.";
@@ -3122,6 +3125,8 @@ impl eframe::App for Window {
         storage.set_string("news_every", every.to_string());
         storage.set_string("self_update", self.base.self_update.to_string());
         storage.set_string("make_assets", self.base.make_assets.to_string());
+        let folder = self.base.assets_folder.as_ref().map(|f| f.to_string_lossy().into_owned());
+        storage.set_string("assets_folder", folder.unwrap_or_default());
         storage.set_string("hidden_release", self.releases.written());
         let drafts = if self.renewing.is_some() { self.drafts() } else { Vec::new() };
         let drafts: Vec<Value> = drafts.iter().map(|d| json!([d.0.to_string_lossy(), d.1])).collect();

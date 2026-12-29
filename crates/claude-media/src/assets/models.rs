@@ -2,6 +2,8 @@
 //! program (`huggingface.co/Comfy-Org`). Sizes and SHA-256 are those of Hugging Face, looked up on 2026-12-27; the test
 //! `live_the_files_are_as_in_the_table` compares them again.
 
+use super::cards::Maker;
+
 /// What is made. Sounds have two kinds of model: one for effects, one for music.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -71,6 +73,41 @@ pub struct Model {
     pub basis: Basis,
     pub terms: Terms,
     pub files: &'static [&'static File],
+}
+
+/// ComfyUI as one folder with its own Python, for one maker of cards.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Package {
+    pub version: &'static str,
+    pub url: &'static str,
+    pub bytes: u64,
+    pub sha256: &'static str,
+}
+
+pub const ENGINE_VERSION: &str = "v0.50.0";
+
+macro_rules! package {
+    ($name:ident $file:literal $bytes:literal $sha:literal) => {
+        static $name: Package = Package {
+            version: ENGINE_VERSION,
+            url: concat!("https://github.com/Comfy-Org/ComfyUI/releases/download/v0.50.0/", $file),
+            bytes: $bytes,
+            sha256: $sha,
+        };
+    };
+}
+
+package!(NVIDIA "ComfyUI_windows_portable_nvidia.7z" 1970315900 "ee186ed7678eba4ce4afde6c1d4c0ff8eff708043fa7bf926c2bdb28e7b59f1d");
+package!(AMD "ComfyUI_windows_portable_amd.7z" 1587621825 "e225d57f159956f0625d7118ce92f6a370e01d71751b7440c55cb3ed8baf7563");
+package!(INTEL "ComfyUI_windows_portable_intel.7z" 1403003776 "85404bb9242ed73f56c0eef7eb67f766433632744ecd93bfbb4789f6a146bbc7");
+
+/// Without a card any of them runs on the processor, so the smallest.
+pub fn engine(maker: Option<Maker>) -> &'static Package {
+    match maker {
+        Some(Maker::Nvidia) => &NVIDIA,
+        Some(Maker::Amd) => &AMD,
+        Some(Maker::Intel) | None => &INTEL,
+    }
 }
 
 macro_rules! files {

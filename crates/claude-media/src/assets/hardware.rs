@@ -77,17 +77,41 @@ pub fn look() -> Specs {
 }
 
 fn cpu() -> Cpu {
-    const KEY: &str = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0";
-    let mut name = [0_u16; 256];
-    let mut size = size_of_val(&name) as u32;
-    // SAFETY: the buffer is as long as we say and outlives the call.
-    unsafe {
-        let (key, what) = (HSTRING::from(KEY), HSTRING::from("ProcessorNameString"));
-        let to = Some(name.as_mut_ptr().cast());
-        let _ = RegGetValueW(HKEY_LOCAL_MACHINE, &key, &what, RRF_RT_REG_SZ, None, to, Some(&mut size));
-    }
     let (cores, fast_cores, threads) = cores();
-    Cpu { name: text(&name), cores, fast_cores, threads, mhz: mhz(threads), avx2: avx2() }
+    let name = registry(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString");
+    Cpu { name, cores, fast_cores, threads, mhz: mhz(threads), avx2: avx2() }
+}
+
+/// A text below `HKEY_LOCAL_MACHINE`, or nothing.
+fn registry(key: &str, name: &str) -> String {
+    let mut buffer = [0_u16; 256];
+    let mut size = size_of_val(&buffer) as u32;
+    let (key, name) = (HSTRING::from(key), HSTRING::from(name));
+    let to = Some(buffer.as_mut_ptr().cast());
+    // SAFETY: the buffer is as long as we say and outlives the call.
+    let done = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, &key, &name, RRF_RT_REG_SZ, None, to, Some(&mut size)) };
+    if done.is_ok() { text(&buffer) } else { String::new() }
+}
+
+/// Windows 11 begins with 22000. 0: not known.
+pub fn windows_build() -> u32 {
+    let text = registry(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", "CurrentBuildNumber");
+    text.parse().unwrap_or(0)
+}
+
+/// Whether Windows says that the internet here costs by the amount, or has a limit. `false` too if it does not know.
+pub fn metered() -> bool {
+    use windows::Networking::Connectivity::{NetworkCostType, NetworkInformation};
+    let cost = || NetworkInformation::GetInternetConnectionProfile()?.GetConnectionCost()?.NetworkCostType();
+    cost().is_ok_and(|c| c == NetworkCostType::Fixed || c == NetworkCostType::Variable)
+}
+
+/// What this user may still write where the folder is.
+pub fn free_on(folder: &std::path::Path) -> Option<u64> {
+    let mut free = 0_u64;
+    // SAFETY: the pointer is to our own value.
+    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(folder), Some(&mut free), None, None) }.ok()?;
+    Some(free)
 }
 
 /// The highest clock without a boost, over all threads. Not `~MHz` in the registry: that is the rate of a timer, 3072 for one of 2500.

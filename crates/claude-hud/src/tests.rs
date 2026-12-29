@@ -9247,6 +9247,22 @@ fn making_assets_is_off_until_it_is_switched_on_and_then_only_tells() {
     let with = plan.choices.iter().filter_map(|c| c.model);
     let with = with.filter(|m| matches!(m.terms, claude_media::assets::Terms::Condition(_))).count();
     assert_eq!(w.query_all_by_label_contains("License: ").count(), with);
+    // The switch alone downloads nothing, nor does the first button: size, folder and licenses come first.
+    if plan.bytes > 0 && w.query_by_label("Set up...").is_some() {
+        w.get_by_label("Set up...").scroll_to_me();
+        w.run_steps(4);
+        w.get_by_label("Set up...").click();
+        w.run_steps(4);
+        w.get_by_label("Before you agree");
+        w.get_by_label("I agree to the licenses, download");
+        for model in plan.choices.iter().filter_map(|c| c.model) {
+            assert!(w.query_by_label_contains(&format!("{}: ", model.name)).is_some(), "{}", model.name);
+        }
+        assert_eq!(w.state().assets.setup.now(), Default::default());
+        w.get_by_label("Cancel").click();
+        w.run_steps(4);
+        assert!(w.query_by_label("Before you agree").is_none());
+    }
     w.get_by_label("Let Claude make assets on this PC").click();
     w.run_steps(4);
     assert!(w.state().assets.found.is_none() && w.query_by_label("The best models that fit").is_none());

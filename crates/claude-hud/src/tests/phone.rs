@@ -370,7 +370,7 @@ fn a_phone_is_added_from_afar_with_the_number_its_owner_tells() {
     };
     assert!(ask(&mut phones, json!({"do": "number", "number": "1"})).is_err(), "nobody is being added");
     // Up to where the phone has said yes and is gone again, as Android does it.
-    let call = |phones: &mut crate::phone::Phones| {
+    let call = |phones: &mut crate::phone::Phones, yes: bool| {
         let said = ask(phones, json!({"do": "add"})).unwrap()["said"].as_str().unwrap().to_owned();
         let invitation = Invitation::read(said.lines().next().unwrap()).unwrap();
         let (line, own) = Line::accept_for(PHONE, &invitation, || {}).unwrap();
@@ -384,7 +384,9 @@ fn a_phone_is_added_from_afar_with_the_number_its_owner_tells() {
             assert!(Instant::now() < end);
             std::thread::sleep(Duration::from_millis(10));
         };
-        line.say(json!({"t": "yes", "name": "Far"}));
+        if yes {
+            line.say(json!({"t": "yes", "name": "Far"}));
+        }
         for _ in 0..30 {
             phones.tick();
             std::thread::sleep(Duration::from_millis(10));
@@ -396,12 +398,17 @@ fn a_phone_is_added_from_afar_with_the_number_its_owner_tells() {
         }
         (number, peer)
     };
-    let (number, _) = call(&mut phones);
+    let (number, _) = call(&mut phones, true);
     let wrong = ask(&mut phones, json!({"do": "number", "number": "000 000 000 001"})).unwrap_err();
     assert!(!wrong.contains(&number) && phones.all.is_empty(), "{wrong}");
     assert!(ask(&mut phones, json!({"do": "number", "number": number})).is_err(), "one guess only");
 
-    let (number, peer) = call(&mut phones);
+    // Gone before its owner said yes there: the number is enough.
+    let (number, _) = call(&mut phones, false);
+    ask(&mut phones, json!({"do": "number", "number": number})).unwrap();
+    assert_eq!(phones.all.pop().unwrap().name, "Phone");
+
+    let (number, peer) = call(&mut phones, true);
     assert!(phones.all.is_empty(), "not without the number");
     ask(&mut phones, json!({"do": "number", "number": number.replace(' ', "")})).unwrap();
     assert_eq!(phones.all[0].name, "Far");

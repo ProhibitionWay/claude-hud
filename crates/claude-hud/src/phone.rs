@@ -308,11 +308,8 @@ impl Phones {
                     self.log("A phone", "was refused: the number was not the same");
                     return Err("That is not the number. For safety the code is void now. Make a new one.".into());
                 }
-                if p.theirs.is_none() {
-                    return Err(
-                        "The number is right. Now press \"Yes, the same\" on the phone, then do this again.".into()
-                    );
-                }
+                // It may have left before the yes there. Whoever tells the number has seen it on the phone.
+                p.theirs.get_or_insert_with(|| "Phone".into());
                 self.same_number();
                 Ok("The phone was added.".into())
             }
@@ -548,8 +545,8 @@ impl Phones {
                     p.theirs = Some(name.collect());
                 }
                 News::Failed(why) => p.problem = Some(why),
-                // It has said yes and went to the background: it calls again as one that is known.
-                News::Gone if p.theirs.is_some() => {}
+                // It went to the background, where its owner tells the number: it calls again as one that is known.
+                News::Gone if p.theirs.is_some() || p.afar && p.number.is_some() => {}
                 News::Gone => p.problem = Some("The phone has ended it. Make a new code.".into()),
                 _ => {}
             }

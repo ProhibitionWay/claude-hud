@@ -37,3 +37,6 @@ and in all, silence. It keeps no log of who called: only counts.
   the home network.
 - Open: the forward of TCP 47831 in the owner's router; the name for everybody (step 4); a try over mobile data (step 5); then the release of v0.88.0
   (no tag yet).
+- The owner's phone was added to the desktop from afar and connected over Tailscale. The app there is 0.88.0 without the last fix (a phone that leaves
+  before its yes, `Phones::wished`): it comes with the next update.
+- The owner chose a new DuckDNS name for step 4 and will make it.

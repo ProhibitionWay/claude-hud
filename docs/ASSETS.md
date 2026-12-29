@@ -33,14 +33,17 @@ clean-up. In ComfyUI both share one workflow with a switch. Hunyuan3D 2.1 is out
 | Stable Audio 3 medium | 6 s | 17 s | 6.9 GB | good (the owner listened) |
 | ACE-Step 1.5 XL Turbo | 25 s | 29 s | 15.3 GB | good (the owner listened) |
 | Wan 2.2 14B (fp8) | 3 s, 624x624, from a picture | 255 s | 15.2 GB | good |
-| Pixal3D (bf16) | 20,000 triangles | 385 s | 15.3 GB | **bad**, twice |
+| Pixal3D (bf16) | 20,000 triangles | 330-390 s | 15.4 GB | good with the repairs below |
 
 The peak is what ComfyUI takes when it is there, not what a model needs, so `models.rs` keeps its numbers.
 
-**Pixal3D on AMD:** (1) `UnwrapMesh` failed with `HIPBLAS_STATUS_ALLOC_FAILED`: repaired by `assets/patch.rs`, which changes one line of ComfyUI before
-it starts. (2) Open: seed 516366431 gave half a robot, cut along a plane; seed 42 a whole one with noise for colors, but for a slice. ComfyUI logged
-"invalid value encountered in cast" with the textures. The mesh check does not notice bad colors. Nodes and values are those of the makers' template
-(compared), but that takes the int8 model. Not known: which step makes the invalid numbers.
+**Pixal3D on AMD** needs two repairs of ComfyUI, one line each, which `assets/patch.rs` makes before ComfyUI starts (only with AMD's PyTorch, only if the
+line is the known one; the original stays beside it as `*.py.original`). Both faults are in the software for AMD (PyTorch 2.9.1+rocm7.2.1), shown without
+any model by comparing with the processor; look again with a newer one:
+1. A batched `torch.linalg.solve` over about 25 MB fails: `UnwrapMesh` ended with `HIPBLAS_STATUS_ALLOC_FAILED`.
+2. `F.linear` gives wrong numbers from row 4,194,304 on in fp16 (row 1,048,576 in float32), without an error. The last layer of the decoders has a row for
+   each voxel, sorted by place (the robot: 4,739,583). So all behind a flat plane was missing (seed 516366431) or had noise for colors (seed 42).
+With both, seed 42 is right all round (327 s, peak 15.4 GB). The mesh check notices missing parts, but not bad colors.
 
 ## Built: the page in the settings (`crates/claude-hud/src/assets.rs`)
 

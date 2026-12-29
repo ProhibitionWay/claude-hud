@@ -9,10 +9,9 @@ without breaking.
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
-1. Ask the owner whether to merge v0.79.0 of OmicronVega (5eabec8; `main` is 1 ahead, 1 behind). The laptop was on battery: no builds then.
-2. Flaky test (1 in 5) `the_chat_list_follows_the_search_to_all_projects` (`tests.rs`): `Msg::Everywhere` (`app.rs`) replaces the list in the step of its click. Before the click `fill` again, and repeat until the project is open. Then loop it.
-3. Making assets: settings page, off at first, then setup: "Next" in `docs/ASSETS.md`. Never run a model on this laptop.
-4. What the owner saw in the app; "Gaps found" in `docs/PARITY.md`.
+1. Making assets: the setup behind a button on the page "Asset generation", then the tools for Claude: "Next" in `docs/ASSETS.md`. Never run a model on this laptop. Release only once it does something for the owner.
+2. OmicronVega releases often: fetch first, ask before a merge (merged up to v0.83.0).
+3. What the owner saw in the app; "Gaps found" in `docs/PARITY.md`.
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of

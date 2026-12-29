@@ -8058,9 +8058,15 @@ fn the_chat_list_follows_the_search_to_all_projects() {
     let top = |w: &Harness<'static, Window>, label: &str| w.get_by_label(label).rect().top();
     assert!(top(&w, "two: Chat b") < top(&w, "one: Chat a"), "the newest first");
     // One of another project opens there, without a search in it.
-    w.get_by_label("two: Chat b").click();
-    w.step();
-    w.run_steps(12);
+    // The real list may come in the very step of the click, and then the row is gone: once more. It is read only once.
+    for _ in 0..5 {
+        fill(&mut w);
+        w.get_by_label("two: Chat b").click();
+        w.run_steps(13);
+        if on_screen(&w) == two {
+            break;
+        }
+    }
     assert!(on_screen(&w) == two && w.state().find.is_none() && open(&w) == ["one", "two"]);
 }
 
@@ -9133,13 +9139,14 @@ fn claude_looks_after_a_job_in_the_background_that_is_quiet_for_long() {
 #[test]
 fn every_setting_is_found_by_its_name() {
     use egui::accesskit::Role;
-    const GROUPS: [&str; 13] = [
+    const GROUPS: [&str; 14] = [
         "Appearance",
         "Notifications",
         "Start and close",
         "Conversations",
         "Updates",
         "Secure Chat",
+        "Asset generation",
         "Live Queue",
         "Model and mode",
         "Working by itself",
@@ -9204,6 +9211,46 @@ fn every_setting_is_found_by_its_name() {
     w.key_press(egui::Key::Escape);
     w.run_steps(3);
     assert!(!w.state().pane.settings);
+}
+
+#[test]
+fn making_assets_is_off_until_it_is_switched_on_and_then_only_tells() {
+    let (dir, [one]) = folders(["one"]);
+    let mut w = window(Start { cwd: one, store: Store(Some(dir.path().join("kept"))), ..no_claude() });
+    w.set_size(egui::vec2(1200.0, 1600.0));
+    w.run_steps(12);
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    group(&mut w, "Asset generation");
+    w.run_steps(12);
+    assert!(w.state().assets.found.is_none(), "off: not even the hardware is looked at");
+    assert!(w.query_by_label("The best models that fit").is_none());
+    let saved = |w: &mut Harness<'static, Window>| {
+        let mut storage = Saved::default();
+        eframe::App::save(w.state_mut(), &mut storage);
+        storage.0["make_assets"].clone()
+    };
+    assert_eq!(saved(&mut w), "false");
+    w.get_by_label("Let Claude make assets on this PC").click();
+    let end = Instant::now() + Duration::from_secs(20);
+    while w.query_by_label("The best models that fit").is_none() {
+        assert!(Instant::now() < end, "the hardware is not read");
+        w.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(saved(&mut w), "true");
+    for kind in ["Images", "Videos", "3D models", "Sound effects", "Music"] {
+        w.get_by_label(kind);
+    }
+    // A license with a condition stands there before anything could be installed.
+    let plan = w.state().assets.found.clone().unwrap().1;
+    let with = plan.choices.iter().filter_map(|c| c.model);
+    let with = with.filter(|m| matches!(m.terms, claude_media::assets::Terms::Condition(_))).count();
+    assert_eq!(w.query_all_by_label_contains("License: ").count(), with);
+    w.get_by_label("Let Claude make assets on this PC").click();
+    w.run_steps(4);
+    assert!(w.state().assets.found.is_none() && w.query_by_label("The best models that fit").is_none());
+    assert_eq!(saved(&mut w), "false");
 }
 
 #[test]

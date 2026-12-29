@@ -8,7 +8,7 @@ there. The owner's laptop is not for running the models: here only the concept i
 - `hardware.rs` asks Windows for processor (cores, fast cores, threads, AVX2), memory, graphics cards with their own memory (DXGI) and built-in
   drives (free, SSD or not). `cards.rs`: which cards the engine runs on and how fast they are, by name. `models.rs`: the models with files,
   sizes, SHA-256, needs and licence. `pick.rs`: the best of each kind that fits, and why not a better one.
-- No tokens, no internet. By hand: `claude-hud --hardware`. It is not used anywhere else yet.
+- No tokens, no internet. By hand: `claude-hud --hardware`.
 - **Cards:** NVIDIA from GTX 16 / RTX 20 on; AMD RX 6000, 7000, 9000, their PRO cards, Ryzen AI 300 and AI Max; Intel Arc. An unknown newer card
   gets its speed by its memory. AMD on Windows needs Windows 11 (the setup has to check it).
 - **Memory of a card** is compared with 93% of what the table says and that of the PC with 85%: 8 GB on the box are 7.8 for Windows.
@@ -26,6 +26,11 @@ clean-up. In ComfyUI both share one workflow with a switch. Hunyuan3D 2.1 is out
 **Not proven:** no model was ever run. `Basis::Estimate` marks needs worked out from file sizes, `Basis::Stated` those of the makers. Pixal3D on
 AMD was tried by nobody we know of; for TRELLIS.2, on which it is built, users report it. Which ACE-Step text models a workflow needs has to be seen with the workflow.
 
+## Built: the page in the settings (`crates/claude-hud/src/assets.rs`)
+
+"Asset generation" under Global settings: one switch, off at first (`make_assets`). Off: not even the hardware is looked at. On: this PC, the best
+model of each kind, licenses with a condition, why not a better one, and the size. It installs nothing, and Claude gets no tool from it yet.
+
 ## What others do, for the next steps (looked up 2026-12-27)
 
 - One engine with an MCP server and a skill: Claude calls "make a picture", never writes ComfyUI graphs itself; the workflows are fixed files with
@@ -34,11 +39,16 @@ AMD was tried by nobody we know of; for TRELLIS.2, on which it is built, users r
   retry, then a picture of it for Claude to look at (`Noamcelermajer/comfyui-text-to-3d-mcp`, MIT). Video too starts from a picture.
 - Triangles by use there: a prop 800 / 3,000 / 8,000, a character 4,000 / 12,000.
 
+## Decided by the owner (2026-12-28)
+
+- **Projects:** off in each one, also after the setup; switched on under Project settings. Only then Claude gets the tools and a short text on how to use them.
+- **Not by itself:** Claude suggests an asset that is missing and waits for a yes. What the owner asks for is made at once.
+- No command to learn: the owner asks in the chat. The file goes into the project and shows in the panel at the right.
+
 ## Next
 
-1. Settings: a part "Making assets", off at first, with what `pick` says, the licences, the room it needs, and a button for the setup.
-2. The setup: ComfyUI portable for the maker of the card, then the files with their SHA-256, to stop and to go on; taking all of it away again.
-3. The tools for Claude, only in projects where it is on (as `code` is only there in Unreal projects), and the workflows as fixed files.
-4. To be tried on a PC that may run models, NVIDIA and AMD.
-5. Later, on strong PCs: Direct3D-V3 (MIT) sharpens a finished mesh but takes its texture away, so a texture model has to follow:
+1. The setup, started by a button on that page and never by the switch alone: ComfyUI portable for the maker of the card, then the files with their SHA-256, to stop and to go on; taking all of it away again.
+2. The tools for Claude, only in projects where it is on (as `code` is only there in Unreal projects), and the workflows as fixed files.
+3. To be tried on a PC that may run models, NVIDIA and AMD.
+4. Later, on strong PCs: Direct3D-V3 (MIT) sharpens a finished mesh but takes its texture away, so a texture model has to follow:
    GameAsset-Tex-4B (Apache 2.0, names only NVIDIA from 12 GB).

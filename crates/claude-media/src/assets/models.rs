@@ -125,9 +125,9 @@ ACE_VAE = "ACE-Step-1.5" "split_files/vae/ace_1.5_vae.safetensors" 337431732 "6d
 
 const APACHE: Terms = Terms::Free("Apache 2.0");
 const MIT: Terms = Terms::Free("MIT");
-const STABILITY: Terms = Terms::Condition("Stability AI Community License: free while you earn less than $1M a year");
+const STABILITY: Terms = Terms::Condition("Stability AI Community, free while you earn less than $1M a year");
 const PIXAL_TERMS: Terms = Terms::Condition(
-    "MIT, but its helper DINOv3 has a licence of its own from Meta: ai.meta.com/resources/models-and-libraries/dinov3-license",
+    "MIT, but its helper DINOv3 has a license of its own from Meta: ai.meta.com/resources/models-and-libraries/dinov3-license",
 );
 const ACE_TABLE: Basis = Basis::Stated("https://github.com/ace-step/ACE-Step-1.5");
 const FROM_FILES: Basis = Basis::Estimate("from the size of its files");

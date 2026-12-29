@@ -4,6 +4,7 @@
 use crate::{
     alert::{Alert, Wishes},
     app::{App, Shared, Sign, Start, name_of, save_png},
+    assets,
     attach::Picture,
     history::{self, Hit},
     intro,
@@ -438,6 +439,7 @@ pub struct Window {
     pub newer: bool,
     /// Newer versions of its source.
     pub releases: News,
+    pub assets: assets::Assets,
     /// The window had the focus in the last frame.
     focused: bool,
     /// The app closes for it, with the choice of the owner about Claude at the end of the app.
@@ -516,6 +518,7 @@ impl Window {
             frames_until_shot: 60,
             newer: false,
             releases: News::new(&base),
+            assets: assets::Assets::default(),
             focused: false,
             renewing: None,
             touched: Instant::now(),
@@ -2723,6 +2726,7 @@ impl Window {
                     self.pane.secure &= secure;
                 }
             }
+            One::Assets => self.assets.show(ui, &mut self.base.make_assets),
             One::Queue => {
                 if self.shared.defaults.checks.turns != Some(true) {
                     let text = "It counts in projects that have \"One test at a time\" on, under Checks.";
@@ -3117,6 +3121,7 @@ impl eframe::App for Window {
         let every = self.releases.every.load(std::sync::atomic::Ordering::Relaxed);
         storage.set_string("news_every", every.to_string());
         storage.set_string("self_update", self.base.self_update.to_string());
+        storage.set_string("make_assets", self.base.make_assets.to_string());
         storage.set_string("hidden_release", self.releases.written());
         let drafts = if self.renewing.is_some() { self.drafts() } else { Vec::new() };
         let drafts: Vec<Value> = drafts.iter().map(|d| json!([d.0.to_string_lossy(), d.1])).collect();

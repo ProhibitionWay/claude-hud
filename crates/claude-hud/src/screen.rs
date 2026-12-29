@@ -16,6 +16,7 @@ pub enum Group {
     Chats,
     Updates,
     Secure,
+    Assets,
     Queue,
     /// What a project can choose for itself too.
     Part(Part),
@@ -30,6 +31,7 @@ impl Group {
             Group::Chats => "Conversations",
             Group::Updates => "Updates",
             Group::Secure => "Secure Chat",
+            Group::Assets => "Asset generation",
             Group::Queue => "Live Queue",
             Group::Part(p) => p.name(project),
         }
@@ -50,6 +52,7 @@ pub enum One {
     Memory,
     Updates,
     Secure,
+    Assets,
     Queue,
     Part(Part),
 }
@@ -66,7 +69,7 @@ const fn card(group: Group, one: One, title: &'static str, words: &'static str) 
     Card { group, one, title, words }
 }
 
-const GLOBAL: [Card; 12] = [
+const GLOBAL: [Card; 13] = [
     card(
         Group::Look,
         One::Theme,
@@ -127,6 +130,12 @@ const GLOBAL: [Card; 12] = [
          Restart by itself when a new version of the app is there",
     ),
     card(Group::Secure, One::Secure, "SECURE CHAT", "Show Secure Chat at the top requests friend person"),
+    card(
+        Group::Assets,
+        One::Assets,
+        "ASSET GENERATION",
+        "Let Claude make assets on this PC pictures images videos 3D models sound effects music ComfyUI graphics card hardware license",
+    ),
     card(
         Group::Queue,
         One::Queue,

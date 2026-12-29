@@ -65,6 +65,6 @@ Invoke-Checked { git -C $out push -q origin main $tag }
 $notes = "$root\target\phone-notes.md"
 @"
 **To install:** download ``claude-hud-phone-$tag.apk`` on the phone (Android 9 or newer, 64-bit) and open it. The steps are in the
-[README](https://github.com/$repo#install). Claude HUD v0.84.0 or newer has to be open on the PC.
+[README](https://github.com/$repo#install). Claude HUD v0.84.0 or newer has to be open on the PC; pictures need v0.90.0.
 "@ | Set-Content $notes
 Invoke-Checked { gh release create $tag $apk --repo $repo --verify-tag --title "Claude HUD for Android $tag" --notes-file $notes }

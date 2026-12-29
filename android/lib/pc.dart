@@ -307,7 +307,10 @@ class Pc {
       case 'live' when _seen:
         talk.live(v);
       case 'back':
-        draft.add(v['text'] as String? ?? '');
+        draft.pictures.addAll([for (final p in v['pictures'] as List? ?? const []) base64Decode(p as String)]);
+        draft
+          ..add(v['text'] as String? ?? '')
+          ..changed();
       case 'closed' when v['key'] == key.value:
         _chosen = false;
         key.value = null;

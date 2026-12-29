@@ -142,7 +142,7 @@ pub struct Phone {
     peer: Peer,
     added: u64,
     seen: u64,
-    line: Option<Line>,
+    pub line: Option<Line>,
     pub there: bool,
     pub view: View,
 }

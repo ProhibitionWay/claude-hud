@@ -101,13 +101,21 @@ impl Window {
             let pane = place.map(|(pane, at)| (pane.map_or(&mut self.pane, |i| &mut self.others[i]), at));
             // The view is borrowed from the phones, the project from the windows.
             let all = &mut self.phones.all;
-            let view = all.iter_mut().find(|p| p.id == id).map(|p| &mut p.view);
+            let (line, view) =
+                all.iter_mut().find(|p| p.id == id).map_or((None, None), |p| (p.line.as_ref(), Some(&mut p.view)));
             match (pane.and_then(|(pane, at)| pane.open.get_mut(at)), view) {
                 (Some(p), Some(view)) => {
                     if let Some(app) = &mut p.app {
-                        if view.takes && !app.chat.given_back.is_empty() {
-                            view.takes = false;
-                            news.push(json!({"t": "back", "text": app.phone_given_back().join("\n")}));
+                        if view.takes && !app.chat.to_phone.is_empty() {
+                            view.takes = !app.chat.for_phone.is_empty();
+                            let (text, pictures) = app.phone_given_back();
+                            // Before all else, and if the phone has gone meanwhile it is not lost.
+                            if !line
+                                .as_ref()
+                                .is_some_and(|l| l.say(json!({"t": "back", "text": text, "pictures": pictures})))
+                            {
+                                app.chat.given_back.push((text, pictures));
+                            }
                         }
                         let (talk, len) = app.phone_talk();
                         let first = view.from(talk, len);

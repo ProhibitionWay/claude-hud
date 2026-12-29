@@ -10,6 +10,7 @@ struct Phone {
     hub: Value,
     items: Vec<Value>,
     answers: Vec<Value>,
+    back: Vec<Value>,
     gone: bool,
     asked: u64,
 }
@@ -18,7 +19,16 @@ type W = Harness<'static, Window>;
 
 impl Phone {
     fn new(line: Line) -> Phone {
-        Phone { line, tab: json!({}), hub: json!({}), items: Vec::new(), answers: Vec::new(), gone: false, asked: 0 }
+        Phone {
+            line,
+            tab: json!({}),
+            hub: json!({}),
+            items: Vec::new(),
+            answers: Vec::new(),
+            back: Vec::new(),
+            gone: false,
+            asked: 0,
+        }
     }
 
     /// As `android/lib/pc.dart` takes it.
@@ -46,6 +56,7 @@ impl Phone {
                     self.items.extend(v["list"].as_array().unwrap().iter().cloned());
                 }
                 "answer" => self.answers.push(v),
+                "back" => self.back.push(v),
                 _ => {}
             }
         }
@@ -420,4 +431,34 @@ fn a_phone_is_added_from_afar_with_the_number_its_owner_tells() {
         std::thread::sleep(Duration::from_millis(10));
     }
     drop(again);
+}
+
+#[test]
+fn a_message_goes_back_to_the_phone_that_wants_it_and_not_to_the_pc() {
+    let (dir, [project]) = folders(["project"]);
+    let (exe, store) = (answering(dir.path()), Store(Some(dir.path().join("kept"))));
+    let (mut w, mut phone, _) = with_phone(Start { exe, store, ..Start::default() });
+    w.state_mut().open_folder(project);
+    w.run_steps(6);
+    // On the screen of the PC too, where something is being written.
+    let key = w.state().active().map(|at| w.state().pane.open[at].key).unwrap();
+    phone.ask(&mut w, json!({"do": "see", "key": key})).unwrap();
+    phone.wait_for(&mut w, |w| w.state().session.is_some());
+    w.state_mut().input = "of the PC".into();
+    let take = |w: &mut W, phone: &mut Phone, uuid: &str| {
+        w.state_mut().chat.waiting =
+            vec![Waiting { pictures: vec!["aGk=".into()], ..waits(uuid, &format!("text of {uuid}")) }]
+                .into_iter()
+                .collect();
+        phone.ask(w, json!({"do": "take_back", "key": key, "uuid": uuid})).unwrap();
+        let id = w.state().chat.waiting[0].back.clone().unwrap();
+        let v = json!({"type":"control_response","response":{"subtype":"success","request_id":id,"response":{"cancelled":true}}});
+        w.state_mut().event(Event::parse(&v.to_string()));
+    };
+    take(&mut w, &mut phone, "u1");
+    phone.wait(&mut w, "the text", |p| !p.back.is_empty());
+    w.run_steps(5);
+    assert_eq!(phone.back, [json!({"t": "back", "text": "text of u1", "pictures": ["aGk="]})]);
+    assert_eq!(w.state().input, "of the PC");
+    assert!(w.state().chat.waiting.is_empty() && w.state().chat.to_phone.is_empty());
 }

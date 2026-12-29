@@ -3364,6 +3364,10 @@ impl App {
     }
 
     fn take_given_back(&mut self, ctx: &egui::Context) {
+        // The phone that wanted it is gone: better here than nowhere.
+        let late = |t: &mut (Instant, _, _)| t.0.elapsed() > Duration::from_secs(20);
+        let left: Vec<_> = self.chat.to_phone.extract_if(.., late).collect();
+        self.chat.given_back.extend(left.into_iter().map(|(_, text, pictures)| (text, pictures)));
         for (text, pictures) in std::mem::take(&mut self.chat.given_back).into_iter().rev() {
             self.cursor_to = Some(text.chars().count());
             let between = if self.input.is_empty() || text.is_empty() { "" } else { "\n" };

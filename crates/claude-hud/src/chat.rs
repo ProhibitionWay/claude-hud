@@ -152,6 +152,9 @@ pub struct Chat {
     pub waiting: Vec<Waiting>,
     /// Taken back, or never read: text and pictures belong in the message field again.
     pub given_back: Vec<(String, Vec<String>)>,
+    /// What a phone wants back, and what has come back for it, since when: the field on the PC must not take it.
+    pub for_phone: Vec<String>,
+    pub to_phone: Vec<(Instant, String, Vec<String>)>,
     /// Results of commands that went with those, for the next message.
     pub owed: Vec<String>,
     /// Text that is still being written; the finished block replaces it.
@@ -558,7 +561,12 @@ impl Chat {
 
     fn give_back(&mut self, w: Waiting) {
         self.owed.extend(w.shells);
-        self.given_back.push((w.text, w.pictures));
+        if self.for_phone.contains(&w.uuid) {
+            self.for_phone.retain(|u| *u != w.uuid);
+            self.to_phone.push((Instant::now(), w.text, w.pictures));
+        } else {
+            self.given_back.push((w.text, w.pictures));
+        }
     }
 
     /// For the next window. Pictures are too large for that.

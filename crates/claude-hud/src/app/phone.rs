@@ -460,6 +460,7 @@ impl App {
             "take_back" => {
                 let uuid = text("uuid");
                 let at = self.chat.waiting.iter().position(|w| w.uuid == uuid).ok_or("Claude has read it already")?;
+                self.chat.for_phone.push(uuid);
                 self.take_back(at);
             }
             "stop_task" => self.stop_task(&text("id")),
@@ -603,8 +604,11 @@ impl App {
     }
 
     /// Texts that a phone has taken back, before they get into the message field of the PC.
-    pub fn phone_given_back(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.chat.given_back).into_iter().map(|g| g.0).collect()
+    /// The text, and the pictures as they were sent.
+    pub fn phone_given_back(&mut self) -> (String, Vec<String>) {
+        let all = std::mem::take(&mut self.chat.to_phone);
+        let text: Vec<_> = all.iter().map(|g| g.1.as_str()).filter(|t| !t.is_empty()).collect();
+        (text.join("\n"), all.iter().flat_map(|g| g.2.clone()).filter(|p| p != claude_link::keep::NOT_LOADED).collect())
     }
 
     pub fn phone_folder(&self) -> &Path {

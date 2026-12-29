@@ -1,11 +1,21 @@
-//! Jarvis: a small orb of light in the side panel that shows what Claude does, with a movement of its own for each.
+//! Jarvis: a small figure of light in the side panel that shows what Claude does, with a movement of its own for each.
+//! He is a 3D model, seen from all round in `jarvis.jpg` (`docs/JARVIS.md`); the light around him is drawn.
 
 use crate::{
     theme,
-    vector::{Drawing, on_circle},
+    vector::{Drawing, Piece, WHOLE, on_circle, shine},
 };
-use egui::{self, Color32, Pos2, RichText, Ui, pos2, vec2};
+use egui::{self, Color32, Pos2, RichText, TextureHandle, Ui, pos2, vec2};
 use std::time::Duration;
+
+/// 64 views of the model, in rows of 8, each turned a little more, and below them the ring he hangs in. Light on black.
+pub const SHEET: &[u8] = include_bytes!("jarvis.jpg");
+/// How large the model and the picture of the ring are, as a part of the orb.
+const MODEL: f32 = 0.93;
+const FRAME: f32 = 1.08;
+/// The lights in that ring: how many, and between which radii.
+const CELLS: usize = 48;
+const CELL: (f32, f32) = (0.835, 0.927);
 
 /// The height it needs in the side panel.
 pub const HEIGHT: f32 = 122.0;
@@ -15,9 +25,9 @@ const SIZE: f32 = 116.0;
 const RATE: f32 = 30.0;
 /// At rest a light goes round once in so many seconds, and takes so long for it.
 pub const REST: f32 = 9.0;
-const ROUND: f32 = 1.5;
+pub const ROUND: f32 = 1.5;
 /// The tail of that light, as a part of the way round.
-const TAIL: f32 = 0.12;
+pub const TAIL: f32 = 0.12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mood {
@@ -100,8 +110,10 @@ impl Mood {
     }
 }
 
-/// How big the eye is that waits for an answer.
-const IRIS: f32 = 0.36;
+/// How big he is in the eye that waits for an answer.
+const PUPIL: f32 = 0.62;
+/// Half of how wide that eye is.
+const WIDE: f32 = 0.77;
 
 /// How far that eye is open, 0 to 1, and how far it looks to the right, where the question is.
 pub fn look(t: f32) -> (f32, f32) {
@@ -116,7 +128,7 @@ pub fn look(t: f32) -> (f32, f32) {
 }
 
 /// Half the height between the lids.
-fn lid(dx: f32, open: f32) -> f32 {
+pub fn lid(dx: f32, open: f32) -> f32 {
     0.68 * (1.0 - dx * dx).max(0.0) * open
 }
 
@@ -140,253 +152,234 @@ pub fn comet(d: &mut Drawing, at: (Pos2, f32, f32), head: f32, long: f32, from: 
     d.arc(middle, (r - wide / 2.0, r + wide / 2.0), (start, end), |turn| color.gamma_multiply(fade(turn)));
 }
 
-/// The outer ring at rest: a thin line, and marks as on a dial.
-fn dial(d: &mut Drawing, middle: Pos2, size: f32, color: Color32) {
-    d.ring(middle, size * 0.97, size * 0.02, color.gamma_multiply(0.55));
-    for n in 0..48 {
-        let (turn, long) = (n as f32 / 48.0, if n % 4 == 0 { 0.075 } else { 0.035 });
-        let ends = (on_circle(middle, size * 0.93, turn), on_circle(middle, size * (0.93 - long), turn));
-        let color = color.gamma_multiply(if n % 4 == 0 { 0.6 } else { 0.35 });
-        d.line(ends, size * 0.016, (color, color));
+/// The lights in his ring, each as bright as `light` says for its place, 0 to 1.
+fn lights(d: &mut Drawing, (m, size): (Pos2, f32), color: Color32, light: impl Fn(f32) -> f32) {
+    let way = 1.0 / CELLS as f32;
+    for n in 0..CELLS {
+        let (from, to) = ((n as f32 + 0.1) * way, (n as f32 + 0.9) * way);
+        // Never quite dark: one sees that they are there.
+        let strength = 0.1 + 0.9 * light((n as f32 + 0.5) * way).clamp(0.0, 1.0);
+        let hot = color.lerp_to_gamma(Color32::WHITE, 0.25 * strength.powi(3));
+        d.arc(m, (size * CELL.0, size * CELL.1), (from, to), |_| shine(hot, strength));
+        // It shines on the metal and on him.
+        if strength > 0.2 {
+            d.halo(m, size * 0.86, size * 0.42, (from - way * 0.6, to + way * 0.6), |_| shine(color, 0.3 * strength));
+        }
     }
 }
 
-/// The picture at `t` seconds.
+/// How bright a light on its way round is at `turn`: its head is at `head`, its tail as long as `long`.
+fn tail(turn: f32, head: f32, long: f32) -> f32 {
+    (1.0 - (head - turn).rem_euclid(1.0) / long).max(0.0).powf(1.5)
+}
+
+/// How far apart two places on the ring are, 0 to 0.5.
+fn apart(a: f32, b: f32) -> f32 {
+    let far = (a - b).rem_euclid(1.0);
+    far.min(1.0 - far)
+}
+
+/// The picture at `t` seconds: he, hanging in a ring, whose lights tell the state.
 pub fn draw(mood: Mood, t: f32, orb: egui::Rect, pixels_per_point: f32) -> Drawing {
     let mut drawing = Drawing::new(pixels_per_point);
     let d = &mut drawing;
     // Within the place there is a little room for the light around it.
     let (m, size) = (orb.center(), orb.width() / 2.0 * 0.99);
-    let (color, eye) = (mood.color(), if mood == Mood::Offline { mood.color() } else { theme::eye() });
-    let lit = |strength: f32| color.gamma_multiply(strength);
+    let (at, color) = ((m, size), mood.color());
     let wave = |speed: f32| 0.5 + 0.5 * (t * speed).sin();
-    let part = |from: f32, to: f32| (size * from, size * to);
-    let edge = (m, size * 0.95, size * 0.06);
-    let thin = |d: &mut Drawing, strength: f32| d.ring(m, size * 0.97, size * 0.02, lit(strength));
-    // What many have in common, at rest.
-    let rest = |d: &mut Drawing| {
-        dial(d, m, size, color);
-        d.ring(m, size * 0.58, size * 0.05, lit(0.3));
-        core(d, m, size, 0.85, eye);
-    };
+    let white = |strength: f32| Color32::WHITE.gamma_multiply(strength);
+    // Himself, after so many turns.
+    let him = |d: &mut Drawing, turn: f32, strength: f32| d.model((m, size * MODEL, turn), white(strength), &[WHOLE]);
+    let rows = |from: f32, to: f32| [vec2(-1.0, from), vec2(1.0, from), vec2(-1.0, to), vec2(1.0, to)];
+    let frame = |d: &mut Drawing, color: Color32| d.model_ring(m, size * FRAME, color);
+    if !matches!(mood, Mood::Offline | Mood::Limit | Mood::Retrying) {
+        frame(d, white(0.9));
+    }
     match mood {
         Mood::Offline => {
-            dial(d, m, size, lit(0.7));
-            d.ring(m, size * 0.58, size * 0.05, lit(0.2));
-            d.ring(m, size * 0.24, size * 0.03, lit(0.6));
-            d.disc(m, size * 0.2, lit(0.25));
+            let dark = Color32::from_rgb(62, 72, 92);
+            frame(d, dark);
+            d.model((m, size * MODEL, 0.12), dark, &[WHOLE]);
+            lights(d, at, color, |_| 0.0);
         }
+        // He turns a little each time the light goes round.
         Mood::Idle => {
-            rest(d);
             let round = (t % REST) / ROUND;
-            if round < 1.0 + TAIL {
-                comet(d, edge, round, TAIL, 0.0, color);
-            }
+            let way = round.min(1.0);
+            him(d, ((t / REST).floor() + way * way * (3.0 - 2.0 * way)) / 6.0, 0.85);
+            lights(d, at, color, |turn| {
+                let behind = round - turn;
+                0.22 + if (0.0..TAIL).contains(&behind) { 0.78 * (1.0 - behind / TAIL) } else { 0.0 }
+            });
         }
-        // At rest, with one small moon.
+        // At rest, with one light that always goes round.
         Mood::Background => {
-            rest(d);
-            let at = t * 0.2;
-            comet(d, edge, at, 0.2, at - 1.0, color);
-            let moon = on_circle(m, size * 0.93, at);
-            d.glow(moon, size * 0.2, color, 0.6);
-            d.disc(moon, size * 0.07, color);
+            him(d, t / 20.0, 0.85);
+            lights(d, at, color, |turn| 0.22 + 0.78 * tail(turn, t * 0.2, 0.16));
         }
         // Three lights chase each other.
         Mood::Waiting => {
-            thin(d, 0.35);
-            d.ring(m, size * 0.58, size * 0.05, lit(0.3));
-            for n in 0..3 {
-                let at = t * 0.5 + n as f32 / 3.0;
-                comet(d, edge, at, 0.22, at - 1.0, color);
-            }
-            core(d, m, size, 0.6 + 0.4 * wave(3.0), eye);
+            him(d, t / 9.0, 0.6 + 0.4 * wave(3.0));
+            lights(d, at, color, |turn| tail((turn * 3.0).fract(), t * 1.5, 0.7));
         }
-        // Two broken rings turn against each other.
+        // He turns fast, and five pieces of light around him.
         Mood::Thinking => {
-            d.ring(m, size * 0.95, size * 0.015, lit(0.25));
-            d.ring(m, size * 0.58, size * 0.015, lit(0.25));
-            for n in 0..5 {
-                let from = (n as f32 + t * 0.7) / 5.0;
-                d.arc(m, part(0.89, 1.0), (from, from + 0.62 / 5.0), |_| lit(0.9));
-            }
-            for n in 0..3 {
-                let from = (n as f32 - t * 0.9) / 3.0;
-                d.arc(m, part(0.52, 0.64), (from, from + 0.2), |_| lit(0.65));
-            }
-            core(d, m, size, 0.55 + 0.45 * wave(4.0), eye);
+            him(d, t / 3.5, 0.8 + 0.2 * wave(4.0));
+            lights(d, at, color, |turn| {
+                let place = (turn * 5.0 - t * 0.7).rem_euclid(1.0);
+                0.08 + 0.92 * (((0.31 - (place - 0.31).abs()) * 6.0).clamp(0.0, 1.0))
+            });
         }
-        // The wave of a voice.
+        // The wave of a voice, the same on both sides.
         Mood::Writing => {
-            thin(d, 0.5);
-            for n in -10..=10_i32 {
-                let dx = n as f32 * 0.08;
-                let x = dx * 12.5 + 12.0;
-                let loud = ((x * 0.9 + t * 7.0).sin() * (x * 0.37 - t * 3.3).sin()).abs();
-                let round = (0.86_f32.powi(2) - dx * dx).max(0.0).sqrt();
-                let high = ((0.1 + 0.75 * loud) * (1.0 - dx * dx)).min(round);
-                // Not behind the core.
-                let hole = (0.32_f32.powi(2) - dx * dx).max(0.0).sqrt();
-                for sign in [-1.0, 1.0] {
-                    let at = |dy: f32| m + vec2(dx, sign * dy) * size;
-                    if high > hole {
-                        d.line((at(hole), at(high)), size * 0.036, (lit(0.95), lit(0.4)));
-                    }
-                }
-            }
-            core(d, m, size, 0.6 + 0.4 * wave(7.0), eye);
+            him(d, t / 9.0, 0.7 + 0.3 * wave(7.0));
+            let loud = 0.3 + 0.7 * ((t * 5.3).sin() * (t * 3.1 + 1.0).sin()).abs();
+            lights(d, at, color, |turn| {
+                // From the left and the right, up and down.
+                let far = 2.0 * apart(turn, 0.25).min(apart(turn, 0.75));
+                let ripple = 0.75 + 0.25 * (far * 40.0 - t * 9.0).sin();
+                ((loud * 0.5 - far) * 9.0 + 0.5).clamp(0.05, 1.0) * ripple
+            });
         }
         // A radar.
         Mood::Reading => {
-            thin(d, 0.55);
-            d.ring(m, size * 0.62, size * 0.012, lit(0.3));
-            let at = t * 0.45;
-            let fade = |turn: f32| (1.0 - (at - turn) / 0.32).clamp(0.0, 1.0);
-            d.arc(m, part(0.27, 0.95), (at - 0.32, at), |turn| lit(0.55 * fade(turn).powf(1.5)));
-            let color = lit(1.0);
-            d.line((on_circle(m, size * 0.27, at), on_circle(m, size * 0.98, at)), size * 0.035, (color, color));
-            core(d, m, size, 0.8, eye);
+            him(d, t / 14.0, 0.75);
+            let head = t * 0.45;
+            lights(d, at, color, |turn| tail(turn, head, 0.4));
+            d.arc(m, (size * 0.12, size * 0.76), (head - 0.25, head), |turn| {
+                shine(color, 0.32 * tail(turn, head, 0.25))
+            });
         }
-        // A line goes down and leaves something new behind.
+        // A line of light goes down and makes him anew.
         Mood::Editing => {
-            thin(d, 0.5);
-            let line = (t * 0.55).fract() * 2.6 - 1.3;
-            for n in -5..=5_i32 {
-                let dy = n as f32 * 0.145;
-                if dy > line {
-                    break;
-                }
-                // Words of a text, as long as there is room beside the core.
-                let half = (0.82_f32.powi(2) - dy * dy).max(0.0).sqrt();
-                let hole = (0.36_f32.powi(2) - dy * dy).max(0.0).sqrt();
-                let new = 0.45 + 0.5 * (1.0 - (line - dy) / 0.4).max(0.0);
-                let (mut x, mut word) = (-half, (n + 5) as usize);
-                while x < half {
-                    let end = (x + [0.3, 0.16, 0.42, 0.22, 0.12][word % 5]).min(half);
-                    for (from, to) in [(x, end.min(-hole)), (x.max(hole), end)] {
-                        if to - from > 0.06 && (hole > 0.0 || from == x) {
-                            let ends = (m + vec2(from, dy) * size, m + vec2(to, dy) * size);
-                            d.line(ends, size * 0.045, (lit(new), lit(new)));
-                        }
-                    }
-                    (x, word) = (end + 0.08, word + 1);
-                }
-            }
-            core(d, m, size, 0.8, eye);
-            let half = (1.0 - line * line).max(0.0).sqrt();
+            let line = (t * 0.55).fract() * 2.3 - 1.15;
+            let cut = (line / MODEL).clamp(-1.0, 1.0);
+            let him = (m, size * MODEL, t / 14.0);
+            d.model(him, Color32::WHITE, &[(rows(-1.0, cut), egui::Vec2::ZERO)]);
+            d.model(him, Color32::from_rgb(40, 60, 90), &[(rows(cut, 1.0), egui::Vec2::ZERO)]);
+            lights(d, at, color, |turn| {
+                let y = -(turn * std::f32::consts::TAU).cos() * 0.88;
+                if y > line { 0.05 } else { 0.35 + 0.65 * (1.0 - (line - y) / 0.35).max(0.0) }
+            });
+            let half = (0.78_f32.powi(2) - line * line).max(0.0).sqrt();
             if half > 0.05 {
                 let ends = (m + vec2(-half, line) * size, m + vec2(half, line) * size);
-                d.line_halo(ends, size * 0.34, lit(0.5));
-                d.line(ends, size * 0.045, (color, color));
+                d.line_halo(ends, size * 0.3, color.gamma_multiply(0.45));
+                let thin = shine(color.lerp_to_gamma(Color32::WHITE, 0.4), 0.9);
+                d.line(ends, size * 0.03, (thin, thin));
             }
         }
-        // Rings go out from the core.
+        // Waves of light go from him into the ring.
         Mood::Running => {
-            for n in 0..3 {
-                let r = ((t * 1.3).fract() + n as f32) / 2.0;
-                let strength = ((r - 0.27) / 0.12).clamp(0.0, 1.0) * ((1.03 - r) / 0.2).clamp(0.0, 1.0);
-                if strength > 0.0 {
-                    d.halo(m, size * r, size * 0.3, (0.0, 1.0), |_| lit(0.4 * strength));
-                    d.ring(m, size * r, size * 0.06, lit((1.0 - 0.4 * r) * strength));
-                }
+            him(d, t / 5.0, 1.0);
+            let beat = (t * 1.3).fract();
+            let r = 0.2 + 0.68 * (beat / 0.6);
+            if r < 0.86 {
+                d.halo(m, size * r, size * 0.24, (0.0, 1.0), |_| shine(color, 0.5 * (r / 0.86)));
             }
-            core(d, m, size, 1.0, eye);
+            let lit = if beat < 0.55 { (1.0 - beat / 0.35).max(0.0) * 0.4 } else { 1.0 - 0.6 * (beat - 0.55) / 0.45 };
+            lights(d, at, color, |_| 0.12 + 0.88 * lit);
         }
-        // Small ones around the big one.
+        // Four at work, each with its own light.
         Mood::Agents => {
-            d.ring(m, size * 0.72, size * 0.02, lit(0.4));
+            him(d, t / 9.0, 0.7 + 0.3 * wave(3.0));
+            lights(d, at, color, |turn| (1.4 - apart((turn * 4.0 - t * 0.64).fract(), 0.0) * 9.0).clamp(0.05, 1.0));
             for n in 0..4 {
-                let at = on_circle(m, size * 0.72, n as f32 / 4.0 + t * 0.16);
-                d.glow(at, size * 0.34, color, 0.4);
-                d.disc(at, size * 0.13, color);
-                d.glow(at, size * 0.1, Color32::WHITE, 0.6);
+                let there = on_circle(m, size * 0.88, n as f32 / 4.0 + t * 0.16);
+                d.glow(there, size * 0.36, color, 0.5);
+                d.glow(there, size * 0.12, Color32::WHITE, 0.8);
             }
-            core(d, m, size, 0.5 + 0.5 * wave(3.0), eye);
         }
         // A gear.
         Mood::Working => {
-            d.arc(m, part(0.52, 0.74), (0.0, 1.0), |_| lit(0.45));
-            d.ring(m, size * 0.74, size * 0.03, lit(0.8));
-            for n in 0..8 {
-                let from = (n as f32 + t * 0.8) / 8.0;
-                d.arc(m, part(0.76, 0.98), (from, from + 0.0625), |_| lit(0.8));
-            }
-            core(d, m, size, 0.8, eye);
+            him(d, t / 7.0, 0.9);
+            lights(d, at, color, |turn| {
+                let place = (turn * 12.0 - t * 1.2).rem_euclid(1.0);
+                0.08 + 0.85 * ((0.25 - (place - 0.5).abs()) * 6.0 + 0.5).clamp(0.0, 1.0)
+            });
         }
-        // Everything goes in.
+        // Everything goes in, from the top to the bottom, and he gets smaller.
         Mood::Compacting => {
-            for n in 0..3 {
-                let r = (n as f32 + 1.0 - (t * 1.1).fract()) / 2.0;
-                let strength = ((r - 0.27) / 0.08).clamp(0.0, 1.0) * ((1.03 - r) / 0.12).clamp(0.0, 1.0);
-                // Broken, and it turns as it goes in.
-                for k in 0..12 {
-                    let from = k as f32 / 12.0 + (1.0 - r) * 0.25;
-                    if strength > 0.0 {
-                        let wide = 0.05 + 0.04 * r;
-                        let ring = part(r - wide / 2.0, r + wide / 2.0);
-                        d.arc(m, ring, (from, from + 0.05), |_| lit((1.15 - 0.7 * r).min(1.0) * strength));
-                    }
-                }
+            let beat = (t * 0.9).fract();
+            d.model((m, size * MODEL * (0.8 + 0.2 * (1.0 - beat).powi(2)), t / 3.0), Color32::WHITE, &[WHOLE]);
+            lights(d, at, color, |turn| {
+                let far = 2.0 * apart(turn, 0.5);
+                ((1.0 - beat - far) * 7.0 + 0.5).clamp(0.05, 1.0)
+            });
+            let r = 0.8 * (1.0 - beat);
+            if r > 0.15 {
+                d.halo(m, size * r, size * 0.2, (0.0, 1.0), |_| shine(color, 0.4 * r));
             }
-            core(d, m, size, 0.6 + 0.4 * wave(7.0), eye);
         }
-        // A bad picture: other pieces are missing each time.
+        // A bad picture: other pieces are missing or out of place each time.
         Mood::Retrying => {
             let step = (t * 6.0) as u32;
             let noise = |n: u32| ((n * 73 + step * 28_300).wrapping_mul(2_654_435_769) >> 12) % 100;
-            for n in 0..24 {
-                let turns = (n as f32 / 24.0, (n as f32 + 0.86) / 24.0);
-                for (k, r, wide, strength) in [(0, 0.95, 0.045, 0.55), (31, 0.58, 0.06, 0.4)] {
-                    let (r, wide, strength) = match noise(n + k) {
-                        0..30 => continue,
-                        30..45 => (r - 0.05, 0.09, 1.0),
-                        _ => (r, wide, strength),
-                    };
-                    d.arc(m, part(r - wide / 2.0, r + wide / 2.0), turns, |_| lit(strength));
-                }
+            let red = Color32::from_rgb(255, 105, 85);
+            frame(d, red);
+            let mut pieces: Vec<Piece> = Vec::new();
+            for n in 0..10 {
+                let off = match noise(n + 40) {
+                    0..10 => continue,
+                    10..25 => -0.12,
+                    25..40 => 0.12,
+                    _ => 0.0,
+                };
+                pieces.push((rows(n as f32 / 5.0 - 1.0, (n as f32 + 1.0) / 5.0 - 1.0), vec2(off, 0.0)));
             }
-            let (off, weak) = match noise(77) {
-                0..25 => (-0.06, 0.45),
-                25..50 => (0.06, 0.7),
-                _ => (0.0, 0.85),
-            };
-            core(d, m + vec2(off * size, 0.0), size, weak, eye);
+            d.model((m, size * MODEL, t / 9.0), red, &pieces);
+            lights(d, at, color, |turn| match noise((turn * CELLS as f32) as u32 / 2) {
+                0..45 => 0.0,
+                45..80 => 0.45,
+                _ => 1.0,
+            });
         }
-        // An eye that looks at the owner, blinks, and glances at the question.
+        // An eye that looks at the owner, blinks, and glances at the question. He is what is in it.
         Mood::Asking => {
             let (open, side) = look(t);
             let across = |from: f32, to: f32| (0..=48).map(move |n| from + (to - from) * n as f32 / 48.0);
-            let lids = |dx: f32| lid(dx, open);
-            let within = |middle: f32, r: f32| {
-                // Closer together at the sides, where it is steep.
-                across(0.0, std::f32::consts::PI).map(move |turn| {
-                    let dx = middle - r * turn.cos();
-                    let half = (r * r - (dx - middle).powi(2)).max(0.0).sqrt().min(lids(dx)) * size;
-                    (m.x + dx * size, m.y - half, m.y + half)
+            // It reaches from one side of the ring to the other.
+            let lids = |dx: f32| WIDE * lid(dx / WIDE, open);
+            let side = side * 0.75;
+            // Only what is between the lids.
+            let high = |x: f32| (lids((side + x * PUPIL).clamp(-WIDE, WIDE)) / PUPIL).min(1.0);
+            let slices: Vec<Piece> = across(-1.0, 1.0)
+                .take(48)
+                .map(|x| {
+                    let (to, a) = ((x + 2.0 / 48.0).min(1.0), high(x));
+                    let b = high(to);
+                    ([vec2(x, -a), vec2(to, -b), vec2(x, a), vec2(to, b)], egui::Vec2::ZERO)
                 })
-            };
-            d.between(within(0.0, 1.0), lit(0.1));
-            d.between(within(side, IRIS), eye.gamma_multiply(0.55));
-            d.between(within(side, IRIS * 0.78), eye.gamma_multiply(0.6));
-            d.between(within(side, 0.14), eye.lerp_to_gamma(Color32::WHITE, 0.8));
+                .collect();
+            d.model((m + vec2(side * size, 0.0), size * PUPIL, t / 9.0), Color32::WHITE, &slices);
+            let hot = color.lerp_to_gamma(Color32::WHITE, 0.3);
             for sign in [-1.0, 1.0] {
                 let line = |dx: f32| m + vec2(dx, sign * lids(dx)) * size;
-                let lid: Vec<Pos2> = across(-1.0, 1.0).map(line).collect();
-                d.curve(&lid, size * 0.055, color);
+                let lid: Vec<Pos2> = across(-WIDE, WIDE).map(line).collect();
+                d.curve(&lid, size * 0.16, shine(color, 0.25));
+                d.curve(&lid, size * 0.045, hot);
             }
+            // The ring calls too.
+            lights(d, at, color, |_| 0.35 + 0.65 * wave(4.2));
         }
         // A clock.
         Mood::Limit => {
-            let at = t / 12.0;
-            dial(d, m, size, lit(0.8));
-            d.arc(m, part(0.92, 1.0), (0.0, at.fract()), |_| lit(0.85));
-            d.arc(m, part(0.27, 0.7), (at - 0.06, at), |turn| lit(0.4 * (1.0 - (at - turn) / 0.06).clamp(0.0, 1.0)));
-            let hand = (on_circle(m, size * 0.27, at), on_circle(m, size * 0.76, at));
-            d.line(hand, size * 0.05, (color, color));
-            core(d, m, size, 0.8, eye);
+            frame(d, white(0.6));
+            him(d, 0.12, 0.45);
+            let now = (t / 12.0).fract();
+            lights(d, at, color, |turn| if turn < now { 0.55 + 0.45 * tail(turn, now, 0.08) } else { 0.0 });
         }
     }
     drawing
+}
+
+fn sheet() -> egui::Id {
+    egui::Id::unique("the sheet of Jarvis")
+}
+
+/// From now on he is drawn with this: `SHEET`, its colours as light (without a strength of their own).
+pub fn wear(ctx: &egui::Context, texture: TextureHandle) {
+    ctx.data_mut(|d| d.insert_temp(sheet(), texture));
 }
 
 /// `--demo`: every state for some seconds, and which one of them it is. `None`: it is over.
@@ -420,10 +413,28 @@ pub fn show(ui: &mut Ui, mood: Mood, more: &str, light: f32) -> egui::Rect {
     ui.expand_to_include_rect(all);
     let orb = egui::Rect::from_min_size(pos2(all.left(), all.center().y - SIZE / 2.0), egui::Vec2::splat(SIZE));
     if light > 0.0 {
-        let draw = if theme::night() { crate::face::draw } else { draw };
-        let mut mesh = draw(mood, t, orb, ui.ctx().pixels_per_point()).mesh;
-        for v in &mut mesh.vertices {
+        let draw = if theme::night() {
+            crate::face::draw
+        } else if theme::flat() {
+            crate::flat::draw
+        } else {
+            draw
+        };
+        let Drawing { mut mesh, mut model, .. } = draw(mood, t, orb, ui.ctx().pixels_per_point());
+        for v in mesh.vertices.iter_mut().chain(&mut model.vertices) {
             v.color = v.color.gamma_multiply(light);
+        }
+        if !model.is_empty() {
+            match ui.data(|d| d.get_temp::<TextureHandle>(sheet())) {
+                Some(texture) => model.texture_id = texture.id(),
+                // Not loaded yet.
+                None => {
+                    let mut d = Drawing::new(ui.ctx().pixels_per_point());
+                    core(&mut d, orb.center(), orb.width() / 2.0, 0.85 * light, theme::eye());
+                    model = d.mesh;
+                }
+            }
+            ui.painter().add(model);
         }
         ui.painter().add(mesh);
     }

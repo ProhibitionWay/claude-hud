@@ -270,6 +270,7 @@ fn main() -> eframe::Result {
             let quick = start.shot.is_some() || start.say.is_some();
             start.intro = cc.storage.and_then(|s| s.get_string("intro")).as_deref() != Some("false");
             start.skip_intro = quick || again.is_some();
+            start.flat_jarvis = text("jarvis_3d") == "false";
             start.look = theme::Look::read(&look.unwrap_or_else(|| text("look")));
             start.renew = cc.storage.and_then(|s| s.get_string("renew")).as_deref() != Some("false");
             start.again = again.map(|a| app::Again { drafts: window::drafts(&text("drafts")), ..a });

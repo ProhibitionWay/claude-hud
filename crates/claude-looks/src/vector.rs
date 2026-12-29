@@ -1,10 +1,23 @@
 //! Clean shapes with soft edges, all in one mesh, so that light can run out along them and the whole can be bent.
 
-use egui::{Color32, Mesh, Pos2, Vec2, pos2, vec2};
+use egui::{Color32, Mesh, Pos2, Vec2, epaint::Vertex, pos2, vec2};
 use std::f32::consts::TAU;
+
+/// How many views of the model there are in a row, and rows of them, on its sheet. Below them is its ring, as large as four.
+const VIEWS: usize = 8;
+/// Rows with that ring.
+const ROWS: usize = VIEWS + 2;
+
+/// A piece of a view, from -1 to 1 both ways: left and right at the top, then below. And how far it is moved.
+pub type Piece = ([Vec2; 4], Vec2);
+
+/// All of a view.
+pub const WHOLE: Piece = ([vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0)], Vec2::ZERO);
 
 pub struct Drawing {
     pub mesh: Mesh,
+    /// Light from the sheet of the model (`jarvis::SHEET`), to be drawn before `mesh`.
+    pub model: Mesh,
     /// How wide an edge is: one pixel of the screen.
     soft: f32,
 }
@@ -19,6 +32,11 @@ pub fn on_circle(middle: Pos2, r: f32, turn: f32) -> Pos2 {
 const FADING: [(f32, f32); 7] =
     [(-1.0, 0.0), (-0.66, 0.12), (-0.33, 0.45), (0.0, 1.0), (0.33, 0.45), (0.66, 0.12), (1.0, 0.0)];
 
+/// A place on the sheet, counted in views.
+fn on_sheet(at: Vec2) -> Pos2 {
+    pos2(at.x / VIEWS as f32, at.y / ROWS as f32)
+}
+
 /// Adds light to what is behind it instead of covering it.
 pub fn shine(c: Color32, strength: f32) -> Color32 {
     let [r, g, b, _] = c.gamma_multiply(strength.clamp(0.0, 1.0)).to_array();
@@ -27,7 +45,41 @@ pub fn shine(c: Color32, strength: f32) -> Color32 {
 
 impl Drawing {
     pub fn new(pixels_per_point: f32) -> Self {
-        Self { mesh: Mesh::default(), soft: 1.0 / pixels_per_point }
+        Self { mesh: Mesh::default(), model: Mesh::default(), soft: 1.0 / pixels_per_point }
+    }
+
+    /// The model after so many turns, `half` as high and wide to each side of its middle. The two nearest views fade
+    /// into each other.
+    pub fn model(&mut self, (middle, half, turn): (Pos2, f32, f32), color: Color32, pieces: &[Piece]) {
+        let all = VIEWS * VIEWS;
+        let at = turn.rem_euclid(1.0) * all as f32;
+        for (view, strength) in [(at as usize, 1.0 - at.fract()), (at as usize + 1, at.fract())] {
+            let view = view % all;
+            let from = vec2((view % VIEWS) as f32, (view / VIEWS) as f32);
+            for (corners, moved) in pieces {
+                let first = self.model.vertices.len() as u32;
+                for corner in corners {
+                    self.model.vertices.push(Vertex {
+                        pos: middle + (*corner + *moved) * half,
+                        uv: on_sheet(from + (*corner + Vec2::splat(1.0)) / 2.0),
+                        color: shine(color, strength),
+                    });
+                }
+                self.model.add_triangle(first, first + 1, first + 2);
+                self.model.add_triangle(first + 1, first + 2, first + 3);
+            }
+        }
+    }
+
+    /// The ring the model hangs in.
+    pub fn model_ring(&mut self, middle: Pos2, half: f32, color: Color32) {
+        let first = self.model.vertices.len() as u32;
+        for corner in WHOLE.0 {
+            let uv = on_sheet(vec2(0.0, VIEWS as f32) + corner + Vec2::splat(1.0));
+            self.model.vertices.push(Vertex { pos: middle + corner * half, uv, color: shine(color, 1.0) });
+        }
+        self.model.add_triangle(first, first + 1, first + 2);
+        self.model.add_triangle(first + 1, first + 2, first + 3);
     }
 
     /// Rows of `columns` points each, filled in between.

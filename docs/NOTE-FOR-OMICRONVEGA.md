@@ -20,6 +20,8 @@ From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" an
 Pictures, sent files and sounds never loaded on the phone. Fixed with phone app v0.6.0, which needs v0.90.0 on the PC: **tell your user to update both.** The conversation
 shows small thumbnails; a tap loads the whole picture.
 
+Also new: Jarvis is a 3D model now, on the PC and the phone (`docs/JARVIS.md`); Settings > Theme > "Jarvis in 3D" brings the old one back. No new package.
+
 ## New, 2026-12-29: project settings on the phone (v0.89.0)
 
 Phone app v0.5.0, side panel > "Project settings": asset generation, name, context limit, background jobs, checks, skills. A new setting of a project belongs in

@@ -21,6 +21,8 @@ Future<Uint8List> picture(WidgetTester t) async => (await t.runAsync(() async {
 
 /// The whole app with a conversation in which there is something of each kind.
 Future<Pc> app(WidgetTester t, Look look) async {
+  // Else he is there in one picture and not yet in the other.
+  await t.runAsync(readJarvis);
   t.view.physicalSize = const Size(1080, 2400);
   t.view.devicePixelRatio = 2.625;
   addTearDown(t.view.reset);

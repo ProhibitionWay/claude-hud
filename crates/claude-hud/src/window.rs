@@ -467,6 +467,7 @@ impl Window {
     /// `folders`: open these, whatever else is. The last one is on screen.
     pub fn new(ctx: &egui::Context, mut base: Start, restart: Restart, last: Kept, folders: Vec<PathBuf>) -> Window {
         theme::apply(ctx, base.look);
+        theme::set_flat(base.flat_jarvis);
         let (tx, rx) = channel();
         let updater = base.updater.take();
         let mut assets = assets::Assets::default();
@@ -2637,6 +2638,13 @@ impl Window {
                 }
                 ui.add_space(6.0);
                 ui.checkbox(&mut self.base.intro, settings::name(ui, "Animation at the start"));
+                if self.base.look == theme::Look::Jarvis {
+                    let mut solid = !self.base.flat_jarvis;
+                    if ui.checkbox(&mut solid, settings::name(ui, "Jarvis in 3D")).changed() {
+                        self.base.flat_jarvis = !solid;
+                        theme::set_flat(!solid);
+                    }
+                }
             }
             One::Drawing => {
                 let text = "For a window that stays white, such as over remote desktop while no monitor is connected. \
@@ -3156,6 +3164,7 @@ impl eframe::App for Window {
         let drafts: Vec<Value> = drafts.iter().map(|d| json!([d.0.to_string_lossy(), d.1])).collect();
         storage.set_string("drafts", Value::from(drafts).to_string());
         storage.set_string("look", self.base.look.written().into());
+        storage.set_string("jarvis_3d", (!self.base.flat_jarvis).to_string());
         storage.set_string("intro", self.base.intro.to_string());
         storage.set_string("jarvis", self.pane.jarvis.to_string());
         storage.set_string("narrow", self.pane.narrow.to_string());

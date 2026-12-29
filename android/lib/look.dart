@@ -118,6 +118,20 @@ extension Dressed on BuildContext {
   Skin get skin => dependOnInheritedWidgetOfExactType<Dress>()!.skin;
 }
 
+/// Jarvis as shapes instead of his 3D model.
+final flatJarvis = ValueNotifier(false);
+
+/// The views of Jarvis, once they are read.
+final _sheet = ValueNotifier<ui.Image?>(null);
+Future<void>? _reads;
+
+Future<void> readJarvis() => _reads ??= _read();
+
+Future<void> _read() async {
+  final codec = await ui.instantiateImageCodec(Native.it.sheet());
+  _sheet.value = (await codec.getNextFrame()).image;
+}
+
 /// Jarvis, Clawd or Cyber, who show what Claude does.
 class Figure extends StatefulWidget {
   const Figure({super.key, required this.mood, required this.size});
@@ -136,6 +150,12 @@ class _FigureState extends State<Figure> with SingleTickerProviderStateMixin {
   void initState() {
     super.initState();
     _run();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (context.skin.look == Look.jarvis) readJarvis();
   }
 
   @override
@@ -177,7 +197,7 @@ class _FigureState extends State<Figure> with SingleTickerProviderStateMixin {
 }
 
 class _Painter extends CustomPainter {
-  _Painter(this.skin, this.mood, this.time, this.pixels) : super(repaint: time);
+  _Painter(this.skin, this.mood, this.time, this.pixels) : super(repaint: Listenable.merge([time, _sheet, flatJarvis]));
   final Skin skin;
   final String mood;
   final ValueNotifier<double> time;
@@ -185,9 +205,9 @@ class _Painter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final all = Native.it.figure(skin.look.name, mood, time.value, size.width, pixels);
+    final all = Native.it.figure(skin.look == Look.jarvis && flatJarvis.value ? 'flat' : skin.look.name, mood, time.value, size.width, pixels);
     final bytes = all.buffer, reals = Float32List.view(bytes);
-    var at = 1;
+    var at = _model(canvas, all);
     // First what covers, then what only adds light.
     for (final light in [false, true]) {
       final points = all[at], corners = all[at + 1];
@@ -219,6 +239,28 @@ class _Painter extends CustomPainter {
       text.dispose();
       at += 4 + letters;
     }
+  }
+
+  /// Jarvis himself, behind the rest. Gives where that begins.
+  int _model(Canvas canvas, Uint32List all) {
+    final points = all[1], corners = all[2], sheet = _sheet.value;
+    final bytes = all.buffer, reals = Float32List.view(bytes);
+    if (points > 0 && sheet != null) {
+      final vertices = ui.Vertices.raw(
+        VertexMode.triangles,
+        Float32List.sublistView(reals, 3, 3 + 2 * points),
+        textureCoordinates: Float32List.sublistView(reals, 3 + 2 * points, 3 + 4 * points),
+        colors: Int32List.view(bytes, 4 * (3 + 4 * points), points),
+        indices: Uint16List.view(bytes, 4 * (3 + 5 * points), corners),
+      );
+      final small = Matrix4.diagonal3Values(1 / sheet.width, 1 / sheet.height, 1);
+      final paint = Paint()
+        ..blendMode = BlendMode.plus
+        ..shader = ImageShader(sheet, TileMode.clamp, TileMode.clamp, small.storage, filterQuality: FilterQuality.medium);
+      canvas.drawVertices(vertices, BlendMode.modulate, paint);
+      vertices.dispose();
+    }
+    return 3 + 5 * points + (corners + 1) ~/ 2;
   }
 
   @override

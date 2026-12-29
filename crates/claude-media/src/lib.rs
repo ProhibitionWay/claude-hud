@@ -11,7 +11,9 @@ mod sound;
 mod video;
 mod voice;
 
-pub use attach::{Attachment, attach_file, attach_pixels, preview, preview_file, size, size_of_file, thumbnail};
+pub use attach::{
+    Attachment, attach_file, attach_pixels, pixels, preview, preview_file, size, size_of_file, thumbnail,
+};
 pub use code::Code;
 pub use desk::{Desk, helper as desk_helper};
 pub use look::{Look, Seen, look};

@@ -9,7 +9,7 @@ without breaking.
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` restarts the app.
 
 ## Next steps
-1. **Phone and relay** (`docs/PHONE.md`, `docs/RELAY.md`): v0.90.0 and app v0.6.0 (thumbnails; no wake lock: questions late after an hour of sleep?), on https://github.com/ProhibitionWay/claude-hud-phone. Key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup.
+1. **Phone and relay** (`docs/PHONE.md`, `docs/RELAY.md`): v0.90.0 and app v0.6.0 (thumbnails, 3D Jarvis; no wake lock: questions late after an hour of sleep?), on https://github.com/ProhibitionWay/claude-hud-phone. Key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup.
 2. **Making assets** (`docs/ASSETS.md`): released in v0.87.0, works on the owner's RX 9070 XT. Not tried: NVIDIA, Intel.
 3. What the owner saw in the app. "Gaps found": `docs/PARITY.md`.
 
@@ -24,7 +24,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 - `checks.rs`: `docs/CHECKS.md`. `autorun.rs`: `docs/AUTORUN.md` and `docs/archive/2026-12-23.md`, "Map line, autorun".
 - `alone.rs`, `claude-link/src/keeper.rs`, `link.rs`, `pipe.rs`, `console.rs`, `tray.rs`: the keeper (`--keep`) outlives the app: `docs/KEEPER.md`.
 - `chat.rs` events to items (no drawing), `Chat::waiting`: sent but not read yet (`App::waiting` draws, `take_back`), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
-- `crates/claude-looks` (also drawn by the phone): `theme.rs` the looks (`Look`, `Palette`; colours are functions, `wear` switches; icons: `icon.rs`, `Window::dress`); `plain.rs` draws "Claude terminal"; `App::narrow`: side panel collapsed; `App::assets`: pictures at the right.
+- `crates/claude-looks` (also drawn by the phone): `theme.rs` the looks (`Look`, `Palette`; colours are functions, `wear` switches; 3D Jarvis: `docs/JARVIS.md`; icons: `icon.rs`, `Window::dress`); `plain.rs` draws "Claude terminal"; `App::narrow`: side panel collapsed; `App::assets`: pictures at the right.
 - `rules.rs`, `timed.rs`, `timers.rs`, `turns.rs`: `docs/archive/2026-12-28.md`, "Map lines".
 - `claude-media/src/assets/`, `claude-hud/src/assets*`: making assets: `docs/ASSETS.md`.
 - `cleanup.rs`: "Cleanup": what Claude is told; `App::ask_to_clean`. `overview.rs`, `find.rs` (search), `watch.rs`, `away.rs`. `setup.rs`: first start. `release.rs`: self-update, new commits (`docs/RESTART.md`). The rest: `docs/archive/2026-12-23.md`.
@@ -49,7 +49,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 
 ## Known gaps
 - `a_task_from_secure_chat_starts…` fails about 1 in 40 (its fake leaves an empty file): cause not known.
-- `a_picture_shows…` (`desk.rs`) failed in 2 of 4 full runs ("1 colours"), never in 90 of its own: cause not known.
+- `a_picture_shows…` (`desk.rs`) failed in 2 of 4 full runs ("1 colours"), never alone: cause not known.
 - Terminal tests time out on a busy PC: `-- --test-threads=4`.
 
 ## Open questions (for the owner)

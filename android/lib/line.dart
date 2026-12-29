@@ -22,6 +22,7 @@ class Native {
       _colors = lib.lookupFunction<_Text Function(_Text), _Text Function(_Text)>('phone_colors'),
       _figure = lib.lookupFunction<Pointer<Uint32> Function(_Text, _Text, Float, Float, Float),
           Pointer<Uint32> Function(_Text, _Text, double, double, double)>('phone_figure'),
+      _sheet = lib.lookupFunction<Pointer<Uint8> Function(Pointer<Uint32>), Pointer<Uint8> Function(Pointer<Uint32>)>('phone_sheet'),
       _drop = lib.lookupFunction<Void Function(Pointer<Uint32>), void Function(Pointer<Uint32>)>('phone_drop');
 
   static final Native it = Native._(DynamicLibrary.open(Platform.isAndroid
@@ -35,7 +36,15 @@ class Native {
   final void Function(Pointer) _end;
   final _Text Function(_Text) _colors;
   final Pointer<Uint32> Function(_Text, _Text, double, double, double) _figure;
+  final Pointer<Uint8> Function(Pointer<Uint32>) _sheet;
   final void Function(Pointer<Uint32>) _drop;
+
+  /// The views of Jarvis, a JPEG.
+  Uint8List sheet() => using((a) {
+    final long = a<Uint32>();
+    final all = _sheet(long);
+    return Uint8List.fromList(all.asTypedList(long.value));
+  });
 
   String? _read(_Text text) {
     if (text == nullptr) return null;

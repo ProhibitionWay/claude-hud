@@ -24,7 +24,7 @@ fn what_is_no_picture_is_refused() {
 fn a_thumbnail_is_a_few_kilobytes() {
     let file = |alpha: u8| {
         let mut out = std::io::Cursor::new(Vec::new());
-        let dot = |x: u32, y: u32| image::Rgba([(x * 7 ^ y * 3) as u8, (x / 9) as u8, (y / 5) as u8, alpha]);
+        let dot = |x: u32, y: u32| image::Rgba([((x * 7) ^ (y * 3)) as u8, (x / 9) as u8, (y / 5) as u8, alpha]);
         image::RgbaImage::from_fn(1600, 900, dot).write_to(&mut out, image::ImageFormat::Png).unwrap();
         out.into_inner()
     };

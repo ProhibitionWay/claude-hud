@@ -41,6 +41,11 @@ pub fn preview_file(path: &std::path::Path, side: u32) -> Result<([usize; 2], Ve
     Ok(raw(crate::picture(path)?, side))
 }
 
+/// All of a picture file, no larger than `side`: width, height, RGBA.
+pub fn pixels(bytes: &[u8], side: u32) -> Result<([usize; 2], Vec<u8>), String> {
+    Ok(raw(image::load_from_memory(bytes).map_err(|e| e.to_string())?, side))
+}
+
 /// A picture file as a small one, for a phone: a JPEG of a few kilobytes, or a PNG if one can see through it.
 pub fn thumbnail(bytes: &[u8]) -> Result<Vec<u8>, String> {
     const SIDE: u32 = 400;

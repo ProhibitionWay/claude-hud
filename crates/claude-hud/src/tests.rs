@@ -1442,8 +1442,47 @@ fn each_action_has_its_own_time() {
 }
 
 #[test]
+fn the_model_of_jarvis_is_light_with_black_between_its_views() {
+    // Below the views is the ring, as large as four of them.
+    let sheet = crate::app::jarvis_sheet(1280).unwrap();
+    assert_eq!(sheet.resolution(), [1024, 1280]);
+    assert!(sheet.pixels().iter().all(|c| c.a() == 0), "it only adds light");
+    for n in 0..1024 {
+        for edge in (0..=8).map(|k| (k * 128_usize).min(1023)) {
+            for c in [sheet[(n, edge)], sheet[(edge, n)]] {
+                assert!(c.r().max(c.g()).max(c.b()) < 12, "{c:?} at {n} {edge}");
+            }
+        }
+    }
+    for view in 0..64 {
+        let c = sheet[(view % 8 * 128 + 64, view / 8 * 128 + 64)];
+        assert!(c.r() > 60, "{view}: he is there, {c:?}");
+    }
+}
+
+#[test]
 fn jarvis_moves_differently_in_every_state() {
     moves_differently(jarvis::draw);
+}
+
+#[test]
+fn jarvis_can_be_flat_and_moves_differently_then_too() {
+    moves_differently(claude_looks::flat::draw);
+    let mut w = window(Start { flat_jarvis: true, ..no_claude() });
+    assert!(crate::theme::flat());
+    w.set_size(egui::vec2(1200.0, 1600.0));
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    w.get_by_label("Jarvis in 3D").click();
+    w.run_steps(4);
+    assert!(!crate::theme::flat() && !w.state().start.flat_jarvis);
+    let mut storage = Saved::default();
+    eframe::App::save(w.state_mut(), &mut storage);
+    assert_eq!(storage.0["jarvis_3d"], "true");
+    // He is only in that look.
+    w.get_by_label("Claude terminal").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("Jarvis in 3D").is_none());
 }
 
 #[test]
@@ -5943,18 +5982,23 @@ fn the_owner_chooses_whether_claude_goes_on_without_a_window() {
 
 #[test]
 fn the_eye_of_the_start_is_that_of_jarvis() {
-    // The same core in both, in its colour, and the ring around it in that of the look.
+    // The core of the start in its colour (then he himself is there), and in both the ring around it in that of the look.
     let middle = egui::pos2(300.0, 300.0);
     let orb = egui::Rect::from_center_size(middle, egui::Vec2::splat(500.0));
-    for mesh in [intro::ring(1.0, middle, 250.0, 1.0).mesh, jarvis::draw(Mood::Thinking, 1.0, orb, 1.0).mesh] {
-        let of = |from: f32, to: f32| {
-            let there = move |v: &&egui::epaint::Vertex| (from..to).contains(&(v.pos.distance(middle) / 250.0));
-            mesh.vertices.iter().filter(there).map(|v| v.color).filter(|c| c.a() > 100).collect::<Vec<_>>()
-        };
-        let like = |c: &egui::Color32, other: egui::Color32| (c.r() > c.b()) == (other.r() > other.b());
-        assert!(!of(0.1, 0.28).is_empty() && of(0.1, 0.28).iter().all(|c| like(c, crate::theme::eye())));
-        assert!(!of(0.9, 1.0).is_empty() && of(0.9, 1.0).iter().all(|c| like(c, crate::theme::accent())));
-    }
+    let (ring, jarvis) = (intro::ring(1.0, middle, 250.0, 1.0).mesh, jarvis::draw(Mood::Thinking, 1.0, orb, 1.0));
+    assert!(jarvis.model.vertices.iter().all(|v| orb.expand(20.0).contains(v.pos)), "he stays in his place");
+    let of = |mesh: &egui::Mesh, from: f32, to: f32| {
+        let there = |v: &&egui::epaint::Vertex| (from..to).contains(&(v.pos.distance(middle) / 250.0));
+        let bright = |c: &egui::Color32| c.r().max(c.g()).max(c.b()) > 100;
+        mesh.vertices.iter().filter(there).map(|v| v.color).filter(bright).collect::<Vec<_>>()
+    };
+    let like = |all: &[egui::Color32], other: egui::Color32| {
+        !all.is_empty() && all.iter().all(|c| (c.r() > c.b()) == (other.r() > other.b()))
+    };
+    let core: Vec<_> = of(&ring, 0.1, 0.28).into_iter().filter(|c| c.a() > 100).collect();
+    assert!(like(&core, crate::theme::eye()));
+    assert!(like(&of(&ring, 0.9, 1.0), crate::theme::accent()));
+    assert!(like(&of(&jarvis.mesh, 0.82, 0.93), crate::theme::accent()));
 }
 
 #[test]
@@ -6502,8 +6546,9 @@ fn after_a_press_the_app_restarts_at_once_and_else_at_a_quiet_moment() {
 #[test]
 fn a_conversation_without_the_owners_words_in_memory_outlives_the_window() {
     let (dir, (host, keeper)) = (tempfile::tempdir().unwrap(), keeper("trimmed"));
-    let start =
-        || Start { exe: answering(dir.path()), cwd: dir.path().into(), host: Some(host.clone()), ..Start::default() };
+    // Written once: the first one may still run from it.
+    let exe = answering(dir.path());
+    let start = || Start { exe: exe.clone(), cwd: dir.path().into(), host: Some(host.clone()), ..Start::default() };
     let mut w = window(start());
     w.state_mut().say("work".into());
     wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
@@ -9775,10 +9820,15 @@ fn the_todo_list_is_written_when_a_chat_starts_or_was_compacted() {
     // The buttons are back once the first look is done.
     let settled = |w: &mut Harness<'_, Window>| {
         let end = Instant::now() + Duration::from_secs(10);
-        while w.query_by_label("Update").is_none() {
+        // And they stay where they are: a click must not meet the one beside it.
+        let (mut still, mut last) = (0, None);
+        while still < 10 {
             assert!(Instant::now() < end, "still at work");
             w.run_steps(2);
             std::thread::sleep(Duration::from_millis(10));
+            let now = w.query_by_label("Update").map(|b| b.rect());
+            still = if now.is_some() && now == last { still + 1 } else { 0 };
+            last = now;
         }
     };
     settled(&mut w);
@@ -9786,7 +9836,7 @@ fn the_todo_list_is_written_when_a_chat_starts_or_was_compacted() {
     w.get_by_label("Update").click();
     wait(&mut w, |a| a.todos_note.is_some());
     w.run_steps(4);
-    assert!(w.query_by_label("Nothing had to be changed").is_some());
+    assert!(w.query_by_label("Nothing had to be changed").is_some(), "{:?}", w.state().todos_note);
     let key = store.beside(&one, "todos").unwrap().file_stem().unwrap().to_string_lossy().into_owned();
     let cost = json!({key: {"name": "one", "usd": 0.0123, "read": 1, "written": 1, "lists": 1, "updates": 0}});
     Store::write(Some(store.0.as_ref().unwrap().join("todos/spent.json")), &cost).unwrap();

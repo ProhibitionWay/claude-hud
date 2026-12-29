@@ -24,7 +24,7 @@ pub struct Video {
 }
 
 /// Makes Media Foundation ready for this thread. Needed once per thread, more often does no harm.
-fn start() -> windows::core::Result<()> {
+pub(crate) fn start() -> windows::core::Result<()> {
     // SAFETY: plain start calls. "Already started another way" is fine: Media Foundation works in both kinds of threads.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);

@@ -70,6 +70,8 @@ const HELP: &str = concat!(
     claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--commands] [--demo] \
     [--home FOLDER] [--shot FILE.png] [-- options for claude]\n\
     claude-hud --hardware: what is in this PC and which models could make assets on it, no window\n\
+    claude-hud --check-assets [FOLDER]: compares the workflows with the ComfyUI that was set up, makes nothing\n\
+    claude-hud --make-asset FOLDER TOOL JSON: one asset into this folder, as Claude would, such as make_picture\n\
     Each of the others opens a window. For a try beside the owner's app: --home with an empty folder, which gets its own settings.\n"
 );
 
@@ -81,7 +83,12 @@ fn main() -> eframe::Result {
                 // Claude starts it in the folder of the project.
                 let keep = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("claude-hud"));
                 let code = std::env::current_dir().ok().zip(keep).and_then(|(d, k)| claude_media::Code::open(&d, &k));
-                let _ = claude_media::serve(std::io::stdin().lock(), std::io::stdout().lock(), &exe, code);
+                // Only in projects where the owner switched it on: `App::given_tools`.
+                let mut args = std::env::args_os().skip(2);
+                let root = args.next().filter(|a| a == "--assets").and_then(|_| args.next()).map(PathBuf::from);
+                let here = std::env::current_dir().ok();
+                let studio = root.zip(here).and_then(|(r, d)| claude_media::assets::Studio::open(&r, &d));
+                let _ = claude_media::serve(std::io::stdin().lock(), std::io::stdout(), &exe, code, studio.as_ref());
             }
             return Ok(());
         }
@@ -128,6 +135,10 @@ fn main() -> eframe::Result {
             let specs = claude_media::assets::look();
             let _ = write!(std::io::stdout(), "{specs}\n{}", claude_media::assets::pick(&specs));
             return Ok(());
+        }
+        // By hand: whether every workflow fits the ComfyUI that was set up, and one asset without Claude. `docs/ASSETS.md`.
+        Some(what @ ("--check-assets" | "--make-asset")) => {
+            std::process::exit(assets::by_hand(what == "--check-assets", std::env::args().skip(2).collect()));
         }
         Some("--desk-helper") => {
             claude_media::desk_helper();

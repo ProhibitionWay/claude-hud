@@ -11257,3 +11257,74 @@ fn a_request_runs_in_the_open_chat_the_owner_chose_and_so_do_the_next_ones() {
     w.run_steps(4);
     w.get_by_label("In one");
 }
+
+/// Claude gets the tools that make assets only if both switches are on and the setup is done, and never for a task of somebody else.
+#[test]
+fn a_project_gets_the_tools_for_assets_only_once_its_switch_is_on() {
+    let (dir, [one]) = folders(["one"]);
+    let root = dir.path().join("made with");
+    for file in ["ComfyUI/python_embeded/python.exe", "ComfyUI/ComfyUI/main.py"] {
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::write(root.join(file), "").unwrap();
+    }
+    let list = |done: bool| {
+        std::fs::write(root.join("claude-hud-assets.json"), json!({"done": done, "files": []}).to_string()).unwrap();
+    };
+    list(true);
+    let store = Store(Some(dir.path().join("kept")));
+    let tools = json!({"mcpServers": {"hud": {"command": "x.exe", "args": ["--look-server"]}}}).to_string();
+    let start = Start {
+        exe: answering(dir.path()),
+        cwd: one.clone(),
+        store: store.clone(),
+        tools: Some(tools.clone()),
+        assets_folder: Some(root.clone()),
+        ..Start::default()
+    };
+    let mut w = window(start);
+    let given = |w: &Harness<'static, Window>, task: Option<u64>| w.state().given_tools(task);
+    w.state_mut().say("first".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    let pid = w.state().session.as_ref().unwrap().pid();
+    project_settings(&mut w);
+    group(&mut w, "Asset generation");
+    // Off for the app: the switch of the project alone does nothing, and says so.
+    w.get_by_label("It does nothing yet: first set it up under Global settings, Asset generation.");
+    w.get_by_label("Let Claude make assets in this project").click();
+    w.run_steps(12);
+    assert!(store.project(&one).assets && !Choices::default().assets);
+    assert_eq!(given(&w, None), Some(tools.clone()));
+    assert!(!w.state().outdated);
+
+    // On for the app too: the Claude that runs starts again with them.
+    w.get_by_label("Global settings").click();
+    w.run_steps(12);
+    group(&mut w, "Asset generation");
+    w.get_by_label("Let Claude make assets on this PC").click();
+    w.run_steps(3);
+    w.get_by_label("Project settings").click();
+    w.run_steps(12);
+    assert!(w.query_by_label_contains("It does nothing yet").is_none());
+    let now: serde_json::Value = serde_json::from_str(&given(&w, None).unwrap()).unwrap();
+    let hud = &now["mcpServers"]["hud"];
+    assert_eq!(hud["args"], json!(["--look-server", "--assets", root]));
+    assert!(hud["timeout"].as_u64().unwrap() > 1_000_000);
+    assert_eq!(given(&w, Some(1)), Some(tools.clone()), "not for a task of somebody else");
+    wait(&mut w, |a| a.session.as_ref().is_some_and(|s| s.pid() != pid) && !a.outdated);
+    let pid = w.state().session.as_ref().unwrap().pid();
+
+    // Taken away, or not finished: gone again.
+    list(false);
+    let end = Instant::now() + Duration::from_secs(10);
+    while given(&w, None) != Some(tools.clone()) {
+        assert!(Instant::now() < end, "still there");
+        std::thread::sleep(Duration::from_millis(50));
+        w.step();
+    }
+    wait(&mut w, |a| a.session.as_ref().is_some_and(|s| s.pid() != pid) && !a.outdated);
+    // The defaults do not have the switch: it is for one project at a time.
+    w.state_mut().pane.place.project = false;
+    w.run_steps(12);
+    assert!(!w.state().pane.place.cards().iter().any(|c| c.one == crate::screen::One::Part(settings::Part::Assets)));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(5));
+}

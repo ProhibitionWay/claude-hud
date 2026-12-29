@@ -3,7 +3,7 @@
 //! each file counts only once its SHA-256 is the one in our table. Stopped halfway, it goes on where it was.
 
 use claude_link::Job;
-use claude_media::assets::{File, Package, Plan, SPARE};
+use claude_media::assets::{File, LEFT, LIST, Package, Plan, SPARE, claim};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -20,11 +20,10 @@ use std::{
     time::Duration,
 };
 
-/// Says that the folder is ours, and what of it is finished.
-const LIST: &str = "claude-hud-assets.json";
 const ENGINE: &str = "ComfyUI";
 const ARCHIVE: &str = "engine.7z";
 const UNPACKING: &str = "engine.new";
+const BUSY: &str = "Claude is making something with it right now. Try again when that is done.";
 const NO_WINDOW: u32 = 0x0800_0000;
 
 /// One file to get.
@@ -44,6 +43,10 @@ pub struct Order {
     pub version: String,
     pub engine: Item,
     pub files: Vec<Item>,
+    /// By name, for the tools that Claude gets.
+    pub models: Vec<String>,
+    /// They run on the graphics card.
+    pub card: bool,
     /// Room for all of it, the unpacked engine too.
     pub room: u64,
     /// What `curl` may talk to: `=https`; in the tests files and a server of their own.
@@ -95,7 +98,9 @@ impl Order {
             sha256: engine.sha256.into(),
         };
         let version = claude_media::assets::ENGINE_VERSION.to_owned();
-        Order { root, version, engine, files, room: plan.bytes, from: "=https" }
+        let models = plan.choices.iter().filter_map(|c| c.model).map(|m| m.name.to_owned()).collect();
+        let card = plan.gpu.is_some();
+        Order { root, version, engine, files, models, card, room: plan.bytes, from: "=https" }
     }
 }
 
@@ -236,6 +241,7 @@ impl Work {
         write(root, &list)?;
         // Another window of the app may be at it.
         let _lock = lock(root)?;
+        let _engine = claim(root).ok_or(BUSY.to_owned())?;
 
         let engine = list["engine"] == order.version.as_str() && has_engine(&root.join(ENGINE));
         let have: Vec<String> = finished(&list).map(str::to_owned).collect();
@@ -279,6 +285,8 @@ impl Work {
             write(root, &list)?;
             done += f.bytes;
         }
+        list["models"] = order.models.clone().into();
+        list["card"] = order.card.into();
         list["done"] = true.into();
         write(root, &list)?;
         Ok(())
@@ -449,6 +457,7 @@ fn tell_engine(root: &Path) -> Result<(), String> {
 fn remove(root: &Path) -> Result<(), String> {
     let list = read(root).ok_or_else(|| format!("{} was not made by the setup.", root.display()))?;
     drop(lock(root)?);
+    drop(claim(root).ok_or(BUSY)?);
     let failed = |e: std::io::Error| format!("Not all could be removed: {e}");
     for name in [ENGINE, UNPACKING] {
         clear(&root.join(name)).map_err(failed)?;
@@ -457,6 +466,7 @@ fn remove(root: &Path) -> Result<(), String> {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(failed(e)),
         _ => Ok(()),
     };
+    LEFT.iter().try_for_each(|f| gone(root.join(f)))?;
     for file in [ARCHIVE.to_owned(), format!("{ARCHIVE}.part"), "setup.lock".into(), format!("{LIST}.new")] {
         gone(root.join(file))?;
     }

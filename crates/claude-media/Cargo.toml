@@ -22,3 +22,9 @@ tempfile = "3.27"
 name = "desk-fixture"
 path = "tests/fixtures/desk_fixture.rs"
 test = false
+
+# Only for the tests of the assets: stands in for ComfyUI.
+[[bin]]
+name = "engine-fixture"
+path = "tests/fixtures/engine_fixture.rs"
+test = false

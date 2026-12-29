@@ -97,7 +97,7 @@ impl Assets {
             }
             ui.button("Check again").clicked()
         });
-        let text = "The needs of most models are estimates. No tool for Claude uses them yet.";
+        let text = "The needs of most models are estimates. None of them was tried on every PC.";
         ui.label(RichText::new(text).small().color(theme::warn()));
         ui.add_space(8.0);
         let plan = plan.clone();
@@ -112,6 +112,12 @@ impl Assets {
             self.there = Some((Instant::now(), get::is_there(root), get::is_done(root)));
         }
         self.there.map_or((false, false), |t| (t.1, t.2))
+    }
+
+    /// The folder with all that is needed to make assets, if the owner has switched it on and the setup is done.
+    pub fn ready(&mut self, on: bool, folder: Option<&Path>) -> Option<PathBuf> {
+        let root = folder.filter(|_| on)?;
+        self.look_there(root).1.then(|| root.to_owned())
     }
 
     /// The button of the setup, and what comes after it.
@@ -223,6 +229,7 @@ impl Assets {
         }
         if done {
             ui.label(RichText::new(format!("Set up in {}", root.display())).color(theme::good()));
+            ui.label("Now switch it on for a project: Project settings, Asset generation.");
         } else if self.setup.now() == Now::Nothing {
             ui.label(format!("The setup in {} is not finished.", root.display()));
         }
@@ -247,6 +254,66 @@ impl Assets {
             }
         });
     }
+}
+
+/// For the command line: says on it how far it is, and nobody stops it but Ctrl+C.
+#[derive(Default)]
+struct Told(std::sync::Mutex<String>);
+
+impl claude_media::assets::Watch for Told {
+    fn go_on(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn say(&self, what: &str) {
+        // Without the seconds, so each step comes once.
+        let step = what.split(',').next().unwrap_or_default();
+        let mut last = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *last != step {
+            step.clone_into(&mut last);
+            tell(step);
+        }
+    }
+}
+
+/// A window program has no output of its own if nobody reads it, so a failure to write is no matter.
+fn tell(text: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stdout(), "{text}");
+}
+
+/// `--check-assets [folder]` and `--make-asset <folder> <tool> <json>`. The result is what the program ends with.
+pub fn by_hand(checks: bool, args: Vec<String>) -> i32 {
+    let mut args = args.into_iter();
+    let folder = args.next().map(PathBuf::from);
+    let done = if checks {
+        // Without a folder: wherever the setup may have put it.
+        let drives = ('C'..='Z').map(get::folder).find(|f| get::is_done(f));
+        let root = folder.or(drives).ok_or("Nothing is set up on this PC.".to_owned());
+        root.and_then(|root| claude_media::assets::check(&root, &Told::default())).map(|found| {
+            for (name, wrong) in &found {
+                tell(&format!("{}  {name}", if wrong.is_empty() { "ok   " } else { "WRONG" }));
+                wrong.iter().for_each(|w| tell(&format!("         {w}")));
+            }
+            i32::from(found.iter().any(|f| !f.1.is_empty()))
+        })
+    } else {
+        folder.zip(args.next()).zip(args.next()).ok_or("It wants a folder, a tool and JSON.".to_owned()).and_then(
+            |((root, tool), json)| {
+                let wish = serde_json::from_str(&json).map_err(|e| format!("The JSON can't be read: {e}"))?;
+                let here = std::env::current_dir().map_err(|e| e.to_string())?;
+                let studio = claude_media::assets::Studio::open(&root, &here).ok_or("That folder is not set up.")?;
+                let made = studio.call(&tool, &wish, &Told::default())?;
+                let texts = made["content"].as_array().into_iter().flatten().filter_map(|c| c["text"].as_str());
+                texts.for_each(tell);
+                Ok(0)
+            },
+        )
+    };
+    done.unwrap_or_else(|why| {
+        tell(&why);
+        1
+    })
 }
 
 /// What counts for the choice, in one line each.

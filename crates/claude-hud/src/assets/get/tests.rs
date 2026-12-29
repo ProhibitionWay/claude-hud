@@ -39,7 +39,16 @@ fn shop() -> (tempfile::TempDir, Order) {
         file("large.safetensors", "models/diffusion_models/large.safetensors", large),
     ];
     let root = dir.path().join("to it's place");
-    let order = Order { root, version: "v1".into(), engine, files, room: 10_000_000, from: "=file,http" };
+    let order = Order {
+        root,
+        version: "v1".into(),
+        engine,
+        files,
+        models: vec!["Z-Image Turbo".into()],
+        card: true,
+        room: 10_000_000,
+        from: "=file,http",
+    };
     (dir, order)
 }
 
@@ -59,6 +68,8 @@ fn run(order: &Order) -> Now {
 }
 
 fn whole(order: &Order) {
+    let list = read(&order.root).unwrap();
+    assert_eq!((&list["models"][0], &list["card"]), (&json!("Z-Image Turbo"), &json!(true)));
     assert!(is_there(&order.root) && is_done(&order.root));
     for f in &order.files {
         assert_eq!(hash(&fs::read(order.root.join(&f.to)).unwrap()), f.sha256);

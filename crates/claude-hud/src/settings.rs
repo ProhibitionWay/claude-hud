@@ -88,6 +88,8 @@ pub struct Choices {
     pub remote: Option<bool>,
     /// Only the project's own: they are chosen beside its chat.
     pub options: Options,
+    /// Claude gets the tools that make assets. Only the project's own: off until the owner switches it on there.
+    pub assets: bool,
     /// Claude and the terminal get admin rights. Only the project's own, switched under "Project settings".
     pub admin: bool,
     /// What the owner calls it, on its tab and on the phone. Only the project's own.
@@ -143,6 +145,7 @@ impl Choices {
             checks: Checks::read(&v["checks"]),
             remote: v["remote_control"].as_bool(),
             options: Options::read(&v["options"]),
+            assets: v["make_assets"] == true,
             admin: v["admin"] == true,
             name: text("name"),
             titled: v["titled"] == true,
@@ -158,7 +161,7 @@ impl Choices {
             "check_background": self.check,
             "skills": self.skills, "mcp_servers": self.servers, "rules": self.rules.written(),
             "checks": self.checks.written(),
-            "remote_control": self.remote, "options": self.options.written(), "admin": self.admin, "name": self.name, "titled": self.titled})
+            "remote_control": self.remote, "options": self.options.written(), "make_assets": self.assets, "admin": self.admin, "name": self.name, "titled": self.titled})
     }
 
     /// These, and the defaults where nothing was chosen.
@@ -186,6 +189,7 @@ impl Choices {
             checks: self.checks.over(&defaults.checks),
             remote: self.remote.or(defaults.remote),
             options: self.options.clone(),
+            assets: self.assets,
             admin: self.admin,
             name: self.name.clone(),
             titled: self.titled,
@@ -201,6 +205,7 @@ impl Choices {
             rules: self.rules.asking(&ASKED),
             // What is typed there can allow anything, and more folders are not part of the task.
             options: Options::default(),
+            assets: false,
             ..self.clone()
         }
     }
@@ -718,6 +723,8 @@ pub struct Page {
     /// Rules of ours that Claude can't read.
     pub refused: Vec<String>,
     pub servers: servers::Pane,
+    /// Asset generation is switched on for the app, and set up.
+    pub assets: bool,
     /// What the checks have to show of this project.
     pub looked: Option<checks::Looked>,
     /// The owner is asked whether "Get it done" is to be on.
@@ -752,6 +759,8 @@ pub enum Part {
     Rules,
     Servers,
     Skills,
+    /// Only in a project.
+    Assets,
 }
 
 impl Part {
@@ -765,6 +774,7 @@ impl Part {
             Part::Rules => "Permission rules",
             Part::Servers => "MCP servers",
             Part::Skills => "Skills",
+            Part::Assets => "Asset generation",
         }
     }
 
@@ -834,6 +844,15 @@ pub fn show(
         Part::Servers => {
             page.servers.seen = true;
             return servers::show(ui, &page.servers, choices, defaults).map(Click::Servers);
+        }
+        Part::Assets => {
+            let text = "Claude gets tools for pictures, videos, 3D models, sounds and music, as far as this PC can. What you ask for it \
+                        makes at once; what it finds missing it suggests first. For a change Claude starts again as soon as it is idle.";
+            crate::screen::switch(ui, &mut choices.assets, "Let Claude make assets in this project", text);
+            if !page.assets {
+                let text = "It does nothing yet: first set it up under Global settings, Asset generation.";
+                ui.label(RichText::new(text).color(theme::warn()));
+            }
         }
         Part::Skills => return reading(ui, page).or_else(|| skill_list(ui, page, choices, defaults)),
     }

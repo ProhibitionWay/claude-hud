@@ -171,6 +171,14 @@ const PARTS: [Card; 6] = [
     card(Group::Part(Part::Skills), One::Part(Part::Skills), "", "Skills All on Ask Claude which to keep on tokens"),
 ];
 
+/// What only a project has.
+const OWN: [Card; 1] = [card(
+    Group::Part(Part::Assets),
+    One::Part(Part::Assets),
+    "",
+    "Let Claude make assets in this project pictures images videos 3D models sound effects music ComfyUI",
+)];
+
 /// These have a line of their own only in the defaults: in a project they are at the message field.
 const ONLY_DEFAULTS: &str =
     "Auto mode Get it done helper agents Hold questions, Restart Hold questions, AutoRun Park questions";
@@ -178,7 +186,7 @@ const ONLY_DEFAULTS: &str =
 /// All parts of one side of the screen.
 fn cards(project: bool) -> impl Iterator<Item = &'static Card> {
     let global = GLOBAL.iter().filter(move |_| !project);
-    global.chain(&PARTS)
+    global.chain(&PARTS).chain(OWN.iter().filter(move |_| project))
 }
 
 impl Card {

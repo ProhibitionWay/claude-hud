@@ -29,7 +29,7 @@ AMD was tried by nobody we know of; for TRELLIS.2, on which it is built, users r
 ## Built: the page in the settings (`crates/claude-hud/src/assets.rs`)
 
 "Asset generation" under Global settings: one switch, off at first (`make_assets`). Off: not even the hardware is looked at. On: this PC, the best
-model of each kind, licenses with a condition, why not a better one, and the size. The switch installs nothing, and Claude gets no tool from it yet.
+model of each kind, licenses with a condition, why not a better one, and the size. The switch installs nothing.
 
 ## Built: the setup (`crates/claude-hud/src/assets/get.rs`)
 
@@ -42,11 +42,11 @@ model of each kind, licenses with a condition, why not a better one, and the siz
 - "Remove all of it..." deletes only what is on that list, and ComfyUI's folder whole. Files of others stay.
 - While it downloads, the app does not restart by itself. Closing the app stops it; "Continue the setup..." goes on.
 - Tests use small files and a small server of their own; in a test the real ones can't be loaded.
-- **Not tried:** the real package of ComfyUI with `tar.exe` (large dictionary), and starting it. Not on the owner's laptop (metered Wi-Fi, 2026-12-28): on another PC.
+- **Not tried:** the real package of ComfyUI with `tar.exe` (large dictionary). Not on the owner's laptop: metered Wi-Fi.
 - The question always names mobile data, and warns if Windows calls the connection metered (`hardware.rs`, `metered`). Windows often does not know:
   the owner's metered Wi-Fi was "Unrestricted".
 
-## What others do, for the next steps (looked up 2026-12-27)
+## What others do (looked up 2026-12-27)
 
 - One engine with an MCP server and a skill: Claude calls "make a picture", never writes ComfyUI graphs itself; the workflows are fixed files with
   a few values to fill in (`Comfy-Org/comfy-skills`, `2233admin/comfyui-mcp`).
@@ -60,27 +60,43 @@ model of each kind, licenses with a condition, why not a better one, and the siz
 - **Not by itself:** Claude suggests an asset that is missing and waits for a yes. What the owner asks for is made at once.
 - No command to learn: the owner asks in the chat. The file goes into the project and shows in the panel at the right.
 
-## Next
+## Built: engine, workflows, tools (2026-12-28)
 
-1. Start and stop ComfyUI from the app, only while it is needed (`--listen 127.0.0.1`, a free port).
-2. The tools for Claude, only in projects where it is on (as `code` is only there in Unreal projects), and the workflows as fixed files.
-3. To be tried on a PC that may run models, NVIDIA and AMD.
-4. Later, on strong PCs: Direct3D-V3 (MIT) sharpens a finished mesh but takes its texture away, so a texture model has to follow:
-   GameAsset-Tex-4B (Apache 2.0, names only NVIDIA from 12 GB).
+- `engine.rs` starts ComfyUI for a job (`127.0.0.1`, a free port, offline, no nodes of others, no window) and ends it after 3 minutes without
+  work, with Claude, or at once if another project waits (`engine.lock`, `engine.wanted`). Its output: `engine.log` in the folder of the setup.
+- `flows.rs`: one fixed workflow per family, values from the makers' templates. The test `every_workflow_fits_the_real_nodes` compares all 17 models
+  with `tests/fixtures/comfy_nodes.json`, taken from the source of v0.50.0. For another version: `--check-assets` on a PC that has it.
+- `studio.rs`: the tools `make_picture`, `make_video`, `make_3d_model`, `make_sound`, `make_music`, only those with a model; and `USE`, the text that
+  makes Claude use them. A file only goes into the project, never over another one without `replace`. From words, a 3D model or a video of the
+  14B model first gets a picture. Claude sees a small picture of each result; `mesh.rs` tells of loose pieces and flat models, `wave.rs`
+  writes `.wav`, cuts silence and tells if a sound is silent.
+- `server.rs` runs them beside the other tools, tells how far they are and lets Claude stop them. Claude gets `--assets <folder>` for its server
+  (`App::given_tools`) only if the app's switch is on, the setup is done and "Let Claude make assets in this project" is on (`Choices::assets`,
+  off at first, never for tasks through Secure Chat). A change starts Claude again once it is idle.
+- ACE-Step with only the 0.6B text model has no composer (`generate_audio_codes: false`), and gets the file twice: ComfyUI's loader for one file
+  takes it for another model (`comfy/sd.py`, `QWEN3_06B`). While it is made such a text model takes about 3 GB more.
+- Tested with a stand-in for ComfyUI (`engine_fixture.rs`), once with a real Claude (Haiku). **Not tried:** the real ComfyUI and any model.
+  XL Turbo with the 1.7B text model: the makers' template takes 4B.
 
-## Being built: workflows and tools (owner, 2026-12-28)
+## To try on a PC that may run models (branch `claude-hud-ag`)
 
-**Goal:** finish engine, workflows, tools for Claude and the switch per project; push it to the **branch `claude-hud-ag`** of `origin`
-(owner, 2026-12-28: a branch, no repo of its own; standing yes for this branch, never `main`, no release). The owner then tests real generation on their desktop through Claude there. Nothing is run on the laptop, no larger downloads (metered Wi-Fi).
+For the owner's Claude there. It downloads tens of GB: not on a metered connection. Tell the owner before each step that takes long.
 
-- The makers' own workflows (`Comfy-Org/workflow_templates`) and the node sources of ComfyUI v0.50.0 are in `%LOCALAPPDATA%\claude-hud-work\wf`
-  (`conv.pl <file>.json` prints one readable; `src\` has the Python). Take node names and values from there.
-- Templates: `image_z_image_turbo_int8` (KSampler 8 steps, cfg 1, res_multistep/simple, AuraFlow shift 3, CLIP type lumina2), `image_qwen_Image_2512`
-  (50 steps, cfg 4, euler/simple, shift 3.1, 1328 x 1328, type qwen_image), `video_wan2_2_5B_ti2v` (20, cfg 5, uni_pc, shift 8, 1280 x 704, 121 frames, 24 fps),
-  `text_to_video_wan` (1.3B: 30, cfg 6, 832 x 480, 16 fps), `video_wan2_2_14B_i2v` (two KSamplerAdvanced, 4 steps with the fast LoRAs, cfg 1, shift 5),
-  `3d_pixal3d_trellis2_image_to_model`, `audio_stable_audio_3_medium` (8 steps, cfg 1, lcm; without its prompt writer Qwen 3.5),
-  `audio_ace_step_1_5_split` (8 steps, shift 3), `audio_ace_step1_5_xl_turbo`, `..._xl_sft` (50 steps, cfg 7). The XL templates use the 4B text model.
-- Open: ACE-Step with only the 0.6B text model. `ace15.py` falls back to `qwen3_06b` for the audio codes; which loader takes one file, or
-  `generate_audio_codes: false`, has to be looked up (`comfy/sd.py` from 2309, `nodes_ace.py`).
-- Wanted: `claude-hud --check-assets`: starts ComfyUI and compares every workflow with its `/object_info`, without making anything. The first thing to run
-  on the desktop.
+1. Needs Git, Rust (MSVC) and the C++ Build Tools of Visual Studio. `git clone -b claude-hud-ag https://github.com/ProhibitionWay/claude-hud`, then
+   `cargo build --release`. In an existing clone: `git fetch origin`, `git switch claude-hud-ag`.
+2. `target\release\claude-hud.exe --hardware` through a pipe or into a file: are the parts and the models right for this PC?
+3. Start `target\release\claude-hud.exe --home C:\claude-hud-test <a test project>`: own settings, beside the app that runs. Under Settings, Updates
+   turn off "Get new versions of the app by itself": a release has none of this yet.
+4. **The owner** does this, not Claude: Settings, Asset generation: switch it on, read the licenses, "Set up...", agree.
+5. `claude-hud.exe --check-assets`: every line has to say `ok`. A `WRONG` line names the node and the input: fix `flows.rs`.
+6. One of each by hand, in the test project, from the small to the large: `claude-hud.exe --make-asset <folder of the setup> make_picture "{...}"`,
+   with JSON such as `{"prompt": "a red apple, studio light", "file": "test/apple.png"}`; then `make_sound`, `make_music`, `make_3d_model` with
+   `"picture": "test/apple.png"`, `make_video`. In PowerShell 5.1 write `\"` for each quote inside. Note time, the most graphics memory used, and
+   how it looks. On an error: the last lines of `engine.log`.
+7. Project settings, Asset generation: switch it on, and ask in the chat for a picture without naming a tool.
+8. Write what was found into this file, "Not proven" above, and put measured needs into `models.rs`.
+
+## Later
+
+On strong PCs Direct3D-V3 (MIT) sharpens a finished mesh but takes its texture away, so a texture model has to follow: GameAsset-Tex-4B
+(Apache 2.0, names only NVIDIA from 12 GB).

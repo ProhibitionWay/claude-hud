@@ -466,6 +466,8 @@ impl Window {
         theme::apply(ctx, base.look);
         let (tx, rx) = channel();
         let updater = base.updater.take();
+        let mut assets = assets::Assets::default();
+        base.studio = assets.ready(base.make_assets, base.assets_folder.as_deref());
         let mut w = Window {
             ctx: ctx.clone(),
             tx,
@@ -483,6 +485,7 @@ impl Window {
                 no_marks: base.no_marks,
                 no_todos: base.no_todos,
                 keep: base.keep,
+                studio: base.studio.clone(),
                 ..Shared::default()
             },
             versions: updater.as_ref().map(Updater::known).unwrap_or_default(),
@@ -518,7 +521,7 @@ impl Window {
             frames_until_shot: 60,
             newer: false,
             releases: News::new(&base),
-            assets: assets::Assets::default(),
+            assets,
             focused: false,
             renewing: None,
             touched: Instant::now(),
@@ -1782,6 +1785,9 @@ impl Window {
         if let Some(now) = now {
             self.shared = now;
         }
+        let ready = self.assets.ready(self.base.make_assets, self.base.assets_folder.as_deref());
+        self.base.studio.clone_from(&ready);
+        self.shared.studio = ready;
         let mut limits = self.panes().flat_map(Pane::apps).map(|a| &a.chat.limits);
         let new = limits.find(|l| !l.is_empty() && **l != self.limits).cloned();
         drop(limits);

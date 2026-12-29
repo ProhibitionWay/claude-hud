@@ -746,7 +746,7 @@ mod tests {
             (dir.path().join(old[1]), (start - 2 * DAY, true)),
         ]);
         assert_eq!(t.sweep(start, &owned), (true, Some(start - 100 + DAY)));
-        assert_eq!(t.sweep(start + 60, &owned).0, false, "nothing new to be kept");
+        assert!(!t.sweep(start + 60, &owned).0, "nothing new to be kept");
         assert_eq!(left().len(), 6);
         // That message is forgotten meanwhile: its time goes on, also after a restart.
         let since = t.since.clone();

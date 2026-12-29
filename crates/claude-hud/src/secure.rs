@@ -630,7 +630,9 @@ pub struct Secure {
     looked: bool,
     /// The times are not in the file yet.
     no_times: bool,
-    /// The folder is that of the owner, and what was kept there could be read.
+    /// The folder is that of the owner. Without one nothing is kept.
+    has_folder: bool,
+    /// And what was kept there could be read, or something new was written since.
     is_kept: bool,
     tx: Sender<(u64, Result<String, String>)>,
     rx: Receiver<(u64, Result<String, String>)>,
@@ -646,17 +648,17 @@ const FAILED: &str = "THE CHECK DID NOT WORK, SO NOTHING HAPPENED";
 impl Secure {
     pub fn new(ctx: &egui::Context, folder: Option<&Path>, never: String) -> Secure {
         let (tx, rx) = channel();
-        let is_kept = folder.is_some();
+        let has_folder = folder.is_some();
         let folder = folder.map_or_else(|| std::env::temp_dir().join("claude-hud"), Path::to_path_buf);
         let file = folder.join("secure.bin");
-        if is_kept {
+        if has_folder {
             gone::mend(&file);
             // As versions before did it.
             let _ = gone::wipe(&file.with_extension("new"));
         }
-        let kept = std::fs::read(&file).ok().and_then(|b| claude_link::secret::show(&b));
+        let kept = has_folder.then(|| std::fs::read(&file).ok()).flatten().and_then(|b| claude_link::secret::show(&b));
         let kept = kept.and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or_default();
-        let is_kept = is_kept && (kept.is_object() || !file.exists());
+        let is_kept = has_folder && (kept.is_object() || !file.exists());
         let peer = Peer::read(&kept["peer"]);
         let text = |name: &str| kept[name].as_str().unwrap_or_default().to_owned();
         let port = text("port");
@@ -679,10 +681,12 @@ impl Secure {
         let their_run = number("their_run").filter(|_| run != new);
         let wake = ctx.clone();
         let mut transfer = Transfer::new(folder.join("Secure Chat files"), move || wake.request_repaint());
+        if has_folder {
+            transfer.rooms = ["Secure Chat", "Secure Chat practice"].map(|name| folder.join(name)).into();
+        }
         if is_kept {
             let since = kept["files"].as_object().into_iter().flatten();
             transfer.since = since.filter_map(|(name, at)| Some((name.clone(), at.as_u64()?))).collect();
-            transfer.rooms = ["Secure Chat", "Secure Chat practice"].map(|name| folder.join(name)).into();
             transfer.tidy(deals.all.iter());
         }
         let draft = if peer.is_some() { text("draft") } else { String::new() };
@@ -758,6 +762,7 @@ impl Secure {
             look_at: 0,
             looked: false,
             no_times: kept.is_object() && kept["files"].is_null(),
+            has_folder,
             is_kept,
             tx,
             rx,
@@ -843,6 +848,9 @@ impl Secure {
 
     /// Keeps the key of the other person and the requests, or forgets them. Encrypted for this Windows user.
     fn keep(&mut self) {
+        if !self.has_folder {
+            return;
+        }
         let talk = (self.side == Side::Person).then(|| {
             json!({"run": self.run, "their_run": self.their_run, "sent": self.sent, "heard": self.heard,
                 "outbox": self.outbox.iter().map(|(n, w, at)| json!([n, w.written(), at])).collect::<Vec<_>>(),
@@ -860,9 +868,12 @@ impl Secure {
             }
             gone::replace(&self.file, &b).map_err(|e| e.to_string())
         });
-        if let Err(why) = kept {
-            self.trouble =
-                Some(format!("The connection could not be saved, so it lasts only until the app closes: {why}"));
+        match kept {
+            Ok(()) => self.is_kept = true,
+            Err(why) => {
+                self.trouble =
+                    Some(format!("The connection could not be saved, so it lasts only until the app closes: {why}"));
+            }
         }
     }
 
@@ -3388,6 +3399,25 @@ mod tests {
         let mut s = Secure::new(&egui::Context::default(), None, String::new());
         s.practice();
         s
+    }
+
+    #[test]
+    fn without_a_folder_nothing_is_kept_and_a_file_nobody_can_read_is_replaced() {
+        let ctx = egui::Context::default();
+        let mut s = Secure::new(&ctx, None, String::new());
+        s.file = tempfile::tempdir().unwrap().path().join("secure.bin");
+        s.keep();
+        assert!(!s.file.exists() && !s.is_kept && s.transfer.rooms.is_empty());
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("secure.bin");
+        std::fs::write(&file, "not ours").unwrap();
+        let mut s = Secure::new(&ctx, Some(dir.path()), String::new());
+        s.fade();
+        assert!(!s.is_kept && std::fs::read(&file).unwrap() == b"not ours", "looking changes nothing");
+        s.keep();
+        assert!(s.is_kept && s.transfer.rooms.len() == 2, "from now on things fade here too");
+        assert!(Secure::new(&ctx, Some(dir.path()), String::new()).is_kept);
     }
 
     /// As if the locked Claude had been asked and said this.

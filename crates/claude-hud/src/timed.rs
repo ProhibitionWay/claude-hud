@@ -501,7 +501,7 @@ mod tests {
         fade(&store, 4999);
         assert_eq!((read(&store, one).len(), read(&store, two).len()), (2, 1));
         fade(&store, 5000);
-        assert_eq!(read(&store, one), [own.clone()]);
+        assert_eq!(read(&store, one), std::slice::from_ref(&own));
         let names = std::fs::read_dir(dir.path().join("timed")).unwrap().map(|e| e.unwrap().path());
         let names: Vec<_> = names.collect();
         assert_eq!(names.len(), 1, "{names:?}");

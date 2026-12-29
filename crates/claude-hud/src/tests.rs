@@ -8063,9 +8063,15 @@ fn the_chat_list_follows_the_search_to_all_projects() {
     let top = |w: &Harness<'static, Window>, label: &str| w.get_by_label(label).rect().top();
     assert!(top(&w, "two: Chat b") < top(&w, "one: Chat a"), "the newest first");
     // One of another project opens there, without a search in it.
-    w.get_by_label("two: Chat b").click();
-    w.step();
-    w.run_steps(12);
+    // The real list may come in the very step of the click, and then the row is gone: once more. It is read only once.
+    for _ in 0..5 {
+        fill(&mut w);
+        w.get_by_label("two: Chat b").click();
+        w.run_steps(13);
+        if on_screen(&w) == two {
+            break;
+        }
+    }
     assert!(on_screen(&w) == two && w.state().find.is_none() && open(&w) == ["one", "two"]);
 }
 
@@ -9138,13 +9144,14 @@ fn claude_looks_after_a_job_in_the_background_that_is_quiet_for_long() {
 #[test]
 fn every_setting_is_found_by_its_name() {
     use egui::accesskit::Role;
-    const GROUPS: [&str; 13] = [
+    const GROUPS: [&str; 14] = [
         "Appearance",
         "Notifications",
         "Start and close",
         "Conversations",
         "Updates",
         "Secure Chat",
+        "Asset generation",
         "Live Queue",
         "Model and mode",
         "Working by itself",
@@ -9209,6 +9216,62 @@ fn every_setting_is_found_by_its_name() {
     w.key_press(egui::Key::Escape);
     w.run_steps(3);
     assert!(!w.state().pane.settings);
+}
+
+#[test]
+fn making_assets_is_off_until_it_is_switched_on_and_then_only_tells() {
+    let (dir, [one]) = folders(["one"]);
+    let mut w = window(Start { cwd: one, store: Store(Some(dir.path().join("kept"))), ..no_claude() });
+    w.set_size(egui::vec2(1200.0, 1600.0));
+    w.run_steps(12);
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    group(&mut w, "Asset generation");
+    w.run_steps(12);
+    assert!(w.state().assets.found.is_none(), "off: not even the hardware is looked at");
+    assert!(w.query_by_label("The best models that fit").is_none());
+    let saved = |w: &mut Harness<'static, Window>| {
+        let mut storage = Saved::default();
+        eframe::App::save(w.state_mut(), &mut storage);
+        storage.0["make_assets"].clone()
+    };
+    assert_eq!(saved(&mut w), "false");
+    w.get_by_label("Let Claude make assets on this PC").click();
+    let end = Instant::now() + Duration::from_secs(20);
+    while w.query_by_label("The best models that fit").is_none() {
+        assert!(Instant::now() < end, "the hardware is not read");
+        w.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(saved(&mut w), "true");
+    for kind in ["Images", "Videos", "3D models", "Sound effects", "Music"] {
+        w.get_by_label(kind);
+    }
+    // A license with a condition stands there before anything could be installed.
+    let plan = w.state().assets.found.clone().unwrap().1;
+    let with = plan.choices.iter().filter_map(|c| c.model);
+    let with = with.filter(|m| matches!(m.terms, claude_media::assets::Terms::Condition(_))).count();
+    assert_eq!(w.query_all_by_label_contains("License: ").count(), with);
+    // The switch alone downloads nothing, nor does the first button: size, folder and licenses come first.
+    if plan.bytes > 0 && w.query_by_label("Set up...").is_some() {
+        w.get_by_label("Set up...").scroll_to_me();
+        w.run_steps(4);
+        w.get_by_label("Set up...").click();
+        w.run_steps(4);
+        w.get_by_label("Before you agree");
+        w.get_by_label("I agree to the licenses, download");
+        for model in plan.choices.iter().filter_map(|c| c.model) {
+            assert!(w.query_by_label_contains(&format!("{}: ", model.name)).is_some(), "{}", model.name);
+        }
+        assert_eq!(w.state().assets.setup.now(), Default::default());
+        w.get_by_label("Cancel").click();
+        w.run_steps(4);
+        assert!(w.query_by_label("Before you agree").is_none());
+    }
+    w.get_by_label("Let Claude make assets on this PC").click();
+    w.run_steps(4);
+    assert!(w.state().assets.found.is_none() && w.query_by_label("The best models that fit").is_none());
+    assert_eq!(saved(&mut w), "false");
 }
 
 #[test]
@@ -11207,4 +11270,75 @@ fn a_request_runs_in_the_open_chat_the_owner_chose_and_so_do_the_next_ones() {
     w.get_by_label("Approve").click();
     w.run_steps(4);
     w.get_by_label("In one");
+}
+
+/// Claude gets the tools that make assets only if both switches are on and the setup is done, and never for a task of somebody else.
+#[test]
+fn a_project_gets_the_tools_for_assets_only_once_its_switch_is_on() {
+    let (dir, [one]) = folders(["one"]);
+    let root = dir.path().join("made with");
+    for file in ["ComfyUI/python_embeded/python.exe", "ComfyUI/ComfyUI/main.py"] {
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::write(root.join(file), "").unwrap();
+    }
+    let list = |done: bool| {
+        std::fs::write(root.join("claude-hud-assets.json"), json!({"done": done, "files": []}).to_string()).unwrap();
+    };
+    list(true);
+    let store = Store(Some(dir.path().join("kept")));
+    let tools = json!({"mcpServers": {"hud": {"command": "x.exe", "args": ["--look-server"]}}}).to_string();
+    let start = Start {
+        exe: answering(dir.path()),
+        cwd: one.clone(),
+        store: store.clone(),
+        tools: Some(tools.clone()),
+        assets_folder: Some(root.clone()),
+        ..Start::default()
+    };
+    let mut w = window(start);
+    let given = |w: &Harness<'static, Window>, task: Option<u64>| w.state().given_tools(task);
+    w.state_mut().say("first".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    let pid = w.state().session.as_ref().unwrap().pid();
+    project_settings(&mut w);
+    group(&mut w, "Asset generation");
+    // Off for the app: the switch of the project alone does nothing, and says so.
+    w.get_by_label("It does nothing yet: first set it up under Global settings, Asset generation.");
+    w.get_by_label("Let Claude make assets in this project").click();
+    w.run_steps(12);
+    assert!(store.project(&one).assets && !Choices::default().assets);
+    assert_eq!(given(&w, None), Some(tools.clone()));
+    assert!(!w.state().outdated);
+
+    // On for the app too: the Claude that runs starts again with them.
+    w.get_by_label("Global settings").click();
+    w.run_steps(12);
+    group(&mut w, "Asset generation");
+    w.get_by_label("Let Claude make assets on this PC").click();
+    w.run_steps(3);
+    w.get_by_label("Project settings").click();
+    w.run_steps(12);
+    assert!(w.query_by_label_contains("It does nothing yet").is_none());
+    let now: serde_json::Value = serde_json::from_str(&given(&w, None).unwrap()).unwrap();
+    let hud = &now["mcpServers"]["hud"];
+    assert_eq!(hud["args"], json!(["--look-server", "--assets", root]));
+    assert!(hud["timeout"].as_u64().unwrap() > 1_000_000);
+    assert_eq!(given(&w, Some(1)), Some(tools.clone()), "not for a task of somebody else");
+    wait(&mut w, |a| a.session.as_ref().is_some_and(|s| s.pid() != pid) && !a.outdated);
+    let pid = w.state().session.as_ref().unwrap().pid();
+
+    // Taken away, or not finished: gone again.
+    list(false);
+    let end = Instant::now() + Duration::from_secs(10);
+    while given(&w, None) != Some(tools.clone()) {
+        assert!(Instant::now() < end, "still there");
+        std::thread::sleep(Duration::from_millis(50));
+        w.step();
+    }
+    wait(&mut w, |a| a.session.as_ref().is_some_and(|s| s.pid() != pid) && !a.outdated);
+    // The defaults do not have the switch: it is for one project at a time.
+    w.state_mut().pane.place.project = false;
+    w.run_steps(12);
+    assert!(!w.state().pane.place.cards().iter().any(|c| c.one == crate::screen::One::Part(settings::Part::Assets)));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(5));
 }

@@ -17,6 +17,7 @@ pub enum Group {
     Updates,
     Secure,
     Phone,
+    Assets,
     Queue,
     /// What a project can choose for itself too.
     Part(Part),
@@ -32,6 +33,7 @@ impl Group {
             Group::Updates => "Updates",
             Group::Secure => "Secure Chat",
             Group::Phone => "Phone",
+            Group::Assets => "Asset generation",
             Group::Queue => "Live Queue",
             Group::Part(p) => p.name(project),
         }
@@ -53,6 +55,7 @@ pub enum One {
     Updates,
     Secure,
     Phone,
+    Assets,
     Queue,
     Part(Part),
 }
@@ -69,7 +72,7 @@ const fn card(group: Group, one: One, title: &'static str, words: &'static str) 
     Card { group, one, title, words }
 }
 
-const GLOBAL: [Card; 13] = [
+const GLOBAL: [Card; 14] = [
     card(
         Group::Look,
         One::Theme,
@@ -137,6 +140,12 @@ const GLOBAL: [Card; 13] = [
         "Let my phone connect Android app pair code Tailscale home network Add a phone Remove",
     ),
     card(
+        Group::Assets,
+        One::Assets,
+        "ASSET GENERATION",
+        "Let Claude make assets on this PC pictures images videos 3D models sound effects music ComfyUI graphics card hardware license",
+    ),
+    card(
         Group::Queue,
         One::Queue,
         "LIVE QUEUE",
@@ -171,6 +180,14 @@ const PARTS: [Card; 6] = [
     card(Group::Part(Part::Skills), One::Part(Part::Skills), "", "Skills All on Ask Claude which to keep on tokens"),
 ];
 
+/// What only a project has.
+const OWN: [Card; 1] = [card(
+    Group::Part(Part::Assets),
+    One::Part(Part::Assets),
+    "",
+    "Let Claude make assets in this project pictures images videos 3D models sound effects music ComfyUI",
+)];
+
 /// These have a line of their own only in the defaults: in a project they are at the message field.
 const ONLY_DEFAULTS: &str =
     "Auto mode Get it done helper agents Hold questions, Restart Hold questions, AutoRun Park questions";
@@ -178,7 +195,7 @@ const ONLY_DEFAULTS: &str =
 /// All parts of one side of the screen.
 fn cards(project: bool) -> impl Iterator<Item = &'static Card> {
     let global = GLOBAL.iter().filter(move |_| !project);
-    global.chain(&PARTS)
+    global.chain(&PARTS).chain(OWN.iter().filter(move |_| project))
 }
 
 impl Card {

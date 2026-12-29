@@ -125,7 +125,7 @@ fn server_answers_and_survives_nonsense() {
         json!({"jsonrpc":"2.0","id":6,"method":"other"}).to_string(),
     ];
     let mut out = Vec::new();
-    serve(lines.join("\n").as_bytes(), &mut out, Path::new("unused"), None).unwrap();
+    serve(lines.join("\n").as_bytes(), &mut out, Path::new("unused"), None, None).unwrap();
     let out: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(out.iter().map(|v| v["id"].as_u64().unwrap()).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5, 6]);
     assert_eq!(out[0]["result"]["protocolVersion"], "x");

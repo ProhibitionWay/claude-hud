@@ -32,4 +32,5 @@ winresource = "0.1"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38.1", features = ["eframe"] }
+claude-relay = { path = "../claude-relay" }
 tempfile = "3.27"

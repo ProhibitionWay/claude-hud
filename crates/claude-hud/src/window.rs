@@ -522,7 +522,7 @@ impl Window {
             alert: Alert::new(Wishes::default()),
             // A picture is taken beside the app that is open: it must not write, delete or connect in its place.
             secure: Secure::new(ctx, base.store.0.as_deref().filter(|_| base.shot.is_none()), base.never_send.clone()),
-            phones: crate::phone::Phones::new(ctx, base.store.0.clone()),
+            phones: crate::phone::Phones::new(ctx, base.store.0.clone()).hears(base.afar.clone()),
             frames_until_shot: 60,
             newer: false,
             releases: News::new(&base),

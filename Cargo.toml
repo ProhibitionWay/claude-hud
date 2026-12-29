@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/claude-line", "crates/claude-looks", "crates/claude-phone", "crates/claude-link", "crates/claude-media", "crates/claude-hud"]
-default-members = ["crates/claude-line", "crates/claude-looks", "crates/claude-phone", "crates/claude-hud", "crates/claude-link", "crates/claude-media"]
+members = ["crates/claude-line", "crates/claude-relay", "crates/claude-looks", "crates/claude-phone", "crates/claude-link", "crates/claude-media", "crates/claude-hud"]
+default-members = ["crates/claude-line", "crates/claude-relay", "crates/claude-looks", "crates/claude-phone", "crates/claude-hud", "crates/claude-link", "crates/claude-media"]
 
 [workspace.package]
-version = "0.87.0"
+version = "0.88.0"
 edition = "2024"
 publish = false
 

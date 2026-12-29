@@ -2,8 +2,8 @@
 //! and asks it to do things from a fixed list (`app/phone.rs`, `window/phone.rs`), so PC and phone never disagree. Off until
 //! the owner switches it on, and it listens only on the addresses they choose.
 
-use crate::{screen, settings::Store, theme};
-use claude_line::{Key, Line, News, PHONE, Peer, Port};
+use crate::{afar, screen, settings::Store, theme};
+use claude_line::{Key, Line, News, PHONE, Peer, Port, port_of, relay::Room, unhex};
 use eframe::egui::{self, Color32, RichText, Ui};
 use serde_json::{Value, json};
 use std::{
@@ -18,8 +18,14 @@ use std::{
 };
 
 const PORT: u16 = 47_830;
+/// The one port of a relay, for all who use it (`docs/RELAY.md`).
+const RELAY_PORT: u16 = 47_831;
+/// The relay for everybody. Empty: there is none yet, and the owner has to write one.
+const RELAY: &str = "";
 /// So long a code can be used.
 const CODE: Duration = Duration::from_secs(300);
+/// With one who is not here: it goes over a chat, and then the number comes back.
+const AFAR: Duration = Duration::from_secs(900);
 /// No more often than this a phone hears what has changed.
 pub const PAUSE: Duration = Duration::from_millis(120);
 /// The addresses of this PC are looked at again after this.
@@ -152,6 +158,8 @@ struct Pairs {
     /// The name the phone gave when its owner said that the numbers are the same.
     theirs: Option<String>,
     ours: bool,
+    /// It was asked for by a command: the number has to come the same way, and it ends by itself.
+    afar: bool,
     problem: Option<String>,
 }
 
@@ -162,10 +170,17 @@ pub struct Phones {
     /// The network this PC is in, and Tailscale.
     home: bool,
     tailscale: bool,
+    /// Over a relay, from everywhere: whether, which, and what is being written.
+    far: bool,
+    relay: String,
+    typed: String,
+    /// The key to the room of this PC there.
+    room: Option<(Key, Key)>,
     port: u16,
     pub all: Vec<Phone>,
-    open: Option<(Vec<IpAddr>, Port)>,
+    open: Option<(Vec<IpAddr>, Port, Option<Room>)>,
     looked: Option<Instant>,
+    wishes: Option<Receiver<afar::Wish>>,
     pairs: Option<Pairs>,
     problem: Option<String>,
     pub tx: Sender<(u64, Value)>,
@@ -221,10 +236,15 @@ impl Phones {
             on: false,
             home: true,
             tailscale: true,
+            far: false,
+            relay: RELAY.into(),
+            typed: RELAY.into(),
+            room: None,
             port: PORT,
             all: Vec::new(),
             open: None,
             looked: None,
+            wishes: None,
             pairs: None,
             problem: None,
             tx,
@@ -245,6 +265,61 @@ impl Phones {
         p
     }
 
+    /// Adding a phone from afar, by a command.
+    pub fn hears(mut self, name: Option<String>) -> Phones {
+        self.wishes = name.map(|n| afar::listen(n, self.wake()));
+        self
+    }
+
+    /// A command of `afar.rs`.
+    pub fn wished(&mut self, v: &Value) -> Result<String, String> {
+        match v["do"].as_str() {
+            Some("add") => {
+                if let Some(relay) = v["relay"].as_str() {
+                    let relay = relay_at(relay).ok_or("This is no address of a relay: a name, or a name and :port")?;
+                    self.typed.clone_from(&relay);
+                    (self.far, self.relay) = (true, relay);
+                }
+                // The owner is not here to press the switch, and has asked for this.
+                (self.on, self.looked) = (true, None);
+                self.keep();
+                self.pair_for(AFAR);
+                let Some(p) = self.pairs.as_mut().filter(|_| self.problem.is_none()) else {
+                    return Err(self.problem.clone().unwrap_or("There is no code".into()));
+                };
+                p.afar = true;
+                let code = p.code.clone();
+                self.log("A phone", "may be added from afar, by a command on this PC");
+                Ok(format!(
+                    "{code}\n\nThis code counts once, for 15 minutes. In the Claude HUD app on the phone: paste it, press \"Yes, the \
+                     same\", and tell the 12 digits that it shows. Then: --phone-number \"the digits\". They have to come from the owner."
+                ))
+            }
+            Some("number") => {
+                let digits = |t: &str| t.chars().filter(char::is_ascii_digit).collect::<String>();
+                let told = digits(v["number"].as_str().unwrap_or_default());
+                let Some(p) = self.pairs.as_mut().filter(|p| p.afar) else {
+                    return Err("No phone is being added from afar. Make a code first.".into());
+                };
+                let Some((number, _)) = &p.number else { return Err("No phone has used the code yet.".into()) };
+                // One guess: somebody else may be at the other end.
+                if digits(number) != told {
+                    self.pairs = None;
+                    self.log("A phone", "was refused: the number was not the same");
+                    return Err("That is not the number. For safety the code is void now. Make a new one.".into());
+                }
+                if p.theirs.is_none() {
+                    return Err(
+                        "The number is right. Now press \"Yes, the same\" on the phone, then do this again.".into()
+                    );
+                }
+                self.same_number();
+                Ok("The phone was added.".into())
+            }
+            _ => Err("This version does not know this wish.".into()),
+        }
+    }
+
     fn file(&self) -> Option<PathBuf> {
         Some(self.folder.as_ref()?.join("phones.dat"))
     }
@@ -255,6 +330,11 @@ impl Phones {
         self.on = v["on"] == true;
         (self.home, self.tailscale) = (v["home"] != false, v["tailscale"] != false);
         self.port = v["port"].as_u64().and_then(|p| u16::try_from(p).ok()).filter(|p| *p >= FEWEST).unwrap_or(PORT);
+        self.far = v["far"] == true;
+        self.relay = v["relay"].as_str().and_then(relay_at).unwrap_or_else(|| RELAY.into());
+        self.typed.clone_from(&self.relay);
+        let half = |i: usize| unhex(v["room"][i].as_str()?);
+        self.room = half(0).zip(half(1));
         let phone = |v: &Value| {
             Some(Phone {
                 id: v["id"].as_u64()?,
@@ -276,8 +356,13 @@ impl Phones {
         let phone =
             |p: &Phone| json!({"id": p.id, "name": p.name, "peer": p.peer.written(), "added": p.added, "seen": p.seen});
         let all: Vec<Value> = self.all.iter().map(phone).collect();
-        let v =
-            json!({"on": self.on, "home": self.home, "tailscale": self.tailscale, "port": self.port, "phones": all});
+        let hex = |k: Key| k.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let mut v = json!({"on": self.on, "home": self.home, "tailscale": self.tailscale, "far": self.far, "port": self.port,
+            "room": self.room.map(|(own, name)| [hex(own), hex(name)]), "phones": all});
+        // The one for everybody is not kept, so that an update can give another.
+        if self.relay != RELAY {
+            v["relay"] = self.relay.clone().into();
+        }
         let kept = claude_link::secret::hide(v.to_string().as_bytes())
             .ok_or_else(|| std::io::Error::other("Windows could not encrypt it"))
             .and_then(|b| {
@@ -315,7 +400,21 @@ impl Phones {
 
     /// Where a phone finds this PC now: it may have got another address since it was added.
     pub fn address(&self) -> String {
-        self.open.as_ref().map(|o| self.written(&o.0)).unwrap_or_default()
+        let Some((places, _, room)) = &self.open else { return String::new() };
+        let near = Some(self.written(places)).filter(|a| !a.is_empty());
+        near.into_iter().chain(room.as_ref().map(Room::address)).collect::<Vec<_>>().join(",")
+    }
+
+    /// Where this PC waits at the relay, if it shall.
+    fn room(&mut self) -> Option<Room> {
+        if !self.far || self.relay.is_empty() {
+            return None;
+        }
+        if self.room.is_none() {
+            self.room = Room::keys();
+            self.keep();
+        }
+        self.room.map(|(own, name)| Room { relay: self.relay.clone(), own, name })
     }
 
     /// Listens as the owner has chosen.
@@ -335,9 +434,13 @@ impl Phones {
             } else {
                 addresses(self.home, self.tailscale)
             };
-            if self.open.as_ref().is_none_or(|o| o.0 != places) {
+            let room = self.room();
+            if self.open.as_ref().is_none_or(|o| o.0 != places || o.2 != room) {
                 let port = Port::open(&places, self.port);
-                self.open = Some((places, port));
+                if let Some(room) = &room {
+                    port.relay(room);
+                }
+                self.open = Some((places, port, room));
                 // Those that are connected over the old one come again.
                 self.all.iter_mut().for_each(|p| (p.line, p.there) = (None, false));
                 self.pairs = None;
@@ -345,7 +448,7 @@ impl Phones {
         }
         let wake = self.wake();
         let wake = std::sync::Arc::new(wake);
-        if let Some((_, port)) = &self.open {
+        if let Some((_, port, _)) = &self.open {
             for p in self.all.iter_mut().filter(|p| p.line.is_none()) {
                 let wake = wake.clone();
                 p.line = Some(port.expect(PHONE, &p.peer, move || wake()));
@@ -354,13 +457,18 @@ impl Phones {
     }
 
     pub fn start_pairing(&mut self) {
+        self.pair_for(CODE);
+    }
+
+    fn pair_for(&mut self, time: Duration) {
+        self.pairs = None;
         self.listen();
         let (address, wake) = (self.address(), self.wake());
-        let Some((_, port)) = self.open.as_ref().filter(|o| !o.0.is_empty()) else {
+        let Some((_, port, _)) = self.open.as_ref().filter(|o| !o.0.is_empty() || o.2.is_some()) else {
             self.problem = Some("This PC has no address in the networks that are chosen".into());
             return;
         };
-        let Some((line, invitation, own)) = port.invite(PHONE, address, CODE, wake) else { return };
+        let Some((line, invitation, own)) = port.invite(PHONE, address, time, wake) else { return };
         self.problem = None;
         let code = invitation.written();
         self.pairs = Some(Pairs {
@@ -368,10 +476,11 @@ impl Phones {
             qr: square(&code),
             code,
             own,
-            until: Instant::now() + CODE,
+            until: Instant::now() + time,
             number: None,
             theirs: None,
             ours: false,
+            afar: false,
             problem: None,
         });
     }
@@ -384,6 +493,11 @@ impl Phones {
     #[cfg(test)]
     pub fn for_test(&mut self, port: u16) {
         (self.on, self.only_here, self.port) = (true, Some("127.0.0.1"), port);
+    }
+
+    #[cfg(test)]
+    pub fn relay_for_test(&mut self, relay: &str) {
+        (self.far, self.relay, self.looked) = (true, relay_at(relay).unwrap(), None);
     }
 
     #[cfg(test)]
@@ -434,15 +548,25 @@ impl Phones {
                     p.theirs = Some(name.collect());
                 }
                 News::Failed(why) => p.problem = Some(why),
+                // It has said yes and went to the background: it calls again as one that is known.
+                News::Gone if p.theirs.is_some() => {}
                 News::Gone => p.problem = Some("The phone has ended it. Make a new code.".into()),
                 _ => {}
             }
+        }
+        if p.afar && p.until + AFAR < Instant::now() {
+            self.pairs = None;
         }
         self.finish_pairing();
     }
 
     /// Everything that phones have asked for since the last time. To be called often.
     pub fn tick(&mut self) -> Vec<(u64, Value)> {
+        let wishes: Vec<afar::Wish> = self.wishes.iter().flat_map(Receiver::try_iter).collect();
+        for (wish, back) in wishes {
+            let said = self.wished(&wish);
+            let _ = back.try_send(said.map_or_else(|e| json!({"error": e}), |said| json!({"said": said})));
+        }
         self.listen();
         self.pair();
         for (id, answer) in self.rx.try_iter() {
@@ -517,15 +641,22 @@ impl Phones {
     }
 
     pub fn settings(&mut self, ui: &mut Ui) {
-        let was = (self.on, self.home, self.tailscale);
+        let was = (self.on, self.home, self.tailscale, self.far);
         let text = "Your phone shows the conversations of this app, and you can write, answer and start chats there. It works while \
                     this app is open on this PC. While it is on, \"Phone\" is at the top. Off: nothing listens.";
         screen::switch(ui, &mut self.on, "Let my phone connect", text);
         if self.on {
             ui.checkbox(&mut self.home, "At home: the network this PC is in");
             ui.checkbox(&mut self.tailscale, "On the way: Tailscale, if both have it");
+            ui.checkbox(&mut self.far, "From everywhere: over a relay, without Tailscale").on_hover_text(
+                "A server that joins your phone with this PC. What they say is encrypted between them, the server can't read it. \
+                 It does see the internet addresses of both, and when and how much they send.",
+            );
+            if self.far {
+                self.relay_field(ui);
+            }
         }
-        if was != (self.on, self.home, self.tailscale) {
+        if was != (self.on, self.home, self.tailscale, self.far) {
             self.looked = None;
             self.keep();
         }
@@ -535,14 +666,22 @@ impl Phones {
         if !self.on {
             return;
         }
-        if let Some((places, port)) = &self.open {
+        if let Some((places, port, room)) = &self.open {
             let text = match places.as_slice() {
+                [] if !self.home && !self.tailscale => "Listens on no address of this PC".to_owned(),
                 [] => "This PC has no address in these networks now".to_owned(),
                 _ => format!("Listens on {}", self.written(places).replace(',', ", ")),
             };
             ui.label(RichText::new(text).small().color(theme::dim()));
             for (place, why) in port.problems() {
                 ui.label(RichText::new(format!("{place}: {why}")).small().color(theme::warn()));
+            }
+            if room.is_some() {
+                let (text, color) = match port.relay_problem() {
+                    None => ("Waits for your phones at the relay".to_owned(), theme::dim()),
+                    Some(why) => (format!("Relay: {why}"), theme::warn()),
+                };
+                ui.label(RichText::new(text).small().color(color));
             }
         }
         ui.add_space(6.0);
@@ -571,6 +710,9 @@ impl Phones {
                 if let Some(why) = &p.problem {
                     ui.label(RichText::new(why).color(theme::warn()));
                 } else if let Some((number, _)) = &p.number {
+                    if p.afar {
+                        ui.label("This phone is being added by a command on this PC, from afar");
+                    }
                     ui.label("Is this number on the phone too?");
                     ui.label(RichText::new(number).heading().color(theme::accent()));
                     if p.ours {
@@ -602,6 +744,44 @@ impl Phones {
         if again {
             self.start_pairing();
         }
+    }
+}
+
+impl Phones {
+    fn relay_field(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let label = ui.label("Address of the relay");
+            let field = egui::TextEdit::singleline(&mut self.typed).hint_text("name.example.org").desired_width(260.0);
+            if ui.add(field).labelled_by(label.id).lost_focus() {
+                let typed = self.typed.trim();
+                // Empty: the one for everybody again.
+                let new = if typed.is_empty() { Some(RELAY.to_owned()) } else { relay_at(typed) };
+                if let Some(new) = new {
+                    self.typed.clone_from(&new);
+                    if new != self.relay {
+                        (self.relay, self.looked) = (new, None);
+                        self.keep();
+                    }
+                }
+            }
+        });
+        if self.typed.trim().is_empty() {
+            ui.label(RichText::new("Write the address of a relay here").small().color(theme::warn()));
+        } else if relay_at(&self.typed).is_none() {
+            ui.label(RichText::new("This is no address: a name, or a name and :port").small().color(theme::warn()));
+        }
+    }
+}
+
+/// The address of a relay as it was written, with its port. It goes into a list with commas, with the room behind it.
+fn relay_at(text: &str) -> Option<String> {
+    let text = text.trim();
+    let name = text.split_once(':').map_or(text, |t| t.0);
+    let fits = !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+    match text.contains(':') {
+        _ if !fits => None,
+        true => port_of(text).map(|port| format!("{name}:{port}")).filter(|t| t == text),
+        false => Some(format!("{name}:{RELAY_PORT}")),
     }
 }
 
@@ -640,4 +820,18 @@ pub fn tone(c: Color32) -> &'static str {
 /// Where files from phones go.
 pub fn inbox(store: &Store) -> Option<PathBuf> {
     Some(store.0.as_ref()?.join("From phone"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::relay_at;
+
+    #[test]
+    fn an_address_of_a_relay_gets_its_port_and_nothing_else_fits() {
+        assert_eq!(relay_at(" relay.example.org ").as_deref(), Some("relay.example.org:47831"));
+        assert_eq!(relay_at("192.0.2.1:5000").as_deref(), Some("192.0.2.1:5000"));
+        for wrong in ["", ":5000", "a:0", "a:x", "a:1:2", "a/b", "a,b", "https://a", "a b"] {
+            assert_eq!(relay_at(wrong), None, "{wrong}");
+        }
+    }
 }

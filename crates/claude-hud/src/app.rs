@@ -253,6 +253,8 @@ const COPIED_TEXT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub struct Start {
+    /// The pipe for commands that add a phone from afar. `None`: not for this one.
+    pub afar: Option<String>,
     pub exe: PathBuf,
     pub cwd: PathBuf,
     /// This conversation instead of a new one.

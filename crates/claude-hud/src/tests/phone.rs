@@ -310,3 +310,107 @@ fn the_phone_button_is_at_the_top_while_it_is_switched_on() {
     w.run_steps(12);
     assert!(w.query_by_label("Phone").is_none());
 }
+
+#[test]
+fn a_known_phone_learns_the_relay_and_comes_over_it() {
+    let (dir, [project]) = folders(["project"]);
+    let store = Store(Some(dir.path().join("kept")));
+    let exe = answering(dir.path());
+    let (mut w, phone, peer) = with_phone(Start { exe, store: store.clone(), ..Start::default() });
+    w.state_mut().open_folder(project);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let relay = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || claude_relay::Relay::new(claude_relay::Limits::default()).serve(&listener));
+    w.state_mut().phones.relay_for_test(&relay);
+    drop(phone);
+    // At home it is told where else this PC is. The addresses of home stay first.
+    let mut phone = Phone::new(Line::again_for(PHONE, &peer, || {}));
+    phone.wait(&mut w, "the new address", |p| p.hub["address"].as_str().is_some_and(|a| a.contains('/')));
+    let address = phone.hub["address"].as_str().unwrap().to_owned();
+    let (home, far) = address.split_once(',').unwrap();
+    assert!(peer.address == home && far.starts_with(&format!("{relay}/")), "{address}");
+    drop(phone);
+    // On the way only the relay is left.
+    let mut phone = Phone::new(Line::again_for(PHONE, &Peer { address: far.into(), ..peer }, || {}));
+    phone.wait(&mut w, "connected over the relay", |p| p.hub["tabs"].is_array());
+    let key = phone.ask(&mut w, json!({"do": "chat", "text": "hello"})).unwrap();
+    phone.ask(&mut w, json!({"do": "see", "key": key})).unwrap();
+    phone.wait(&mut w, "answered", |p| p.said("text") == ["answer 1"]);
+    // The room stays the same after a restart: the phone knows it by its name.
+    let mut kept = crate::phone::Phones::new(&egui::Context::default(), store.0);
+    let id = w.state().phones.all[0].id;
+    w.state_mut().phones.remove(id);
+    phone.wait(&mut w, "cut off", |p| p.gone);
+    kept.relay_for_test(&relay);
+    kept.tick();
+    assert!(kept.address().ends_with(far.rsplit_once('/').unwrap().1));
+}
+
+#[test]
+fn a_phone_is_added_from_afar_with_the_number_its_owner_tells() {
+    let dir = tempfile::tempdir().unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let pipe = format!(r"\\.\pipe\claude-hud-test-afar-{}", std::process::id());
+    let mut phones =
+        crate::phone::Phones::new(&egui::Context::default(), Some(dir.path().into())).hears(Some(pipe.clone()));
+    phones.for_test(port);
+    let ask = |phones: &mut crate::phone::Phones, wish: Value| {
+        let pipe = pipe.clone();
+        let asks = std::thread::spawn(move || {
+            while claude_link::pipe::connect(&pipe).is_err() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            crate::afar::ask(&pipe, &wish)
+        });
+        while !asks.is_finished() {
+            phones.tick();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        asks.join().unwrap()
+    };
+    assert!(ask(&mut phones, json!({"do": "number", "number": "1"})).is_err(), "nobody is being added");
+    // Up to where the phone has said yes and is gone again, as Android does it.
+    let call = |phones: &mut crate::phone::Phones| {
+        let said = ask(phones, json!({"do": "add"})).unwrap()["said"].as_str().unwrap().to_owned();
+        let invitation = Invitation::read(said.lines().next().unwrap()).unwrap();
+        let (line, own) = Line::accept_for(PHONE, &invitation, || {}).unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        let (number, peer) = loop {
+            phones.tick();
+            if let Some(News::Number { number, theirs, secret }) = line.news() {
+                let address = invitation.address.clone();
+                break (number, Peer { hosts: false, address, own, theirs, secret });
+            }
+            assert!(Instant::now() < end);
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        line.say(json!({"t": "yes", "name": "Far"}));
+        for _ in 0..30 {
+            phones.tick();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(line);
+        for _ in 0..30 {
+            phones.tick();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        (number, peer)
+    };
+    let (number, _) = call(&mut phones);
+    let wrong = ask(&mut phones, json!({"do": "number", "number": "000 000 000 001"})).unwrap_err();
+    assert!(!wrong.contains(&number) && phones.all.is_empty(), "{wrong}");
+    assert!(ask(&mut phones, json!({"do": "number", "number": number})).is_err(), "one guess only");
+
+    let (number, peer) = call(&mut phones);
+    assert!(phones.all.is_empty(), "not without the number");
+    ask(&mut phones, json!({"do": "number", "number": number.replace(' ', "")})).unwrap();
+    assert_eq!(phones.all[0].name, "Far");
+    let again = Line::again_for(PHONE, &peer, || {});
+    let end = Instant::now() + Duration::from_secs(20);
+    while !phones.anybody() {
+        phones.tick();
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drop(again);
+}

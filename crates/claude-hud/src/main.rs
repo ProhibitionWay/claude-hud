@@ -1,6 +1,7 @@
 //! Claude HUD: `claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--commands] [--demo] [--home FOLDER] [--shot FILE.png] [-- options for claude]`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod afar;
 mod alert;
 mod alone;
 mod app;
@@ -64,6 +65,7 @@ const HELP: &str = concat!(
     ", a window for Claude Code.\n\
     claude-hud [folder ...] [--model M] [--say TEXT] [--file FILE] [--terminal COMMAND] [--page] [--settings] [--commands] [--demo] \
     [--home FOLDER] [--shot FILE.png] [-- options for claude]\n\
+    claude-hud --add-phone [RELAY]: a code for a phone whose owner is not here; --phone-number NUMBER: the number it shows\n\
     claude-hud --hardware: what is in this PC and which models could make assets on it, no window\n\
     claude-hud --check-assets [FOLDER]: compares the workflows with the ComfyUI that was set up, makes nothing\n\
     claude-hud --make-asset FOLDER TOOL JSON: one asset into this folder, as Claude would, such as make_picture\n\
@@ -123,6 +125,13 @@ fn main() -> eframe::Result {
                 let _ = writeln!(std::io::stdout(), "{answer}");
             }
             return Ok(());
+        }
+        // A phone is added from afar: the app that is open does it.
+        Some(what @ (afar::ADD | afar::NUMBER)) => {
+            use std::io::Write;
+            let (said, done) = afar::command(what, std::env::args().skip(2));
+            let _ = writeln!(std::io::stdout(), "{said}");
+            std::process::exit(i32::from(!done));
         }
         // What this PC could make pictures, videos, 3D models and sounds with. Only looks and tells: `docs/ASSETS.md`.
         Some("--hardware") => {
@@ -202,6 +211,8 @@ fn main() -> eframe::Result {
         let name: String = home.to_string_lossy().chars().filter(char::is_ascii_alphanumeric).collect();
         host.pipe = format!("{}-{name}", host.pipe);
     }
+    let plain = start.host.as_ref().and_then(|_| claude_link::Host::of_this_user().ok());
+    start.afar = plain.map(|h| afar::name(&h.pipe, home.as_deref()));
     // With admin rights ourselves all projects have them, and there is nothing to ask.
     start.admin = start.host.as_ref().filter(|_| !claude_link::elevated()).map(claude_link::Host::admin);
     // From the keeper's copy: a conversation that goes on would keep our own exe from being replaced.

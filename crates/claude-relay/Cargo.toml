@@ -1,0 +1,12 @@
+[package]
+name = "claude-relay"
+description = "Joins phones with their PC over a server, without being able to read what they say."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+claude-line = { path = "../claude-line" }
+
+[dev-dependencies]
+serde_json = "1.0.157"

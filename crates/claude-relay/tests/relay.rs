@@ -1,6 +1,6 @@
 //! PCs, phones and a relay, all on this PC.
 
-use claude_line::{Line, News, PHONE, Peer, Port, relay::Room};
+use claude_line::{Line, News, PHONE, Peer, Port, Route, relay::Room};
 use claude_relay::{Limits, Relay};
 use serde_json::json;
 use std::{
@@ -69,6 +69,7 @@ fn a_phone_is_paired_and_talks_over_the_relay() {
     let (host, guest) = pair(&port, &format!("127.0.0.1:9,{}", room.address()));
     let (host, guest) = (port.expect(PHONE, &host, || {}), Line::again_for(PHONE, &guest, || {}));
     assert_eq!((wait(&host), wait(&guest)), (News::There, News::There));
+    assert_eq!(guest.tried(), [(Route::Near, "no answer"), (Route::Relay, "")]);
     let long = json!({"t": "say", "text": "x".repeat(500_000)});
     assert!(guest.say(long.clone()) && host.say(json!({"t": "hello"})));
     assert_eq!(wait(&host), News::Heard(long));

@@ -35,8 +35,9 @@ and in all, silence. It keeps no log of who called: only counts.
 ## State (2026-12-29)
 - The relay 0.88.0 runs on the owner's server (task `ClaudeRelay`, `C:\Program Files\Claude Relay`, log in `C:\ProgramData\Claude Relay`). It answers in
   the home network.
-- Open: the forward of TCP 47831 in the owner's router; the name for everybody (step 4); a try over mobile data (step 5); then the release of v0.88.0
+- Open: the forward of TCP 47831 in the owner's router; the name for everybody a try over mobile data (step 5); then the release of v0.88.0
   (no tag yet).
 - The owner's phone was added to the desktop from afar and connected over Tailscale. The app there is 0.88.0 without the last fix (a phone that leaves
   before its yes, `Phones::wished`): it comes with the next update.
-- The owner chose a new DuckDNS name for step 4 and will make it.
+- The name for everybody is `claudehud.duckdns.org` (owner, 2026-12-29), the default in `phone.rs`. It points to the right address; the owner does not want
+  a task on the server that keeps it up to date, so a new home address has to be set on the DuckDNS page.

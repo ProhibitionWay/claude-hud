@@ -20,8 +20,8 @@ use std::{
 const PORT: u16 = 47_830;
 /// The one port of a relay, for all who use it (`docs/RELAY.md`).
 const RELAY_PORT: u16 = 47_831;
-/// The relay for everybody. Empty: there is none yet, and the owner has to write one.
-const RELAY: &str = "";
+/// The relay for everybody. It is used only where the owner switches it on.
+const RELAY: &str = "claudehud.duckdns.org:47831";
 /// So long a code can be used.
 const CODE: Duration = Duration::from_secs(300);
 /// With one who is not here: it goes over a chat, and then the number comes back.

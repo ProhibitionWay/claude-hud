@@ -29,6 +29,9 @@ pub struct Assets {
     metered: bool,
     /// Whether something of the setup is in the folder, and whether it is all. Looked at once a second, while the page is open.
     there: Option<(Instant, bool, bool)>,
+    /// In place of the real folder of the drive.
+    #[cfg(test)]
+    pub instead: Option<PathBuf>,
 }
 
 /// What the owner has to confirm first.
@@ -127,8 +130,15 @@ impl Assets {
         }
         let maker = plan.gpu.as_ref().and_then(|g| g.card).map(|c| c.maker);
         let Some(drive) = &plan.drive else { return };
-        let root = folder.clone().unwrap_or_else(|| get::folder(drive.letter));
+        let usual = get::folder(drive.letter);
+        #[cfg(test)]
+        let usual = self.instead.clone().unwrap_or(usual);
+        let root = folder.clone().unwrap_or(usual);
         let (there, done) = self.look_there(&root);
+        // Set up by another copy of the app: `ready` has to know where.
+        if done && folder.is_none() {
+            *folder = Some(root.clone());
+        }
         if there || self.setup.now() != Now::Nothing {
             self.installed(ui, &root, folder);
         }

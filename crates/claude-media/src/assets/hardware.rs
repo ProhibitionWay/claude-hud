@@ -13,6 +13,7 @@ use windows::{
             GetDriveTypeW, GetLogicalDrives, OPEN_EXISTING,
         },
         System::{
+            Com::CoIncrementMTAUsage,
             IO::DeviceIoControl,
             Ioctl::{
                 DEVICE_SEEK_PENALTY_DESCRIPTOR, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery,
@@ -102,6 +103,10 @@ pub fn windows_build() -> u32 {
 /// Whether Windows says that the internet here costs by the amount, or has a limit. `false` too if it does not know.
 pub fn metered() -> bool {
     use windows::Networking::Connectivity::{NetworkCostType, NetworkInformation};
+    // COM may be there only because another thread uses it. When that one ended, Windows unloaded this while we were in it.
+    static STAYS: std::sync::Once = std::sync::Once::new();
+    // SAFETY: only counts up, and is never taken back: COM stays as long as the program.
+    STAYS.call_once(|| drop(unsafe { CoIncrementMTAUsage() }));
     let cost = || NetworkInformation::GetInternetConnectionProfile()?.GetConnectionCost()?.NetworkCostType();
     cost().is_ok_and(|c| c == NetworkCostType::Fixed || c == NetworkCostType::Variable)
 }

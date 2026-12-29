@@ -9274,6 +9274,52 @@ fn making_assets_is_off_until_it_is_switched_on_and_then_only_tells() {
     assert_eq!(saved(&mut w), "false");
 }
 
+/// The folder is kept in the settings of the copy of the app in which the button was pressed.
+#[test]
+fn what_another_copy_of_the_app_has_set_up_is_used_once_the_switch_is_on() {
+    let (dir, [one]) = folders(["one"]);
+    let root = dir.path().join("made elsewhere");
+    for file in ["ComfyUI/python_embeded/python.exe", "ComfyUI/ComfyUI/main.py"] {
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::write(root.join(file), "").unwrap();
+    }
+    let list = |done: bool| {
+        std::fs::write(root.join("claude-hud-assets.json"), json!({"done": done, "files": []}).to_string()).unwrap();
+    };
+    list(false);
+    let mut w = window(Start { cwd: one, store: Store(Some(dir.path().join("kept"))), ..no_claude() });
+    w.state_mut().assets.instead = Some(root.clone());
+    w.set_size(egui::vec2(1200.0, 1600.0));
+    w.run_steps(12);
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    group(&mut w, "Asset generation");
+    w.get_by_label("Let Claude make assets on this PC").click();
+    let until = |w: &mut Harness<'static, Window>, there: &dyn Fn(&Window) -> bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !there(w.state()) {
+            assert!(Instant::now() < end, "it does not come");
+            w.step();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    until(&mut w, &|w| w.assets.found.is_some());
+    w.run_steps(4);
+    if w.state().assets.found.as_ref().unwrap().1.bytes == 0 {
+        return; // a PC on which nothing can be made
+    }
+    let saved = |w: &mut Harness<'static, Window>| {
+        let mut storage = Saved::default();
+        eframe::App::save(w.state_mut(), &mut storage);
+        storage.0["assets_folder"].clone()
+    };
+    assert_eq!(saved(&mut w), "", "not finished: not taken");
+    list(true);
+    until(&mut w, &|w| w.start.studio.is_some());
+    assert_eq!(w.state().start.studio.as_ref(), Some(&root), "projects can use it");
+    assert_eq!(saved(&mut w), root.to_string_lossy());
+}
+
 #[test]
 fn the_settings_of_another_open_project_can_be_picked_and_parts_fold() {
     let (dir, [one, two]) = folders(["one", "two"]);

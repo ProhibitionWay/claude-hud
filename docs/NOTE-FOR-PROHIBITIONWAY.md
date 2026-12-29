@@ -1,5 +1,16 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-28: "Changes" also reads Mercurial projects (v0.83.0)
+
+Asked for by OmicronVega. The button "Changes" (Ctrl+D, `/diff`) knew only Git. Now it takes the nearest repository around the project's folder and asks `hg` if that is one of Mercurial; the view is the
+same, and Git projects are read as before. If a folder is both, Git counts. Only `hg diff` and `hg status` are used. No new package, no tokens. Code: `changes::mercurial`, `claude_link::ansi` (Mercurial
+writes file names in the old encoding of Windows).
+
+## 2026-12-28: "Tidy" and "Do" check the code first (v0.82.2)
+
+Asked for by OmicronVega. Both already asked for research in the code, but loosely. Now the first step is to check in today's code whether the TODO is out of date; the TODO's own text, notes and commit
+messages are no proof. Claude says what it found and names the place (`todos::RESEARCH`). Only the text of the two messages has changed. Not measured: whether a click now costs more tokens.
+
 ## 2026-12-28: "Resolve" is called "Do" (v0.82.1)
 
 Asked for by OmicronVega. In the TODO list "Resolve" is now called "Do". Groups have the same two buttons as items, "Tidy" and "Do", in place of "Tidy" and "Resolve Group". They do the same as before.

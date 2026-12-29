@@ -47,7 +47,7 @@ Tested: T = automatic test, L = live test with the real Claude, - = not checked.
 | Permission rules | Native | T L | Settings, "Project settings" (`/permissions`), per project and as defaults; those in Claude's files are shown, changing them: Tab |
 | MCP servers | Native | T L | on or off per project and as defaults, how each is doing, reconnect (`servers.rs`); adding, removing, sign-in: Tab |
 | Plugins, hooks, memory, settings | Tab | - | hooks of the owner run in our sessions too |
-| Review of all changes (`/diff`) | Native | T | since the last commit, from git; a click on a line writes about it. Changes per turn: missing |
+| Review of all changes (`/diff`) | Native | T | since the last commit, from Git or Mercurial; a click on a line writes about it. Changes per turn: missing |
 | Copy an answer | Native | T | a button beside each reply |
 | Export | Tab | - | |
 | Voice | Native | T | microphone button; the dictation of Windows (`claude-media/src/voice.rs`), not Claude's own. Real speech: by hand, open |

@@ -1,4 +1,4 @@
-//! All changes in the project since the last commit, file by file. Git tells them; it only reads.
+//! All changes in the project since the last commit, file by file. Git or Mercurial tells them; it only reads.
 
 use crate::theme;
 use eframe::egui::{self, Color32, RichText, ScrollArea, Ui};
@@ -43,8 +43,58 @@ pub struct File {
     pub note: Option<&'static str>,
 }
 
-/// `Err`: why there is nothing to show.
+/// `Err`: why there is nothing to show. The nearest repository counts; if it is both, Git.
 pub fn read(cwd: &Path) -> Result<Vec<File>, String> {
+    let mut files = match cwd.ancestors().find(|a| a.join(".git").exists() || a.join(".hg").is_dir()) {
+        Some(root) if root.join(".git").exists() => git(cwd)?,
+        Some(_) => mercurial(cwd)?,
+        None => return Err("This folder is not in a Git or Mercurial project.".into()),
+    };
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
+fn mercurial(cwd: &Path) -> Result<Vec<File>, String> {
+    let hg = |args: &[&str]| {
+        let mut c = Command::new("hg");
+        // Plain: no aliases, colours or pager of the user's own settings.
+        c.args(args).current_dir(cwd).env("HGPLAIN", "1").env_remove("HGPLAINEXCEPT").creation_flags(CREATE_NO_WINDOW);
+        let out = c.output().map_err(|e| format!("Mercurial did not start: {e}"))?;
+        if out.status.success() {
+            return Ok(claude_link::ansi::text(&out.stdout));
+        }
+        Err(claude_link::ansi::text(&out.stderr).lines().next().unwrap_or("Mercurial failed").to_owned())
+    };
+    let diff = hg(&["diff", "--git", "--no-binary", "--unified", "3", "--root", "."])?;
+    let mut files = parse(&diff);
+    let state = hg(&["status", "-mardu0", "--config", "commands.status.relative=True", "."])?;
+    let mut new = 0;
+    for one in state.split('\0') {
+        let Some((sign, path)) = one.split_once(' ') else { continue };
+        let path = path.replace('\\', "/");
+        if sign == "?" {
+            new += 1;
+            if new <= MOST_NEW {
+                files.push(new_file(cwd, &path));
+            }
+            continue;
+        }
+        // The diff leaves out large files, and those that were deleted without telling Mercurial. The old name of a renamed file is no change of its own.
+        if files.iter().any(|f| f.path == path) || diff.contains(&format!("\nrename from {path}\n")) {
+            continue;
+        }
+        let (kind, note) = match sign {
+            "!" => (Kind::Deleted, "Deleted, but Mercurial was not told (hg remove)"),
+            "R" => (Kind::Deleted, "Too large to show"),
+            "A" => (Kind::New, "Too large to show"),
+            _ => (Kind::Changed, "Too large to show"),
+        };
+        files.push(File { path, kind, plus: 0, minus: 0, lines: Vec::new(), note: Some(note) });
+    }
+    Ok(files)
+}
+
+fn git(cwd: &Path) -> Result<Vec<File>, String> {
     let git = |args: &[&str]| {
         let mut c = Command::new("git");
         c.args(["-c", "core.fsmonitor=false", "-c", "core.quotepath=off"]).args(args);
@@ -57,7 +107,7 @@ pub fn read(cwd: &Path) -> Result<Vec<File>, String> {
         Err(String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("Git failed").to_owned())
     };
     if git(&["rev-parse", "--is-inside-work-tree"]).map(|t| t.trim() != "true")? {
-        return Err("This folder is not in a git project.".into());
+        return Err("This folder is not in a Git project.".into());
     }
     let base = if git(&["rev-parse", "--verify", "-q", "HEAD"]).is_ok() { "HEAD" } else { EMPTY };
     let diff = git(&[
@@ -77,13 +127,17 @@ pub fn read(cwd: &Path) -> Result<Vec<File>, String> {
     let new = git(&["ls-files", "--others", "--exclude-standard", "-z"])?;
     let new: Vec<&str> = new.split('\0').filter(|p| !p.is_empty()).collect();
     files.extend(new.iter().take(MOST_NEW).map(|p| new_file(cwd, p)));
-    files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
 }
 
 fn new_file(cwd: &Path, path: &str) -> File {
     let mut file = File { path: path.to_owned(), kind: Kind::New, plus: 0, minus: 0, lines: Vec::new(), note: None };
     let full = cwd.join(path);
+    // Mercurial can't tell a name with signs the old encoding of Windows does not have.
+    if full.metadata().is_err() {
+        file.note = Some("Can't be read");
+        return file;
+    }
     if !full.metadata().is_ok_and(|m| m.is_file() && m.len() <= LARGEST) {
         file.note = Some("Too large to show");
         return file;
@@ -101,7 +155,7 @@ fn new_file(cwd: &Path, path: &str) -> File {
     file
 }
 
-/// Reads what `git diff` prints.
+/// Reads what `git diff` prints, and `hg diff --git`.
 pub fn parse(diff: &str) -> Vec<File> {
     let mut files: Vec<File> = Vec::new();
     // Lines left in this part, old and new, and the numbers they have.
@@ -145,11 +199,14 @@ pub fn parse(diff: &str) -> Vec<File> {
             f.kind = Kind::Deleted;
         } else if let Some(to) = line.strip_prefix("rename to ") {
             (f.kind, f.path) = (Kind::Renamed, unquoted(to));
+        } else if let Some(to) = line.strip_prefix("copy to ") {
+            // Only Mercurial tells copies; the lines are what differs from the original.
+            (f.kind, f.path) = (Kind::New, unquoted(to));
         } else if let Some(p) = line.strip_prefix("--- ").or_else(|| line.strip_prefix("+++ ")) {
             if p != "/dev/null" {
                 f.path = name(p);
             }
-        } else if line.starts_with("Binary files") {
+        } else if line.starts_with("Binary file") {
             f.note = Some("Not a text file");
         }
     }
@@ -178,7 +235,7 @@ fn unquoted(text: &str) -> String {
 
 #[derive(Default)]
 pub struct View {
-    /// `None`: git has not answered yet.
+    /// `None`: Git or Mercurial has not answered yet.
     pub files: Option<Result<Vec<File>, String>>,
     /// Paths that are opened.
     pub open: HashSet<String>,

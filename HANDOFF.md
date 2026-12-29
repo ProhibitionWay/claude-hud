@@ -9,9 +9,11 @@ without breaking.
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` (for the owner) restarts the app (else it does so itself, Claude goes on).
 
 ## Next steps
-1. **Phone app**: `docs/PHONE.md`. v0.84.0 (PC) and its own repository claude-hud-phone (app). Wait for what the owner finds on the real phone: QR code by camera,
-   Wi-Fi, Tailscale, the question of the Windows firewall. The key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup by the owner.
-2. What the owner saw in the app. "Gaps found": `docs/PARITY.md`.
+1. **Phone app** (`docs/PHONE.md`): v0.84.0 and https://github.com/ProhibitionWay/claude-hud-phone (v0.1.0) are out. Wait for what the owner finds on the
+   real phone: QR code by camera, Wi-Fi, Tailscale, the Windows firewall. The key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup by the owner.
+2. **Making assets** on this PC: branch `local/phone-and-assets` (v0.84.0 + `origin/claude-hud-ag`, worktree `target/ag`, never to GitHub). The owner says
+   in this session yes or no to replacing the app and to the licenses; the laptop session "RC" gets each result.
+3. What the owner saw in the app. "Gaps found": `docs/PARITY.md`.
 
 ## Where things are (`crates/claude-hud/src`)
 - `window.rs` the windows: a `Pane` each (tabs, search, dialogs); `Window::pane` is the one being drawn, `within` swaps in one of
@@ -21,12 +23,11 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 - `settings.rs` choices per project (`Store`: `%APPDATA%\claude-hud\projects\*.json`, `defaults.json`), skills (`look`, `advise`), the page;
   `App::choose`, `apply`, `show_page`; defaults and "New project" in `window.rs`. Given to Claude by `--settings`, never written to its files.
 - `servers.rs` MCP servers, on or off by `deniedMcpServers` at the start of Claude (`Choices::start_settings`). Never use `mcp_toggle`: it writes to `~/.claude.json`.
-- `rules.rs` permission rules: `docs/archive/2026-12-23.md`, "Map line, autorun". `form.rs`: questions of MCP servers.
 - `checks.rs`: `docs/CHECKS.md`. `autorun.rs`: `docs/AUTORUN.md` and `docs/archive/2026-12-23.md`, "Map line, autorun".
 - `alone.rs`, `claude-link/src/keeper.rs`, `link.rs`, `pipe.rs`, `console.rs`, `tray.rs`: the keeper (`--keep`) outlives the app: `docs/KEEPER.md`.
 - `chat.rs` events to items (no drawing), `Chat::waiting`: sent but not read yet (`App::waiting` draws, `take_back`), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
 - `crates/claude-looks` (also drawn by the phone): `theme.rs` the looks (`Look`, `Palette`; colours are functions, `wear` switches; icons: `icon.rs`, `Window::dress`); `plain.rs` draws "Claude terminal"; `App::narrow`: side panel collapsed; `App::assets`: pictures at the right.
-- `timed.rs` messages sent at a set time (`App::keep_time`, `Window::wake_timed`; saved in `timed\`). `timers.rs`: Claude's own timers. `turns.rs`: one test at a time (`docs/CHECKS.md`).
+- `rules.rs`, `timed.rs`, `timers.rs`, `turns.rs`: `docs/archive/2026-12-28.md`, "Map lines".
 - `cleanup.rs`: "Cleanup": what Claude is told; `App::ask_to_clean`. `overview.rs`, `find.rs` (search), `watch.rs`, `away.rs`. `setup.rs`: first start. `release.rs`: self-update, new commits (`docs/RESTART.md`). The rest: `docs/archive/2026-12-23.md`.
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
   `failed.json`); `window.rs` `watch_versions`; `app.rs` `update`, `move_over`. Fake Claude for tests: `tests/fixtures/fake_claude.rs`.
@@ -51,7 +52,6 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 ## Known gaps
 - `a_task_from_secure_chat_starts…` fails about 1 in 40 (its fake leaves an empty file): cause not known.
 - Terminal tests time out on a busy PC: `-- --test-threads=4`. Leftovers: archive 2026-12-24.
-
 
 ## Open questions (for the owner)
 - Which screens next: plugins, hooks, memory, export?

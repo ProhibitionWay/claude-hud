@@ -4,6 +4,8 @@ use super::*;
 use crate::{cleanup, phone::tone, todos::Task as TodoTask};
 use claude_link::request;
 
+mod choices;
+
 /// Letters of a result that go to the phone at once; all of it on request.
 const FEW: usize = 1500;
 const SAVED: usize = 150;
@@ -160,6 +162,8 @@ impl App {
             "auto": wants.auto.unwrap_or_default().key(),
             "autos": modes,
             "agents": wants.agents.unwrap_or_default(),
+            // An app that knows the page shows its button only where the PC has it.
+            "settings": true,
             "goes_on": goes_on,
         });
         let more = json!({
@@ -445,6 +449,8 @@ impl App {
                 let auto = Some(mode).filter(|m| *m != self.start.defaults.auto.unwrap_or_default());
                 self.choose(Choices { auto, ..self.mine.clone() });
             }
+            "settings" => return Ok(self.phone_settings(v["look"] == true)),
+            "set" => return self.phone_sets(&text("id"), &text("value")),
             "agents" => {
                 if !self.may_change() {
                     return Err(FOR_ANOTHER.into());

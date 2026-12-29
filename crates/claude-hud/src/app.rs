@@ -517,7 +517,7 @@ pub struct App {
     /// They are on screen, in the settings of the window.
     pub page: Option<Page>,
     /// The skills there are, once the settings were on screen.
-    skills: Vec<Skill>,
+    pub skills: Vec<Skill>,
     context_id: Option<String>,
     /// The question which rules Claude took, and the conversation it was asked in.
     pub rules_id: Option<(u64, String)>,

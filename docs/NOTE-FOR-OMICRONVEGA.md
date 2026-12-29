@@ -15,6 +15,11 @@ From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" an
 - Also in it: a queued message that a phone takes back to edit is not lost any more. Phone app v0.4.0 can stay connected in the background and notify when Claude has a question
   (`docs/PHONE.md`, "In the background"); Android asks first.
 
+## New, 2026-12-29: project settings on the phone (v0.89.0)
+
+Phone app v0.5.0, side panel > "Project settings": asset generation, name, context limit, background jobs, checks, skills. A new setting of a project belongs in
+`app/phone/choices.rs` too; the app draws what the PC sends. Never add admin rights, permission rules or MCP servers there: a lost phone must not give Claude more power.
+
 ## New, 2026-12-29: the phone from everywhere, over a relay (v0.88.0)
 
 A phone tries the same network, then Tailscale, then a relay: a small server of ProhibitionWay that joins phone and PC and can't read what they say. **Tell your

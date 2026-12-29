@@ -358,6 +358,72 @@ fn a_known_phone_learns_the_relay_and_comes_over_it() {
 }
 
 #[test]
+fn a_phone_changes_the_settings_of_a_project_but_not_what_gives_claude_more_power() {
+    let (dir, [project]) = folders(["project"]);
+    let (exe, store) = (answering(dir.path()), Store(Some(dir.path().join("kept"))));
+    let (mut w, mut phone, _) = with_phone(Start { exe, store: store.clone(), ..Start::default() });
+    w.state_mut().open_folder(project.clone());
+    w.run_steps(6);
+    let key = w.state().active().map(|at| w.state().pane.open[at].key).unwrap();
+    phone.ask(&mut w, json!({"do": "see", "key": key})).unwrap();
+    phone.wait(&mut w, "the page", |p| p.tab["settings"] == true);
+    let value = |all: &Value, id: &str| {
+        let rows = all["groups"].as_array().unwrap().iter().flat_map(|g| g["rows"].as_array().unwrap());
+        rows.clone().find(|r| r["id"] == id).map(|r| r.get("value").unwrap_or(&r["text"]).as_str().unwrap().to_owned())
+    };
+    let all = phone.ask(&mut w, json!({"do": "settings", "key": key, "look": true})).unwrap();
+    assert_eq!((value(&all, "assets").as_deref(), value(&all, "cause").as_deref()), (Some("false"), Some("")));
+    assert_eq!(value(&all, "titled"), None, "without a name there is nothing to put it before");
+    w.state_mut().skills = vec![crate::settings::Skill {
+        name: "one".into(),
+        about: "x".into(),
+        builtin: false,
+        tokens: Some(5),
+        on: true,
+    }];
+    for (id, new) in [
+        ("assets", "true"),
+        ("name", "Mine"),
+        ("titled", "true"),
+        ("limit", "200000"),
+        ("check", "0"),
+        ("cause", "false"),
+        ("largest", "20"),
+        ("skill:one", "false"),
+    ] {
+        let all = phone.ask(&mut w, json!({"do": "set", "key": key, "id": id, "value": new})).unwrap();
+        assert_eq!(value(&all, id).as_deref(), Some(new), "{id}");
+    }
+    let kept = store.project(&project);
+    assert!(kept == w.state().mine && kept.assets && kept.checks.cause == Some(false) && !kept.skills["one"]);
+    assert_eq!((kept.name.as_deref(), kept.limit, kept.check), (Some("Mine"), Some(200_000), Some(0)));
+    phone.wait(&mut w, "its name", |p| p.hub["tabs"][0]["name"] == "project: Mine");
+
+    // Back to what the app has for all.
+    for id in ["limit", "cause", "name"] {
+        phone.ask(&mut w, json!({"do": "set", "key": key, "id": id, "value": ""})).unwrap();
+    }
+    phone.ask(&mut w, json!({"do": "set", "key": key, "id": "skill:one", "value": "true"})).unwrap();
+    let mine = w.state().mine.clone();
+    assert!(mine.limit.is_none() && mine.checks.cause.is_none() && mine.skills.is_empty() && !mine.titled);
+    for (id, bad) in [
+        ("admin", "true"),
+        ("mode", "bypassPermissions"),
+        ("rules", "x"),
+        ("servers", "x"),
+        ("remote", "true"),
+        ("assets", "maybe"),
+        ("limit", "5"),
+        ("skill:other", "true"),
+    ] {
+        assert!(phone.ask(&mut w, json!({"do": "set", "key": key, "id": id, "value": bad})).is_err(), "{id}");
+    }
+    assert!(w.state().mine == mine);
+    let log = std::fs::read_to_string(dir.path().join("kept").join("phones.log")).unwrap();
+    assert!(log.contains("set project assets: true"), "{log}");
+}
+
+#[test]
 fn a_message_goes_back_to_the_phone_that_wants_it_and_not_to_the_pc() {
     let (dir, [project]) = folders(["project"]);
     let (exe, store) = (answering(dir.path()), Store(Some(dir.path().join("kept"))));

@@ -142,13 +142,14 @@ impl Window {
 
     fn phone_asks(&mut self, id: u64, v: &Value) {
         let (what, key) = (v["do"].as_str().unwrap_or_default().to_owned(), v["key"].as_u64());
-        let quiet = ["see", "projects", "files", "more", "diff", "search", "earlier"];
+        let quiet = ["see", "projects", "files", "more", "diff", "search", "earlier", "settings"];
         if !quiet.contains(&what.as_str()) {
             let said = v["text"].as_str().or(v["value"].as_str()).unwrap_or_default();
+            let of = v["id"].as_str().filter(|_| what == "set").map(|id| format!("{id}: ")).unwrap_or_default();
             let place = key.and_then(|k| self.phone_place(k));
             let pane = place.map(|(pane, at)| (pane.map_or(&self.pane, |i| &self.others[i]), at));
             let project = pane.map(|(p, at)| p.open[at].name()).unwrap_or_default();
-            self.phones.log(&self.phones.name(id), &format!("{what} {project} {said}"));
+            self.phones.log(&self.phones.name(id), &format!("{what} {project} {of}{said}"));
         }
         if let Some(answer) = self.phone_does(id, &what, key, v) {
             let answer = match answer {

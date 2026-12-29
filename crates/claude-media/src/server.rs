@@ -1,22 +1,122 @@
 //! The MCP server behind Claude's `look` and `window_` tools: JSON lines on stdin and stdout.
 
-use crate::{Code, Desk, Look, code, look};
+use crate::{
+    Code, Desk, Look, assets,
+    assets::{Studio, Watch},
+    code, look,
+};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     io::{self, BufRead, Write},
     path::Path,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
 };
 
 const USE: &str = "To see a picture or video file, use `look` in place of Read: it returns a small image and costs far \
     fewer tokens. Start small, then ask for a region or a time if you need detail.";
 
 /// Answers until the input ends. `helper` is a program that runs [`crate::desk_helper`] when started with `--desk-helper`.
-/// `code`: only with an Unreal project, as each tool costs tokens.
-pub fn serve(from: impl BufRead, mut to: impl Write, helper: &Path, mut code: Option<Code>) -> io::Result<()> {
+/// `code`: only with an Unreal project, `studio`: only where assets are switched on, as each tool costs tokens.
+pub fn serve(
+    from: impl BufRead,
+    to: impl Write + Send,
+    helper: &Path,
+    code: Option<Code>,
+    studio: Option<&Studio>,
+) -> io::Result<()> {
+    let to = Mutex::new(to);
+    let making = Mutex::new(HashMap::new());
+    // Making something takes minutes. Meanwhile Claude can use the other tools, or stop it.
+    thread::scope(|scope| {
+        let all = Making { to: &to, making: &making };
+        let done = answer(from, scope, all, helper, code, studio);
+        // Claude is gone: nobody waits for it any more.
+        making
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .for_each(|stop| stop.store(true, Ordering::Relaxed));
+        done
+    })
+}
+
+/// What runs beside the answers, by the id of the call, with its switch to stop it.
+type Stops = Mutex<HashMap<String, Arc<AtomicBool>>>;
+
+struct Making<'a, W> {
+    to: &'a Mutex<W>,
+    making: &'a Stops,
+}
+
+impl<W> Clone for Making<'_, W> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<W> Copy for Making<'_, W> {}
+
+impl<W: Write> Making<'_, W> {
+    fn write(&self, line: &Value) -> io::Result<()> {
+        let mut to = self.to.lock().unwrap_or_else(PoisonError::into_inner);
+        writeln!(to, "{line}")?;
+        to.flush()
+    }
+
+    fn stops(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<AtomicBool>>> {
+        self.making.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Tells Claude how far it is: one that hears nothing for long gives up waiting.
+struct Progress<'a, W> {
+    all: Making<'a, W>,
+    stop: Arc<AtomicBool>,
+    token: Value,
+    begun: Instant,
+    last: Mutex<Option<Instant>>,
+}
+
+impl<W: Write> Watch for Progress<'_, W> {
+    fn go_on(&self) -> Result<(), String> {
+        if self.stop.load(Ordering::Relaxed) { Err("Stopped.".into()) } else { Ok(()) }
+    }
+
+    fn say(&self, what: &str) {
+        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.token.is_null() || last.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        *last = Some(Instant::now());
+        let far = json!({"progressToken": self.token, "progress": self.begun.elapsed().as_secs_f64(), "message": what});
+        let _ = self.all.write(&json!({"jsonrpc": "2.0", "method": "notifications/progress", "params": far}));
+    }
+}
+
+fn answer<'s, 'e: 's, W: Write + Send>(
+    from: impl BufRead,
+    scope: &'s thread::Scope<'s, 'e>,
+    all: Making<'e, W>,
+    helper: &Path,
+    mut code: Option<Code>,
+    studio: Option<&'e Studio>,
+) -> io::Result<()> {
     let mut desk = None;
     for line in from.split(b'\n') {
         let Ok(v) = serde_json::from_slice::<Value>(&line?) else { continue };
+        if v["method"] == "notifications/cancelled" {
+            if let Some(stop) = all.stops().get(&v["params"]["requestId"].to_string()) {
+                stop.store(true, Ordering::Relaxed);
+            }
+            continue;
+        }
         // Without an id it is a note that wants no answer.
         let Some(id) = v.get("id") else { continue };
         let mut reply = json!({"jsonrpc": "2.0", "id": id});
@@ -26,29 +126,60 @@ pub fn serve(from: impl BufRead, mut to: impl Write, helper: &Path, mut code: Op
                     "protocolVersion": v["params"]["protocolVersion"],
                     "capabilities": {"tools": {}},
                     "serverInfo": {"name": "hud", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": if code.is_some() { format!("{USE}{}", code::USE) } else { USE.into() },
+                    "instructions": instructions(code.is_some(), studio.is_some()),
                 });
             }
             Some("ping") => reply["result"] = json!({}),
-            Some("tools/list") => reply["result"] = json!({"tools": tools(code.is_some())}),
+            Some("tools/list") => reply["result"] = json!({"tools": tools(code.is_some(), studio)}),
             Some("tools/call") => {
                 let args = &v["params"]["arguments"];
-                let done = match v["params"]["name"].as_str() {
-                    Some("look") => call(args),
-                    Some("code") if let Some(code) = &mut code => code.call(args),
-                    Some(name) if name.starts_with("window_") => on_desk(&mut desk, helper, name, args),
+                let name = v["params"]["name"].as_str().unwrap_or_default();
+                if let Some(studio) = studio.filter(|s| s.has(name)) {
+                    let (id, name, args) = (id.clone(), name.to_owned(), args.clone());
+                    let stop = Arc::new(AtomicBool::new(false));
+                    all.stops().insert(id.to_string(), stop.clone());
+                    let token = v["params"]["_meta"]["progressToken"].clone();
+                    scope.spawn(move || {
+                        let watch = Progress { all, stop, token, begun: Instant::now(), last: Mutex::default() };
+                        let done = studio.call(&name, &args, &watch).unwrap_or_else(failed);
+                        all.stops().remove(&id.to_string());
+                        // One that was stopped wants no answer.
+                        if watch.go_on().is_ok() {
+                            let _ = all.write(&json!({"jsonrpc": "2.0", "id": id, "result": done}));
+                        }
+                    });
+                    continue;
+                }
+                let done = match name {
+                    "look" => call(args),
+                    "code" if let Some(code) = &mut code => code.call(args),
+                    name if name.starts_with("window_") => on_desk(&mut desk, helper, name, args),
                     _ => Err("unknown tool".into()),
                 };
-                reply["result"] =
-                    done.unwrap_or_else(|e| json!({"isError": true, "content": [{"type": "text", "text": e}]}));
+                reply["result"] = done.unwrap_or_else(failed);
             }
             Some(_) => reply["error"] = json!({"code": -32601, "message": "unknown method"}),
             None => continue,
         }
-        writeln!(to, "{reply}")?;
-        to.flush()?;
+        all.write(&reply)?;
     }
     Ok(())
+}
+
+fn failed(why: String) -> Value {
+    json!({"isError": true, "content": [{"type": "text", "text": why}]})
+}
+
+fn instructions(unreal: bool, studio: bool) -> String {
+    let mut text = USE.to_owned();
+    if unreal {
+        text += code::USE;
+    }
+    if studio {
+        text += "\n";
+        text += assets::USE;
+    }
+    text
 }
 
 /// The desk lives from the first `window_open` to `window_close`, or until it stops answering.
@@ -71,7 +202,7 @@ fn on_desk(desk: &mut Option<Desk>, helper: &Path, name: &str, args: &Value) -> 
     reply
 }
 
-fn tools(unreal: bool) -> Value {
+fn tools(unreal: bool, studio: Option<&Studio>) -> Value {
     let mut tools = json!([
         look_tool(),
         {
@@ -127,6 +258,9 @@ fn tools(unreal: bool) -> Value {
     ]);
     if let Some(list) = tools.as_array_mut().filter(|_| unreal) {
         list.push(code::tool());
+    }
+    if let Some((list, studio)) = tools.as_array_mut().zip(studio) {
+        list.extend(studio.tools());
     }
     tools
 }

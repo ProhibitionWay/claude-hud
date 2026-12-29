@@ -4509,6 +4509,228 @@ fn what_the_usage_limit_stopped_goes_on_after_the_reset() {
     assert_eq!(off.auto.waits(), None);
 }
 
+/// The limit of the week as Claude tells it with a reply.
+fn week(used: f64, resets: u64) -> serde_json::Value {
+    json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":resets,
+        "unifiedWindows":{"seven_day":{"utilization":used,"resetsAt":resets}}}})
+}
+
+fn tool_use() -> serde_json::Value {
+    json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"t","name":"Bash","input":{"command":"ls"}}]}})
+}
+
+fn in_seconds() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()
+}
+
+#[test]
+fn before_the_weekly_limit_claude_stops_at_a_good_place_and_goes_on_after_the_reset() {
+    let resets = in_seconds() + 3 * 86_400;
+    let ended = |text: &str| json!({"type":"result","result":text});
+    for mode in [Mode::Compact, Mode::Run] {
+        let mut chat = auto(mode);
+        chat.auto.news();
+        chat.spoken();
+        chat.busy = true;
+        assert_eq!(happens(&mut chat, &week(0.97, resets)), None);
+        assert!(!happens(&mut chat, &tool_use()).is_some_and(|t| t.contains("weekly")), "not yet");
+        happens(&mut chat, &week(0.98, resets));
+        let sent = happens(&mut chat, &tool_use()).unwrap();
+        assert!(
+            sent.starts_with("[Claude HUD] The weekly limit is at 98%. ") && sent.contains("Save the work"),
+            "{sent}"
+        );
+        assert_eq!(happens(&mut chat, &tool_use()), None, "told once");
+        // Another second in the reset is still the same week.
+        happens(&mut chat, &week(0.99, resets + 1));
+        assert_eq!(happens(&mut chat, &tool_use()), None);
+        assert_eq!(happens(&mut chat, &ended("Saved. The tests are left.\n\nAUTO-RUN WAITING: the reset")), None);
+        let said = notes(&chat).iter().filter(|n| n.contains("in 3 d 0 h")).count();
+        assert_eq!(said, 1, "{:?}", notes(&chat));
+        assert!(!chat.busy && !chat.needs_owner() && !chat.at_rest() && chat.mood() == Mood::Limit);
+        assert_eq!(chat.after_reset(), None, "not before the reset");
+        // The owner can still write. That is done, and the rest goes on waiting.
+        chat.spoken();
+        chat.busy = true;
+        assert_eq!(happens(&mut chat, &tool_use()), None);
+        assert_eq!(happens(&mut chat, &ended("The tests are left.")), None);
+        assert!(chat.auto.waits().is_some_and(|w| w > Duration::from_secs(2 * 86_400)));
+        // Also in a keeper and in the window that comes back.
+        chat.auto = Auto::read(&chat.auto.written());
+        assert_eq!(chat.after_reset(), None);
+        chat.auto.later();
+        assert_eq!(chat.after_reset(), None, "the 5-hour limit has reset, that of the week has not");
+        assert!(chat.auto.waits().is_some_and(|w| w > Duration::from_secs(2 * 86_400)));
+        chat.limits[0].resets = Some(in_seconds() - 1);
+        chat.auto.later();
+        let Some(Do::Send(sent)) = chat.after_reset() else { panic!() };
+        assert!(sent.contains("pause for the weekly limit is over") && chat.busy, "{sent}");
+        assert_eq!(sent.contains("Then go on with the next step"), mode == Mode::Run);
+        chat.busy = false;
+        assert_eq!(chat.after_reset(), None, "once");
+        // The next week counts anew.
+        chat.busy = true;
+        happens(&mut chat, &week(0.01, resets + 7 * 86_400));
+        assert!(!happens(&mut chat, &tool_use()).is_some_and(|t| t.contains("weekly")));
+        happens(&mut chat, &week(0.985, resets + 7 * 86_400));
+        assert!(happens(&mut chat, &tool_use()).unwrap().contains("weekly limit is at 98%"));
+    }
+}
+
+#[test]
+fn only_what_is_left_waits_for_the_next_week() {
+    let resets = in_seconds() + 3 * 86_400;
+    let ended = |text: &str| json!({"type":"result","result":text});
+    let full = |mode: Mode| {
+        let mut chat = auto(mode);
+        chat.auto.news();
+        happens(&mut chat, &week(0.5, resets));
+        happens(&mut chat, &week(0.98, resets));
+        chat
+    };
+    // Told to stop, but it was done.
+    let mut chat = full(Mode::Compact);
+    assert!(happens(&mut chat, &tool_use()).is_some());
+    assert_eq!(happens(&mut chat, &ended("All of it works.\n\nAUTO-RUN DONE")), None);
+    assert_eq!(chat.auto.waits(), None);
+    let mut chat = full(Mode::Compact);
+    assert!(happens(&mut chat, &tool_use()).is_some());
+    let not_yet = "I haven't ended with AUTO-RUN DONE, since three files are left.";
+    happens(&mut chat, &json!({"type":"assistant","message":{"content":[{"type":"text","text":not_yet}]}}));
+    assert_eq!(happens(&mut chat, &ended(not_yet)), None);
+    assert!(chat.auto.waits().is_some());
+    // A new question of the owner is answered, with a word on the limit, and nothing waits after it.
+    let mut chat = full(Mode::Compact);
+    chat.spoken();
+    let sent = happens(&mut chat, &tool_use()).unwrap();
+    assert!(sent.contains("what the user has just asked") && !sent.contains("Start nothing new"), "{sent}");
+    assert_eq!(happens(&mut chat, &ended("It is in main.rs.")), None);
+    assert_eq!(chat.auto.waits(), None);
+    // Unless a part of it does.
+    chat.spoken();
+    assert_eq!(happens(&mut chat, &ended("Half of it.\n\nAUTO-RUN WAITING: the reset")), None);
+    assert!(chat.auto.waits().is_some());
+    // The first message of a new conversation, before anything is known of the limit.
+    let mut chat = auto(Mode::Compact);
+    chat.spoken();
+    happens(&mut chat, &week(0.99, resets));
+    assert!(happens(&mut chat, &tool_use()).unwrap().contains("what the user has just asked"));
+    // Auto-Run does not take the next step, and does after the reset. One that is done does nothing.
+    let mut chat = full(Mode::Run);
+    assert_eq!(happens(&mut chat, &ended("Step 3 is done.")), None);
+    assert!(chat.auto.waits().is_some());
+    let mut chat = full(Mode::Run);
+    assert_eq!(happens(&mut chat, &ended("AUTO-RUN DONE")), None);
+    assert_eq!(chat.auto.waits(), None);
+    // The owner stops it: it stays so.
+    let mut chat = full(Mode::Compact);
+    assert!(happens(&mut chat, &tool_use()).is_some());
+    happens(&mut chat, &json!({"type":"result","terminal_reason":"aborted_streaming"}));
+    assert_eq!(chat.auto.waits(), None);
+    // The limit ran out all the same.
+    let mut chat = full(Mode::Compact);
+    happens(&mut chat, &json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":resets}}));
+    happens(&mut chat, &json!({"type":"result","is_error":true,"result":"You've hit your weekly limit"}));
+    assert!(chat.auto.waits().is_some_and(|w| w > Duration::from_secs(2 * 86_400)) && !chat.needs_owner());
+    // Compacted just then: it catches up after the reset, not before.
+    let mut chat = full(Mode::Compact);
+    assert_eq!(compacted(&mut chat, "manual", 500), None);
+    chat.limits.clear();
+    chat.auto.later();
+    let Some(Do::Send(sent)) = chat.after_reset() else { panic!() };
+    assert!(sent.contains("pause for the weekly limit is over") && sent.contains("Catch up now"), "{sent}");
+    // The reset came while it brought its step to an end.
+    let mut chat = full(Mode::Run);
+    assert!(happens(&mut chat, &tool_use()).is_some());
+    chat.limits[0].resets = Some(in_seconds() - 1);
+    assert_eq!(happens(&mut chat, &ended("Saved.")), None);
+    assert!(chat.auto.waits().is_some_and(|w| w <= Duration::from_secs(10)));
+}
+
+#[test]
+fn how_much_of_the_week_may_be_used_is_a_setting() {
+    let resets = in_seconds() + 3 * 86_400;
+    let told = |stop: u64, mode: Mode, used: f64| {
+        let mut chat = auto(mode);
+        chat.auto.stop = stop;
+        chat.auto.news();
+        happens(&mut chat, &week(0.1, resets));
+        happens(&mut chat, &week(used, resets));
+        happens(&mut chat, &tool_use()).is_some_and(|t| t.contains("weekly limit"))
+    };
+    assert!(told(80, Mode::Compact, 0.8) && !told(80, Mode::Compact, 0.79) && told(99, Mode::Run, 0.99));
+    assert!(!told(0, Mode::Run, 0.99) && !told(98, Mode::Off, 0.99), "switched off, and where the app says nothing");
+    // It waits, and the owner allows more: it goes on at once.
+    for stop in [0, 99] {
+        let mut chat = auto(Mode::Compact);
+        happens(&mut chat, &week(0.1, resets));
+        happens(&mut chat, &week(0.98, resets));
+        assert!(happens(&mut chat, &tool_use()).is_some());
+        happens(&mut chat, &json!({"type":"result","result":"Saved."}));
+        assert_eq!(chat.after_reset(), None);
+        chat.auto.stop = stop;
+        assert!(matches!(chat.after_reset(), Some(Do::Send(_))), "{stop}");
+    }
+    // In the settings, for all projects.
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store(Some(dir.path().join("kept")));
+    let mut w = window(Start { store: store.clone(), ..no_claude() });
+    w.run_steps(3);
+    assert_eq!(w.state().chat.auto.stop, 98);
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    group(&mut w, "Working by itself");
+    let role = egui::accesskit::Role::ComboBox;
+    for (choice, stop) in [("at 90%", 90), ("Off", 0)] {
+        w.get_by_role_and_label(role, "Stop before weekly limit").scroll_to_me();
+        w.run_steps(12);
+        w.get_by_role_and_label(role, "Stop before weekly limit").click();
+        w.run_steps(12);
+        w.get_all_by_label(choice).last().unwrap().click();
+        w.run_steps(12);
+        assert_eq!(store.defaults().unwrap().week, Some(stop));
+        assert_eq!(w.state().chat.auto.stop, stop, "at once, also in open conversations");
+    }
+    let own = Choices { week: Some(80), ..Choices::default() };
+    assert_eq!(own.over(&Choices { week: Some(95), ..Choices::default() }).week, Some(95), "not for one project");
+}
+
+#[test]
+fn a_pause_for_the_week_is_still_known_after_a_restart_of_the_pc() {
+    let user = |text: &str| json!({"type":"user","message":{"role":"user","content":text}}).to_string();
+    let said = |text: &str| json!({"type":"assistant","message":{"content":[{"type":"text","text":text}]}}).to_string();
+    let stop = |resets: u64| {
+        let mut chat = auto(Mode::Compact);
+        happens(&mut chat, &week(0.1, resets));
+        happens(&mut chat, &week(0.98, resets));
+        happens(&mut chat, &tool_use()).unwrap()
+    };
+    let from_file = |lines: &[String]| {
+        let mut chat = auto(Mode::Compact);
+        lines.iter().for_each(|l| chat.apply_saved(l));
+        chat.busy = false;
+        chat.read_pause();
+        chat
+    };
+    let resets = in_seconds() + 3 * 86_400;
+    // As Claude Code writes what it was told in the middle of a turn.
+    let queued =
+        |text: &str| json!({"type":"attachment","attachment":{"type":"queued_command","prompt":text}}).to_string();
+    let told = queued(&stop(resets));
+    let mut chat = from_file(&[user("Build it"), told.clone(), said("Saved. The tests are left.")]);
+    assert!(chat.auto.waits().is_some_and(|w| w > Duration::from_secs(2 * 86_400)));
+    chat.auto.later();
+    let Some(Do::Send(over)) = chat.after_reset() else { panic!() };
+    // It has gone on since, was done, or the owner wrote or stopped it.
+    for more in [user(&over), said("Saved.\n\nAUTO-RUN DONE"), user("Leave it"), user("[Request interrupted by user]")]
+    {
+        assert_eq!(from_file(&[user("Build it"), told.clone(), more.clone()]).auto.waits(), None, "{more}");
+    }
+    // The reset was long ago: an old conversation that is opened does not begin to work.
+    let old = stop(resets).replace(&resets.to_string(), &(in_seconds() - 2 * 86_400).to_string());
+    assert_eq!(from_file(&[user("Build it"), queued(&old), said("Saved.")]).auto.waits(), None);
+}
+
 #[test]
 fn questions_that_can_wait_do_not_come_right_after_a_reset() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
@@ -4934,6 +5156,40 @@ fn live_auto_run_does_one_step_after_the_other_and_ends() {
     let chat = &w.state().chat;
     assert!(notes(chat).iter().filter(|n| **n == "Auto-Run is on.").count() >= 2, "{:?}", notes(chat));
     assert!(texts(chat).last().unwrap().contains("AUTO-RUN DONE"), "{:?}", texts(chat));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
+/// Uses a little Haiku. Needs an account of which at least 1% of the week is used.
+#[test]
+#[ignore = "runs the real Claude"]
+fn live_the_weekly_limit_pauses_the_work_and_it_goes_on_after_the_reset() {
+    let dir = project();
+    let there = |n: usize| dir.path().join(format!("{n}.txt")).exists();
+    let mut w = haiku(dir.path(), "Write");
+    let work = "Write six files, 1.txt to 6.txt, each with a short poem of 8 lines about its number. Write them strictly one after \
+        the other: one file with each tool call, never two calls at once.";
+    w.state_mut().say(work.into());
+    wait(&mut w, |a| there(1) && a.chat.limits.iter().any(|l| l.name == "seven_day"));
+    w.state_mut().chat.auto.stop = 1;
+    wait(&mut w, |a| !a.chat.busy);
+    let chat = &w.state().chat;
+    println!("{:?}\n{:?}", notes(chat), texts(chat));
+    assert!(!there(6), "it stopped before the end: {:?}", texts(chat));
+    assert!(chat.auto.waits().is_some() && !chat.needs_owner(), "{:?}", notes(chat));
+    // The PC starts again: only the file is left.
+    let id = chat.session_id.clone().unwrap();
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+    drop(w);
+    let mut w = haiku(dir.path(), "Write");
+    let file = crate::history::file_of(&w.state().start.cwd, &id).unwrap();
+    w.state_mut().resume(id, file);
+    wait(&mut w, |a| a.session.is_some());
+    w.run_steps(10);
+    assert!(w.state().chat.auto.waits().is_some() && !w.state().chat.busy, "{:?}", notes(&w.state().chat));
+    w.state_mut().chat.auto.later();
+    wait(&mut w, |a| !a.chat.busy && there(6));
+    println!("{:?}\n{:?}", notes(&w.state().chat), texts(&w.state().chat));
+    assert!((1..=6).all(there));
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
 
@@ -8063,9 +8319,15 @@ fn the_chat_list_follows_the_search_to_all_projects() {
     let top = |w: &Harness<'static, Window>, label: &str| w.get_by_label(label).rect().top();
     assert!(top(&w, "two: Chat b") < top(&w, "one: Chat a"), "the newest first");
     // One of another project opens there, without a search in it.
-    w.get_by_label("two: Chat b").click();
-    w.step();
-    w.run_steps(12);
+    // The real list may come in the very step of the click, and then the row is gone: once more. It is read only once.
+    for _ in 0..5 {
+        fill(&mut w);
+        w.get_by_label("two: Chat b").click();
+        w.run_steps(13);
+        if on_screen(&w) == two {
+            break;
+        }
+    }
     assert!(on_screen(&w) == two && w.state().find.is_none() && open(&w) == ["one", "two"]);
 }
 
@@ -9138,13 +9400,14 @@ fn claude_looks_after_a_job_in_the_background_that_is_quiet_for_long() {
 #[test]
 fn every_setting_is_found_by_its_name() {
     use egui::accesskit::Role;
-    const GROUPS: [&str; 13] = [
+    const GROUPS: [&str; 14] = [
         "Appearance",
         "Notifications",
         "Start and close",
         "Conversations",
         "Updates",
         "Secure Chat",
+        "Asset generation",
         "Live Queue",
         "Model and mode",
         "Working by itself",
@@ -9209,6 +9472,118 @@ fn every_setting_is_found_by_its_name() {
     w.key_press(egui::Key::Escape);
     w.run_steps(3);
     assert!(!w.state().pane.settings);
+}
+
+#[test]
+fn making_assets_is_off_until_it_is_switched_on_and_then_only_tells() {
+    let (dir, [one]) = folders(["one"]);
+    let mut w = window(Start { cwd: one, store: Store(Some(dir.path().join("kept"))), ..no_claude() });
+    w.set_size(egui::vec2(1200.0, 1600.0));
+    w.run_steps(12);
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    group(&mut w, "Asset generation");
+    w.run_steps(12);
+    assert!(w.state().assets.found.is_none(), "off: not even the hardware is looked at");
+    assert!(w.query_by_label("The best models that fit").is_none());
+    let saved = |w: &mut Harness<'static, Window>| {
+        let mut storage = Saved::default();
+        eframe::App::save(w.state_mut(), &mut storage);
+        storage.0["make_assets"].clone()
+    };
+    assert_eq!(saved(&mut w), "false");
+    w.get_by_label("Let Claude make assets on this PC").click();
+    let end = Instant::now() + Duration::from_secs(20);
+    while w.query_by_label("The best models that fit").is_none() {
+        assert!(Instant::now() < end, "the hardware is not read");
+        w.step();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(saved(&mut w), "true");
+    for kind in ["Images", "Videos", "3D models", "Sound effects", "Music"] {
+        w.get_by_label(kind);
+    }
+    // A license with a condition stands there before anything could be installed.
+    let plan = w.state().assets.found.clone().unwrap().1;
+    let with = plan.choices.iter().filter_map(|c| c.model);
+    let with = with.filter(|m| matches!(m.terms, claude_media::assets::Terms::Condition(_))).count();
+    assert_eq!(w.query_all_by_label_contains("License: ").count(), with);
+    // The switch alone downloads nothing, nor does the first button: size, folder and licenses come first.
+    if plan.bytes > 0 && w.query_by_label("Set up...").is_some() {
+        w.get_by_label("Set up...").scroll_to_me();
+        w.run_steps(4);
+        w.get_by_label("Set up...").click();
+        w.run_steps(4);
+        w.get_by_label("Before you agree");
+        w.get_by_label("I agree to the licenses, download");
+        for model in plan.choices.iter().filter_map(|c| c.model) {
+            assert!(w.query_by_label_contains(&format!("{}: ", model.name)).is_some(), "{}", model.name);
+        }
+        assert_eq!(w.state().assets.setup.now(), Default::default());
+        w.get_by_label("Cancel").click();
+        w.run_steps(4);
+        assert!(w.query_by_label("Before you agree").is_none());
+    }
+    w.get_by_label("Let Claude make assets on this PC").click();
+    w.run_steps(4);
+    assert!(w.state().assets.found.is_none() && w.query_by_label("The best models that fit").is_none());
+    assert_eq!(saved(&mut w), "false");
+}
+
+/// The folder is kept in the settings of the copy of the app in which the button was pressed.
+#[test]
+fn what_another_copy_of_the_app_has_set_up_is_used_once_the_switch_is_on() {
+    let (dir, [one]) = folders(["one"]);
+    let root = dir.path().join("made elsewhere");
+    for file in ["ComfyUI/python_embeded/python.exe", "ComfyUI/ComfyUI/main.py"] {
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::write(root.join(file), "").unwrap();
+    }
+    let list = |done: bool| {
+        std::fs::write(root.join("claude-hud-assets.json"), json!({"done": done, "files": []}).to_string()).unwrap();
+    };
+    list(false);
+    let mut w = window(Start { cwd: one, store: Store(Some(dir.path().join("kept"))), ..no_claude() });
+    w.state_mut().assets.instead = Some(root.clone());
+    w.set_size(egui::vec2(1200.0, 1600.0));
+    w.run_steps(12);
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    group(&mut w, "Asset generation");
+    w.get_by_label("Let Claude make assets on this PC").click();
+    let until = |w: &mut Harness<'static, Window>, there: &dyn Fn(&Window) -> bool| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !there(w.state()) {
+            assert!(Instant::now() < end, "it does not come");
+            w.step();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    until(&mut w, &|w| w.assets.found.is_some());
+    w.run_steps(4);
+    if w.state().assets.found.as_ref().unwrap().1.bytes == 0 {
+        return; // a PC on which nothing can be made
+    }
+    let saved = |w: &mut Harness<'static, Window>| {
+        let mut storage = Saved::default();
+        eframe::App::save(w.state_mut(), &mut storage);
+        storage.0["assets_folder"].clone()
+    };
+    assert_eq!(saved(&mut w), "", "not finished: not taken");
+    list(true);
+    until(&mut w, &|w| w.start.studio.is_some());
+    assert_eq!(w.state().start.studio.as_ref(), Some(&root), "projects can use it");
+    assert_eq!(saved(&mut w), root.to_string_lossy());
+
+    // Set up for AMD, but with a ComfyUI that our repair does not know.
+    let told = |w: &Harness<'static, Window>| w.query_by_label_contains("3D models may not work").is_some();
+    assert!(!told(&w));
+    let hip = root.join("ComfyUI/python_embeded/Lib/site-packages/torch/lib/c10_hip.dll");
+    std::fs::create_dir_all(hip.parent().unwrap()).unwrap();
+    std::fs::write(hip, "").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    w.run_steps(4);
+    assert!(told(&w));
 }
 
 #[test]
@@ -11085,6 +11460,20 @@ fn a_request_for_an_open_chat_waits_until_claude_is_idle() {
     later(&mut w);
     assert!(app(&w).is_empty());
     w.get_by_label("It runs in your chat \"one\", and the sender was told.");
+
+    // One that waits there for a day goes, and so does what is on the page. The owner's own messages stay.
+    w.state_mut().app_mut().unwrap().chat.busy = true;
+    approve(&mut w, 3);
+    let own = crate::timed::Timed { idle: true, text: "my next one".into(), ..Default::default() };
+    w.state_mut().pane.open[0].app.as_mut().unwrap().timed.push(own);
+    assert_eq!(app(&w).len(), 2);
+    crate::timed::LATER.set(crate::secure::deal::DAY + 5);
+    w.run_steps(4);
+    let left = app(&w);
+    assert!(left.len() == 1 && left[0].text == "my next one");
+    assert!(crate::timed::read(&store, &one).iter().all(|m| m.of.is_none()));
+    assert!(w.state().secure.deals.get((false, 3)).is_none());
+    w.get_by_label_contains("Everything here fades 24 hours after it was sent");
 }
 
 /// The owner picks a chat that is open. It stays the one for the next requests until its tab is closed.
@@ -11207,4 +11596,75 @@ fn a_request_runs_in_the_open_chat_the_owner_chose_and_so_do_the_next_ones() {
     w.get_by_label("Approve").click();
     w.run_steps(4);
     w.get_by_label("In one");
+}
+
+/// Claude gets the tools that make assets only if both switches are on and the setup is done, and never for a task of somebody else.
+#[test]
+fn a_project_gets_the_tools_for_assets_only_once_its_switch_is_on() {
+    let (dir, [one]) = folders(["one"]);
+    let root = dir.path().join("made with");
+    for file in ["ComfyUI/python_embeded/python.exe", "ComfyUI/ComfyUI/main.py"] {
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::write(root.join(file), "").unwrap();
+    }
+    let list = |done: bool| {
+        std::fs::write(root.join("claude-hud-assets.json"), json!({"done": done, "files": []}).to_string()).unwrap();
+    };
+    list(true);
+    let store = Store(Some(dir.path().join("kept")));
+    let tools = json!({"mcpServers": {"hud": {"command": "x.exe", "args": ["--look-server"]}}}).to_string();
+    let start = Start {
+        exe: answering(dir.path()),
+        cwd: one.clone(),
+        store: store.clone(),
+        tools: Some(tools.clone()),
+        assets_folder: Some(root.clone()),
+        ..Start::default()
+    };
+    let mut w = window(start);
+    let given = |w: &Harness<'static, Window>, task: Option<u64>| w.state().given_tools(task);
+    w.state_mut().say("first".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    let pid = w.state().session.as_ref().unwrap().pid();
+    project_settings(&mut w);
+    group(&mut w, "Asset generation");
+    // Off for the app: the switch of the project alone does nothing, and says so.
+    w.get_by_label("It does nothing yet: first set it up under Global settings, Asset generation.");
+    w.get_by_label("Let Claude make assets in this project").click();
+    w.run_steps(12);
+    assert!(store.project(&one).assets && !Choices::default().assets);
+    assert_eq!(given(&w, None), Some(tools.clone()));
+    assert!(!w.state().outdated);
+
+    // On for the app too: the Claude that runs starts again with them.
+    w.get_by_label("Global settings").click();
+    w.run_steps(12);
+    group(&mut w, "Asset generation");
+    w.get_by_label("Let Claude make assets on this PC").click();
+    w.run_steps(3);
+    w.get_by_label("Project settings").click();
+    w.run_steps(12);
+    assert!(w.query_by_label_contains("It does nothing yet").is_none());
+    let now: serde_json::Value = serde_json::from_str(&given(&w, None).unwrap()).unwrap();
+    let hud = &now["mcpServers"]["hud"];
+    assert_eq!(hud["args"], json!(["--look-server", "--assets", root]));
+    assert!(hud["timeout"].as_u64().unwrap() > 1_000_000);
+    assert_eq!(given(&w, Some(1)), Some(tools.clone()), "not for a task of somebody else");
+    wait(&mut w, |a| a.session.as_ref().is_some_and(|s| s.pid() != pid) && !a.outdated);
+    let pid = w.state().session.as_ref().unwrap().pid();
+
+    // Taken away, or not finished: gone again.
+    list(false);
+    let end = Instant::now() + Duration::from_secs(10);
+    while given(&w, None) != Some(tools.clone()) {
+        assert!(Instant::now() < end, "still there");
+        std::thread::sleep(Duration::from_millis(50));
+        w.step();
+    }
+    wait(&mut w, |a| a.session.as_ref().is_some_and(|s| s.pid() != pid) && !a.outdated);
+    // The defaults do not have the switch: it is for one project at a time.
+    w.state_mut().pane.place.project = false;
+    w.run_steps(12);
+    assert!(!w.state().pane.place.cards().iter().any(|c| c.one == crate::screen::One::Part(settings::Part::Assets)));
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(5));
 }

@@ -352,6 +352,12 @@ pub struct Start {
     pub news: bool,
     /// Get a new release without a click.
     pub self_update: bool,
+    /// Making pictures, videos, 3D models and sounds on this PC. Off until the owner switches it on.
+    pub make_assets: bool,
+    /// All that is needed for it, once it is switched on and set up. The projects get it from the window.
+    pub studio: Option<PathBuf>,
+    /// Where its setup put ComfyUI and the models.
+    pub assets_folder: Option<PathBuf>,
     /// How often it is asked whether there is one, in minutes: `release::EVERY`.
     pub news_every: u64,
     /// The app goes over into a new version by itself.
@@ -389,6 +395,7 @@ impl Start {
             extra_args: self.extra_args.clone(),
             remote: self.remote,
             tools: self.tools.clone(),
+            studio: self.studio.clone(),
             terminal: self.terminal.take(),
             demo: std::mem::take(&mut self.demo),
             terminal_commands: self.terminal_commands.clone(),
@@ -418,6 +425,9 @@ struct Attached {
     kept: Kept,
 }
 
+/// Before the folder with ComfyUI and the models: see `--look-server` in `main.rs`.
+const ASSETS: &str = "--assets";
+
 /// What counts in all projects.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shared {
@@ -436,6 +446,8 @@ pub struct Shared {
     pub no_todos: bool,
     pub keep: Keep,
     pub hide_refused: bool,
+    /// The folder of the asset generation, if it can be used.
+    pub studio: Option<PathBuf>,
     /// The refused version the owner chose anyway; it stays until the app closes.
     pub trying: Option<PathBuf>,
 }
@@ -984,6 +996,25 @@ impl App {
         self.versions = now;
     }
 
+    /// Our own tools for Claude, as `--mcp-config` takes them: with those that make assets where the owner wants them.
+    pub fn given_tools(&self, task: Option<u64>) -> Option<String> {
+        let plain = self.start.tools.clone()?;
+        let Some(root) = self.start.studio.as_ref().filter(|_| self.wants_in(task).assets) else { return Some(plain) };
+        let Ok(mut all) = serde_json::from_str::<Value>(&plain) else { return Some(plain) };
+        let hud = &mut all["mcpServers"]["hud"];
+        let Some(args) = hud["args"].as_array_mut() else { return Some(plain) };
+        args.extend([ASSETS.into(), root.to_string_lossy().into()]);
+        // A video takes minutes. Claude's own limit is for tools that answer quickly.
+        hud["timeout"] = (2 * 60 * 60 * 1000).into();
+        Some(all.to_string())
+    }
+
+    /// Claude hears of other tools only when it starts: the conversations go on in a new process once they are idle.
+    fn new_tools(&mut self) {
+        self.outdated |= self.session.is_some() && !self.chat.ended;
+        self.parked.iter_mut().for_each(|p| p.exe = PathBuf::new());
+    }
+
     fn use_version(&mut self, exe: PathBuf) {
         self.start.exe = exe;
         self.outdated = self.session.is_some() || matches!(self.tab, Tab::Moving);
@@ -1181,6 +1212,7 @@ impl App {
             no_todos: self.start.no_todos,
             keep: self.start.keep,
             hide_refused: self.hide_refused,
+            studio: self.start.studio.clone(),
             trying: self.trying.clone(),
         }
     }
@@ -1203,6 +1235,12 @@ impl App {
             self.away = None;
         }
         self.hide_refused = now.hide_refused;
+        if self.start.studio != now.studio {
+            self.start.studio.clone_from(&now.studio);
+            if self.mine.assets {
+                self.new_tools();
+            }
+        }
         if self.start.defaults != now.defaults {
             let was = self.wants();
             self.start.defaults.clone_from(&now.defaults);
@@ -1776,10 +1814,11 @@ impl App {
         let wants = self.wants_in(self.chat.task);
         let skills = wants.all_settings().map(|s| s.to_string());
         let mode = self.chat.mode.clone().filter(|_| self.chat.task.is_none()).or(wants.mode);
+        let tools = self.given_tools(self.chat.task);
         let mut args = Vec::new();
         for (flag, value) in [
             // First: it takes every word up to the next option, so also the command at the end.
-            ("--mcp-config", &self.start.tools),
+            ("--mcp-config", &tools),
             ("--resume", &saved),
             ("--model", &wants.model),
             ("--effort", &wants.effort),
@@ -1945,7 +1984,7 @@ impl App {
     ) -> std::io::Result<Session> {
         let wants = self.wants_in(task);
         let mode = mode.filter(|_| task.is_none());
-        let tools = self.start.tools.iter().flat_map(|t| ["--mcp-config".to_owned(), t.clone()]);
+        let tools = self.given_tools(task).into_iter().flat_map(|t| ["--mcp-config".to_owned(), t]);
         // The rules for a task of somebody else have to count from the first step on, and for good.
         let settings = if task.is_some() { wants.all_settings() } else { wants.start_settings() };
         let skills = settings.into_iter().flat_map(|s| ["--settings".to_owned(), s.to_string()]);
@@ -2101,10 +2140,12 @@ impl App {
             resume_at: text("resume_at"),
             told: a.kept.about.clone(),
         };
+        let makes = a.kept.options.extra_args.iter().any(|t| t.contains(ASSETS));
         let (exe, suggests) = (a.kept.options.exe, a.kept.options.suggest);
         if generation == self.generation {
             self.heights.clear();
-            self.outdated = exe != self.start.exe || suggests && self.start.no_suggestions;
+            let wanted = self.start.studio.is_some() && self.wants_in(a.chat.task).assets;
+            self.outdated = exe != self.start.exe || suggests && self.start.no_suggestions || makes != wanted;
             self.session_exe = exe;
             self.session = Some(a.session);
             self.chat = a.chat;
@@ -2317,11 +2358,13 @@ impl App {
                     match chat {
                         Ok(chat) => {
                             self.chat = Chat { busy: false, session_id: Some(id.clone()), ..*chat };
+                            self.chat.read_pause();
                             self.wants_in(self.chat.task).tune(&mut self.chat.auto);
                             self.chat.auto.reopened = true;
                             self.launch(Some(id));
                             if std::mem::take(&mut self.start.went_over)
                                 && self.chat.was_at_work()
+                                && self.chat.auto.waits().is_none()
                                 && let Some(s) = &self.session
                             {
                                 s.say(&self.chat.auto.went_over());
@@ -2346,6 +2389,7 @@ impl App {
                         }
                     };
                     let mut chat = Chat { busy: false, session_id: Some(id), ..*chat };
+                    chat.read_pause();
                     chat.task = self.task_of(chat.session_id.as_deref());
                     self.wants_in(chat.task).tune(&mut chat.auto);
                     chat.auto.reopened = true;
@@ -2673,6 +2717,9 @@ impl App {
             // As if they ran in another version: they start again once they are on screen.
             self.parked.iter_mut().for_each(|p| p.exe = PathBuf::new());
         }
+        if now.assets != was.assets && self.start.studio.is_some() {
+            self.new_tools();
+        }
         if self.session.is_none() && now.mode != was.mode && self.chat.task.is_none() {
             self.chat.mode.clone_from(&now.mode);
         }
@@ -2732,7 +2779,7 @@ impl App {
             self.servers_id = Some((self.generation, s.control("mcp_status", json!({})), Instant::now()));
             return;
         }
-        let (exe, cwd, tools) = (self.start.exe.clone(), self.start.cwd.clone(), self.start.tools.clone());
+        let (exe, cwd, tools) = (self.start.exe.clone(), self.start.cwd.clone(), self.given_tools(None));
         self.background(move || {
             let list = settings::look_servers(&exe, &cwd, tools.as_deref());
             Msg::Servers(cwd, list)
@@ -2781,6 +2828,7 @@ impl App {
         }
         ui.add_space(4.0);
         page.servers.seen = false;
+        page.assets = self.start.studio.is_some();
         page.refused.clone_from(&self.refused_rules);
         let click = draw(ui, &mut page, &mut mine, &self.start.defaults);
         match click {
@@ -2986,6 +3034,7 @@ impl App {
             text: task.text.clone(),
             of: Some(task.key),
             about: task.about.clone(),
+            ends: Some(task.ends),
             ..Timed::default()
         });
     }
@@ -3011,6 +3060,15 @@ impl App {
         timed::sort(&mut self.timed);
         if let Err(e) = timed::write(&self.start.store, &self.start.cwd, &self.timed) {
             self.chat.note(format!("The timed messages could not be saved: {e}"), true);
+        }
+    }
+
+    /// What came through Secure Chat and has had its day.
+    pub fn fade_timed(&mut self, now: u64) {
+        let was = self.timed.len();
+        self.timed.retain(|m| !m.is_over(now));
+        if was != self.timed.len() {
+            self.keep_timed();
         }
     }
 
@@ -3696,7 +3754,7 @@ impl App {
         };
         let clock = |s: u64| format!("{}:{:02}", s / 60, s % 60);
         let more = match (mood, self.busy_since, self.chat.auto.waits()) {
-            (Mood::Limit, _, Some(left)) => format!("{} min left", left.as_secs().div_ceil(60)),
+            (Mood::Limit, _, Some(left)) => format!("{} left", autorun::time(left)),
             (Mood::Background, ..) => format!("{} running", self.chat.tasks.len()),
             (Mood::Idle | Mood::Offline, ..) => String::new(),
             // Of this action, not of the whole turn.
@@ -5158,7 +5216,7 @@ fn command_of(text: &str) -> Option<&str> {
 pub fn compose(chat: &mut Chat, text: String, pictures: Vec<Picture>, waits: bool) -> Value {
     let command = command_of(&text);
     let mut shells = if command.is_some() { Vec::new() } else { chat.take_shells() };
-    chat.auto.spoken();
+    chat.spoken();
     if command.is_none() {
         shells.extend(chat.auto.news());
     }

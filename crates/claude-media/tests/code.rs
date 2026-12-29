@@ -153,7 +153,7 @@ fn only_unreal_projects_have_the_tool() {
     let listed = |code| {
         let mut out = Vec::new();
         let ask = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string();
-        serve(ask.as_bytes(), &mut out, Path::new("unused"), code).unwrap();
+        serve(ask.as_bytes(), &mut out, Path::new("unused"), code, None).unwrap();
         String::from_utf8(out).unwrap().contains("\"name\":\"code\"")
     };
     assert!(!listed(None));

@@ -2,7 +2,10 @@
 //! This file knows the times, the list and how it is saved; `App::keep_time` in `app.rs` sends.
 
 use crate::{gauges, settings::Store, theme};
-use claude_link::clock::{self, Local};
+use claude_link::{
+    clock::{self, Local},
+    gone,
+};
 use eframe::egui::{self, Align, Layout, RichText, ScrollArea, Ui};
 use serde_json::{Value, json};
 use std::{
@@ -41,10 +44,27 @@ pub struct Timed {
     pub of: Option<(bool, u64)>,
     /// What the list says in place of the text, which begins with words of the app then.
     pub about: String,
+    /// When it has had its day, if it came through Secure Chat: all of that goes then, sent or not.
+    pub ends: Option<u64>,
+}
+
+impl Timed {
+    pub fn is_over(&self, now: u64) -> bool {
+        self.of.is_some() && self.ends.unwrap_or(self.at + DAY) <= now
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// So many seconds later it is for this test.
+    pub static LATER: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 pub fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+    #[cfg(test)]
+    let now = now + LATER.get();
+    now
 }
 
 fn file(store: &Store, project: &Path) -> Option<PathBuf> {
@@ -53,10 +73,12 @@ fn file(store: &Store, project: &Path) -> Option<PathBuf> {
 
 /// What waits in this project.
 pub fn read(store: &Store, project: &Path) -> Vec<Timed> {
-    let v: Value = file(store, project)
-        .and_then(|f| std::fs::read(f).ok())
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    file(store, project).map(|f| read_file(&f).1).unwrap_or_default()
+}
+
+/// And the folder of the project, as it stands there.
+fn read_file(file: &Path) -> (PathBuf, Vec<Timed>) {
+    let v: Value = std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let one = |(id, m): (usize, &Value)| {
         let pictures = m["pictures"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_owned));
         Some(Timed {
@@ -70,17 +92,25 @@ pub fn read(store: &Store, project: &Path) -> Vec<Timed> {
             problem: m["problem"].as_str().map(str::to_owned),
             of: m["of"][0].as_bool().zip(m["of"][1].as_u64()),
             about: m["about"].as_str().unwrap_or_default().to_owned(),
+            ends: m["ends"].as_u64(),
             ..Timed::default()
         })
     };
-    v["messages"].as_array().into_iter().flatten().enumerate().filter_map(one).collect()
+    let all = v["messages"].as_array().into_iter().flatten().enumerate().filter_map(one).collect();
+    (v["folder"].as_str().unwrap_or_default().into(), all)
 }
 
 pub fn write(store: &Store, project: &Path, all: &[Timed]) -> io::Result<()> {
-    let file = file(store, project);
+    let Some(file) = file(store, project) else { return Ok(()) };
+    write_file(&file, project, all)
+}
+
+fn write_file(file: &Path, project: &Path, all: &[Timed]) -> io::Result<()> {
+    // Nothing of Secure Chat may be left on the disk.
+    let secure = read_file(file).1.iter().any(|m| m.of.is_some());
     if all.is_empty() {
-        return match file.map(std::fs::remove_file) {
-            Some(Err(e)) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        return match if secure { gone::wipe(file) } else { std::fs::remove_file(file) } {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         };
     }
@@ -88,10 +118,29 @@ pub fn write(store: &Store, project: &Path, all: &[Timed]) -> io::Result<()> {
         // One with a time is judged by that time at the next start.
         let problem = m.problem.as_ref().filter(|_| m.idle);
         json!({"at": m.at, "idle": m.idle, "text": m.text, "pictures": m.pictures, "to": m.to, "title": m.title, "problem": problem,
-            "of": m.of, "about": m.about})
+            "of": m.of, "about": m.about, "ends": m.ends})
     };
     let all: Vec<Value> = all.iter().map(one).collect();
-    Store::write(file, &json!({"folder": project.to_string_lossy(), "messages": all}))
+    let all = json!({"folder": project.to_string_lossy(), "messages": all});
+    if secure { gone::replace(file, format!("{all:#}").as_bytes()) } else { Store::write(Some(file.into()), &all) }
+}
+
+/// What came through Secure Chat goes when it has had its day, in all projects, open or not.
+pub fn fade(store: &Store, now: u64) {
+    let Some(folder) = store.0.as_ref().map(|d| d.join("timed")) else { return };
+    for one in std::fs::read_dir(folder).into_iter().flatten().flatten().map(|one| one.path()) {
+        // Left by a crash.
+        if let Some(file) = one.to_str().and_then(|f| f.strip_suffix(".json.new").or(f.strip_suffix(".json.old"))) {
+            gone::mend(Path::new(&format!("{file}.json")));
+        }
+        let (project, mut all) = read_file(&one);
+        let was = all.len();
+        all.retain(|m| !m.is_over(now));
+        if was != all.len() {
+            // Not now: then with the next look.
+            let _ = write_file(&one, &project, &all);
+        }
+    }
 }
 
 /// The project was closed: what waited there until Claude is idle may no longer be right, so the owner decides.
@@ -435,3 +484,30 @@ pub fn choose(ui: &mut Ui, c: &mut Choosing) -> Option<Chosen> {
 }
 
 pub const NO_TIME: &str = "No time to come. Write 14:30, 2:30 pm, tomorrow 9:00, friday 9am or 1h 30m";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_came_through_secure_chat_goes_from_every_list_and_the_rest_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store(Some(dir.path().into()));
+        let (one, two) = (Path::new("C:/one"), Path::new("C:/two"));
+        let own = Timed { at: 100, idle: true, text: "my own".into(), ..Timed::default() };
+        let task = Timed { text: "a task".into(), of: Some((false, 1)), ends: Some(5000), ..own.clone() };
+        write(&store, one, &[own.clone(), task.clone()]).unwrap();
+        write(&store, two, std::slice::from_ref(&task)).unwrap();
+        fade(&store, 4999);
+        assert_eq!((read(&store, one).len(), read(&store, two).len()), (2, 1));
+        fade(&store, 5000);
+        assert_eq!(read(&store, one), std::slice::from_ref(&own));
+        let names = std::fs::read_dir(dir.path().join("timed")).unwrap().map(|e| e.unwrap().path());
+        let names: Vec<_> = names.collect();
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(!std::fs::read_to_string(&names[0]).unwrap().contains("a task"));
+        assert!(!own.is_over(u64::MAX), "what the owner wrote waits as long as it likes");
+        // From before there was a time.
+        assert!(Timed { ends: None, ..task }.is_over(100 + DAY));
+    }
+}

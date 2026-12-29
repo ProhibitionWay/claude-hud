@@ -3,16 +3,15 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 5 and 3e of the plan are built, v0.84.0; 6 (phone) in its first version; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`.
+**Phase:** 1 to 5 and 3e of the plan are built, v0.86.0; 6 (phone) in its first version; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`.
 
 **The owner works on this app inside this app**: the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` restarts the app.
 
 ## Next steps
 1. **Phone app** (`docs/PHONE.md`): https://github.com/ProhibitionWay/claude-hud-phone, v0.1.1. The owner tries it. The key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup.
-2. **Making assets**: branch `local/phone-and-assets` (worktree `target/ag`, never to GitHub) = v0.86.0 + `claude-hud-ag` + our fixes. It runs as the owner's app
-   since 2026-12-29, switched on, projects off. All kinds work, 3D by two repairs of ComfyUI: `docs/ASSETS.md` there, "Tried". A new release: merge it there,
-   test, ask, `tools/build.ps1` and `update.ps1 -From` of the worktree. "Get it now!" would remove asset generation.
+2. **Making assets** (`docs/ASSETS.md`): in `main` since 2026-12-29, with v0.86.0; not on GitHub. The owner's app is this code, switched on, projects off. The
+   next release from `main` would publish it: ask first. Until then "Get it now!" would remove it from the owner's app.
 3. What the owner saw in the app. "Gaps found": `docs/PARITY.md`.
 
 ## Where things are (`crates/claude-hud/src`)
@@ -28,6 +27,7 @@ keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $en
 - `chat.rs` events to items (no drawing), `Chat::waiting`: sent but not read yet (`App::waiting` draws, `take_back`), `units` folds quiet steps; `view.rs` draws items and asks, `Cache` keeps pictures.
 - `crates/claude-looks` (also drawn by the phone): `theme.rs` the looks (`Look`, `Palette`; colours are functions, `wear` switches; icons: `icon.rs`, `Window::dress`); `plain.rs` draws "Claude terminal"; `App::narrow`: side panel collapsed; `App::assets`: pictures at the right.
 - `rules.rs`, `timed.rs`, `timers.rs`, `turns.rs`: `docs/archive/2026-12-28.md`, "Map lines".
+- `claude-media/src/assets/`, `claude-hud/src/assets*`: making assets: `docs/ASSETS.md`.
 - `cleanup.rs`: "Cleanup": what Claude is told; `App::ask_to_clean`. `overview.rs`, `find.rs` (search), `watch.rs`, `away.rs`. `setup.rs`: first start. `release.rs`: self-update, new commits (`docs/RESTART.md`). The rest: `docs/archive/2026-12-23.md`.
 - Versions: `claude-link/src/check.rs` tries one out, `update.rs` picks (our copies: `%LOCALAPPDATA%\claude-hud\good`, refused ones in
   `failed.json`); `window.rs` `watch_versions`; `app.rs` `update`, `move_over`. Fake Claude for tests: `tests/fixtures/fake_claude.rs`.

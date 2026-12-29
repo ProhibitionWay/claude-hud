@@ -77,6 +77,9 @@ pub struct Choices {
     pub park: Option<Park>,
     /// Minutes without news until Claude looks after what runs in the background. 0: never.
     pub check: Option<u64>,
+    /// At so many percent of the limit of the week Claude stops at a good place, and goes on after the reset. 0: never. Only in the
+    /// defaults: the limit belongs to the account, so this counts for all projects.
+    pub week: Option<u64>,
     pub skills: BTreeMap<String, bool>,
     /// MCP servers, by name.
     pub servers: BTreeMap<String, bool>,
@@ -88,6 +91,8 @@ pub struct Choices {
     pub remote: Option<bool>,
     /// Only the project's own: they are chosen beside its chat.
     pub options: Options,
+    /// Claude gets the tools that make assets. Only the project's own: off until the owner switches it on there.
+    pub assets: bool,
     /// Claude and the terminal get admin rights. Only the project's own, switched under "Project settings".
     pub admin: bool,
     /// What the owner calls it, on its tab and on the phone. Only the project's own.
@@ -137,12 +142,14 @@ impl Choices {
             hold_run: v["hold_after_reset_autorun"].as_bool(),
             park: Park::read(&v["park_questions"]),
             check: v["check_background"].as_u64().map(|n| n.min(24 * 60)),
+            week: v["stop_at_week"].as_u64().map(|n| n.min(100)),
             skills: switches("skills"),
             servers: switches("mcp_servers"),
             rules: Rules::read(&v["rules"]),
             checks: Checks::read(&v["checks"]),
             remote: v["remote_control"].as_bool(),
             options: Options::read(&v["options"]),
+            assets: v["make_assets"] == true,
             admin: v["admin"] == true,
             name: text("name"),
             titled: v["titled"] == true,
@@ -156,9 +163,10 @@ impl Choices {
             "hold_after_reset": self.hold_compact, "hold_after_reset_autorun": self.hold_run,
             "park_questions": self.park.map(Park::written),
             "check_background": self.check,
+            "stop_at_week": self.week,
             "skills": self.skills, "mcp_servers": self.servers, "rules": self.rules.written(),
             "checks": self.checks.written(),
-            "remote_control": self.remote, "options": self.options.written(), "admin": self.admin, "name": self.name, "titled": self.titled})
+            "remote_control": self.remote, "options": self.options.written(), "make_assets": self.assets, "admin": self.admin, "name": self.name, "titled": self.titled})
     }
 
     /// These, and the defaults where nothing was chosen.
@@ -180,12 +188,14 @@ impl Choices {
             hold_run: self.hold_run.or(defaults.hold_run),
             park: self.park.or(defaults.park),
             check: self.check.or(defaults.check),
+            week: defaults.week,
             skills,
             servers,
             rules: self.rules.and(&defaults.rules),
             checks: self.checks.over(&defaults.checks),
             remote: self.remote.or(defaults.remote),
             options: self.options.clone(),
+            assets: self.assets,
             admin: self.admin,
             name: self.name.clone(),
             titled: self.titled,
@@ -201,6 +211,7 @@ impl Choices {
             rules: self.rules.asking(&ASKED),
             // What is typed there can allow anything, and more folders are not part of the task.
             options: Options::default(),
+            assets: false,
             ..self.clone()
         }
     }
@@ -213,6 +224,7 @@ impl Choices {
         auto.hold_run = self.hold_run.unwrap_or(true);
         auto.park = self.park.unwrap_or_default();
         auto.check = self.check.unwrap_or(autorun::CHECK);
+        auto.stop = self.week.unwrap_or(autorun::WEEK_STOP);
         auto.wanted = self.limit.unwrap_or(autorun::LIMIT);
     }
 
@@ -718,6 +730,8 @@ pub struct Page {
     /// Rules of ours that Claude can't read.
     pub refused: Vec<String>,
     pub servers: servers::Pane,
+    /// Asset generation is switched on for the app, and set up.
+    pub assets: bool,
     /// What the checks have to show of this project.
     pub looked: Option<checks::Looked>,
     /// The owner is asked whether "Get it done" is to be on.
@@ -752,6 +766,8 @@ pub enum Part {
     Rules,
     Servers,
     Skills,
+    /// Only in a project.
+    Assets,
 }
 
 impl Part {
@@ -765,6 +781,7 @@ impl Part {
             Part::Rules => "Permission rules",
             Part::Servers => "MCP servers",
             Part::Skills => "Skills",
+            Part::Assets => "Asset generation",
         }
     }
 
@@ -834,6 +851,15 @@ pub fn show(
         Part::Servers => {
             page.servers.seen = true;
             return servers::show(ui, &page.servers, choices, defaults).map(Click::Servers);
+        }
+        Part::Assets => {
+            let text = "Claude gets tools for pictures, videos, 3D models, sounds and music, as far as this PC can. What you ask for it \
+                        makes at once; what it finds missing it suggests first. For a change Claude starts again as soon as it is idle.";
+            crate::screen::switch(ui, &mut choices.assets, "Let Claude make assets in this project", text);
+            if !page.assets {
+                let text = "It does nothing yet: first set it up under Global settings, Asset generation.";
+                ui.label(RichText::new(text).color(theme::warn()));
+            }
         }
         Part::Skills => return reading(ui, page).or_else(|| skill_list(ui, page, choices, defaults)),
     }
@@ -952,6 +978,14 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
         pick(ui, "Check background jobs", about, &mut check, &times, &none);
         choices.check = check.and_then(|n| n.parse().ok());
         if defaults.is_none() {
+            let about = "So that no work breaks off in the middle: at this much of the weekly limit each Claude finishes its step, saves its \
+                         work and waits. You can still write to it. After the weekly reset it goes on by itself, while the app is open. \
+                         Counts for all projects. Not in the auto mode \"Off\"";
+            let name = |n: u64| if n == 0 { on_off(false).to_owned() } else { format!("at {n}%") };
+            let steps = [0, 80, 90, 95, 97, 99].map(|n| (n.to_string(), name(n), String::new()));
+            let mut week = choices.week.map(|n| n.to_string());
+            pick(ui, "Stop before weekly limit", about, &mut week, &steps, &name(autorun::WEEK_STOP));
+            choices.week = week.and_then(|n| n.parse().ok());
             let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
             let both = [true, false].map(|on| (on.to_string(), on_off(on).to_owned(), String::new()));
             let mut agents = choices.agents.map(|on| on.to_string());

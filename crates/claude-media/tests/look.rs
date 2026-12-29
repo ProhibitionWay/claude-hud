@@ -65,6 +65,7 @@ fn frames_have_the_right_colour_time_and_side_up() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("v.mp4");
     make_video(&file);
+    assert!(Video::open(&file.canonicalize().unwrap()).is_ok(), "the long form of a path too");
     let mut v = Video::open(&file).unwrap();
     assert_eq!(v.size, (320, 180));
     assert!((v.seconds - 3.0).abs() < 0.15, "{}", v.seconds);
@@ -125,7 +126,7 @@ fn server_answers_and_survives_nonsense() {
         json!({"jsonrpc":"2.0","id":6,"method":"other"}).to_string(),
     ];
     let mut out = Vec::new();
-    serve(lines.join("\n").as_bytes(), &mut out, Path::new("unused"), None).unwrap();
+    serve(lines.join("\n").as_bytes(), &mut out, Path::new("unused"), None, None).unwrap();
     let out: Vec<Value> = String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(out.iter().map(|v| v["id"].as_u64().unwrap()).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5, 6]);
     assert_eq!(out[0]["result"]["protocolVersion"], "x");

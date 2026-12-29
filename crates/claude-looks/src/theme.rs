@@ -391,7 +391,7 @@ pub fn set(look: Look) {
 }
 
 /// The colours by name, for the phone app.
-pub fn palette() -> [(&'static str, Color32); 27] {
+pub fn palette() -> [(&'static str, Color32); 28] {
     let p = now();
     [
         ("eye", p.eye),
@@ -409,6 +409,7 @@ pub fn palette() -> [(&'static str, Color32); 27] {
         ("deep", p.deep),
         ("back", p.back),
         ("line", p.line),
+        ("cursor", p.cursor),
         ("marked", p.marked),
         ("chosen", p.chosen),
         ("fill", p.fill),

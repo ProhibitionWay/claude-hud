@@ -9394,7 +9394,16 @@ fn the_todo_list_is_written_when_a_chat_starts_or_was_compacted() {
     let start = || Start { store: store.clone(), makes_todos: true, ..no_claude() };
     let mut w = window(Start { cwd: one.clone(), ..start() });
     wait(&mut w, |a| !a.todos.groups.is_empty() && a.todos_due.is_none());
-    w.run_steps(12);
+    // The buttons are back once the first look is done.
+    let settled = |w: &mut Harness<'_, Window>| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while w.query_by_label("Update").is_none() {
+            assert!(Instant::now() < end, "still at work");
+            w.run_steps(2);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    settled(&mut w);
     assert!(w.query_by_label("Nothing had to be changed").is_none(), "nobody has asked");
     w.get_by_label("Update").click();
     wait(&mut w, |a| a.todos_note.is_some());
@@ -9405,7 +9414,7 @@ fn the_todo_list_is_written_when_a_chat_starts_or_was_compacted() {
     Store::write(Some(store.0.as_ref().unwrap().join("todos/spent.json")), &cost).unwrap();
     let mut other = window(Start { cwd: one.clone(), ..start() });
     wait(&mut other, |a| !a.todos.groups.is_empty());
-    other.run_steps(12);
+    settled(&mut other);
     assert!(other.query_by_label("by Haiku").is_some() && other.query_by_label("1.2 cents").is_none());
     // Off screen it waits.
     w.state_mut().start.no_todos = true;

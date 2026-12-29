@@ -344,7 +344,10 @@ impl Line {
                 let (shared, access) = (shared.clone(), access.clone());
                 thread::spawn(move || {
                     // On Windows it takes this over from the one that listens.
-                    let met = stream.set_nonblocking(false).ok().and_then(|()| greet(&stream, &[(&access, shared.talk)], true));
+                    let met = stream
+                        .set_nonblocking(false)
+                        .ok()
+                        .and_then(|()| greet(&stream, &[(&access, shared.talk)], true));
                     shared.strangers.fetch_sub(1, Ordering::Relaxed);
                     // Whoever is wrong hears nothing: the line is just closed.
                     if let Some((_, met)) = met {
@@ -610,20 +613,15 @@ fn greet(stream: &TcpStream, all: &[(&Access, Talk)], hosts: bool) -> Option<(us
         let (own, theirs, secret) = access.keys();
         let build = Builder::new(PATTERN.parse().ok()?).prologue(talk.prologue).ok()?;
         let build = build.local_private_key(own).ok()?.psk(0, secret).ok()?;
-        if hosts {
-            build.build_responder().ok()
-        } else {
-            build.remote_public_key(theirs?).ok()?.build_initiator().ok()
-        }
+        if hosts { build.build_responder().ok() } else { build.remote_public_key(theirs?).ok()?.build_initiator().ok() }
     };
     // The sizes are fixed, so a stranger can't make this PC wait for more.
     let read = |size: usize| {
         let mut message = vec![0; size];
         fill(stream, &mut message, end).ok().map(|()| message)
     };
-    let take = |shake: &mut HandshakeState, message: &[u8]| {
-        shake.read_message(message, &mut [0; 64]).ok().filter(|n| *n == 0)
-    };
+    let take =
+        |shake: &mut HandshakeState, message: &[u8]| shake.read_message(message, &mut [0; 64]).ok().filter(|n| *n == 0);
     let write = |shake: &mut HandshakeState| {
         let mut message = [0; 128];
         let n = shake.write_message(&[], &mut message).ok()?;
@@ -916,7 +914,10 @@ mod tests {
         let (x, y) = (Line::again_for(PHONE, &one.1, || {}), Line::again_for(PHONE, &two.1, || {}));
         assert_eq!((wait(&a), wait(&b), wait(&x), wait(&y)), (News::There, News::There, News::There, News::There));
         assert!(y.say(json!({"t": "from two"})) && x.say(json!({"t": "from one"})));
-        assert_eq!((wait(&a), wait(&b)), (News::Heard(json!({"t": "from one"})), News::Heard(json!({"t": "from two"}))));
+        assert_eq!(
+            (wait(&a), wait(&b)),
+            (News::Heard(json!({"t": "from one"})), News::Heard(json!({"t": "from two"})))
+        );
         drop(a);
         assert_eq!(wait(&x), News::Gone);
         assert!(matches!(wait(&x), News::Failed(_)), "a removed phone does not come in again");

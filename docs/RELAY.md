@@ -31,3 +31,9 @@ and in all, silence. It keeps no log of who called: only counts.
 3. On the server (`tools/relay-build.ps1`, then `tools/relay-install.ps1` there): folder, boot task as LOCAL SERVICE, one firewall rule for this exe. The owner forwards the port in the router.
 4. A name of its own for the address; it goes into the public app as the default (`RELAY` in `phone.rs`, empty until then).
 5. Try with the owner's phone on mobile data, then release both apps.
+
+## State (2026-12-29)
+- The relay 0.88.0 runs on the owner's server (task `ClaudeRelay`, `C:\Program Files\Claude Relay`, log in `C:\ProgramData\Claude Relay`). It answers in
+  the home network.
+- Open: the forward of TCP 47831 in the owner's router; the name for everybody (step 4); a try over mobile data (step 5); then the release of v0.88.0
+  (no tag yet).

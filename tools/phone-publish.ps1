@@ -34,7 +34,7 @@ foreach ($k in 'user.name', 'user.email') { Invoke-Checked { git -C $out config 
 git -C $out fetch -q origin --tags 2>$null
 $there = git -C $out rev-parse -q --verify origin/main
 if ($there) {
-    if (-not $Taken -and (git -C $out log -1 --format=%B origin/main) -notmatch 'From claude-hud [0-9a-f]+') {
+    if (-not $Taken -and (git -C $out log -1 --format=%B origin/main | Out-String) -notmatch 'From claude-hud [0-9a-f]+') {
         throw "Somebody has changed something in ${repo}: take it over first, then use -Taken."
     }
     if (git -C $out rev-parse -q --verify "refs/tags/$tag") { throw "$tag is published already." }

@@ -115,6 +115,10 @@ class Pc {
   Json? _peer;
   Talks? _call;
   final _asked = <int, Completer<dynamic>>{};
+
+  /// Since when it has been calling, or the line has been gone.
+  DateTime _since = DateTime(0);
+  static const _patience = Duration(seconds: 12);
   int _n = 0;
   bool _seen = false;
   String? _last;
@@ -157,6 +161,7 @@ class Pc {
     final peer = _peer;
     if (peer == null) return;
     reach.value = Reach.calling;
+    _since = DateTime.now();
     _call = _line({'peer': peer}, _news);
   }
 
@@ -191,7 +196,10 @@ class Pc {
   }
 
   void _gone() {
-    if (reach.value == Reach.there) reach.value = Reach.gone;
+    if (reach.value == Reach.there) {
+      reach.value = Reach.gone;
+      _since = DateTime.now();
+    }
     _seen = false;
     final open = _asked.values.toList();
     _asked.clear();
@@ -322,7 +330,26 @@ class Pc {
   }
 
   /// Asks for something in the tab on screen. Throws `Refused`.
-  Future<dynamic> ask(String what, [Json more = const {}]) => _say(what, {'key': key.value, ...more});
+  Future<dynamic> ask(String what, [Json more = const {}]) async {
+    final to = key.value, name = _nameOf(to);
+    if (reach.value != Reach.there) {
+      await _back();
+      // The app on the PC may have been started again meanwhile, with other tabs.
+      if (key.value != to || _nameOf(to) != name) throw const Refused('The tab is another one now. Nothing was sent');
+    }
+    return _say(what, {'key': to, ...more});
+  }
+
+  String? _nameOf(int? key) => hub.list('tabs').where((t) => t['key'] == key).firstOrNull?['name'] as String?;
+
+  /// Android cuts the line some seconds after the app goes to the background, for example to pick a file. Then it only has to come back.
+  Future<void> _back() async {
+    while (_call != null && DateTime.now().difference(_since) < _patience) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (reach.value == Reach.there && _chosen) return;
+    }
+    throw const Refused("The PC can't be reached");
+  }
 }
 
 /// A message that is being written.

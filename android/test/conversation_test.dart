@@ -81,4 +81,34 @@ void main() {
     expect(android(), true);
     await end(t, pc);
   });
+
+  testWidgets('what is asked for while the line comes back is sent then, once, and only to the same tab', (t) async {
+    final pc = await connected();
+    await t.pump();
+    Object? got, error;
+    void upload() => pc.ask('upload', {'name': 'a'}).then((v) => got = v, onError: (Object e) => error = e);
+    fake.gone();
+    fake.said.clear();
+    upload();
+    await t.pump(const Duration(seconds: 1));
+    expect((got, error, fake.said.length), (null, null, 0));
+    fake.answers = (v) => v['do'];
+    fake.there();
+    await t.pump(const Duration(seconds: 1));
+    expect(got, null, reason: 'the tabs are not known yet');
+    fake.hear({'t': 'hub', 'set': hub()});
+    await t.pump(const Duration(seconds: 1));
+    expect((got, error), ('upload', null));
+    expect(fake.said.where((v) => v['do'] == 'upload').length, 1);
+
+    fake.gone();
+    upload();
+    fake.there();
+    fake.hear({'t': 'hub', 'set': hub([{'key': 1, 'name': 'Another', 'sign': 'quiet'}])});
+    await t.pump(const Duration(seconds: 1));
+    expect('$error', contains('another'));
+    expect(fake.said.where((v) => v['do'] == 'upload').length, 1);
+    pc.hangUp();
+    await t.pump(const Duration(seconds: 100));
+  });
 }

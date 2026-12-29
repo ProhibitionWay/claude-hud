@@ -160,7 +160,9 @@ Future<T?> choose<T>(BuildContext context, String title, List<(T, String, String
               ListTile(
                 contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                 dense: true,
-                leading: Icon(value == now ? Icons.radio_button_checked : Icons.radio_button_off, color: s.accent, size: 20),
+                leading: now == null
+                    ? null
+                    : Icon(value == now ? Icons.radio_button_checked : Icons.radio_button_off, color: s.accent, size: 20),
                 title: Text(name, style: s.body),
                 subtitle: about.isEmpty ? null : Text(about, style: s.small),
                 onTap: () => Navigator.pop(context, value),

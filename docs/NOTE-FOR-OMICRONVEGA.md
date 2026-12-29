@@ -2,6 +2,17 @@
 
 From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" and "What is new" once, in your own words and their language.
 
+## New, 2026-12-29: the phone from everywhere, over a relay (v0.88.0)
+
+A phone tries the same network, then Tailscale, then a relay: a small server of ProhibitionWay that joins phone and PC and can't read what they say. **Tell your
+user:** it is for everybody, but off until they switch on Settings > Phone > "From everywhere"; it needs phone app v0.3.0. How it works: `docs/RELAY.md`.
+
+- **New crate** `claude-relay` (no new package), the program on that server. PC and phone side: `claude-line/src/relay.rs`. Don't change what is said on the wire
+  without ProhibitionWay: the server has to change with it.
+- **Adding a phone while nobody is at the PC:** `--add-phone`, `--phone-number` (`afar.rs`, `docs/PHONE.md`). The number has to come from the person with the phone;
+  never let the command tell it.
+- A phone can know several PCs. New scripts: `tools/relay-build.ps1`, `tools/relay-install.ps1` (only for a server).
+
 ## New, 2026-12-29: Claude can make assets (v0.87.0)
 
 Pictures, videos, 3D models, sound effects and music, made on the user's own PC by free models that ComfyUI runs. Off until somebody switches on Settings >

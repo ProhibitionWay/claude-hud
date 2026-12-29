@@ -14,7 +14,7 @@ Claude, your projects and your login stay on the PC. So **the PC has to be on, w
 3. **Add the phone:** on the PC press **Add a phone**; in the app **Scan the code**. Compare the number on both screens and say yes on both.
 
 At home both have to be in the same network. On the way it works with [Tailscale](https://tailscale.com) (free) on the PC and the phone, signed in to the same account.
-Nothing has to be opened in the router. Claude HUD versions after v0.87.0 can also use a relay, a server that joins both
+Nothing has to be opened in the router. Claude HUD v0.88.0 and newer can also use a relay, a server that joins both
 (**Settings > Phone > From everywhere**): then the phone needs no Tailscale.
 
 **Several PCs:** in the app **Settings > Add another PC**. Tap a name in the side panel or in the settings to go over to that PC.

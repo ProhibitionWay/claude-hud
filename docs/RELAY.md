@@ -4,7 +4,7 @@ Owner, 2026-12-29: the phone connection shall run through the owner's server and
 their own PC** (nobody reaches anybody else's), **every Claude HUD user may use it**, **a port of its own** (what else
 runs on that server stays untouched), and **that one port for all users** (47831; "I don't want to open tens of ports").
 
-Stage: steps 1 and 2 are built, see the end.
+Stage: live, see the end.
 
 ## How it works
 - `claude-relay` is a small program on the server. PC and phone both call it, it joins them and passes on what comes.
@@ -33,11 +33,8 @@ and in all, silence. It keeps no log of who called: only counts.
 5. Try with the owner's phone on mobile data, then release both apps.
 
 ## State (2026-12-29)
-- The relay 0.88.0 runs on the owner's server (task `ClaudeRelay`, `C:\Program Files\Claude Relay`, log in `C:\ProgramData\Claude Relay`). It answers in
-  the home network.
-- Open: the forward of TCP 47831 in the owner's router; the name for everybody a try over mobile data (step 5); then the release of v0.88.0
-  (no tag yet).
-- The owner's phone was added to the desktop from afar and connected over Tailscale. The app there is 0.88.0 without the last fix (a phone that leaves
-  before its yes, `Phones::wished`): it comes with the next update.
-- The name for everybody is `claudehud.duckdns.org` (owner, 2026-12-29), the default in `phone.rs`. It points to the right address; the owner does not want
-  a task on the server that keeps it up to date, so a new home address has to be set on the DuckDNS page.
+- All five steps are done: tried by the owner with a phone over mobile data, without Tailscale. Released in v0.88.0, phone app v0.3.0.
+- The relay 0.88.0 runs as the task `ClaudeRelay`, `C:\Program Files\Claude Relay`, log in `C:\ProgramData\Claude Relay`: counts, once an hour.
+- Its name is `claudehud.duckdns.org`, the default in `phone.rs`. Nothing on the server keeps the name up to date (the owner's choice): if its address
+  changes, the owner sets it on the DuckDNS page.
+- A change of what is said on the wire needs a new relay on the server as well (`tools/relay-build.ps1`, `tools/relay-install.ps1`).

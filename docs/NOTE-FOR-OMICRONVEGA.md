@@ -15,6 +15,11 @@ From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" an
 - Also in it: a queued message that a phone takes back to edit is not lost any more. Phone app v0.4.0 can stay connected in the background and notify when Claude has a question
   (`docs/PHONE.md`, "In the background"); Android asks first.
 
+## New, 2026-12-29: Jarvis goes smoothly from state to state (v0.90.1, phone app v0.6.1)
+
+The 3D Jarvis goes on from where each ring and plate is (`hologram::Life`, `docs/JARVIS.md`). Without the PC the phone's side panel says "Not connected" and no longer what the PC
+said last. No new package.
+
 ## New, 2026-12-29: pictures on the phone (v0.90.0)
 
 Pictures, sent files and sounds never loaded on the phone. Fixed with phone app v0.6.0, which needs v0.90.0 on the PC: **tell your user to update both.** The conversation

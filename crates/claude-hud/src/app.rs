@@ -301,7 +301,7 @@ pub struct Start {
     /// What the owner never sends there.
     pub never_send: String,
     pub look: crate::theme::Look,
-    /// Jarvis without his 3D model.
+    /// Jarvis as flat shapes instead of in 3D.
     pub flat_jarvis: bool,
     /// The animation at the start.
     pub intro: bool,
@@ -3743,9 +3743,6 @@ impl App {
     /// What Claude does right now, as a picture.
     fn jarvis(&mut self, ui: &mut Ui) {
         let show = if theme::terminal() { clawd::show } else { jarvis::show };
-        if !theme::terminal() && !theme::night() && !theme::flat() && !cfg!(test) {
-            load_jarvis(ui.ctx());
-        }
         if self.start.demo {
             let since = self.demo_since.get_or_insert_with(Instant::now).elapsed();
             if let Some((mood, n)) = jarvis::demo(since) {
@@ -5303,28 +5300,4 @@ pub fn no_start(exe: &Path, cwd: &Path, e: &std::io::Error) -> String {
      irm https://claude.ai/install.ps1 | iex\n\n\
      Then run claude there once to sign in. After that, send your message here again; the app finds Claude by itself."
         .to_owned()
-}
-
-/// The sheet of his 3D model, once for all windows. Until it is there, a simple light stands in for him.
-fn load_jarvis(ctx: &egui::Context) {
-    let begun = egui::Id::unique("Jarvis is being loaded");
-    if ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(begun), true)) {
-        return;
-    }
-    let ctx = ctx.clone();
-    std::thread::spawn(move || {
-        // Each view as large as it is on screen: a texture that is much larger glitters as he turns.
-        // The sheet is 8 views wide and 10 high.
-        let side = (10.0 * jarvis::HEIGHT * ctx.pixels_per_point()).ceil() as u32;
-        if let Ok(sheet) = jarvis_sheet(side) {
-            jarvis::wear(&ctx, ctx.load_texture("Jarvis", sheet, egui::TextureOptions::LINEAR));
-            ctx.request_repaint();
-        }
-    });
-}
-
-pub fn jarvis_sheet(side: u32) -> Result<egui::ColorImage, String> {
-    let (size, rgba) = claude_media::pixels(jarvis::SHEET, side)?;
-    let light = rgba.as_chunks::<4>().0.iter().map(|&[r, g, b, _]| egui::Color32::from_rgba_premultiplied(r, g, b, 0));
-    Ok(egui::ColorImage::new(size, light.collect()))
 }

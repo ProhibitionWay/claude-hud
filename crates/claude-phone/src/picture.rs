@@ -1,6 +1,7 @@
 //! Who shows what Claude does, and the colours, for `android/lib/look.dart`.
 
-use claude_looks::{Picture, figure, jarvis, jarvis::Mood, theme};
+use claude_looks::{Sign, figure, jarvis::Mood, theme};
+use egui::Mesh;
 use serde_json::{Map, Value};
 use std::ffi::{CStr, CString, c_char};
 
@@ -10,17 +11,11 @@ fn argb(c: egui::Color32) -> u32 {
     u32::from_be_bytes([a, r, g, b])
 }
 
-/// First how many numbers there are in all. Then what lies behind, drawn with the sheet of `phone_sheet` as light: how many
-/// points and corners, x and y of the points, where each is on the sheet (0 to 1), and the rest as below. Then twice, for what covers and for what only adds light: how many points and
+/// First how many numbers there are in all. Then twice, for what covers and for what only adds light: how many points and
 /// corners, x and y of the points, their colours, and the corners of the triangles, two in one number. Then how many signs,
 /// each with x, y, colour, how many letters, and those.
-fn written(Picture { model, mesh, signs }: &Picture) -> Vec<u32> {
+fn written(mesh: &Mesh, signs: &[Sign]) -> Vec<u32> {
     let mut all = vec![0];
-    all.extend([model.vertices.len() as u32, model.indices.len() as u32]);
-    all.extend(model.vertices.iter().flat_map(|v| [v.pos.x.to_bits(), v.pos.y.to_bits()]));
-    all.extend(model.vertices.iter().flat_map(|v| [v.uv.x.to_bits(), v.uv.y.to_bits()]));
-    all.extend(model.vertices.iter().map(|v| argb(v.color) | 0xFF00_0000));
-    all.extend(model.indices.chunks(2).map(|two| two[0] | two.get(1).unwrap_or(&0) << 16));
     for light in [false, true] {
         let mut place = vec![u32::MAX; mesh.vertices.len()];
         let (mut points, mut colors, mut corners) = (Vec::new(), Vec::new(), Vec::new());
@@ -90,20 +85,10 @@ pub unsafe extern "C" fn phone_figure(
 ) -> *mut u32 {
     let name = unsafe { text(mood) };
     let mood = Mood::ALL.into_iter().find(|m| format!("{m:?}") == name).unwrap_or(Mood::Offline);
-    // "flat" is Jarvis without his model.
+    // "flat" is Jarvis as he was before he was made of light in space.
     theme::set_flat(unsafe { text(look) } == "flat");
-    let picture = figure(theme::Look::read(unsafe { text(look) }), mood, t, size, pixels.max(0.5));
-    Box::into_raw(written(&picture).into_boxed_slice()).cast()
-}
-
-/// The sheet of Jarvis, a JPEG that stays where it is. How long it is goes to `long`.
-///
-/// # Safety
-/// `long` can be written to.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn phone_sheet(long: *mut u32) -> *const u8 {
-    unsafe { *long = jarvis::SHEET.len() as u32 };
-    jarvis::SHEET.as_ptr()
+    let (mesh, signs) = figure(theme::Look::read(unsafe { text(look) }), mood, t, size, pixels.max(0.5));
+    Box::into_raw(written(&mesh, &signs).into_boxed_slice()).cast()
 }
 
 /// # Safety
@@ -126,11 +111,6 @@ mod tests {
             let raw = unsafe { phone_figure(look.as_ptr(), c"Asking".as_ptr(), 1.0, 116.0, 3.0) };
             let all = unsafe { std::slice::from_raw_parts(raw, *raw as usize) };
             let mut at = 1;
-            let (points, corners) = (all[at] as usize, all[at + 1] as usize);
-            assert_eq!(points > 0, look == c"jarvis");
-            at += 2 + 5 * points;
-            assert!((0..corners).all(|i| ((all[at + i / 2] >> (16 * (i % 2))) & 0xFFFF) < points as u32));
-            at += corners.div_ceil(2);
             for _ in 0..2 {
                 let (points, corners) = (all[at] as usize, all[at + 1] as usize);
                 let from = at + 2 + 3 * points;

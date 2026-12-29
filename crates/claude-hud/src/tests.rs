@@ -1442,32 +1442,13 @@ fn each_action_has_its_own_time() {
 }
 
 #[test]
-fn the_model_of_jarvis_is_light_with_black_between_its_views() {
-    // Below the views is the ring, as large as four of them.
-    let sheet = crate::app::jarvis_sheet(1280).unwrap();
-    assert_eq!(sheet.resolution(), [1024, 1280]);
-    assert!(sheet.pixels().iter().all(|c| c.a() == 0), "it only adds light");
-    for n in 0..1024 {
-        for edge in (0..=8).map(|k| (k * 128_usize).min(1023)) {
-            for c in [sheet[(n, edge)], sheet[(edge, n)]] {
-                assert!(c.r().max(c.g()).max(c.b()) < 12, "{c:?} at {n} {edge}");
-            }
-        }
-    }
-    for view in 0..64 {
-        let c = sheet[(view % 8 * 128 + 64, view / 8 * 128 + 64)];
-        assert!(c.r() > 60, "{view}: he is there, {c:?}");
-    }
-}
-
-#[test]
 fn jarvis_moves_differently_in_every_state() {
     moves_differently(jarvis::draw);
 }
 
 #[test]
-fn jarvis_can_be_flat_and_moves_differently_then_too() {
-    moves_differently(claude_looks::flat::draw);
+fn jarvis_in_3d_moves_differently_in_every_state_and_can_be_flat() {
+    moves_differently(claude_looks::hologram::draw);
     let mut w = window(Start { flat_jarvis: true, ..no_claude() });
     assert!(crate::theme::flat());
     w.set_size(egui::vec2(1200.0, 1600.0));
@@ -1517,7 +1498,8 @@ fn moves_differently(draw: fn(Mood, f32, egui::Rect, f32) -> crate::vector::Draw
     }
     let shown: Vec<Mood> = (0..80).filter_map(|s| jarvis::demo(Duration::from_secs(s))).map(|d| d.0).collect();
     assert!(shown.len() == 60 && Mood::ALL.iter().all(|m| shown.iter().filter(|s| *s == m).count() == 4), "the demo");
-    assert_eq!(picture(Mood::Idle, 3.0), picture(Mood::Idle, 8.0), "at rest it is still");
+    let turns = std::ptr::fn_addr_eq(draw, claude_looks::hologram::draw as fn(_, _, _, _) -> _);
+    assert_eq!(picture(Mood::Idle, 3.0) != picture(Mood::Idle, 8.0), turns, "at rest only the rings in 3D go on");
     assert!(jarvis::pause(Mood::Idle, 3.0).unwrap() > Duration::from_secs(5), "and costs nothing");
 }
 
@@ -5982,23 +5964,18 @@ fn the_owner_chooses_whether_claude_goes_on_without_a_window() {
 
 #[test]
 fn the_eye_of_the_start_is_that_of_jarvis() {
-    // The core of the start in its colour (then he himself is there), and in both the ring around it in that of the look.
+    // The same core in both, in its colour, and the ring around it in that of the look.
     let middle = egui::pos2(300.0, 300.0);
     let orb = egui::Rect::from_center_size(middle, egui::Vec2::splat(500.0));
-    let (ring, jarvis) = (intro::ring(1.0, middle, 250.0, 1.0).mesh, jarvis::draw(Mood::Thinking, 1.0, orb, 1.0));
-    assert!(jarvis.model.vertices.iter().all(|v| orb.expand(20.0).contains(v.pos)), "he stays in his place");
-    let of = |mesh: &egui::Mesh, from: f32, to: f32| {
-        let there = |v: &&egui::epaint::Vertex| (from..to).contains(&(v.pos.distance(middle) / 250.0));
-        let bright = |c: &egui::Color32| c.r().max(c.g()).max(c.b()) > 100;
-        mesh.vertices.iter().filter(there).map(|v| v.color).filter(bright).collect::<Vec<_>>()
-    };
-    let like = |all: &[egui::Color32], other: egui::Color32| {
-        !all.is_empty() && all.iter().all(|c| (c.r() > c.b()) == (other.r() > other.b()))
-    };
-    let core: Vec<_> = of(&ring, 0.1, 0.28).into_iter().filter(|c| c.a() > 100).collect();
-    assert!(like(&core, crate::theme::eye()));
-    assert!(like(&of(&ring, 0.9, 1.0), crate::theme::accent()));
-    assert!(like(&of(&jarvis.mesh, 0.82, 0.93), crate::theme::accent()));
+    for mesh in [intro::ring(1.0, middle, 250.0, 1.0).mesh, jarvis::draw(Mood::Thinking, 1.0, orb, 1.0).mesh] {
+        let of = |from: f32, to: f32| {
+            let there = move |v: &&egui::epaint::Vertex| (from..to).contains(&(v.pos.distance(middle) / 250.0));
+            mesh.vertices.iter().filter(there).map(|v| v.color).filter(|c| c.a() > 100).collect::<Vec<_>>()
+        };
+        let like = |c: &egui::Color32, other: egui::Color32| (c.r() > c.b()) == (other.r() > other.b());
+        assert!(!of(0.1, 0.28).is_empty() && of(0.1, 0.28).iter().all(|c| like(c, crate::theme::eye())));
+        assert!(!of(0.9, 1.0).is_empty() && of(0.9, 1.0).iter().all(|c| like(c, crate::theme::accent())));
+    }
 }
 
 #[test]

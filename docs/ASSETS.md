@@ -42,7 +42,10 @@ model of each kind, licenses with a condition, why not a better one, and the siz
 - "Remove all of it..." deletes only what is on that list, and ComfyUI's folder whole. Files of others stay.
 - While it downloads, the app does not restart by itself. Closing the app stops it; "Continue the setup..." goes on.
 - Tests use small files and a small server of their own; in a test the real ones can't be loaded.
-- **Not tried:** the real package of ComfyUI with `tar.exe` (large dictionary). Not on the owner's laptop: metered Wi-Fi.
+- **Tried 2026-12-28** on the owner's desktop (RX 9070 XT, 16 GB; 64 GB; cable), only through the page: 101 GB in 28 minutes, 106 GB on the drive,
+  `tar.exe` unpacks the real package, `--check-assets` 17 times `ok` in 15 s with ComfyUI on the card. Once "could not be put in its place: Access is
+  denied": the rename in `unpack` is tried only once, and at that time a size count (`du`) of ours read in the folder (likely, not proven; Defender was on
+  too). "Continue the setup..." went on without loading the package again.
 - The question always names mobile data, and warns if Windows calls the connection metered (`hardware.rs`, `metered`). Windows often does not know:
   the owner's metered Wi-Fi was "Unrestricted".
 

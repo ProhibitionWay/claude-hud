@@ -3570,6 +3570,20 @@ impl App {
             }
             None => {}
         }
+        if self.start.chat_list {
+            // It stays when the search is closed, so it needs a way out of its own.
+            let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+            ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+                let x = ui
+                    .small_button("✖")
+                    .on_hover_text("Hide the chats. Search (Ctrl+F) shows them again with \"Chat list\"");
+                x.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Hide the chats"));
+                self.start.chat_list = !x.clicked();
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.label(RichText::new("CHATS").small().color(theme::accent()));
+                });
+            });
+        }
         let open = if self.start.chat_list { self.chat_list(ui) } else { None };
         let Some((cwd, id, file)) = open else { return };
         // What is searched for would cover it.

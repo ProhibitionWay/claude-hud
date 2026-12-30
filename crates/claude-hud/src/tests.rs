@@ -8300,6 +8300,19 @@ fn the_chat_list_is_hidden_until_the_search_shows_it() {
     w.get_by_label("Chat list").click();
     w.run_steps(4);
     assert!(!w.state().start.chat_list && w.state().find.is_some());
+    assert!(w.query_by_label("Hide the chats").is_none());
+    // Without the search it can be closed too, in all projects.
+    w.get_by_label("Chat list").click();
+    w.run_steps(4);
+    w.key_press(egui::Key::Escape);
+    w.run_steps(4);
+    assert!(w.state().find.is_none() && w.state().start.chat_list);
+    w.get_by_label("Hide the chats").click();
+    w.run_steps(4);
+    assert!(!w.state().start.chat_list && w.query_by_label("CHATS").is_none());
+    let mut storage = Saved::default();
+    eframe::App::save(w.state_mut(), &mut storage);
+    assert_eq!(storage.0["chat_list"], "false");
 }
 
 #[test]

@@ -2729,7 +2729,7 @@ impl Window {
                      changed is never replaced. Off: a new version is only shown at the top."
                 };
                 switch(ui, &mut self.base.self_update, "Get new versions of the app by itself", text);
-                let text = "Before a new version is installed, a Claude without tools, files or internet reads all that has changed in its \
+                let text = "Before a new version is installed, a Claude (Sonnet) without tools, files or internet reads all that has changed in its \
                             code. If it finds nothing harmful, this PC builds the app from exactly that code, and the exe on GitHub is \
                             not used. It needs git and Rust, some minutes and about 2 GB, and uses tokens for each new version. Claude \
                             can miss something.";

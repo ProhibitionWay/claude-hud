@@ -2,7 +2,7 @@
 //! published source since the version on the phone. Only after its clear yes the phone gets the SHA-256 of the file it may
 //! install. The file itself was built by whoever published it: that it comes from this source is not checked.
 
-use super::{Bad, Review, packages, visible};
+use super::{Bad, MODEL, Review, packages, visible};
 use crate::{release::Version, secure};
 use claude_link::{dotted, parse_version};
 use serde_json::{Value, json};
@@ -13,7 +13,6 @@ use std::{
 
 /// Where the app is published, with its sources (`tools/phone-publish.ps1`).
 pub const REPO: &str = "ProhibitionWay/claude-hud-phone";
-const MODEL: &str = "sonnet";
 
 const RULES: &str = "You check an update of the phone app of Claude HUD before it is installed on your user's phone. The app (Android, Flutter, \
     Rust) shows and steers the Claude Code conversations on the user's PC over an encrypted line. You have no tools, no files and no internet, \

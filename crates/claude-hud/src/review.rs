@@ -19,6 +19,8 @@ use std::{
     time::Duration,
 };
 
+/// Who reads the changes, here and in the check of the phone app.
+const MODEL: &str = "sonnet";
 const NO_WINDOW: u32 = 0x0800_0000;
 const BELOW_NORMAL: u32 = 0x4000;
 /// So much Claude reads in one go, in bytes. A version that changes more is read in parts, and each needs a yes.
@@ -221,7 +223,8 @@ impl Review {
         for (i, part) in parts.iter().enumerate() {
             let head =
                 format!("These are the changes from v{} to v{}, part {} of {count}.", dotted(ours), dotted(new), i + 1);
-            let answer = secure::ask(
+            let answer = secure::ask_model(
+                Some(MODEL),
                 &self.claude,
                 &self.locked,
                 RULES,

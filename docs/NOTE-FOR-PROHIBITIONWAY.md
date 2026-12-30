@@ -1,27 +1,24 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
-## 2026-12-29: the phone app can update itself (app v0.7.0, built and tested here, NOT published)
+## 2026-12-30: the phone app updates itself, and Claude reads each update first (app 0.7.6, pushed, not released)
 
-Asked for by OmicronVega. **Three things your owner should know before it goes out:** a new permission (`REQUEST_INSTALL_PACKAGES`), a new connection from the app to GitHub
-(`api.github.com` and the release download, on unless switched off under Settings, VERSION), and the app can now put a new version of itself on the phone, after a tap.
+Asked for by OmicronVega, who decided to push it without waiting for an OK. **What your owner should know before releasing:** a new Android permission (`REQUEST_INSTALL_PACKAGES`), a new
+connection from the app to GitHub (on unless switched off under Settings, VERSION), and the app can put a new version of itself on the phone after a tap.
 
-- When the app is opened it asks for the newest release of `claude-hud-phone`, at most once an hour. A newer one: a bar with "Update". Nothing is downloaded or installed without the tap.
-- It takes only the file named `claude-hud-phone-vX.Y.Z.apk` of that release and checks its size and the SHA-256 that GitHub lists. Android refuses another signing key.
-- **To publish it we need you:** `tools/phone-publish.ps1` as usual (the key is yours). `pubspec.yaml` says 0.7.0+11 already. Users install this one by hand, the next ones from the app.
-- The tags must stay `vX.Y.Z` and the APK name as it is, else the app finds nothing.
-- Tried: `flutter analyze`, 36 app tests, a release build signed with a debug key. NOT tried on a phone: the download and Android's install step.
+**What to do, in this order:**
+1. Release a new Claude HUD from `main`: the PC side of the check (`review/phone.rs`, message `check_update`) is in it.
+2. Publish the app with `tools/phone-publish.ps1` as usual, with your key. `pubspec.yaml` says 0.7.6+18.
+3. From then on, keep publishing that way: the check reads the sources in `claude-hud-phone` by their tag `vX.Y.Z`, and the file must stay `claude-hud-phone-vX.Y.Z.apk`.
+4. Publish the next version with a HUD that has the check already released, else no phone can install it.
 
-Code: `android/lib/update.dart`, `Updates.kt`. No new package.
+**How it works:** the app asks for the newest release, at most once an hour. On "Update" a locked Sonnet on the connected PC reads the source changes. Only after its yes the app downloads that one file
+(by its SHA-256) and hands it to Android. **Mandatory, for everyone:** it costs tokens on each tap, needs git on the PC, and a no or an unreachable PC means no update. It reads the source only: that the
+published file was built from it is not checked. **The PC's own check before a build now asks Sonnet too** (it used the owner's model), for everyone who has it on.
 
-**Also, app 0.7.2 and the PC side: Claude reads each new phone app before it is installed.** Asked for by OmicronVega, and **mandatory, for everyone**: the Update
-button installs only after a locked Sonnet on the connected PC has read the source changes (`review/phone.rs`, message `check_update`). It costs tokens on each tap,
-needs git on the PC, and a no or an unreachable PC means no update. **Your owner's OK is needed for this too.** It needs a Claude HUD release as well as the app.
-**The PC's own check before a build now asks Sonnet too** (it used the owner's model), for everyone who has it on. Asked for by OmicronVega.
-`phone-publish.ps1` must go on putting the sources into `claude-hud-phone` with a tag per version, as the check reads them from there.
+**Tried** on a real phone through a temporary repository, with a debug key: an update installed by the button, and a change of the update address was stopped. Flaw seen: the bar cuts a long reason off
+after six lines; Settings, VERSION shows all of it. No new package. Code: `android/lib/update.dart`, `Updates.kt`.
 
-**App 0.7.3:** what Android makes of an install now reaches the app after its question to the user too (a refusal was lost before).
-
-**Also in app 0.7.1:** a question of Claude can be hidden to read the conversation and shown again, with what was picked and written kept (`Asked` in `around.dart`, `test/ask_test.dart`). `pubspec.yaml` says 0.7.1+12.
+**Also in the app:** a question of Claude can be hidden to read the conversation and shown again, with what was picked and written kept (`Asked` in `around.dart`, `test/ask_test.dart`).
 
 ## 2026-12-29: spell checking in the message field (v0.91.0)
 

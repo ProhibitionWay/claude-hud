@@ -1,5 +1,12 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-30: pictures once, and a gallery on the phone (app 0.7.8, pushed, not released)
+
+Asked for by OmicronVega. **Publish app 0.7.8.**
+
+- A file's picture is shown once per turn, on the PC and the phone: where Claude sent it, else where it was seen last (`Chat::once`, `chat::shown`). Before, a made asset stood under its step, again when looked at, and again when sent.
+- Phone: "Pictures and sounds" in the side panel, all of the conversation in a grid; a tap shows one large, a swipe the next. New request `assets`, which only names what `more` already gives.
+
 ## 2026-12-30: question boxes (app 0.7.7, pushed, not released)
 
 Asked for by OmicronVega. **Publish app 0.7.7, not the 0.7.6 named below.**

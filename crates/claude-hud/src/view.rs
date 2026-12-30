@@ -2,7 +2,7 @@
 
 use crate::spell::Spelling;
 use crate::{
-    chat::{self, Detail, Item, Outcome, Shell, Tool, looked_at, summary},
+    chat::{self, Detail, Item, Outcome, Shell, Tool, summary},
     rules,
     table::{self, Part},
     theme,
@@ -110,7 +110,7 @@ pub fn assets(items: &[Item]) -> Vec<Asset<'_>> {
                 all.extend(pictures.iter().filter(|p| *p != NOT_LOADED).map(|p| Asset::Data(p, None)));
             }
             Item::Tool(t) => {
-                all.extend(looked_at(t).filter(|p| p.0 != NOT_LOADED).map(|(data, path)| Asset::Data(data, path)));
+                all.extend(chat::shown(t).filter(|p| p.0 != NOT_LOADED).map(|(data, path)| Asset::Data(data, path)));
                 all.extend(chat::sent(t).into_iter().filter_map(|p| match () {
                     () if claude_media::is_picture(&p) => Some(Asset::File(p)),
                     () if claude_media::is_sound(&p) => Some(Asset::Sound(p)),
@@ -488,7 +488,7 @@ impl Cache {
     /// Those that Claude took or looked at in these steps.
     pub fn pictures_of(&mut self, ui: &mut Ui, items: &[Item]) {
         let tools = items.iter().filter_map(|i| if let Item::Tool(t) = i { Some(t) } else { None });
-        self.pictures(ui, tools.flat_map(looked_at));
+        self.pictures(ui, tools.flat_map(chat::shown));
     }
 
     /// Shows the one at `at` over the whole window; the arrow keys go through all that came with it. Each has the small
@@ -934,7 +934,7 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
             gist(ui, t);
         }
         sent(ui, cache, t);
-        cache.pictures(ui, looked_at(t));
+        cache.pictures(ui, chat::shown(t));
     });
 }
 

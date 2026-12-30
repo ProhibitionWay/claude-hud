@@ -67,6 +67,8 @@ pub struct Tool {
     pub result: Option<ToolResult>,
     /// Tool calls of the subagent this call started.
     pub inner: Vec<String>,
+    /// Files whose picture another step of the same turn shows, so this one does not: each file once.
+    pub again: Vec<PathBuf>,
 }
 
 /// A command or agent that runs in the background.
@@ -955,7 +957,14 @@ impl Chat {
                 }
             }
             Block::ToolUse { id, name, input } => {
-                self.items.push(Item::Tool(Tool { id, name, input, result: None, inner: Vec::new() }));
+                self.items.push(Item::Tool(Tool {
+                    id,
+                    name,
+                    input,
+                    result: None,
+                    inner: Vec::new(),
+                    again: Vec::new(),
+                }));
             }
             Block::Other(v) => self.note(format!("[{}]", v["type"].as_str().unwrap_or("?")), false),
             Block::ToolResult(r) => self.result(r),
@@ -1033,6 +1042,23 @@ impl Chat {
         if let Some(t) = self.tool(&r.tool_use_id) {
             t.result = Some(r);
         }
+        self.once();
+    }
+
+    /// Since the last message of the owner: a file that was sent is shown where it was sent, else where it was seen last.
+    fn once(&mut self) {
+        let from = self.items.iter().rposition(|i| matches!(i, Item::User { .. })).unwrap_or(0);
+        let turn = &mut self.items[from..];
+        let tools = turn.iter().filter_map(|i| if let Item::Tool(t) = i { Some(t) } else { None });
+        let mut there: Vec<PathBuf> = tools.flat_map(sent).collect();
+        for item in turn.iter_mut().rev() {
+            let Item::Tool(t) = item else { continue };
+            let seen: Vec<PathBuf> = looked_at(t).filter_map(|p| p.1).filter(|p| claude_media::is_picture(p)).collect();
+            // An asset is made under a path inside the project, and seen under the whole one.
+            let same = |a: &PathBuf, b: &PathBuf| a.ends_with(b) || b.ends_with(a);
+            t.again = seen.iter().filter(|p| there.iter().any(|q| same(p, q))).cloned().collect();
+            there.extend(seen);
+        }
     }
 
     /// After a stop there is no finished block: keep what was written so far.
@@ -1108,7 +1134,9 @@ pub fn image(block: &Value) -> Option<&str> {
 pub fn looked_at(t: &Tool) -> impl Iterator<Item = (&str, Option<PathBuf>)> {
     let content = t.result.as_ref().map_or(&Value::Null, |r| &r.content);
     let asked = ["file_path", "path"].iter().find_map(|k| t.input[*k].as_str()).map(PathBuf::from);
-    let asked = asked.filter(|p| p.is_absolute());
+    // What makes an asset is told where to put it.
+    let made = t.input["file"].as_str().filter(|_| t.name.starts_with("mcp__") && t.name.contains("__make_"));
+    let asked = asked.filter(|p| p.is_absolute()).or_else(|| made.map(PathBuf::from));
     // Claude writes it behind the picture where the tool itself had none.
     let blocks = content.as_array().map(Vec::as_slice).unwrap_or_default();
     let written = |n: usize| {
@@ -1121,6 +1149,11 @@ pub fn looked_at(t: &Tool) -> impl Iterator<Item = (&str, Option<PathBuf>)> {
 fn between<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
     let rest = text.split_once(&format!("<{tag}>"))?.1;
     Some(rest.split_once(&format!("</{tag}>"))?.0)
+}
+
+/// [`looked_at`] without those that are shown elsewhere.
+pub fn shown(t: &Tool) -> impl Iterator<Item = (&str, Option<PathBuf>)> {
+    looked_at(t).filter(|(_, path)| !path.as_ref().is_some_and(|p| t.again.contains(p)))
 }
 
 /// The tool with which Claude puts files in front of the owner.

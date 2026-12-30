@@ -316,8 +316,7 @@ impl App {
                     v["caption"] = t.input["caption"].clone();
                 } else if let Some(r) = &t.result {
                     v["result"] = short(&r.text).into();
-                    let blocks = r.content.as_array().into_iter().flatten();
-                    v["pictures"] = blocks.filter(|b| b["type"] == "image").count().into();
+                    v["pictures"] = chat::shown(t).count().into();
                 }
                 if long {
                     v["long"] = true.into();
@@ -325,6 +324,34 @@ impl App {
                 v
             }
         }
+    }
+
+    /// All pictures and sounds of the conversation, the oldest first, each as `more` takes it.
+    fn phone_assets(&self) -> Vec<Value> {
+        const MOST: usize = 300;
+        let mut all = Vec::new();
+        let picture = |item: usize, nth: usize| json!({"item": item, "what": "picture", "nth": nth});
+        for (i, item) in self.chat.items.iter().enumerate() {
+            match item {
+                Item::User { pictures, .. } => {
+                    let here = pictures.iter().enumerate().filter(|p| p.1 != claude_link::keep::NOT_LOADED);
+                    all.extend(here.map(|(n, _)| picture(i, n)));
+                }
+                Item::Tool(t) => {
+                    let here = chat::shown(t).enumerate().filter(|p| p.1.0 != claude_link::keep::NOT_LOADED);
+                    all.extend(here.map(|(n, _)| picture(i, n)));
+                    for (n, file) in chat::sent(t).iter().enumerate() {
+                        let sound = claude_media::is_sound(file);
+                        if sound || is_picture(file) {
+                            let name = file.file_name().unwrap_or_default().to_string_lossy();
+                            all.push(json!({"item": i, "what": "file", "nth": n, "name": name, "sound": sound}));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        all.split_off(all.len().saturating_sub(MOST))
     }
 
     /// Something of an item that did not go along: `picture` or `file` with its place, or `whole`. With `small` a
@@ -338,11 +365,7 @@ impl App {
         let small = v["small"] == true;
         match (v["what"].as_str(), item) {
             (Some("picture"), Item::User { pictures, .. }) => picture_of(pictures.get(nth).ok_or(GONE)?, small),
-            (Some("picture"), Item::Tool(t)) => {
-                let blocks = t.result.iter().flat_map(|r| r.content.as_array().into_iter().flatten());
-                let data = blocks.filter(|b| b["type"] == "image").nth(nth);
-                picture_of(data.and_then(|b| b["source"]["data"].as_str()).ok_or(GONE)?, small)
-            }
+            (Some("picture"), Item::Tool(t)) => picture_of(chat::shown(t).nth(nth).ok_or(GONE)?.0, small),
             // Only what Claude has sent to the owner, never a path the phone names.
             (Some("file"), Item::Tool(t)) => {
                 // The thumbnail of a larger one can still go.
@@ -375,6 +398,9 @@ impl App {
         let text = |k: &str| v[k].as_str().unwrap_or_default().to_owned();
         let number = |k: &str| v[k].as_u64();
         const BUSY: &str = "The conversation is being opened. Try again in a moment";
+        if what == "assets" {
+            return Ok(self.phone_assets().into());
+        }
         let in_tab = !matches!(self.tab, Tab::Closed);
         if in_tab && !["see", "more"].contains(&what) {
             return Err("This project is in Claude's terminal on the PC. Close that there first".into());

@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'items.dart';
 import 'look.dart';
 import 'pages.dart';
 import 'parts.dart';
@@ -64,6 +65,8 @@ class Side extends StatelessWidget {
               const SizedBox(width: 6),
               Expanded(child: Press('Commands', here ? commands : null, about: 'Every command of Claude, by a tap')),
             ]),
+            const SizedBox(height: 6),
+            Press('Pictures and sounds', here ? () => _go(context, Gallery(pc)) : null, about: 'All that this conversation has'),
             // A PC before v0.89.0 has no such page.
             if (t['settings'] == true) ...[
               const SizedBox(height: 6),

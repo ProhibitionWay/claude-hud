@@ -9081,6 +9081,9 @@ fn a_right_click_on_a_picture_opens_its_folder() {
         ] {
             let call = json!([{"type":"tool_use","id":id,"name":"Shot","input":input}]);
             let result = json!([{"type":"tool_result","tool_use_id":id,"content":content}]);
+            // Its own turn each: within one, a file is shown once.
+            let next = json!("And again.");
+            w.state_mut().event(Event::parse(&saved(&format!("u{id}"), None, "user", next)));
             w.state_mut().event(Event::parse(&saved(&format!("a{id}"), None, "assistant", call)));
             w.state_mut().event(Event::parse(&saved(&format!("r{id}"), None, "user", result)));
             w.run_steps(12);
@@ -11825,4 +11828,44 @@ fn a_message_with_a_misspelled_word_waits_for_a_second_enter() {
     press(&mut w, egui::Key::Enter);
     assert!(w.state().chat.asks.is_empty(), "and sent by the second Enter");
     WRONG.set(Vec::new());
+}
+
+#[test]
+fn a_made_picture_is_shown_once_where_it_was_sent() {
+    let mut chat = Chat::default();
+    let dir = if cfg!(windows) { "C:\\p" } else { "/p" };
+    let full = format!("{dir}{}art{}cat.png", std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR);
+    let picture = json!({"type":"image","source":{"type":"base64","data":"QUJD"}});
+    let call = |chat: &mut Chat, id: &str, name: &str, input: serde_json::Value, result: serde_json::Value| {
+        let used = json!([{"type":"tool_use","id":id,"name":name,"input":input}]);
+        happens(chat, &json!({"type":"assistant","message":{"role":"assistant","content":used}}));
+        let told = json!([{"type":"tool_result","tool_use_id":id,"content":result}]);
+        happens(chat, &json!({"type":"user","message":{"role":"user","content":told}}));
+    };
+    let seen = |chat: &Chat| {
+        let tools = chat.items.iter().filter_map(|i| if let Item::Tool(t) = i { Some(t) } else { None });
+        tools.map(|t| crate::chat::shown(t).count()).collect::<Vec<_>>()
+    };
+    let make = json!({"file":"art/cat.png"});
+    call(&mut chat, "a", "mcp__hud__make_picture", make, json!([picture]));
+    assert_eq!(seen(&chat), [1]);
+    call(&mut chat, "b", "mcp__hud__look", json!({"path":full}), json!([picture]));
+    assert_eq!(seen(&chat), [0, 1], "looked at: shown where it was seen last");
+    call(&mut chat, "c", "SendUserFile", json!({"files":[full]}), json!("sent"));
+    assert_eq!(seen(&chat), [0, 0, 0], "sent: shown there alone");
+    call(
+        &mut chat,
+        "d",
+        "Read",
+        json!({"file_path":format!("{dir}{}notes.pdf", std::path::MAIN_SEPARATOR)}),
+        json!([picture]),
+    );
+    call(
+        &mut chat,
+        "e",
+        "Read",
+        json!({"file_path":format!("{dir}{}notes.pdf", std::path::MAIN_SEPARATOR)}),
+        json!([picture]),
+    );
+    assert_eq!(seen(&chat), [0, 0, 0, 1, 1], "pages of one file are not the same picture");
 }

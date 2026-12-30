@@ -436,8 +436,8 @@ class Settings extends StatelessWidget {
             Press('Off', () => pc.updates.lookWith(false), on: !pc.updates.on.value, small: true),
           ]),
           const SizedBox(height: 6),
-          Text('When you open the app, it asks GitHub whether a newer one is out. Nothing is installed without your tap.',
-              style: s.small),
+          Text('When you open the app, it asks GitHub whether a newer one is out. Nothing is installed without your tap, and only '
+              'after Claude on the PC has read what changed.', style: s.small),
           const SizedBox(height: 8),
           Wrap(spacing: 6, runSpacing: 6, children: [
             Press('Look now', () => pc.updates.look(asked: true), small: true),

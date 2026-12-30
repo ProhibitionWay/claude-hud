@@ -122,7 +122,7 @@ class Pc {
   final stay = ValueNotifier<bool?>(null);
 
   /// Newer versions of this app.
-  late final updates = Updates(store);
+  late final updates = Updates(store, check: _checked);
 
   /// Asks Android for what that needs, and switches it on. False: Android does not allow it.
   Future<bool> Function()? askToStay;
@@ -442,7 +442,7 @@ class Pc {
   }
 
   /// `n` and `do` are its own: nothing in `more` may take their place, else the answer finds nobody.
-  Future<dynamic> _say(String what, Json more) {
+  Future<dynamic> _say(String what, Json more, [Duration patience = const Duration(seconds: 90)]) {
     final n = ++_n;
     final done = Completer<dynamic>.sync();
     _asked[n] = done;
@@ -450,10 +450,21 @@ class Pc {
       _asked.remove(n);
       return Future.error(const Refused("The PC can't be reached"));
     }
-    return done.future.timeout(const Duration(seconds: 90), onTimeout: () {
+    return done.future.timeout(patience, onTimeout: () {
       _asked.remove(n);
       throw const Refused('The PC gives no answer');
     });
+  }
+
+  /// Claude on the PC reads a new version of this app before it is installed.
+  Future<Checked> _checked(String from, String to) async {
+    if (reach.value != Reach.there) await _back();
+    try {
+      final v = await _say('check_update', {'from': from, 'to': to}, const Duration(minutes: 16)) as Map;
+      return Checked(v['sha256'] as String, v['said'] as String);
+    } on Refused catch (e) {
+      throw e.why;
+    }
   }
 
   /// Asks for something in the tab on screen. Throws `Refused`.

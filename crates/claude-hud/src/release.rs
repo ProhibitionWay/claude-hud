@@ -259,6 +259,15 @@ impl News {
         })
     }
 
+    /// What reads a new version of the phone app, in a room of its own.
+    pub fn phone_review(&self, claude: &Path) -> Option<review::Review> {
+        let mut review = self.review(claude, false)?;
+        review.room = review.room.join("phone");
+        review.url = format!("https://github.com/{}.git", review::phone::REPO);
+        review.source = None;
+        Some(review)
+    }
+
     /// The owner has switched `build`.
     pub fn choose_build(&mut self) {
         if let Some(file) = &self.kept
@@ -334,7 +343,7 @@ fn windows(name: &str) -> String {
     format!("{root}\\System32\\{name}")
 }
 
-fn curl(args: &[&str]) -> Result<String, String> {
+pub(crate) fn curl(args: &[&str]) -> Result<String, String> {
     let always = ["--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--connect-timeout", "20"];
     run(&std::env::temp_dir(), &windows("curl.exe"), &[&always, args].concat())
 }

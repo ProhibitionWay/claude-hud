@@ -479,5 +479,6 @@ fn write_out(code: &Path, blobs: &BTreeMap<String, Vec<u8>>) -> Result<(), Strin
     Ok(())
 }
 
+pub mod phone;
 #[cfg(test)]
 mod tests;

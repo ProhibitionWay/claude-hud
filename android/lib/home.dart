@@ -157,7 +157,8 @@ class Newer extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Row(children: [
           Expanded(
-            child: Text(updates.says.value ?? 'Version ${newer.version} of this app is out', style: s.body.copyWith(fontSize: 14)),
+            child: Text(updates.says.value ?? 'Version ${newer.version} of this app is out',
+                style: s.body.copyWith(fontSize: 14), maxLines: 6, overflow: TextOverflow.ellipsis),
           ),
           const SizedBox(width: 8),
           Press('Update', updates.busy.value ? null : updates.install, small: true),

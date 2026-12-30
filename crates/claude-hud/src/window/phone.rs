@@ -177,6 +177,14 @@ impl Window {
             None
         };
         match what {
+            // The phone installs a new version of its app only after this.
+            "check_update" => {
+                let Some(review) = self.releases.phone_review(&self.base.exe) else {
+                    return Some(Err("This PC has no folder to check it in".into()));
+                };
+                let (from, to) = (text("from"), text("to"));
+                later(Box::new(move || review.phone(&from, &to)))
+            }
             "see" => {
                 if let Some(key) = key
                     && let Err(e) = self.phone_app(key)

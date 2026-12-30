@@ -124,9 +124,22 @@ class RealOutside implements Outside {
   }
 }
 
+/// What Claude on the PC says of a version it has read: the one file that may be installed.
+class Checked {
+  const Checked(this.sha256, this.said);
+  final String sha256, said;
+}
+
+/// Asks the PC to read what has changed from one version to another. Throws what is in the way.
+typedef Check = Future<Checked> Function(String from, String to);
+
 class Updates {
-  Updates(this.store, {Outside? outside, this.version = thisVersion}) : outside = outside ?? RealOutside();
+  Updates(this.store, {Outside? outside, this.version = thisVersion, this.check})
+      : outside = outside ?? RealOutside();
   final Store store;
+
+  /// Without it nothing is installed.
+  Check? check;
   final Outside outside;
   final String version;
 
@@ -187,10 +200,24 @@ class Updates {
     if (what == null || busy.value) return;
     busy.value = true;
     try {
+      says.value = 'Claude on the PC is reading what changed. This can take some minutes…';
+      final Checked checked;
+      try {
+        final ask = check;
+        if (ask == null) throw 'No PC can check it';
+        checked = await ask(version, what.version);
+      } catch (why) {
+        says.value = 'Not installed. $why';
+        return;
+      }
+      if (checked.sha256 != what.sha256) {
+        says.value = 'Not installed. Claude on the PC saw another file than the one offered here';
+        return;
+      }
       says.value = 'Downloading…';
       final file = await outside.load(what, (n) => says.value = 'Downloading… ${n * 100 ~/ what.size}%');
-      says.value = 'Checking…';
-      says.value = await outside.install(file, what.sha256);
+      says.value = 'Checking the file…';
+      says.value = await outside.install(file, checked.sha256) ?? 'Claude read it: ${checked.said}';
     } catch (e) {
       says.value = 'The download did not work. Try again';
     } finally {

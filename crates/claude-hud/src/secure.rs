@@ -249,9 +249,22 @@ pub fn ask(
     stop: &AtomicBool,
     patience: Duration,
 ) -> Result<String, String> {
+    ask_model(None, exe, room, rules, text, stop, patience)
+}
+
+/// [`ask`], by the model of this name. `None`: the one the owner has.
+pub fn ask_model(
+    model: Option<&str>,
+    exe: &Path,
+    room: &Path,
+    rules: &str,
+    text: &str,
+    stop: &AtomicBool,
+    patience: Duration,
+) -> Result<String, String> {
     std::fs::create_dir_all(room).map_err(|e| e.to_string())?;
-    let (session, events) =
-        Session::start(&options(exe, room, rules)).map_err(|e| format!("Claude did not start: {e}"))?;
+    let options = Options { model: model.map(str::to_owned), ..options(exe, room, rules) };
+    let (session, events) = Session::start(&options).map_err(|e| format!("Claude did not start: {e}"))?;
     session.say(text);
     let (end, mut sure) = (Instant::now() + patience, false);
     loop {

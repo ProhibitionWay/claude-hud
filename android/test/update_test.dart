@@ -109,7 +109,12 @@ void main() {
 
   testWidgets('a tap on Update downloads and hands the file to Android with its hash', (t) async {
     final out = Faked(release('v0.8.0'))..inTheWay = 'Not installed';
-    final u = Updates(MemoryStore(), outside: out, version: '0.7.0');
+    var says = sum;
+    final asked = <(String, String)>[];
+    final u = Updates(MemoryStore(), outside: out, version: '0.7.0', check: (from, to) async {
+      asked.add((from, to));
+      return Checked(says, 'A button is new.');
+    });
     await t.pumpWidget(Dress(skin: Skin(Look.jarvis), child: MaterialApp(home: Scaffold(body: Newer(u)))));
     expect(find.text('Update'), findsNothing);
     await u.look();
@@ -118,12 +123,29 @@ void main() {
     await t.tap(find.text('Update'));
     await t.pumpAndSettle();
     expect(out.installed, [('update.apk', sum)]);
+    expect(asked, [('0.7.0', '0.8.0')]);
     expect(find.text('Not installed'), findsOneWidget);
 
     out.breaks = true;
     await t.tap(find.text('Update'));
     await t.pumpAndSettle();
     expect(find.text('The download did not work. Try again'), findsOneWidget);
+    expect(out.installed.length, 1);
+
+    // Claude has read another file, says no, or nobody can ask: nothing is downloaded or installed.
+    out.breaks = false;
+    says = sum.replaceFirst('0', 'f');
+    await t.tap(find.text('Update'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('saw another file'), findsOneWidget);
+    u.check = (_, _) async => throw 'Claude stopped it: it sends your files away.';
+    await t.tap(find.text('Update'));
+    await t.pumpAndSettle();
+    expect(find.text('Not installed. Claude stopped it: it sends your files away.'), findsOneWidget);
+    u.check = null;
+    await t.tap(find.text('Update'));
+    await t.pumpAndSettle();
+    expect(find.text('Not installed. No PC can check it'), findsOneWidget);
     expect(out.installed.length, 1);
   });
 }

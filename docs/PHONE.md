@@ -55,8 +55,13 @@ path, terminal screens, forms of MCP servers. The PC refuses it, whatever the ap
 
 ## Updates
 `update.dart`, `Updates.kt`. When the app is opened it asks GitHub for the newest release of `claude-hud-phone`, at most once an hour, and shows a bar if it is newer than
-`VERSION` of the build. On the tap it downloads that APK, checks size and SHA-256 as GitHub lists them, and hands it to Android, which asks the owner and refuses another
+`VERSION` of the build. On the tap the PC checks it first (below). Only then it downloads that APK, checks size and SHA-256 as GitHub lists them, and hands it to Android, which asks the owner and refuses another
 signing key. The first time the owner also has to allow the app to install apps. Switched off under Settings, VERSION. A build without a version never looks.
+
+**The check (owner OmicronVega, 2026-12-30: the same as before a new Claude HUD).** No new version is installed before a locked Claude (Sonnet, no tools) on the
+connected PC has read everything that changed in the published sources since the version on the phone (`review/phone.rs`, `check_update`). It gives back the
+SHA-256 of the one file that may be installed. A no, or a PC that can't be reached or has no git, means no update. It reads the source only: that the published
+APK was built from it is not checked. And it is the app's own rule: a file installed by hand goes past it. Needs Claude HUD with `check_update` on the PC.
 
 ## Build
 `pwsh -File tools/phone.ps1 -Apk` (`-All` also for the emulator). Needs Rust with the target `aarch64-linux-android`, Flutter, the Android SDK and its NDK 28.2.13676358.

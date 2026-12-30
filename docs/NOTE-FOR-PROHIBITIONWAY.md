@@ -13,6 +13,11 @@ Asked for by OmicronVega. **Three things your owner should know before it goes o
 
 Code: `android/lib/update.dart`, `Updates.kt`. No new package.
 
+**Also, app 0.7.2 and the PC side: Claude reads each new phone app before it is installed.** Asked for by OmicronVega, and **mandatory, for everyone**: the Update
+button installs only after a locked Sonnet on the connected PC has read the source changes (`review/phone.rs`, message `check_update`). It costs tokens on each tap,
+needs git on the PC, and a no or an unreachable PC means no update. **Your owner's OK is needed for this too.** It needs a Claude HUD release as well as the app.
+`phone-publish.ps1` must go on putting the sources into `claude-hud-phone` with a tag per version, as the check reads them from there.
+
 **Also in app 0.7.1:** a question of Claude can be hidden to read the conversation and shown again, with what was picked and written kept (`Asked` in `around.dart`, `test/ask_test.dart`). `pubspec.yaml` says 0.7.1+12.
 
 ## 2026-12-29: spell checking in the message field (v0.91.0)

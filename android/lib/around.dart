@@ -196,6 +196,14 @@ class _AskedState extends State<Asked> {
   late final _other = [for (final _ in _questions) TextEditingController()];
   bool _sends = false;
 
+  /// Out of the way, so that the conversation can be read. What was picked and written stays.
+  bool _hidden = false;
+
+  void _hide(bool yes) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => _hidden = yes);
+  }
+
   @override
   void dispose() {
     _reason.dispose();
@@ -224,6 +232,16 @@ class _AskedState extends State<Asked> {
     final s = context.skin, ask = widget.ask;
     final title = s.head.copyWith(color: s.warn, fontSize: s.size + 1.5);
     final about = ask['about'] as String?;
+    if (_hidden) {
+      return Box(
+        line: s.warn,
+        child: Row(children: [
+          Expanded(child: Text('Claude waits for your answer', style: s.body.copyWith(color: s.warn))),
+          const SizedBox(width: 8),
+          Press('Show', () => _hide(false), small: true),
+        ]),
+      );
+    }
     final inside = switch (ask['kind']) {
       'questions' => _asks(s, title),
       'form' => [
@@ -249,6 +267,10 @@ class _AskedState extends State<Asked> {
     return Box(
       line: s.warn,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: Press('Hide', () => _hide(true), small: true, about: 'Hide the question to read the conversation'),
+        ),
         ...inside,
         if (widget.more > 0)
           Padding(

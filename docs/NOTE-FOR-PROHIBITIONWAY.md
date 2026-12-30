@@ -13,6 +13,8 @@ Asked for by OmicronVega. **Three things your owner should know before it goes o
 
 Code: `android/lib/update.dart`, `Updates.kt`. No new package.
 
+**Also in app 0.7.1:** a question of Claude can be hidden to read the conversation and shown again, with what was picked and written kept (`Asked` in `around.dart`, `test/ask_test.dart`). `pubspec.yaml` says 0.7.1+12.
+
 ## 2026-12-29: spell checking in the message field (v0.91.0)
 
 Asked for by OmicronVega. **This is on for everyone.** Misspelled words get a red line, a right click offers other spellings, and **Enter holds such a message back once**: the suggestions stand over the

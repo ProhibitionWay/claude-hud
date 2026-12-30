@@ -16,6 +16,7 @@ import 'pages.dart';
 import 'parts.dart';
 import 'pc.dart';
 import 'side.dart';
+import 'update.dart';
 
 class Home extends StatefulWidget {
   const Home(this.pc, {super.key});
@@ -81,6 +82,7 @@ class _HomeState extends State<Home> {
                 child: Column(children: [
                   Tabs(pc, menu: wide ? null : () => _page.currentState?.openDrawer()),
                   Unreached(pc),
+                  Newer(pc.updates),
                   Expanded(
                     child: Center(
                       child: ConstrainedBox(
@@ -133,6 +135,32 @@ class Unreached extends StatelessWidget {
             ),
           ),
           if (!calls) Press('Try again', pc.call, small: true),
+        ]),
+      );
+    },
+  );
+}
+
+/// A newer version of this app is there.
+class Newer extends StatelessWidget {
+  const Newer(this.updates, {super.key});
+  final Updates updates;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([updates.found, updates.says, updates.busy]),
+    builder: (context, _) {
+      final s = context.skin, newer = updates.found.value;
+      if (newer == null) return const SizedBox();
+      return Container(
+        color: s.card,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(children: [
+          Expanded(
+            child: Text(updates.says.value ?? 'Version ${newer.version} of this app is out', style: s.body.copyWith(fontSize: 14)),
+          ),
+          const SizedBox(width: 8),
+          Press('Update', updates.busy.value ? null : updates.install, small: true),
         ]),
       );
     },

@@ -53,6 +53,11 @@ skills; the app asks again each second. Left out on purpose: admin rights, permi
 Switch on admin rights, change permission rules or MCP servers. Commands behind `!`, "Always allow", a permission mode that asks less than the present one, open a folder that is not in the list of projects, read a file by its
 path, terminal screens, forms of MCP servers. The PC refuses it, whatever the app says; it writes a list of what each phone has done (`phones.log`).
 
+## Updates
+`update.dart`, `Updates.kt`. When the app is opened it asks GitHub for the newest release of `claude-hud-phone`, at most once an hour, and shows a bar if it is newer than
+`VERSION` of the build. On the tap it downloads that APK, checks size and SHA-256 as GitHub lists them, and hands it to Android, which asks the owner and refuses another
+signing key. The first time the owner also has to allow the app to install apps. Switched off under Settings, VERSION. A build without a version never looks.
+
 ## Build
 `pwsh -File tools/phone.ps1 -Apk` (`-All` also for the emulator). Needs Rust with the target `aarch64-linux-android`, Flutter, the Android SDK and its NDK 28.2.13676358.
 Tests: `cargo test -p claude-line -p claude-looks -p claude-phone`; then `cargo build -p claude-phone` and `flutter test` in `android/`.

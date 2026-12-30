@@ -1,5 +1,18 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-29: the phone app can update itself (app v0.7.0, built and tested here, NOT published)
+
+Asked for by OmicronVega. **Three things your owner should know before it goes out:** a new permission (`REQUEST_INSTALL_PACKAGES`), a new connection from the app to GitHub
+(`api.github.com` and the release download, on unless switched off under Settings, VERSION), and the app can now put a new version of itself on the phone, after a tap.
+
+- When the app is opened it asks for the newest release of `claude-hud-phone`, at most once an hour. A newer one: a bar with "Update". Nothing is downloaded or installed without the tap.
+- It takes only the file named `claude-hud-phone-vX.Y.Z.apk` of that release and checks its size and the SHA-256 that GitHub lists. Android refuses another signing key.
+- **To publish it we need you:** `tools/phone-publish.ps1` as usual (the key is yours). `pubspec.yaml` says 0.7.0+11 already. Users install this one by hand, the next ones from the app.
+- The tags must stay `vX.Y.Z` and the APK name as it is, else the app finds nothing.
+- Tried: `flutter analyze`, 36 app tests, a release build signed with a debug key. NOT tried on a phone: the download and Android's install step.
+
+Code: `android/lib/update.dart`, `Updates.kt`. No new package.
+
 ## 2026-12-29: spell checking in the message field (v0.91.0)
 
 Asked for by OmicronVega. **This is on for everyone.** Misspelled words get a red line, a right click offers other spellings, and **Enter holds such a message back once**: the suggestions stand over the

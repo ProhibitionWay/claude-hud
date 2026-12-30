@@ -1,0 +1,129 @@
+import 'package:claude_hud_phone/home.dart';
+import 'package:claude_hud_phone/look.dart';
+import 'package:claude_hud_phone/store.dart';
+import 'package:claude_hud_phone/update.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+const sum = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+
+Map<String, Object?> release(String tag, {String? url, String digest = 'sha256:$sum', int size = 1000}) => {
+  'tag_name': tag,
+  'assets': [
+    {
+      'name': 'claude-hud-phone-$tag.apk',
+      'browser_download_url':
+          url ?? 'https://github.com/ProhibitionWay/claude-hud-phone/releases/download/$tag/claude-hud-phone-$tag.apk',
+      'size': size,
+      'digest': digest,
+    },
+  ],
+};
+
+class Faked implements Outside {
+  Faked(this.answer);
+  Object? answer;
+  int asked = 0;
+  final installed = <(String, String)>[];
+  String? inTheWay;
+  bool breaks = false;
+
+  @override
+  Future<Object?> newest() async {
+    asked++;
+    if (breaks) throw Exception('no line');
+    return answer;
+  }
+
+  @override
+  Future<String> load(Release what, void Function(int) got) async {
+    if (breaks) throw Exception('no line');
+    got(what.size);
+    return 'update.apk';
+  }
+
+  @override
+  Future<String?> install(String file, String sha256) async {
+    installed.add((file, sha256));
+    return inTheWay;
+  }
+}
+
+void main() {
+  test('only an app of the project, with its size and its hash, counts as a release', () {
+    final r = Release.read(release('v1.2.3'))!;
+    expect((r.version, r.size, r.sha256), ('1.2.3', 1000, sum));
+    for (final bad in [
+      null,
+      'text',
+      release('1.2.3'),
+      release('v1.2'),
+      release('v1.2.3', url: 'https://example.com/claude-hud-phone-v1.2.3.apk'),
+      release('v1.2.3', url: 'https://github.com/ProhibitionWay/claude-hud-phone/releases/download/../../x/y.apk'),
+      release('v1.2.3', digest: 'md5:abc'),
+      release('v1.2.3', size: 0),
+      release('v1.2.3', size: 900000000),
+      {'tag_name': 'v1.2.3', 'assets': []},
+    ]) {
+      expect(Release.read(bad), isNull, reason: '$bad');
+    }
+    expect(Release.newer('0.10.0', '0.9.9'), isTrue);
+    expect(Release.newer('0.7.0', '0.7.0'), isFalse);
+    expect(Release.newer('0.6.9', '0.7.0'), isFalse);
+    expect(Release.newer('9.0.0', 'test'), isFalse);
+  });
+
+  test('it looks once an hour by itself, not while switched off, and never in a build for tries', () async {
+    final store = MemoryStore(), out = Faked(release('v0.8.0'));
+    final u = Updates(store, outside: out, version: '0.7.0');
+    await u.look();
+    await u.look();
+    expect((out.asked, u.found.value?.version), (1, '0.8.0'));
+
+    u.lookWith(false);
+    expect(u.found.value, isNull);
+    final again = Updates(store, outside: out, version: '0.7.0');
+    await again.look();
+    expect((out.asked, again.on.value), (1, false));
+    await again.look(asked: true);
+    expect((out.asked, again.found.value?.version), (2, '0.8.0'));
+
+    final tries = Updates(MemoryStore(), outside: out, version: 'test');
+    await tries.look(asked: true);
+    expect(out.asked, 2);
+  });
+
+  test('what goes wrong is said, and by itself it says nothing', () async {
+    final out = Faked(release('v0.7.0'));
+    final u = Updates(MemoryStore(), outside: out, version: '0.7.0');
+    await u.look(asked: true);
+    expect((u.found.value, u.says.value), (null, 'This is the newest'));
+    out.breaks = true;
+    await u.look(asked: true);
+    expect(u.says.value, "GitHub can't be reached");
+
+    final quiet = Updates(MemoryStore(), outside: out, version: '0.7.0');
+    await quiet.look();
+    expect(quiet.says.value, isNull);
+  });
+
+  testWidgets('a tap on Update downloads and hands the file to Android with its hash', (t) async {
+    final out = Faked(release('v0.8.0'))..inTheWay = 'Not installed';
+    final u = Updates(MemoryStore(), outside: out, version: '0.7.0');
+    await t.pumpWidget(Dress(skin: Skin(Look.jarvis), child: MaterialApp(home: Scaffold(body: Newer(u)))));
+    expect(find.text('Update'), findsNothing);
+    await u.look();
+    await t.pump();
+    expect(find.text('Version 0.8.0 of this app is out'), findsOneWidget);
+    await t.tap(find.text('Update'));
+    await t.pumpAndSettle();
+    expect(out.installed, [('update.apk', sum)]);
+    expect(find.text('Not installed'), findsOneWidget);
+
+    out.breaks = true;
+    await t.tap(find.text('Update'));
+    await t.pumpAndSettle();
+    expect(find.text('The download did not work. Try again'), findsOneWidget);
+    expect(out.installed.length, 1);
+  });
+}

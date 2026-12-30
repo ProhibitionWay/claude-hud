@@ -356,7 +356,7 @@ class Settings extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([pc.look, pc.lock, pc.stay, pc.reach, pc.hub, pc.pcs, flatJarvis]),
+    listenable: Listenable.merge([pc.look, pc.lock, pc.stay, pc.reach, pc.hub, pc.pcs, flatJarvis, pc.updates.on, pc.updates.found, pc.updates.says, pc.updates.busy]),
     builder: (context, _) {
       final s = context.skin;
       final there = pc.reach.value == Reach.there;
@@ -429,7 +429,22 @@ class Settings extends StatelessWidget {
               'Swiping the app away ends it.', style: s.small),
           title('VERSION'),
           Text('Claude HUD on the PC: ${pc.hub['version'] ?? '–'}', style: s.body),
-          Text('This app: ${const String.fromEnvironment('VERSION', defaultValue: 'test')}', style: s.body),
+          Text('This app: ${pc.updates.version}', style: s.body),
+          const SizedBox(height: 8),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            Press('Look for updates', () => pc.updates.lookWith(true), on: pc.updates.on.value, small: true),
+            Press('Off', () => pc.updates.lookWith(false), on: !pc.updates.on.value, small: true),
+          ]),
+          const SizedBox(height: 6),
+          Text('When you open the app, it asks GitHub whether a newer one is out. Nothing is installed without your tap.',
+              style: s.small),
+          const SizedBox(height: 8),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            Press('Look now', () => pc.updates.look(asked: true), small: true),
+            if (pc.updates.found.value != null)
+              Press('Update to ${pc.updates.found.value!.version}', pc.updates.busy.value ? null : pc.updates.install, small: true),
+          ]),
+          if (pc.updates.says.value != null) Text(pc.updates.says.value!, style: s.small),
         ]),
       );
     },

@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'line.dart';
 import 'look.dart';
 import 'store.dart';
+import 'update.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -119,6 +120,9 @@ class Pc {
 
   /// Whether the line stays while another app is on screen. Null: the owner was not asked yet.
   final stay = ValueNotifier<bool?>(null);
+
+  /// Newer versions of this app.
+  late final updates = Updates(store);
 
   /// Asks Android for what that needs, and switches it on. False: Android does not allow it.
   Future<bool> Function()? askToStay;

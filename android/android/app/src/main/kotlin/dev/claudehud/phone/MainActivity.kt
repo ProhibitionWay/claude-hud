@@ -26,6 +26,12 @@ class MainActivity : FlutterFragmentActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         Notices.prepare(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "claude_hud/update").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "install" -> Updates.install(this, call.argument<String>("file")!!, call.argument<String>("sha256")!!, result)
+                else -> result.notImplemented()
+            }
+        }
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "claude_hud/background")
         this.channel = channel
         channel.setMethodCallHandler { call, result ->

@@ -52,6 +52,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _behind;
+    unawaited(pc.updates.look());
     if (_locked) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _unlock());
     } else {
@@ -91,6 +92,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
         _ends?.cancel();
         _behind.back();
         pc.wake();
+        unawaited(pc.updates.look());
         final left = _left;
         _left = null;
         if (left == null) return;

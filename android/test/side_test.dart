@@ -1,3 +1,4 @@
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake.dart';
@@ -13,6 +14,8 @@ void main() {
     await t.tap(find.byTooltip('Side panel'));
     await settle(t);
     expect(find.text('An old chat'), findsOneWidget);
+    final title = find.ancestor(of: find.text('CHATS'), matching: find.byType(InkWell)).first;
+    expect(t.getSize(title).height, greaterThanOrEqualTo(48));
     await t.tap(find.text('CHATS'));
     await settle(t);
     expect(find.text('An old chat'), findsNothing);

@@ -152,8 +152,9 @@ class Side extends StatelessWidget {
 /// A title that a tap opens and closes.
 Widget _head(Skin s, String text, bool open, VoidCallback tap, {Color? color, Widget? after}) => InkWell(
   onTap: tap,
-  child: Padding(
-    padding: const EdgeInsets.symmetric(vertical: 6),
+  child: ConstrainedBox(
+    // High enough for a finger.
+    constraints: const BoxConstraints(minHeight: 48),
     child: Row(children: [
       Icon(open ? Icons.arrow_drop_down : Icons.arrow_right, size: 20, color: s.dim),
       Expanded(child: Text(text, style: s.body.copyWith(fontSize: 14, color: color), maxLines: 2, overflow: TextOverflow.ellipsis)),

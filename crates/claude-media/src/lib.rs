@@ -8,6 +8,7 @@ mod desk;
 mod look;
 mod server;
 mod sound;
+pub mod spell;
 mod video;
 mod voice;
 

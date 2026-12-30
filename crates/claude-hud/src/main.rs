@@ -37,6 +37,7 @@ mod servers;
 mod settings;
 mod setup;
 mod shell;
+mod spell;
 mod table;
 mod terminal;
 #[cfg(test)]
@@ -281,6 +282,8 @@ fn main() -> eframe::Result {
             start.no_copy = text("copy_selected") == "false";
             start.no_marks = text("marks") == "false";
             start.no_todos = text("todos") == "false";
+            start.no_spelling = text("spelling") == "false";
+            start.no_spell_hold = text("spell_hold") == "false";
             // Not for a picture or the demo.
             start.makes_todos = start.shot.is_none() && !start.demo;
             view::set_volume(text("volume").parse().ok().filter(|v: &f32| v.is_finite()).unwrap_or(1.0));

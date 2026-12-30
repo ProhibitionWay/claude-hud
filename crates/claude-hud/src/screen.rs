@@ -14,6 +14,7 @@ pub enum Group {
     Signs,
     Start,
     Chats,
+    ClaudeChat,
     Updates,
     Secure,
     Phone,
@@ -30,6 +31,7 @@ impl Group {
             Group::Signs => "Notifications",
             Group::Start => "Start and close",
             Group::Chats => "Conversations",
+            Group::ClaudeChat => "Claude Chat",
             Group::Updates => "Updates",
             Group::Secure => "Secure Chat",
             Group::Phone => "Phone",
@@ -52,6 +54,7 @@ pub enum One {
     Helps,
     Select,
     Memory,
+    Spelling,
     Updates,
     Secure,
     Phone,
@@ -72,7 +75,7 @@ const fn card(group: Group, one: One, title: &'static str, words: &'static str) 
     Card { group, one, title, words }
 }
 
-const GLOBAL: [Card; 14] = [
+const GLOBAL: [Card; 15] = [
     card(
         Group::Look,
         One::Theme,
@@ -124,6 +127,12 @@ const GLOBAL: [Card; 14] = [
          Show marks for your messages beside the conversation strip Show the project's TODO list in the side panel reminders Haiku cost tokens",
     ),
     card(Group::Chats, One::Memory, "MEMORY", "Keep in memory of each conversation Messages Pictures compaction older"),
+    card(
+        Group::ClaudeChat,
+        One::Spelling,
+        "SPELLING",
+        "Check spelling in the message field spell checker misspelled words dictionary Hold back a message with misspelled words Enter",
+    ),
     card(
         Group::Updates,
         One::Updates,

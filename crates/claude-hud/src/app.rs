@@ -332,7 +332,9 @@ pub struct Start {
     pub no_marks: bool,
     /// No TODO list under the name of the project.
     pub no_todos: bool,
-    pub no_spelling: bool,
+    /// The message field marks misspelled words. Off until switched on.
+    pub spelling: bool,
+    /// A message with misspelled words goes at once.
     pub no_spell_hold: bool,
     /// A small Claude may be started for that list. Only the app itself says so: no test spends tokens.
     pub makes_todos: bool,
@@ -413,7 +415,7 @@ impl Start {
             no_copy: self.no_copy,
             no_marks: self.no_marks,
             no_todos: self.no_todos,
-            no_spelling: self.no_spelling,
+            spelling: self.spelling,
             no_spell_hold: self.no_spell_hold,
             makes_todos: self.makes_todos,
             keep: self.keep,
@@ -450,8 +452,8 @@ pub struct Shared {
     pub no_marks: bool,
     /// No TODO list under the name of the project.
     pub no_todos: bool,
-    /// The message field marks no misspelled words.
-    pub no_spelling: bool,
+    /// The message field marks misspelled words.
+    pub spelling: bool,
     /// A message with misspelled words goes at once.
     pub no_spell_hold: bool,
     pub keep: Keep,
@@ -1222,7 +1224,7 @@ impl App {
             no_copy: self.start.no_copy,
             no_marks: self.start.no_marks,
             no_todos: self.start.no_todos,
-            no_spelling: self.start.no_spelling,
+            spelling: self.start.spelling,
             no_spell_hold: self.start.no_spell_hold,
             keep: self.start.keep,
             hide_refused: self.hide_refused,
@@ -1244,7 +1246,7 @@ impl App {
         (self.start.no_hold, self.start.no_copy) = (now.no_hold, now.no_copy);
         (self.start.no_marks, self.start.keep) = (now.no_marks, now.keep);
         self.start.no_todos = now.no_todos;
-        (self.start.no_spelling, self.start.no_spell_hold) = (now.no_spelling, now.no_spell_hold);
+        (self.start.spelling, self.start.no_spell_hold) = (now.spelling, now.no_spell_hold);
         self.start.no_away = now.no_away;
         if now.no_away {
             self.away = None;
@@ -4629,7 +4631,7 @@ impl App {
         let (response, galley, origin) = area.inner;
         // A long text is cut off by the area, and the area knows its size only before it shrinks.
         let shown = response.rect.intersect(area.inner_rect);
-        if !self.start.no_spelling {
+        if self.start.spelling {
             let cursor = egui::TextEdit::load_state(ui.ctx(), field).and_then(|s| s.cursor.char_range());
             let cursor = cursor.filter(|_| response.has_focus()).map(|c| c.primary.index.into());
             let drawn = crate::spell::Field { response: &response, galley: &galley, origin, shown, cursor };
@@ -4704,7 +4706,7 @@ impl App {
             self.send_then = false;
             let text = self.input.trim().to_owned();
             let empty = text.is_empty() && self.pictures.is_empty();
-            let checks = !self.start.no_spelling && !self.start.no_spell_hold && !empty;
+            let checks = self.start.spelling && !self.start.no_spell_hold && !empty;
             // A key that is held down does not count as the second Enter.
             let home = self.start.store.0.as_deref();
             if checks && (self.spell.held() && by_key && !pressed || self.spell.holds(&self.input, home)) {

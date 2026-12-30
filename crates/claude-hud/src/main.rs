@@ -282,7 +282,7 @@ fn main() -> eframe::Result {
             start.no_copy = text("copy_selected") == "false";
             start.no_marks = text("marks") == "false";
             start.no_todos = text("todos") == "false";
-            start.no_spelling = text("spelling") == "false";
+            start.spelling = text("spelling") == "true";
             start.no_spell_hold = text("spell_hold") == "false";
             // Not for a picture or the demo.
             start.makes_todos = start.shot.is_none() && !start.demo;

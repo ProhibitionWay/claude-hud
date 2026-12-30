@@ -15,6 +15,13 @@ From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" an
 - Also in it: a queued message that a phone takes back to edit is not lost any more. Phone app v0.4.0 can stay connected in the background and notify when Claude has a question
   (`docs/PHONE.md`, "In the background"); Android asks first.
 
+## New, 2026-12-29: the spell checker is off until switched on (v0.91.1)
+
+Your spell checker is in, with one change the owner asked for: it is off by default. **To have it: Settings > Claude Chat > Spelling > "Check spelling in the message field".** Holding a message
+back comes with it and has its own switch below. Whoever ran v0.91.0 keeps it on, as that version saved "on" (so probably your user too). In code: `no_spelling` is now `spelling`. Please keep it off by default.
+
+Phone app v0.6.2: the titles CHATS and TODO in its side panel fold, and are high enough for a finger.
+
 ## New, 2026-12-29: Jarvis goes smoothly from state to state (v0.90.1, phone app v0.6.1)
 
 The 3D Jarvis goes on from where each ring and plate is (`hologram::Life`, `docs/JARVIS.md`). Without the PC the phone's side panel says "Not connected" and no longer what the PC

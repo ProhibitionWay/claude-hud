@@ -11717,6 +11717,27 @@ fn a_message_with_a_misspelled_word_waits_for_a_second_enter() {
         w.run_steps(6);
     };
 
+    // Off until it is switched on in the settings: nothing is marked or held back.
+    write(&mut w, "Fix teh lfit");
+    press(&mut w, egui::Key::Enter);
+    assert!(w.state().input.is_empty() && sent(&w) == 1);
+    let saved = |w: &mut Harness<'static, Window>| {
+        let mut storage = Saved::default();
+        eframe::App::save(w.state_mut(), &mut storage);
+        storage.0["spelling"].clone()
+    };
+    assert_eq!(saved(&mut w), "false");
+    w.state_mut().switching = Some(Default::default());
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    w.get_by_label("Claude Chat").click();
+    w.run_steps(12);
+    w.get_by_label("Check spelling in the message field").click();
+    w.run_steps(6);
+    assert_eq!(saved(&mut w), "true");
+    press(&mut w, egui::Key::Escape);
+    w.run_steps(6);
+
     write(&mut w, "Fix teh lfit");
     assert!(w.query_by_label("the").is_none(), "no popup before Enter");
     press(&mut w, egui::Key::Enter);

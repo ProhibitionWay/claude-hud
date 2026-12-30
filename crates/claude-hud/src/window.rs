@@ -488,7 +488,7 @@ impl Window {
                 no_copy: base.no_copy,
                 no_marks: base.no_marks,
                 no_todos: base.no_todos,
-                no_spelling: base.no_spelling,
+                spelling: base.spelling,
                 no_spell_hold: base.no_spell_hold,
                 keep: base.keep,
                 studio: base.studio.clone(),
@@ -2702,10 +2702,10 @@ impl Window {
             One::Spelling => {
                 let text = "A red line under a misspelled word in the message field. A right click on it shows how it may be written. \
                             The spell checker of Windows does it on this PC, without tokens. Code, paths and commands are not marked.";
-                switch_off(ui, &mut self.shared.no_spelling, "Check spelling in the message field", text);
+                switch(ui, &mut self.shared.spelling, "Check spelling in the message field", text);
                 let text = "Enter shows what was suggested over each misspelled word instead of sending. A second Enter sends the \
                             message as it is.";
-                ui.add_enabled_ui(!self.shared.no_spelling, |ui| {
+                ui.add_enabled_ui(self.shared.spelling, |ui| {
                     switch_off(ui, &mut self.shared.no_spell_hold, "Hold back a message with misspelled words", text);
                 });
             }
@@ -3156,7 +3156,7 @@ impl eframe::App for Window {
         storage.set_string("volume", format!("{:.2}", crate::view::volume()));
         storage.set_string("marks", (!self.shared.no_marks).to_string());
         storage.set_string("todos", (!self.shared.no_todos).to_string());
-        storage.set_string("spelling", (!self.shared.no_spelling).to_string());
+        storage.set_string("spelling", self.shared.spelling.to_string());
         storage.set_string("spell_hold", (!self.shared.no_spell_hold).to_string());
         storage.set_string("keep_text", self.shared.keep.text.to_string());
         storage.set_string("keep_pictures", self.shared.keep.pictures.to_string());

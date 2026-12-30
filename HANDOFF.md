@@ -3,13 +3,13 @@
 **Goal:** Claude HUD, a Rust/egui desktop app with every feature of the Claude Code terminal, that follows Claude's updates
 without breaking.
 
-**Phase:** 1 to 6 (phone, several PCs, relay) and 3e of the plan are built, v0.90.1; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`.
+**Phase:** 1 to 6 (phone, several PCs, relay) and 3e of the plan are built, v0.91.1; admin rights: `docs/KEEPER.md`. Chat without a project: `Window::chat`, `App::begin`; going over into a new version: `docs/RESTART.md`.
 
 **The owner works on this app inside this app**: the session you are in may run in it. Never stop a `claude-hud.exe` or
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` restarts the app.
 
 ## Next steps
-1. **Phone and relay** (`docs/PHONE.md`, `docs/RELAY.md`): v0.90.1 and app v0.6.1 are out (no wake lock: questions late after an hour of sleep?), on https://github.com/ProhibitionWay/claude-hud-phone. Key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup.
+1. **Phone and relay** (`docs/PHONE.md`, `docs/RELAY.md`): v0.91.0 and app v0.6.1 out, v0.91.1 and v0.6.2 wait for a yes (no wake lock: questions late after an hour of sleep?) (GitHub: `claude-hud-phone`). Key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup.
 2. **Making assets** (`docs/ASSETS.md`): released in v0.87.0, works on the owner's RX 9070 XT. Not tried: NVIDIA, Intel.
 3. "Gaps found" (`docs/PARITY.md`), seen 2026-12-29: 1, 2, 4, 6, 7 open; 3 taken out by the owner.
 

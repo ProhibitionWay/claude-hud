@@ -11695,3 +11695,76 @@ fn a_project_gets_the_tools_for_assets_only_once_its_switch_is_on() {
     assert!(!w.state().pane.place.cards().iter().any(|c| c.one == crate::screen::One::Part(settings::Part::Assets)));
     w.state_mut().session.take().unwrap().close(Duration::from_secs(5));
 }
+
+#[test]
+fn a_message_with_a_misspelled_word_waits_for_a_second_enter() {
+    use crate::spell::fake::WRONG;
+    WRONG.set(vec![("teh", "the"), ("lfit", "lift")]);
+    let (_dir, [one]) = folders(["one"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), None);
+    w.run_steps(12);
+    w.state_mut().open_folder(one);
+    w.run_steps(12);
+    // There is no Claude here: what is sent is collected, as while one is changed.
+    w.state_mut().switching = Some(Default::default());
+    let sent = |w: &Harness<'static, Window>| w.state().switching.as_ref().map_or(0, |s| s.len());
+    let write = |w: &mut Harness<'static, Window>, text: &str| {
+        w.event(egui::Event::Text(text.into()));
+        w.run_steps(3);
+    };
+    let press = |w: &mut Harness<'static, Window>, key| {
+        w.key_press(key);
+        w.run_steps(6);
+    };
+
+    write(&mut w, "Fix teh lfit");
+    assert!(w.query_by_label("the").is_none(), "no popup before Enter");
+    press(&mut w, egui::Key::Enter);
+    assert_eq!(w.state().input, "Fix teh lfit");
+    w.get_by_label("lift");
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("lift").is_none(), "not on top of the settings");
+    press(&mut w, egui::Key::Escape);
+    w.get_by_label("the").click();
+    w.run_steps(6);
+    assert_eq!(w.state().input, "Fix the lfit", "the popup puts its word in");
+    press(&mut w, egui::Key::Enter);
+    assert_eq!(w.state().input, "Fix the lfit", "changed, so held again");
+    press(&mut w, egui::Key::Escape);
+    assert!(w.query_by_label("lift").is_none());
+    press(&mut w, egui::Key::Enter);
+    assert_eq!(w.state().input, "Fix the lfit", "after Escape it starts over");
+    press(&mut w, egui::Key::Enter);
+    assert!(w.state().input.is_empty() && sent(&w) == 1, "the second Enter sends");
+
+    // A right click on the word, which is just under its popup.
+    write(&mut w, "teh door");
+    press(&mut w, egui::Key::Enter);
+    let popup = w.get_by_label("the").rect();
+    press(&mut w, egui::Key::Escape);
+    let on = egui::pos2(popup.left() + 6.0, popup.bottom() + 12.0);
+    w.event(egui::Event::PointerMoved(on));
+    w.run_steps(2);
+    for pressed in [true, false] {
+        let (button, modifiers) = (egui::PointerButton::Secondary, egui::Modifiers::NONE);
+        w.event(egui::Event::PointerButton { pos: on, button, pressed, modifiers });
+        w.run_steps(2);
+    }
+    w.run_steps(6);
+    w.get_by_label("Ignore");
+    w.get_by_label("Add to dictionary");
+    w.get_by_label("the").click();
+    w.run_steps(6);
+    assert_eq!(w.state().input, "the door", "the menu puts its word in");
+    w.state_mut().input.clear();
+    w.run_steps(3);
+
+    // Without the second switch it only marks.
+    w.state_mut().start.no_spell_hold = true;
+    w.run_steps(6);
+    write(&mut w, "teh end");
+    press(&mut w, egui::Key::Enter);
+    assert!(w.state().input.is_empty() && sent(&w) == 2);
+    WRONG.set(Vec::new());
+}

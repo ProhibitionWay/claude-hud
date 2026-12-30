@@ -750,6 +750,15 @@ pub fn block(ui: &Ui, field: &egui::text_edit::TextEditOutput, hint: Option<char
 /// A message field with the block of an old terminal for a cursor. It is always there: full where the keys go, else hollow.
 /// `hint`: the first letter of what an empty field says.
 pub fn typing(ui: &mut Ui, field: TextEdit<'_>, hint: Option<char>) -> egui::Response {
+    typing_at(ui, field, hint).0
+}
+
+/// The same, with the laid out text and where it starts.
+pub fn typing_at(
+    ui: &mut Ui,
+    field: TextEdit<'_>,
+    hint: Option<char>,
+) -> (egui::Response, std::sync::Arc<egui::Galley>, egui::Pos2) {
     let own = std::mem::replace(
         &mut ui.visuals_mut().text_cursor,
         egui::style::TextCursorStyle { stroke: Stroke::NONE, blink: false, ..Default::default() },
@@ -769,7 +778,7 @@ pub fn typing(ui: &mut Ui, field: TextEdit<'_>, hint: Option<char>) -> egui::Res
     } else {
         paint.rect_stroke(rect, 0.0, Stroke::new(1.0, color), egui::StrokeKind::Inside);
     }
-    r
+    (r, out.galley, out.galley_pos)
 }
 
 /// The widest line that is still easy to read; code and tables need more than plain text would.

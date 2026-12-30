@@ -1,5 +1,15 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-29: spell checking in the message field (v0.91.0)
+
+Asked for by OmicronVega. **This is on for everyone.** Misspelled words get a red line, a right click offers other spellings, and **Enter holds such a message back once**: the suggestions stand over the
+words, and a second Enter sends it as it is. Both can be switched off under Settings, "Claude Chat", "Spelling".
+
+- The spell checker is that of Windows, in the user's language (else US English). Nothing leaves the PC, no tokens.
+- Not marked: code in backticks, paths, `@files`, `/commands`, `!commands`, words with digits or capitals inside, and the word being typed.
+- "Add to dictionary" writes to `words.txt` beside the app's settings, not into Windows.
+- Only the message field, not the phone app. Code: `crates/claude-hud/src/spell.rs`, `claude-media/src/spell.rs`. No new package; one more feature of the `windows` crate (`Win32_Globalization`).
+
 ## 2026-12-28: Secure Chat fades after 24 hours (v0.86.0). It deletes messages and files
 
 Asked for by OmicronVega. **Tell your owner before they update: 24 hours after this version first runs, everything that is in Secure Chat now is deleted on their PC, files too. What they want to keep they

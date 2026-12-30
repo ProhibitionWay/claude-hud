@@ -332,6 +332,8 @@ pub struct Start {
     pub no_marks: bool,
     /// No TODO list under the name of the project.
     pub no_todos: bool,
+    pub no_spelling: bool,
+    pub no_spell_hold: bool,
     /// A small Claude may be started for that list. Only the app itself says so: no test spends tokens.
     pub makes_todos: bool,
     /// How much of a conversation stays in memory.
@@ -411,6 +413,8 @@ impl Start {
             no_copy: self.no_copy,
             no_marks: self.no_marks,
             no_todos: self.no_todos,
+            no_spelling: self.no_spelling,
+            no_spell_hold: self.no_spell_hold,
             makes_todos: self.makes_todos,
             keep: self.keep,
             defaults: self.defaults.clone(),
@@ -446,6 +450,10 @@ pub struct Shared {
     pub no_marks: bool,
     /// No TODO list under the name of the project.
     pub no_todos: bool,
+    /// The message field marks no misspelled words.
+    pub no_spelling: bool,
+    /// A message with misspelled words goes at once.
+    pub no_spell_hold: bool,
     pub keep: Keep,
     pub hide_refused: bool,
     /// The folder of the asset generation, if it can be used.
@@ -549,6 +557,7 @@ pub struct App {
     want_focus: bool,
     /// The app wrote in the message field: the cursor goes here, in characters.
     cursor_to: Option<usize>,
+    spell: crate::spell::Spelling,
     /// Somebody is speaking a message, and what Windows makes of the last words so far.
     voice: Option<Voice>,
     pub voice_id: u64,
@@ -682,7 +691,7 @@ pub struct App {
     /// The open conversation still runs in the old version.
     pub outdated: bool,
     /// The old process is ending; messages wait here for the new one.
-    switching: Option<Vec<Value>>,
+    pub(crate) switching: Option<Vec<Value>>,
     pub rewind: Option<Rewind>,
     /// The list of changes is in place of the conversation.
     pub changes: Option<changes::View>,
@@ -838,6 +847,7 @@ impl App {
             queued: None,
             want_focus: true,
             cursor_to: None,
+            spell: Default::default(),
             voice: None,
             voice_id: 0,
             timed: timed::read(&start.store, &start.cwd),
@@ -1212,6 +1222,8 @@ impl App {
             no_copy: self.start.no_copy,
             no_marks: self.start.no_marks,
             no_todos: self.start.no_todos,
+            no_spelling: self.start.no_spelling,
+            no_spell_hold: self.start.no_spell_hold,
             keep: self.start.keep,
             hide_refused: self.hide_refused,
             studio: self.start.studio.clone(),
@@ -1232,6 +1244,7 @@ impl App {
         (self.start.no_hold, self.start.no_copy) = (now.no_hold, now.no_copy);
         (self.start.no_marks, self.start.keep) = (now.no_marks, now.keep);
         self.start.no_todos = now.no_todos;
+        (self.start.no_spelling, self.start.no_spell_hold) = (now.no_spelling, now.no_spell_hold);
         self.start.no_away = now.no_away;
         if now.no_away {
             self.away = None;
@@ -4453,6 +4466,12 @@ impl App {
             .filter(|_| !self.start.no_suggestions && self.input.is_empty() && !self.chat.busy);
         let mut pick = None;
         let mut send = false;
+        let mut by_key = false;
+        // Before Claude hears of it.
+        if self.spell.held() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.spell.let_go();
+            self.want_focus = true;
+        }
         // Windows repeats a key that is held.
         let fresh =
             |e: &egui::Event| matches!(e, egui::Event::Key { key: Key::Enter, pressed: true, repeat: false, .. });
@@ -4516,7 +4535,7 @@ impl App {
             if key(Key::Enter) {
                 let whole = menu.get(self.menu_pick).is_none_or(|p| self.input[p.over.clone()] == p.put);
                 if whole {
-                    send = true;
+                    (send, by_key) = (true, true);
                 } else {
                     pick = Some(self.menu_pick);
                 }
@@ -4606,11 +4625,21 @@ impl App {
             edit = edit.frame(egui::Frame::NONE.inner_margin(margin));
         }
         let area =
-            ScrollArea::vertical().id_salt("input").max_height(220.0).show(ui, |ui| view::typing(ui, edit, first));
+            ScrollArea::vertical().id_salt("input").max_height(220.0).show(ui, |ui| view::typing_at(ui, edit, first));
+        let (response, galley, origin) = area.inner;
         // A long text is cut off by the area, and the area knows its size only before it shrinks.
-        let shown = area.inner.rect.intersect(area.inner_rect);
+        let shown = response.rect.intersect(area.inner_rect);
+        if !self.start.no_spelling {
+            let cursor = egui::TextEdit::load_state(ui.ctx(), field).and_then(|s| s.cursor.char_range());
+            let cursor = cursor.filter(|_| response.has_focus()).map(|c| c.primary.index.into());
+            let drawn = crate::spell::Field { response: &response, galley: &galley, origin, shown, cursor };
+            if let Some(to) = self.spell.show(ui, &drawn, &mut self.input, self.start.store.0.as_deref()) {
+                self.cursor_to = Some(to);
+                ui.ctx().request_repaint();
+            }
+        }
         if more && self.input.is_empty() {
-            area.inner.clone().on_hover_text(whole);
+            response.on_hover_text(whole);
         }
         if look {
             let font = egui::TextStyle::Body.resolve(ui.style());
@@ -4675,7 +4704,12 @@ impl App {
             self.send_then = false;
             let text = self.input.trim().to_owned();
             let empty = text.is_empty() && self.pictures.is_empty();
-            if let Some(timing) = &mut self.timing {
+            let checks = !self.start.no_spelling && !self.start.no_spell_hold && !empty;
+            // A key that is held down does not count as the second Enter.
+            let home = self.start.store.0.as_deref();
+            if checks && (self.spell.held() && by_key && !pressed || self.spell.holds(&self.input, home)) {
+                self.want_focus = true;
+            } else if let Some(timing) = &mut self.timing {
                 if empty {
                     (timing.problem, timing.idle) = (Some("Write the message first".into()), false);
                     self.want_focus = true;
@@ -4684,6 +4718,7 @@ impl App {
                 }
             } else if !empty {
                 self.input.clear();
+                self.spell.let_go();
                 let pictures = std::mem::take(&mut self.pictures);
                 self.tell(text, pictures);
             } else if !self.chat.waiting.is_empty()

@@ -1,5 +1,13 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-30: question boxes (app 0.7.7, pushed, not released)
+
+Asked for by OmicronVega. **Publish app 0.7.7, not the 0.7.6 named below.**
+
+- Phone: the field being written to on a question card stays above the keyboard (the card was sized from the whole screen, `Passing` in `around.dart`). Meanwhile the message field and the bars are out of sight.
+- Phone: what was picked and written for a question stays while another tab is looked at.
+- PC: the boxes of a question and of a permission's reason are spell checked like the message field, with its two switches (`view::Speller`, `Spelling::sibling`).
+
 ## 2026-12-30: the phone app updates itself, and Claude reads each update first (app 0.7.6, pushed, not released)
 
 Asked for by OmicronVega, who decided to push it without waiting for an OK. **What your owner should know before releasing:** a new Android permission (`REQUEST_INSTALL_PACKAGES`), a new

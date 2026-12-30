@@ -14,8 +14,14 @@ import 'pc.dart';
 
 /// Comes and goes with the work, and never takes more than its part of the screen.
 class Passing extends StatelessWidget {
-  const Passing(this.pc, {super.key});
+  const Passing(this.pc, {super.key, this.question, this.most});
   final Pc pc;
+
+  /// Has the focus while something is written on a question card.
+  final FocusNode? question;
+
+  /// More than its usual part of the screen, while that is so.
+  final double? most;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -24,7 +30,13 @@ class Passing extends StatelessWidget {
       final t = pc.tab;
       final ask = t['ask'] as Json?, rewind = t['rewind'] as Json?;
       final all = [
-        if (ask != null) Asked(key: ValueKey(ask['id']), pc: pc, ask: ask, more: (t['asks'] as int? ?? 1) - 1),
+        if (ask != null)
+          Focus(
+            focusNode: question,
+            canRequestFocus: false,
+            skipTraversal: true,
+            child: Asked(key: ValueKey(ask['id']), pc: pc, ask: ask, more: (t['asks'] as int? ?? 1) - 1),
+          ),
         if (rewind != null) Rewind(pc, rewind),
         for (final task in t.list('tasks')) _task(context, task),
         if (t.list2('questions').isNotEmpty) _later(context, t.list2('questions')),
@@ -34,7 +46,7 @@ class Passing extends StatelessWidget {
       ];
       if (all.isEmpty) return const SizedBox();
       return ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.55),
+        constraints: BoxConstraints(maxHeight: most ?? MediaQuery.sizeOf(context).height * 0.55),
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(10, 6, 10, 2),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -179,6 +191,21 @@ class _StatusState extends State<Status> {
 }
 
 /// Claude asks for something. All of it is in sight, and yes means only this once.
+/// What was picked and written for a question, kept while another tab is looked at.
+class _Draft {
+  _Draft(int questions)
+      : picks = [for (var n = 0; n < questions; n++) <int>{}],
+        other = [for (var n = 0; n < questions; n++) TextEditingController()];
+
+  /// By the PC line, then by the id of the question.
+  static final kept = Expando<Map<Object?, _Draft>>();
+
+  final reason = TextEditingController();
+  final List<Set<int>> picks;
+  final List<TextEditingController> other;
+  bool hidden = false;
+}
+
 class Asked extends StatefulWidget {
   const Asked({super.key, required this.pc, required this.ask, required this.more});
   final Pc pc;
@@ -190,32 +217,28 @@ class Asked extends StatefulWidget {
 }
 
 class _AskedState extends State<Asked> {
-  final _reason = TextEditingController();
   late final List<Json> _questions = (widget.ask['questions'] as List? ?? const []).cast<Json>();
-  late final _picks = [for (final _ in _questions) <int>{}];
-  late final _other = [for (final _ in _questions) TextEditingController()];
+  late final Map<Object?, _Draft> _kept = _Draft.kept[widget.pc] ??= {};
+  late final _draft = _kept[widget.ask['id']] ??= _Draft(_questions.length);
+  TextEditingController get _reason => _draft.reason;
+  List<Set<int>> get _picks => _draft.picks;
+  List<TextEditingController> get _other => _draft.other;
   bool _sends = false;
 
   /// Out of the way, so that the conversation can be read. What was picked and written stays.
-  bool _hidden = false;
+  bool get _hidden => _draft.hidden;
 
   void _hide(bool yes) {
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => _hidden = yes);
-  }
-
-  @override
-  void dispose() {
-    _reason.dispose();
-    for (final o in _other) {
-      o.dispose();
-    }
-    super.dispose();
+    setState(() => _draft.hidden = yes);
   }
 
   Future<void> _answer(String value, [Json more = const {}]) async {
     setState(() => _sends = true);
-    await attempt(context, () => widget.pc.ask('answer', {'id': widget.ask['id'], 'value': value, ...more}));
+    await attempt(context, () async {
+      await widget.pc.ask('answer', {'id': widget.ask['id'], 'value': value, ...more});
+      _kept.remove(widget.ask['id']);
+    });
     if (mounted) setState(() => _sends = false);
   }
 

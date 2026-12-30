@@ -1,5 +1,6 @@
 //! Draws one part of a conversation.
 
+use crate::spell::Spelling;
 use crate::{
     chat::{self, Detail, Item, Outcome, Shell, Tool, looked_at, summary},
     rules,
@@ -12,7 +13,10 @@ use claude_media::Playing;
 use claude_media::Sound;
 #[cfg(not(test))]
 pub use claude_media::{set_volume, volume};
-use eframe::egui::{self, Color32, Frame, Label, RichText, ScrollArea, Stroke, TextEdit, Ui};
+use eframe::egui::{
+    self, Color32, Frame, Label, RichText, ScrollArea, Stroke, TextEdit, Ui,
+    text::{CCursor, CCursorRange},
+};
 use egui_commonmark::{CommonMarkCache, CommonMarkViewer};
 use serde_json::Value;
 use similar::{ChangeTag, TextDiff};
@@ -1146,6 +1150,49 @@ pub struct Draft {
     pub keep: Vec<String>,
     /// The form of an MCP server.
     pub form: Option<Vec<crate::form::Field>>,
+    /// The spelling in `reason` and in each of `other`.
+    pub reason_spell: Spelling,
+    pub other_spell: Vec<Spelling>,
+}
+
+/// The spell checking of the message field, for the fields of a question too.
+pub struct Speller<'a> {
+    pub base: &'a Spelling,
+    /// Where the added words are.
+    pub home: Option<&'a Path>,
+    /// Enter holds a text with wrong words back once.
+    pub hold: bool,
+}
+
+/// Marks the wrong words of a field that was just drawn.
+fn checked(
+    ui: &Ui,
+    spell: &mut Spelling,
+    by: Option<&Speller<'_>>,
+    out: &egui::text_edit::TextEditOutput,
+    text: &mut String,
+) {
+    let Some(by) = by else { return };
+    let response = &out.response.response;
+    let cursor = out.cursor_range.filter(|_| response.has_focus()).map(|c| c.primary.index.into());
+    let shown = response.rect.intersect(ui.clip_rect());
+    if spell.held() && response.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+    {
+        spell.let_go();
+    }
+    let field = crate::spell::Field { response, galley: &out.galley, origin: out.galley_pos, shown, cursor };
+    if let Some(to) = spell.show(ui, &field, text, by.home) {
+        let mut state = out.state.clone();
+        state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(to))));
+        state.store(ui.ctx(), response.id);
+        response.request_focus();
+    }
+}
+
+/// Whether what was to be sent stays, for its spelling. All of the texts are looked at, so that each shows its words.
+fn held<'a>(by: Option<&Speller<'_>>, texts: impl Iterator<Item = (&'a mut Spelling, &'a str)>) -> bool {
+    let Some(by) = by.filter(|by| by.hold) else { return false };
+    texts.fold(false, |held, (spell, text)| spell.holds(text, by.home) | held)
 }
 
 /// The arrow down was pressed in this text field of a question: on to the button that sends it, which Enter then presses.
@@ -1173,9 +1220,16 @@ pub fn enter_in(ui: &Ui, field: egui::Id) -> bool {
 }
 
 /// Draws a waiting ask. Gives the reply once the user has decided.
-pub fn ask(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draft) -> Option<Value> {
+pub fn ask(
+    ui: &mut Ui,
+    md: &mut CommonMarkCache,
+    ask: &Ask,
+    draft: &mut Draft,
+    by: Option<&Speller<'_>>,
+) -> Option<Value> {
     if draft.request_id != ask.request_id {
         *draft = Draft { request_id: ask.request_id.clone(), ..Draft::default() };
+        draft.reason_spell = by.map(|by| by.base.sibling()).unwrap_or_default();
     }
     let mut reply = None;
     card(theme::warn()).show(ui, |ui| {
@@ -1185,14 +1239,20 @@ pub fn ask(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draft) 
             return;
         }
         reply = match ask.input["questions"].as_array().filter(|_| ask.tool == "AskUserQuestion") {
-            Some(questions) => question(ui, ask, questions, draft),
-            None => permission(ui, md, ask, draft),
+            Some(questions) => question(ui, ask, questions, draft, by),
+            None => permission(ui, md, ask, draft, by),
         };
     });
     reply
 }
 
-fn permission(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draft) -> Option<Value> {
+fn permission(
+    ui: &mut Ui,
+    md: &mut CommonMarkCache,
+    ask: &Ask,
+    draft: &mut Draft,
+    by: Option<&Speller<'_>>,
+) -> Option<Value> {
     let plan = ask.input["plan"].as_str().filter(|_| ask.tool == "ExitPlanMode");
     let title = if plan.is_some() { "Start with this plan?".into() } else { format!("Allow {}?", ask.tool) };
     ui.label(RichText::new(title).heading().color(theme::warn()));
@@ -1230,12 +1290,11 @@ fn permission(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draf
             }
         }
         let deny = ui.button(RichText::new(if plan.is_some() { "Keep planning" } else { "Deny" }).color(theme::bad()));
-        if no | deny.clicked() {
-            let reason = draft.reason.trim();
-            reply = Some(request::deny(ask, if reason.is_empty() { "The user said no." } else { reason }));
-        }
+        let mut refused = no | deny.clicked();
         let field = TextEdit::singleline(&mut draft.reason).hint_text("Reason or what to do instead");
-        let field = ui.add(field.desired_width(280.0));
+        let out = field.desired_width(280.0).show(ui);
+        checked(ui, &mut draft.reason_spell, by, &out, &mut draft.reason);
+        let field = out.response.response;
         if down(ui, &field) {
             // What is written there goes with a no.
             deny.request_focus();
@@ -1244,7 +1303,15 @@ fn permission(ui: &mut Ui, md: &mut CommonMarkCache, ask: &Ask, draft: &mut Draf
             // Nothing written is no answer yet.
             match draft.reason.trim() {
                 "" => field.request_focus(),
-                reason => reply = Some(request::deny(ask, reason)),
+                _ => refused = true,
+            }
+        }
+        if refused {
+            if held(by, std::iter::once((&mut draft.reason_spell, draft.reason.as_str()))) {
+                field.request_focus();
+            } else {
+                let reason = draft.reason.trim();
+                reply = Some(request::deny(ask, if reason.is_empty() { "The user said no." } else { reason }));
             }
         }
         ui.label(RichText::new("Alt+Y yes, Alt+N no").small().color(theme::dim()));
@@ -1279,9 +1346,10 @@ fn also(s: &Value) -> String {
     format!("Allow, and {short}{scope}")
 }
 
-fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft) -> Option<Value> {
+fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft, by: Option<&Speller<'_>>) -> Option<Value> {
     draft.picks.resize(questions.len(), Vec::new());
     draft.other.resize(questions.len(), String::new());
+    draft.other_spell.resize_with(questions.len(), || by.map(|by| by.base.sibling()).unwrap_or_default());
     let mut answers = Vec::new();
     // The questions that are still open, by their text field, and the one in which the arrow down or Enter was pressed.
     let (mut open, mut from, mut entered) = (Vec::new(), None, false);
@@ -1322,6 +1390,7 @@ fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft) -> O
             // The arrow down goes through the text first.
             let row = before.map_or(0, |c| shown.galley.layout_from_cursor(c.primary).row);
             let last = row + 1 >= shown.galley.rows.len();
+            checked(ui, &mut draft.other_spell[i], by, &shown, other);
             let typed = shown.response.response;
             if typed.changed() && !many {
                 picks.fill(false);
@@ -1350,7 +1419,9 @@ fn question(ui: &mut Ui, ask: &Ask, questions: &[Value], draft: &mut Draft) -> O
                 None => send.request_focus(),
             }
         }
-        if send.clicked() || (entered && ready) {
+        if (send.clicked() || (entered && ready))
+            && !held(by, draft.other_spell.iter_mut().zip(draft.other.iter().map(String::as_str)))
+        {
             reply = Some(request::answer_questions(ask, &answers));
         }
         if ui.button("Skip").clicked() {

@@ -11787,5 +11787,42 @@ fn a_message_with_a_misspelled_word_waits_for_a_second_enter() {
     write(&mut w, "teh end");
     press(&mut w, egui::Key::Enter);
     assert!(w.state().input.is_empty() && sent(&w) == 2);
+    // The same in the boxes of a question and of a permission.
+    w.state_mut().start.no_spell_hold = false;
+    let asks = |w: &mut Harness<'static, Window>, tool: &str, input: serde_json::Value| {
+        let ask = json!({"type":"control_request","request_id":tool,"request":{"subtype":"can_use_tool","tool_name":tool,"input":input}});
+        w.state_mut().event(Event::parse(&ask.to_string()));
+        w.run_steps(12);
+    };
+    let click = |w: &mut Harness<'static, Window>, at: egui::Pos2| {
+        w.event(egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+            w.event(egui::Event::PointerButton { pos: at, button, pressed, modifiers });
+            w.run_steps(2);
+        }
+    };
+    let questions = json!({"questions":[{"question":"Which one?","header":"One","multiSelect":false,"options":[]}]});
+    asks(&mut w, "AskUserQuestion", questions);
+    let answer = w.get_by_label("Answer").rect();
+    click(&mut w, egui::pos2(answer.left() + 40.0, answer.top() - 14.0));
+    write(&mut w, "teh door");
+    press(&mut w, egui::Key::Enter);
+    assert_eq!(w.state().chat.asks.len(), 1, "held back");
+    w.get_by_label("the").click();
+    w.run_steps(6);
+    assert_eq!(w.state().draft.other, ["the door"], "the popup puts its word in");
+    press(&mut w, egui::Key::Enter);
+    assert!(w.state().chat.asks.is_empty());
+
+    asks(&mut w, "Bash", json!({"command":"dir"}));
+    let deny = w.get_by_label("Deny").rect();
+    click(&mut w, egui::pos2(deny.right() + 40.0, deny.center().y));
+    write(&mut w, "not teh one");
+    press(&mut w, egui::Key::Enter);
+    assert_eq!(w.state().chat.asks.len(), 1, "a reason is held back too");
+    w.get_by_label("the");
+    press(&mut w, egui::Key::Enter);
+    assert!(w.state().chat.asks.is_empty(), "and sent by the second Enter");
     WRONG.set(Vec::new());
 }

@@ -6,6 +6,7 @@ use std::{
     io::Write,
     ops::Range,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use eframe::egui::{self, Color32, Galley, Order, Pos2, Rect, Stroke, Ui, pos2, text::CCursor, vec2};
@@ -100,7 +101,8 @@ pub struct Spelling {
     /// The text and what is wrong in it.
     seen: Option<(String, Vec<Range<usize>>)>,
     known: HashMap<String, bool>,
-    ignored: HashSet<String>,
+    /// One for all fields of a conversation: [`Spelling::sibling`].
+    ignored: Arc<Mutex<HashSet<String>>>,
     /// The text that was held back. Sent as it is by the next Enter; the popups stay until then, or until Escape.
     held: Option<String>,
     /// The word of the last right click, and what it may have been meant to be.
@@ -121,6 +123,15 @@ fn file(home: &Path) -> PathBuf {
 }
 
 impl Spelling {
+    /// For another field: it holds back on its own, and what is ignored in one is ignored in all.
+    pub fn sibling(&self) -> Spelling {
+        Spelling { ignored: self.ignored.clone(), ..Spelling::default() }
+    }
+
+    fn ignored(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.ignored.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Where the wrong words are.
     pub fn wrong(&mut self, text: &str, home: Option<&Path>) -> Vec<Range<usize>> {
         if let Some((seen, all)) = &self.seen
@@ -130,13 +141,15 @@ impl Spelling {
         }
         let added = home.and_then(|h| std::fs::read_to_string(file(h)).ok()).unwrap_or_default();
         let added: HashSet<String> = added.lines().map(|l| l.trim().to_lowercase()).collect();
+        let ignored = self.ignored.clone();
+        let ignored = ignored.lock().unwrap_or_else(PoisonError::into_inner);
         let all: Vec<_> = words(text)
             .into_iter()
             .filter(|r| {
                 let word = &text[r.clone()];
                 let low = word.to_lowercase();
                 !added.contains(&low)
-                    && !self.ignored.contains(&low)
+                    && !ignored.contains(&low)
                     && *self.known.entry(word.to_owned()).or_insert_with(|| wrong(word))
             })
             .collect();
@@ -262,7 +275,7 @@ impl Spelling {
                 return Some(cursor);
             }
             Chosen::Ignore(word) => {
-                self.ignored.insert(word.to_lowercase());
+                self.ignored().insert(word.to_lowercase());
             }
             Chosen::Add(word) => {
                 let added = home.ok_or_else(|| std::io::Error::other("no folder")).and_then(|h| {
@@ -272,7 +285,7 @@ impl Spelling {
                 });
                 // Without a file it counts until the app closes.
                 if added.is_err() {
-                    self.ignored.insert(word.to_lowercase());
+                    self.ignored().insert(word.to_lowercase());
                 }
             }
         }

@@ -590,7 +590,7 @@ pub struct App {
     to_end: bool,
     /// Where the conversation is on the screen.
     pub shown_at: egui::Rect,
-    draft: view::Draft,
+    pub(crate) draft: view::Draft,
     pub cache: view::Cache,
     /// Height of each unit as in `drawn`, by its first item, so what is out of sight needs no drawing.
     pub heights: HashMap<usize, f32>,
@@ -4294,7 +4294,12 @@ impl App {
         }
         if let Some(ask) = self.chat.asks.first() {
             let id = ask.request_id.clone();
-            if let Some(reply) = view::ask(ui, &mut self.cache.md, ask, &mut self.draft) {
+            let speller = self.start.spelling.then_some(view::Speller {
+                base: &self.spell,
+                home: self.start.store.0.as_deref(),
+                hold: !self.start.no_spell_hold,
+            });
+            if let Some(reply) = view::ask(ui, &mut self.cache.md, ask, &mut self.draft, speller.as_ref()) {
                 if let Some(s) = &self.session {
                     s.send(reply);
                 }

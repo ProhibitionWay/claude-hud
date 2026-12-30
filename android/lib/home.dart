@@ -31,6 +31,9 @@ class _HomeState extends State<Home> {
   final _talk = GlobalKey<ConversationState>();
   final _bars = ValueNotifier(false);
 
+  /// Holds the focus of the question card, see [Passing].
+  final _question = FocusNode(debugLabel: 'question');
+
   /// A panel is open at the side. Flutter does not tell Android by itself that "back" is for it.
   final _panel = ValueNotifier(false);
 
@@ -40,6 +43,7 @@ class _HomeState extends State<Home> {
   void dispose() {
     _panel.dispose();
     _bars.dispose();
+    _question.dispose();
     super.dispose();
   }
 
@@ -54,6 +58,8 @@ class _HomeState extends State<Home> {
     final s = context.skin;
     final size = MediaQuery.sizeOf(context);
     final wide = size.width >= 840;
+    // Asked here: the Scaffold takes it away from what is inside it.
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
     Widget side() => Side(pc, leave: _shut, commands: () {
       _page.currentState?.closeDrawer();
       _page.currentState?.openEndDrawer();
@@ -89,12 +95,21 @@ class _HomeState extends State<Home> {
                         constraints: const BoxConstraints(maxWidth: 900),
                         child: pc.key.value == null
                             ? NewTab(pc, key: const ValueKey('new'))
-                            : Column(children: [
-                                Expanded(child: Conversation(pc, key: _talk)),
-                                Passing(pc),
-                                Gauges(pc, _bars),
-                                Field(pc, sent: () => _talk.currentState?.toEnd()),
-                              ]),
+                            // While a question is written to, the keyboard takes half the screen: the card gets the rest.
+                            : LayoutBuilder(
+                                builder: (context, room) => ListenableBuilder(
+                                  listenable: FocusManager.instance,
+                                  builder: (context, _) {
+                                    final answering = keyboard && _question.hasFocus;
+                                    return Column(children: [
+                                      Expanded(child: Conversation(pc, key: _talk)),
+                                      Passing(pc, question: _question, most: answering ? room.maxHeight : null),
+                                      Offstage(offstage: answering, child: Gauges(pc, _bars)),
+                                      Offstage(offstage: answering, child: Field(pc, sent: () => _talk.currentState?.toEnd())),
+                                    ]);
+                                  },
+                                ),
+                              ),
                       ),
                     ),
                   ),

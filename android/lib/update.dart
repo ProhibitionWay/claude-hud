@@ -217,7 +217,10 @@ class Updates {
       says.value = 'Downloading…';
       final file = await outside.load(what, (n) => says.value = 'Downloading… ${n * 100 ~/ what.size}%');
       says.value = 'Checking the file…';
-      says.value = await outside.install(file, checked.sha256) ?? 'Claude read it: ${checked.said}';
+      // Stands there while Android asks. This ends only if it was not installed, or the app is replaced.
+      says.value = 'Claude read it: ${checked.said}';
+      final problem = await outside.install(file, checked.sha256);
+      if (problem != null) says.value = problem;
     } catch (e) {
       says.value = 'The download did not work. Try again';
     } finally {

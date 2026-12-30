@@ -80,7 +80,9 @@ object Updates {
                 val ask = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
                 val shown = ask != null &&
                     runCatching { context.startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-                if (shown) null else "Android could not ask you"
+                // The owner is being asked. What comes of it is another answer, and the call waits for that one.
+                if (shown) return
+                "Android could not ask you"
             }
             PackageInstaller.STATUS_SUCCESS -> null
             PackageInstaller.STATUS_FAILURE_ABORTED -> "Not installed"

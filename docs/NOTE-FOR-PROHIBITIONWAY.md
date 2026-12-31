@@ -1,26 +1,26 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
-## 2026-12-31: all of the below is pushed, one part waits for your OK
+## 2026-12-31: all of the below is released in v0.94.0, with a removed feature
 
-OmicronVega said to push. It includes a removed feature (the old "Ask me now", third section down), which by `docs/COLLABORATING.md` is yours to OK before a push. No OK of yours is recorded here. **Nothing of it is released**; to undo the removal, revert `1139fac` and `34e56d3`.
+OmicronVega said to push and then to release, after being told that removing a feature (the old "Ask me now", third section down) is yours to OK first (`docs/COLLABORATING.md`). **No OK of yours is recorded here.** To undo the removal, revert `1139fac` and `34e56d3` and release the next version. Live tests with the real Claude: `claude-link` 5 passed; in `claude-hud` these four fail the same way on v0.93.0 as now, cause not looked up: `live_a_version_is_read_and_built`, `live_claude_tells_an_honest_update_from_a_harmful_one`, `live_always_allow_asks_only_once`, `live_going_back_undoes_files_and_talk`. AC-AutoPilot's branches, pushes and resuming have not been seen with a real Claude. The phone app is not rebuilt.
 
-## 2026-12-31: warnings on two buttons (pushed to `main`, not released)
+## 2026-12-31: warnings on two buttons (released in v0.94.0)
 
 Asked for by OmicronVega. "Get it done!" (was "Get it done") has "Burns Tokens!" above it, "AC-AutoPilot" has "Never Stops!", and both hover texts warn about the usage limits.
 
-## 2026-12-31: card answers go out "When idle" (pushed to `main`, not released)
+## 2026-12-31: card answers go out "When idle" (released in v0.94.0)
 
 Asked for by OmicronVega. An answer on the "Ask me now" card is a "When idle" message now. **Removed with it:** the hidden store of answers, "N answered, waiting for Claude" and "Change" (edit the message in the list instead), and the silent answer when Claude asked the same question again.
 
-## 2026-12-31: AC-AutoPilot, and shorter mode names (pushed to `main`, not released)
+## 2026-12-31: AC-AutoPilot, and shorter mode names (released in v0.94.0)
 
 Asked for by OmicronVega. "Auto-Compact-Restart" and "Auto-Compact-AutoRun" are now "AC-Restart" and "AC-AutoRun". New mode "AC-AutoPilot" (`docs/AUTORUN.md`): Claude branches, commits, pushes and merges by itself and keeps questions as TODOs. Off unless picked, and not from the phone.
 
-## 2026-12-31: a tab for each conversation of a project, and "Ask me now" no longer interrupts (pushed to `main`, not released)
+## 2026-12-31: a tab for each conversation of a project, and "Ask me now" no longer interrupts (released in v0.94.0)
 
 Both asked for by OmicronVega. Tabs: `app/tabs.rs`, `window.rs` `entries`; one tab per project (your choice of 2026-12-23) no longer holds. **A feature is removed:** the old "Ask me now", which had Claude ask at once, and `ask_me` with it, because it interrupted Claude. "Answer now" (the answer card, which does not interrupt) now has the name "Ask me now" and stands in its place, on the PC and the phone. Questions are still asked by themselves as before. An installed phone app has both old buttons until its next version; the old one now only gets the message that the PC does not know it.
 
-## 2026-12-31: cleaning an old TODO after a task is enforced (pushed to `main`, not released)
+## 2026-12-31: cleaning an old TODO after a task is enforced (released in v0.94.0)
 
 Asked for by OmicronVega: Claude was told to and did not. The `Stop` check now sends it back once per message (`checks.rs` `clean_due`), which costs one more step of usage when it happens. OmicronVega tried it and said to push.
 With it: before asking keep or drop, Claude researches whether the item still matters (more usage, not measured); the question comes after the reply, as an `ASK LATER:` line; a reply that settles an old TODO is not sent back.

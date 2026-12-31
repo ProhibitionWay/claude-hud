@@ -13,7 +13,7 @@ use std::{
 
 pub const STALE: u64 = 14;
 pub const CLEAN: u64 = 1;
-const FILE: &str = "TODO-ITEMS.md";
+pub const FILE: &str = "TODO-ITEMS.md";
 const HEAD: &str = "<!-- Kept by Claude HUD: change it with its --todo command. Last numbers:";
 const BY_HAND: &str = "## Written by hand";
 
@@ -179,6 +179,11 @@ impl List {
         code
     }
 
+    fn categories(&self) -> String {
+        let all: Vec<&str> = self.areas.values().map(String::as_str).collect();
+        if all.is_empty() { "none yet".into() } else { all.join(", ") }
+    }
+
     fn line(&self, i: &Item, now: &str, after: u64) -> String {
         let mark = if !i.waiting.is_empty() {
             format!(" (waiting on {})", i.waiting)
@@ -196,6 +201,32 @@ fn shown(i: &Item) -> String {
     list.areas.insert(area_of(&i.code).into(), "Item".into());
     let all = list.written("", 0);
     all[all.find("### ").unwrap_or(0)..].to_owned()
+}
+
+/// An item for the side panel.
+pub struct Listed {
+    pub area: String,
+    pub title: String,
+    /// All of it, for the mouse over it.
+    pub whole: String,
+    /// Of its heading, from 1.
+    pub line: usize,
+}
+
+/// The items of a project, as `--todo` keeps them.
+pub fn listed(project: &Path) -> Vec<Listed> {
+    let text = std::fs::read_to_string(project.join("docs").join(FILE)).unwrap_or_default();
+    let list = List::read(&text);
+    let listed = |i: &Item| {
+        let head = format!("### {} · ", i.code);
+        Listed {
+            area: list.areas.get(area_of(&i.code)).cloned().unwrap_or_default(),
+            title: format!("{} {}", i.code, i.title),
+            whole: shown(i),
+            line: text.lines().position(|l| l.starts_with(&head)).map_or(1, |n| n + 1),
+        }
+    };
+    list.items.iter().map(listed).collect()
 }
 
 /// What stands in the JSON over what is there.
@@ -324,6 +355,7 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
             let lines: Vec<String> = list.items.iter().filter(wanted).map(|i| list.line(i, now, after)).collect();
             Ok(if lines.is_empty() { "No items.".into() } else { lines.join("\n") })
         }
+        "areas" => Ok(list.categories()),
         "show" => Ok(shown(&list.items[at(&list)?])),
         "add" => {
             let v: Value = json()?;
@@ -338,6 +370,14 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
             // From an older list it may bring the day it was written.
             if let Some(added) = v["added"].as_str().filter(|d| day(d).is_some()) {
                 item.added = added.into();
+            }
+            // The owner picks the category, a new one too.
+            if !list.areas.values().any(|a| a.eq_ignore_ascii_case(&area)) && v["new_area"] != true {
+                return Err(format!(
+                    "There is no category \"{area}\" yet. There are: {}. Ask the user which one, or whether to make a new one; \
+                     only then add it with \"new_area\": true",
+                    list.categories()
+                ));
             }
             let letters = list.letters(&area);
             let n = list.last.entry(letters.clone()).or_default();
@@ -358,25 +398,24 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
             save(&list).map(|()| format!("Removed {} {}", gone.code, gone.title))
         }
         "next" => {
-            let old = list.items.iter().filter(|i| stale(i, now, after)).min_by(|a, b| a.checked.cmp(&b.checked));
-            if let Some(item) = old {
+            // The older lists first: until they are empty, no item of the new one is looked at again.
+            if let Some(entry) = old_lists(project).iter().flat_map(|f| entries(f)).next() {
                 return Ok(format!(
-                    "Stale. Check it against what it refers to. Finished: done {0}. Still open: ask the user to keep or drop it; \
-                     keep: checked {0} with what you found; drop: done {0}.\n\n{1}",
-                    item.code,
-                    shown(item)
+                    "From an old list, {}:{}. Check whether it is still open. Finished: old-done {key}. Still open: ask the user to keep \
+                     or drop it; keep: add it, then old-done {key}; drop: old-done {key}.\n\n{}",
+                    entry.file.display(),
+                    entry.from + 1,
+                    entry.text,
+                    key = entry.key
                 ));
             }
-            let Some(entry) = old_lists(project).iter().flat_map(|f| entries(f)).next() else {
-                return Ok("Nothing to clean.".into());
-            };
+            let old = list.items.iter().filter(|i| stale(i, now, after)).min_by(|a, b| a.checked.cmp(&b.checked));
+            let Some(item) = old else { return Ok("Nothing to clean.".into()) };
             Ok(format!(
-                "From an old list, {}:{}. Check whether it is still open. Finished: old-done {key}. Still open: ask the user to keep \
-                 or drop it; keep: add it, then old-done {key}; drop: old-done {key}.\n\n{}",
-                entry.file.display(),
-                entry.from + 1,
-                entry.text,
-                key = entry.key
+                "Stale. Check it against what it refers to. Finished: done {0}. Still open: ask the user to keep or drop it; \
+                 keep: checked {0} with what you found; drop: done {0}.\n\n{1}",
+                item.code,
+                shown(item)
             ))
         }
         "old-done" => {
@@ -385,7 +424,9 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
             drop_entry(&entry).map_err(|e| e.to_string())?;
             Ok(format!("Removed from {}", entry.file.display()))
         }
-        _ => Err("The commands: list [area], show CODE, add, checked CODE, done CODE, next, old-done KEY".into()),
+        _ => {
+            Err("The commands: areas, list [area], show CODE, add, checked CODE, done CODE, next, old-done KEY".into())
+        }
     }
 }
 
@@ -411,11 +452,12 @@ pub fn rule(store: &Store, project: &Path, clean: u64) -> String {
     format!(
         "[TODOs] The user wants the TODOs of this project kept with one command. Don't read or edit the list files for that. In Bash:\n\
          \"{exe}\" --todo \"{home}\" \"{}\" <command>\n\
-         Commands: `list [area]`, `show CODE`, `add`, `checked CODE`, `done CODE`, `next`, `old-done KEY`. `add` and `checked` read \
+         Commands: `areas`, `list [area]`, `show CODE`, `add`, `checked CODE`, `done CODE`, `next`, `old-done KEY`. `add` and `checked` read \
          JSON from standard input (`<<'EOF'`): {{\"area\",\"type\":\"bug|change|ask|check\",\"title\",\"why\",\"done_when\",\
-         \"refs\":[],\"waiting\"}}. `why`: all that stands in the way, `refs`: every file:line, commit and document it needs, so that \
+         \"refs\":[],\"waiting\",\"new_area\"}}. `why`: all that stands in the way, `refs`: every file:line, commit and document it needs, so that \
          nobody has to search again. `waiting`: whom or what it waits for, then it does not go stale.\n\
-         Never add an item without asking the user first, with AskUserQuestion, all at once. Once one is finished and proven: \
+         Never add an item without asking the user first, with AskUserQuestion, all at once. The user also picks each \
+         item's category (`area`): run `areas` and offer the existing ones and a new one; `new_area`: true only for one they chose. Once one is finished and proven: \
          `done CODE`. {tidy}",
         slashed(project)
     )
@@ -436,7 +478,12 @@ mod tests {
         let at = dir.path();
         let new = r#"{"area":"Sound","type":"bug","title":"No sound","why":"Not looked at.\nSecond line.",
             "done_when":"A clip plays","refs":["a.rs:1","b.md"]}"#;
-        assert_eq!(run(at, "2026-12-01", "add", new), "Added SOU-1");
+        // A category nobody has chosen is not made up.
+        let refused = run(at, "2026-12-01", "add", new);
+        assert!(refused.contains("no category") && refused.contains("none yet"), "{refused}");
+        let first = new.replacen('{', r#"{"new_area":true,"#, 1);
+        assert_eq!(run(at, "2026-12-01", "add", &first), "Added SOU-1");
+        assert_eq!(run(at, "2026-12-01", "areas", ""), "Sound");
         assert_eq!(run(at, "2026-12-01", "add", new), "Added SOU-2");
         assert!(run(at, "2026-12-01", "add", r#"{"area":"Sound","title":"x"}"#).contains("needs"));
         assert_eq!(run(at, "2026-12-02", "done SOU-2", ""), "Removed SOU-2 No sound");
@@ -454,13 +501,17 @@ mod tests {
         assert!(run(at, "2027-01-01", "next", "").contains("### SOU-1"));
         run(at, "2027-01-01", "checked SOU-1", "");
         let file = std::fs::read_to_string(at.join("docs").join(FILE)).unwrap();
+        let there = listed(at);
+        assert_eq!((there[0].area.as_str(), there[0].title.as_str()), ("Sound", "SOU-1 No sound"));
+        assert!(file.lines().nth(there[0].line - 1).unwrap().starts_with("### SOU-1"));
         assert!(file.contains("- Sound (SOU): 2 open, 1 waiting, 0 stale"), "{file}");
         assert_eq!(List::read(&file).written("2027-01-01", 14), file);
 
         let old = at.join("docs").join("TODOs.md");
         std::fs::write(&old, "# Open\r\n- [x] ticked\r\n- first\r\n  more of it\r\n- second\r\n").unwrap();
         std::fs::write(at.join("docs").join("TODO-LIST.md"), "- a design, no list\n").unwrap();
-        let next = run(at, "2027-01-01", "next", "");
+        // Long after: the items are stale again, and still the old list comes first.
+        let next = run(at, "2027-03-01", "next", "");
         assert!(next.contains("- first\n  more of it"), "{next}");
         let key = next.split("old-done ").nth(1).unwrap().split('.').next().unwrap().to_owned();
         assert!(run(at, "2027-01-01", &format!("old-done {key}"), "").starts_with("Removed"));

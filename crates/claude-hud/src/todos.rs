@@ -3,6 +3,7 @@
 //! see itself costs nothing: lines that moved, items whose line is gone, and that nothing has changed. The files are only read.
 //! What it has cost is kept for each project. "Do" at an item asks the Claude of the open tab for it, "Tidy" only to bring it up to date.
 
+use crate::tidy;
 use crate::{
     app::name_of,
     attach, secure,
@@ -65,6 +66,8 @@ pub struct Item {
     pub whole: String,
     pub file: PathBuf,
     pub line: usize,
+    /// From before "Tidy TODOs", in a project that has it: shown as old.
+    pub old: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,9 +232,48 @@ fn copies(cwd: &Path, open: &[PathBuf]) -> Vec<PathBuf> {
     std::iter::once(cwd.to_owned()).chain(others.cloned()).collect()
 }
 
+/// Puts the items that `--todo` keeps into the list, without any Claude, and marks all others as old.
+fn tidied(store: &Store, cwd: &Path, mut shown: Shown) -> Shown {
+    let items = tidy::listed(cwd);
+    let checks = store.project(cwd).checks.over(&store.defaults().unwrap_or_default().checks);
+    if shown.key.is_empty() || items.is_empty() && checks.todos != Some(true) {
+        return shown;
+    }
+    for group in &mut shown.groups {
+        group.items.retain(|i| !is_kept_file(&i.file));
+        group.items.iter_mut().for_each(|i| i.old = true);
+    }
+    let file = cwd.join("docs").join(tidy::FILE);
+    let mut at = 0;
+    for new in items {
+        let item = Item { title: new.title, whole: new.whole, file: file.clone(), line: new.line, old: false };
+        match shown.groups.iter_mut().position(|g| g.name.eq_ignore_ascii_case(&new.area)) {
+            // The new ones before the old ones.
+            Some(g) => {
+                let after = shown.groups[g].items.iter().take_while(|i| !i.old).count();
+                shown.groups[g].items.insert(after, item);
+            }
+            None => {
+                shown.groups.insert(at, Group { name: new.area, items: vec![item] });
+                at += 1;
+            }
+        }
+    }
+    shown.groups.retain(|g| !g.items.is_empty());
+    shown
+}
+
+fn is_kept_file(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(tidy::FILE))
+}
+
 /// The list as it is kept, with what the app itself can see in the files. No Claude.
 /// `open`: the folders of all open projects; of a file in several copies of a repository the newest counts.
 pub fn load(store: &Store, cwd: &Path, open: &[PathBuf]) -> Shown {
+    tidied(store, cwd, as_kept(store, cwd, open))
+}
+
+fn as_kept(store: &Store, cwd: &Path, open: &[PathBuf]) -> Shown {
     let Some((key, file)) = kept_in(store, cwd) else { return Shown::default() };
     let spent = spent_in(store).remove(&key);
     let Some(kept) = kept(&file) else { return Shown { key, spent, ..Shown::default() } };
@@ -247,7 +289,13 @@ pub fn load(store: &Store, cwd: &Path, open: &[PathBuf]) -> Shown {
     for e in &kept.entries {
         let Fate::At(file, line) = change.fate(e) else { continue };
         let source = &now[file];
-        let item = Item { title: e.title.clone(), whole: whole(&source.text, line), file: source.path.clone(), line };
+        let item = Item {
+            title: e.title.clone(),
+            whole: whole(&source.text, line),
+            file: source.path.clone(),
+            line,
+            old: false,
+        };
         match groups.iter_mut().find(|g| g.name == e.area) {
             Some(g) => g.items.push(item),
             None => groups.push(Group { name: e.area.clone(), items: vec![item] }),
@@ -369,6 +417,7 @@ fn gather(roots: &[PathBuf], patterns: &[String]) -> (Vec<Source>, usize) {
     }
     let mut seen = HashSet::new();
     names.retain(|n| fits(n.rsplit('/').next().unwrap_or(n)) && seen.insert(n.to_lowercase()));
+    names.retain(|n| !is_kept_file(Path::new(n)));
     let (mut sources, mut left, mut long) = (Vec::new(), 0, 0);
     for name in names {
         let Some(source) = newest(roots, &name) else { continue };
@@ -1019,12 +1068,12 @@ pub struct Look<'a> {
 
 pub fn show(ui: &mut Ui, list: &Shown, look: &Look<'_>) -> Option<Click> {
     let working = at_work(&list.key);
-    if list.key.is_empty() || !list.made && !look.makes {
+    if list.key.is_empty() || !list.made && !look.makes && list.groups.is_empty() {
         return None;
     }
     let mut wanted = None;
     let all: usize = list.groups.iter().map(|g| g.items.len()).sum();
-    let head = if list.made { format!("TODO  ·  {all}") } else { "TODO".into() };
+    let head = if list.made || all > 0 { format!("TODO  ·  {all}") } else { "TODO".into() };
     let head = CollapsingHeader::new(RichText::new(head).color(theme::accent()));
     head.id_salt(("todos", look.key)).default_open(true).show_unindented(ui, |ui| {
         let foot = 2.0 * (ui.spacing().interact_size.y + ui.spacing().item_spacing.y);
@@ -1221,11 +1270,18 @@ fn line(ui: &mut Ui, item: &Item, queued: bool) -> Option<Task> {
     let buttons_wide = if stacked { resolve_wide.max(wide("Queued")) } else { both };
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        ui.label(RichText::new("•").color(theme::dim()));
+        if item.old {
+            let about = "From a list from before \"Tidy TODOs\". Claude moves them over a few at a time";
+            ui.label(RichText::new("old").small().color(theme::warn())).on_hover_text(about);
+        } else {
+            ui.label(RichText::new("•").color(theme::dim()));
+        }
         let room = (ui.available_width() - buttons_wide - 14.0).max(40.0);
         let r = ui.vertical(|ui| {
             ui.set_width(room);
-            ui.add(Label::new(&item.title).wrap().selectable(false).sense(Sense::click()))
+            let title = RichText::new(&item.title);
+            let title = if item.old { title.color(theme::dim()) } else { title };
+            ui.add(Label::new(title).wrap().selectable(false).sense(Sense::click()))
         });
         let r = r.inner;
         let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1267,3 +1323,31 @@ fn line(ui: &mut Ui, item: &Item, queued: bool) -> Option<Task> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tidied_tests {
+    use super::*;
+
+    #[test]
+    fn kept_items_stand_before_the_old_ones_of_their_category() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store(Some(dir.path().join("settings")));
+        let new = r#"{"area":"sound","new_area":true,"title":"No sound","why":"w","done_when":"d","refs":["a"]}"#;
+        tidy::command(dir.path().join("settings"), dir.path(), &["add".into()], new);
+        let old = |name: &str, file: &str| {
+            let item =
+                Item { title: name.into(), whole: name.into(), file: dir.path().join(file), line: 1, old: false };
+            Group { name: name.into(), items: vec![item] }
+        };
+        let kept = Shown {
+            key: "k".into(),
+            made: true,
+            groups: vec![old("Sound", "TODOs.md"), old("Gone", "docs/TODO-ITEMS.md")],
+            ..Shown::default()
+        };
+        let shown = tidied(&store, dir.path(), kept);
+        assert_eq!(shown.groups.len(), 1, "what Haiku read in the file of the command is left out");
+        let items: Vec<_> = shown.groups[0].items.iter().map(|i| (i.title.as_str(), i.old)).collect();
+        assert_eq!(items, [("SOU-1 No sound", false), ("Sound", true)]);
+    }
+}

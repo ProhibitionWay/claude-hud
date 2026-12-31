@@ -18,11 +18,13 @@ A switch counts at once, also in a conversation at work.
 Asked for by OmicronVega (2026-12-30): TODOs were added without asking, never looked at again and mostly outdated. `tidy.rs`.
 
 - One file per project, `docs/TODO-ITEMS.md`, with contents at the top. Claude does not read it: `claude-hud --todo <settings folder> <project>`
-  with `list [area]`, `show CODE`, `add`, `checked CODE`, `done CODE`, `next`, `old-done KEY`.
+  with `areas`, `list [area]`, `show CODE`, `add`, `checked CODE`, `done CODE`, `next`, `old-done KEY`.
 - An item: a code (`SND-4`, never used twice), type, title, added, last checked, waiting on, done when, why not done, references.
+- **Category:** the owner picks it; `add` refuses one that is not there unless it says `new_area` (told to set it only for one the owner chose).
+- **Side panel:** the new items come straight from the file, without Haiku; items of older lists are marked "old".
 - **Stale:** not checked for 14 days (settings) and not waiting for anybody.
-- **Cleaning:** after each finished task `next` gives the stalest item, else the next bullet of an older list (`TODOs.md` and names
-  like it, at the top, in `docs`, in `docs/TODOs`), 1 at first (settings, 0: only when asked). Done ones are removed; for one still open the user chooses.
+- **Cleaning:** after each finished task `next` gives the next bullet of an older list (`TODOs.md` and names
+  like it, at the top, in `docs`, in `docs/TODOs`), and once those are empty the stalest item, 1 at first (settings, 0: only when asked). Done ones are removed; for one still open the user chooses.
 - Only told: the app does not see whether Claude runs `next` or asks before `add`. The side panel's list is made as before, from the files.
 
 ## One test at a time

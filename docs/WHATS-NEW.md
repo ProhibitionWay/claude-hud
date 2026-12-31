@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 28 · Rules don't stay on the TODO list
+"Tidy" on an entry that is only a rule or a note now turns the real work behind it into a TODO, or removes the entry.
+
 ## 27 · "Do" finishes parked AC-AutoPilot work
 A TODO for work that AC-AutoPilot set aside now names its branch. Click "Do": Claude asks you the question, even with AC-AutoPilot on, then goes back to the branch and finishes the work.
 

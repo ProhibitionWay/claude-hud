@@ -1037,7 +1037,9 @@ const ASK: &str = "with AskUserQuestion, now and not as ASK LATER: short, in pla
     to date instead.";
 
 /// "Tidy": the list is brought up to date, and nothing else (owner, 2026-12-28). What is not wanted any more only the owner knows, so that is not guessed.
-const TIDY: &str = "No longer needed, and you can prove it (done, replaced, its reason is gone): remove it. Still needed: rewrite it with what \
+const TIDY: &str = "A rule is no TODO (owner, 2026-12-31): an item that only says how to work, what was decided or where something is, \
+    with no work left in it, does not stay. Real work behind it: write a TODO for that work in its place (ask me only for its category, \
+    if the list needs one). None: remove it, and say that it was a rule.\n\nNo longer needed, and you can prove it (done, replaced, its reason is gone): remove it. Still needed: rewrite it with what \
     you found, short: what is done, what is missing, where in the code, what it waits for. Keep what I decided or asked for in it. You find \
     nothing it refers to (no file, code, document, commit or words of mine), or you still don't understand what it wants: remove it too, \
     and say that this was why. Never keep an item with a note that it is unclear.\n\nDo NOT start work on it, not even a small fix, and don't ask me whether to: change only the TODO \

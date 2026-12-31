@@ -26,7 +26,8 @@ has changed, the item stays.
 "Do" (until v0.82.0 "Resolve") at an item and on the line of an open group's title (two items or more) are something else: a "When idle" message for the conversation on screen, whose Claude then does the work. A
 group goes out as one message and is worked on up to 8 items at a time, with one round of questions for each part.
 
-"Tidy" beside each of them only brings the list up to date (owner, 2026-12-28; `todos::TIDY`): what is proven to be no longer needed is removed, what is still needed gets what Claude found, what is unclear
+"Tidy" beside each of them only brings the list up to date (owner, 2026-12-28; `todos::TIDY`): a rule, with no work left in it, is
+turned into a TODO for the work behind it or removed (owner, 2026-12-31); what is proven to be no longer needed is removed, what is still needed gets what Claude found, what is unclear
 stays with a note. Claude **starts no work on it**, asks nothing and changes only the TODO file. Of one item or group only one of the two can wait at a time.
 
 Both first have Claude check **in the code as it is today** whether the TODO is out of date (owner, 2026-12-28; `todos::RESEARCH`): what the TODO, a note or a commit message says is no proof. Claude then says

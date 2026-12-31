@@ -422,6 +422,10 @@ const AFTER: &str = "The answer to what the user asked for comes first: write it
                      the reply on a line of its own, \"ASK LATER: <the item, what you found, what you recommend> (Options: ...)\". Only where \
                      questions are not collected that way, ask with AskUserQuestion, after the whole answer is written.";
 
+/// A list of TODOs holds work, not rules (owner, 2026-12-31).
+const NO_RULES: &str = "A rule is no TODO: an entry that only says how to work, what was decided or where something is, with no work left \
+                        in it, does not stay. Real work behind it: ask the user to keep it as a TODO for that work; none: take it out and say so.";
+
 /// `words`: the command and its code. `input`: the JSON of `add` and `checked`.
 fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> Result<String, String> {
     let docs = project.join("docs");
@@ -504,7 +508,7 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
                 return Ok(format!(
                     "From an old list, {}:{}. Check whether it is still open. Finished: old-done {key}. You find nothing it refers to, or don't \
                      understand it: old-done {key}, and tell the user. \
-                     Still open: first find out whether it still matters (read the code, logs and history it touches, and count what you can), then ask the user to keep or drop it, saying what you found and which you recommend; keep: add it, then old-done {key}; drop: old-done {key}. {AFTER}\n\n{}",
+                     Still open: first find out whether it still matters (read the code, logs and history it touches, and count what you can), then ask the user to keep or drop it, saying what you found and which you recommend; keep: add it, then old-done {key}; drop: old-done {key}. {NO_RULES} {AFTER}\n\n{}",
                     entry.file.display(),
                     entry.from + 1,
                     entry.text,
@@ -517,7 +521,7 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
                 "Stale. Check it against what it refers to. Finished, or what it refers to is gone, or you don't \
                  understand it: done {0}, and tell the user. \
                  Still open: first find out whether it still matters (read the code, logs and history it touches, and count what you can), then ask the user to keep or drop it, saying what you found and which you recommend; \
-                 keep: checked {0} with what you found; drop: done {0}. {AFTER}\n\n{1}",
+                 keep: checked {0} with what you found; drop: done {0}. {NO_RULES} {AFTER}\n\n{1}",
                 item.code,
                 shown(item)
             ))
@@ -640,7 +644,7 @@ mod tests {
         std::fs::write(at.join("docs").join("TODO-LIST.md"), "- a design, no list\n").unwrap();
         // Long after: the items are stale again, and still the old list comes first.
         let next = run(at, "2027-03-01", "next", "");
-        assert!(next.contains("- first\n  more of it"), "{next}");
+        assert!(next.contains("- first\n  more of it") && next.contains("A rule is no TODO"), "{next}");
         let key = next.split("old-done ").nth(1).unwrap().split('.').next().unwrap().to_owned();
         assert!(run(at, "2027-01-01", &format!("old-done {key}"), "").starts_with("Removed"));
         assert_eq!(std::fs::read_to_string(&old).unwrap(), "# Open\r\n- [x] ticked\r\n- second\r\n");

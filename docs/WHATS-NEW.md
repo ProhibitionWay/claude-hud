@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 30 · More room for TODOs in the phone's side panel
+With phone app 0.9.2, on short screens such as an unfolded phone, the figure and buttons below the lists take less space, so about twice as much of the TODO list shows.
+
 ## 29 · Queued messages no longer cover the chat on the phone
 With phone app 0.9.1, two or more waiting messages show as one line with their number. Tap it to see them, and again to fold them.
 

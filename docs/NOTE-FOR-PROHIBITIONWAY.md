@@ -1,5 +1,12 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-30: right click copies a picture (pushed, not released)
+
+Asked for by OmicronVega. PC only.
+
+- "Copy picture" in the right-click menu of a small picture and of the large view puts the whole picture into the clipboard, also when its file has been deleted since it was shown.
+- For that the files of the pictures shown stay in memory (`view::Cache::kept`), 200 MB at most, the oldest dropped. A picture whose file was gone before the HUD ever showed it cannot be copied.
+
 ## 2026-12-30: keyboard and app switching (app 0.8.0, pushed, not released)
 
 Asked for by OmicronVega. **Publish app 0.8.0, not an older one named below.** Switching apps with the keyboard open left the screen pushed up with no keyboard. The app now lets go of the text field as it is left, and asks Android for the insets again when it gets the focus back.

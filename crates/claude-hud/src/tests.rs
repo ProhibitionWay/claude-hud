@@ -11930,3 +11930,33 @@ fn a_question_for_later_is_answered_on_its_card() {
     w.state_mut().phone_do("answer", &json!({"id": id, "value": "answers", "answers": ["Red"]})).unwrap();
     assert_eq!(w.state().chat.auto.answered()[0].1, "Red");
 }
+
+#[test]
+fn a_right_click_copies_a_picture_also_when_its_file_is_gone() {
+    let (dir, mut w) = talk(&["Look."], crate::theme::Look::Terminal);
+    let file = dir.path().join("made.png");
+    let mut to = png::Encoder::new(std::fs::File::create(&file).unwrap(), 7, 5);
+    to.set_color(png::ColorType::Rgb);
+    to.write_header().unwrap().write_image_data(&[10, 20, 30].repeat(35)).unwrap();
+    let call = json!([{"type":"tool_use","id":"s","name":"SendUserFile","input":{"files":[file.to_str().unwrap()]}}]);
+    let result =
+        json!([{"type":"tool_result","tool_use_id":"s","content":format!("  {} → file_uuid: x", file.display())}]);
+    w.state_mut().event(Event::parse(&saved("a", None, "assistant", call)));
+    w.state_mut().event(Event::parse(&saved("r", None, "user", result)));
+    w.run_steps(30);
+    std::fs::remove_file(&file).unwrap();
+    w.get_all_by_label("Picture").last().unwrap().click_secondary();
+    w.run_steps(6);
+    w.get_by_label("Copy picture").click();
+    w.step();
+    let mut copied = None;
+    for _ in 0..6 {
+        let all = &w.output().platform_output.commands;
+        copied = copied.or(all.iter().find_map(|c| match c {
+            egui::OutputCommand::CopyImage(i) => Some((i.resolution(), i.pixels()[0])),
+            _ => None,
+        }));
+        w.step();
+    }
+    assert_eq!(copied, Some(([7, 5], egui::Color32::from_rgb(10, 20, 30))));
+}

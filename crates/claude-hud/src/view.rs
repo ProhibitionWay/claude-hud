@@ -49,7 +49,12 @@ pub struct Cache {
     louder: Option<f64>,
     /// The owner wants to see pictures that are not in memory.
     pub wants: bool,
+    /// The files of the pictures that were shown, the oldest first: they can be copied also when they are gone.
+    kept: Vec<(PathBuf, Vec<u8>)>,
 }
+
+/// So much of picture files stays in memory, in bytes.
+const KEPT: usize = 200_000_000;
 
 /// Where a picture comes from.
 #[derive(Clone)]
@@ -222,7 +227,7 @@ impl Cache {
         if all.is_empty() {
             return;
         }
-        let mut clicked = None;
+        let (mut clicked, mut copy) = (None, None);
         ui.horizontal_wrapped(|ui| {
             let away = all.iter().filter(|p| p.0 == NOT_LOADED).count();
             if away > 0 {
@@ -233,16 +238,19 @@ impl Cache {
             }
             for (n, (data, path)) in all.iter().enumerate().filter(|(_, p)| p.0 != NOT_LOADED) {
                 match self.of_data(ui.ctx(), data) {
-                    Some(Some(p)) => {
-                        if small(ui, &p, path.as_deref()) {
-                            clicked = Some(n);
-                        }
-                    }
+                    Some(Some(p)) => match small(ui, &p, path.as_deref()) {
+                        Picked::Large => clicked = Some(n),
+                        Picked::Copy => copy = Some(Source::Data((*data).to_owned(), path.clone())),
+                        Picked::Nothing => {}
+                    },
                     Some(None) => unreadable(ui),
                     None => drop(ui.spinner()),
                 }
             }
         });
+        if let Some(source) = copy {
+            self.copy(ui.ctx(), &source);
+        }
         if let Some(n) = clicked {
             let small = |d: &str| if d == NOT_LOADED { Some(None) } else { self.pictures.get(&place(d)).cloned() };
             let group = all.iter().map(|(d, path)| (Source::Data((*d).to_owned(), path.clone()), small(d))).collect();
@@ -264,9 +272,38 @@ impl Cache {
         if !self.files.contains_key(path) {
             self.turn(ctx)?;
             let made = claude_media::preview_file(path, SHARP).ok().map(|p| load(ctx, p));
+            if made.is_some() {
+                self.keep(path);
+            }
             self.files.insert(path.to_owned(), made);
         }
         self.files.get(path).cloned()
+    }
+
+    fn keep(&mut self, path: &Path) {
+        if !std::fs::metadata(path).is_ok_and(|m| m.len() <= KEPT as u64) {
+            return;
+        }
+        let Ok(bytes) = std::fs::read(path) else { return };
+        let mut all = bytes.len() + self.kept.iter().map(|k| k.1.len()).sum::<usize>();
+        while all > KEPT && !self.kept.is_empty() {
+            all -= self.kept.remove(0).1.len();
+        }
+        self.kept.push((path.to_owned(), bytes));
+    }
+
+    /// The whole picture into the clipboard: as it was shown, whatever has become of its file.
+    fn copy(&self, ctx: &egui::Context, source: &Source) {
+        let whole = match source {
+            Source::Data(data, _) => claude_media::preview(data, u32::MAX),
+            Source::File(path) => match self.kept.iter().rev().find(|k| k.0 == *path) {
+                Some((_, bytes)) => claude_media::preview_bytes(bytes, u32::MAX),
+                None => claude_media::preview_file(path, u32::MAX),
+            },
+        };
+        if let Ok((size, rgba)) = whole {
+            ctx.copy_image(egui::ColorImage::from_rgba_unmultiplied(size, &rgba));
+        }
     }
 
     /// Whether one may be made now: one a frame, so a page full of them does not freeze the window.
@@ -283,7 +320,7 @@ impl Cache {
     /// All pictures and sounds of a conversation in one column, the newest at the bottom, where it stays. Only those in sight are made.
     /// `id`: of the conversation, each has its own place in the list.
     pub fn column(&mut self, ui: &mut Ui, all: &[Asset], id: impl egui::AsIdSalt) {
-        let mut clicked = None;
+        let (mut clicked, mut copy) = (None, None);
         let (wheel, time) = ui.input(|i| (i.smooth_scroll_delta().y, i.time));
         let area = ScrollArea::vertical().id_salt(id).auto_shrink(false).stick_to_bottom(true);
         area.show_rows(ui, SMALL.y, all.len(), |ui, seen| {
@@ -307,11 +344,11 @@ impl Cache {
                 let middle = egui::Layout::centered_and_justified(egui::Direction::TopDown);
                 let mut own = ui.new_child(egui::UiBuilder::new().id_salt(n).max_rect(place).layout(middle));
                 match made {
-                    Some(Some(p)) => {
-                        if small(&mut own, &p, all[n].path()) {
-                            clicked = Some(n);
-                        }
-                    }
+                    Some(Some(p)) => match small(&mut own, &p, all[n].path()) {
+                        Picked::Large => clicked = Some(n),
+                        Picked::Copy => copy = Some(n),
+                        Picked::Nothing => {}
+                    },
                     Some(None) => unreadable(&mut own),
                     None => drop(own.spinner()),
                 }
@@ -319,6 +356,11 @@ impl Cache {
         });
         if wheel != 0.0 && self.louder != Some(time) {
             self.rolled = Some(time);
+        }
+        match copy.map(|n| &all[n]) {
+            Some(Asset::Data(data, path)) => self.copy(ui.ctx(), &Source::Data((*data).to_owned(), path.clone())),
+            Some(Asset::File(path)) => self.copy(ui.ctx(), &Source::File(path.clone())),
+            _ => {}
         }
         if let Some(n) = clicked {
             let group = all.iter().map(|a| match a {
@@ -459,7 +501,7 @@ impl Cache {
 
     /// The files that Claude has sent: pictures as such, others by name.
     fn files(&mut self, ui: &mut Ui, all: &[PathBuf]) {
-        let mut clicked = None;
+        let (mut clicked, mut copy) = (None, None);
         ui.horizontal_wrapped(|ui| {
             for (n, path) in all.iter().enumerate() {
                 if !claude_media::is_picture(path) {
@@ -467,16 +509,19 @@ impl Cache {
                     continue;
                 }
                 match self.of_file(ui.ctx(), path) {
-                    Some(Some(p)) => {
-                        if small(ui, &p, Some(path)) {
-                            clicked = Some(n);
-                        }
-                    }
+                    Some(Some(p)) => match small(ui, &p, Some(path)) {
+                        Picked::Large => clicked = Some(n),
+                        Picked::Copy => copy = Some(Source::File(path.clone())),
+                        Picked::Nothing => {}
+                    },
                     Some(None) => file(ui, path),
                     None => drop(ui.spinner()),
                 }
             }
         });
+        if let Some(source) = copy {
+            self.copy(ui.ctx(), &source);
+        }
         if let Some(n) = clicked {
             // Files that are no pictures are not among them.
             let small = |p: &PathBuf| if claude_media::is_picture(p) { self.files.get(p).cloned() } else { Some(None) };
@@ -530,7 +575,7 @@ impl Cache {
         large.go(ui.ctx(), by);
         let room = (ui.ctx().content_rect().size() - egui::vec2(60.0, 100.0)).max(egui::Vec2::splat(50.0));
         let (picture, many) = (large.picture(room), large.all.len());
-        let mut by = 0;
+        let (mut by, mut copy) = (0, false);
         let shown = egui::Modal::new(egui::Id::unique("large picture")).show(ui.ctx(), |ui| {
             let whole = picture.map_or(egui::Vec2::splat(200.0), |(_, size)| size);
             let (size, part) = large.seen(whole, room);
@@ -567,7 +612,10 @@ impl Cache {
                     if part.size().min_elem() < 1.0 {
                         r = r.on_hover_and_drag_cursor(egui::CursorIcon::Move);
                     }
-                    r.context_menu(|ui| folder_of(ui, large.all[large.at].0.path()));
+                    r.context_menu(|ui| {
+                        copy |= copy_of(ui);
+                        folder_of(ui, large.all[large.at].0.path());
+                    });
                     large.moved(ui, &r, whole);
                 }
                 None => drop(ui.add_sized(size, egui::Spinner::new())),
@@ -579,9 +627,13 @@ impl Cache {
             ui.ctx().request_repaint();
         }
         close |= shown.inner || shown.backdrop_response.clicked();
+        let copy = copy.then(|| large.all[large.at].0.clone());
         if close {
             self.large = None;
             ui.ctx().request_repaint();
+        }
+        if let Some(source) = copy {
+            self.copy(ui.ctx(), &source);
         }
     }
 }
@@ -610,12 +662,36 @@ fn small_size(p: &egui::TextureHandle) -> egui::Vec2 {
     egui::Image::new(p).max_size(SMALL).calc_size(SMALL, Some(p.resolution_vec2()))
 }
 
-/// A picture in the chat, with its file, if that is known. Returns whether it was clicked.
-fn small(ui: &mut Ui, p: &egui::TextureHandle, path: Option<&Path>) -> bool {
+/// What the owner did with a small picture.
+enum Picked {
+    Nothing,
+    Large,
+    Copy,
+}
+
+/// In the menu of a picture. True: it is wanted in the clipboard.
+fn copy_of(ui: &mut Ui) -> bool {
+    let wanted = ui.button("Copy picture").clicked();
+    if wanted {
+        ui.close();
+    }
+    wanted
+}
+
+/// A picture in the chat, with its file, if that is known.
+fn small(ui: &mut Ui, p: &egui::TextureHandle, path: Option<&Path>) -> Picked {
     let small = egui::Image::new(p).max_size(SMALL).corner_radius(4).alt_text("Picture");
     let r = ui.add(small.sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::ZoomIn);
-    r.context_menu(|ui| folder_of(ui, path));
-    r.on_hover_text("Click to see it large, right click for its folder").clicked()
+    let mut copy = false;
+    r.context_menu(|ui| {
+        copy = copy_of(ui);
+        folder_of(ui, path);
+    });
+    match r.on_hover_text("Click to see it large, right click to copy it or find its file").clicked() {
+        _ if copy => Picked::Copy,
+        true => Picked::Large,
+        false => Picked::Nothing,
+    }
 }
 
 /// In the menu of a picture.

@@ -41,6 +41,18 @@ pub fn preview_file(path: &std::path::Path, side: u32) -> Result<([usize; 2], Ve
     Ok(raw(crate::picture(path)?, side))
 }
 
+/// As [`preview_file`], of what was read from such a file.
+pub fn preview_bytes(bytes: &[u8], side: u32) -> Result<([usize; 2], Vec<u8>), String> {
+    let upright = || {
+        let mut from = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_decoder()?;
+        let turned = from.orientation()?;
+        let mut image = DynamicImage::from_decoder(from)?;
+        image.apply_orientation(turned);
+        Ok(image)
+    };
+    Ok(raw(upright().map_err(|e: image::ImageError| e.to_string())?, side))
+}
+
 /// A picture file as a small one, for a phone: a JPEG of a few kilobytes, or a PNG if one can see through it.
 pub fn thumbnail(bytes: &[u8]) -> Result<Vec<u8>, String> {
     const SIDE: u32 = 400;

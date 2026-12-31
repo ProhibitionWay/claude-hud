@@ -220,8 +220,8 @@ pub enum Park {
     Off,
     /// Nobody touched the PC for a while.
     Away,
-    /// Whether the owner is there or not: they click "Ask me now" when they are ready. Only where Claude keeps working by itself,
-    /// elsewhere as `Away`.
+    /// Whether the owner is there or not: they answer when they are ready ("Answer now"). Only where Claude keeps working by
+    /// itself, elsewhere as `Away`.
     Always,
 }
 
@@ -889,13 +889,6 @@ impl Auto {
         Some(all)
     }
 
-    /// The owner clicked "Ask me now". In the middle of a turn it may reach Claude only in the next one.
-    pub fn ask_me(&mut self, busy: bool) -> Option<String> {
-        let text = self.ask_now()?;
-        self.asking += u8::from(busy && self.asking > 0);
-        Some(text)
-    }
-
     /// They wait until nothing goes on.
     pub fn asks_when_idle(&self) -> bool {
         self.when_idle && !self.later.is_empty()
@@ -1002,7 +995,7 @@ impl Auto {
         }
         (self.kept_back, self.prompted, self.sent_on) = (!self.always(), false, Some(seconds()));
         let note = if self.always() {
-            "This question waits in the list until you click \"Ask me now\". Claude goes on with other work."
+            "This question waits in the list until you click \"Answer now\". Claude goes on with other work."
         } else {
             "You are away: this question waits in the list, and Claude goes on with other work."
         };

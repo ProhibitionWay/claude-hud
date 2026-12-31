@@ -1,5 +1,9 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-31: a tab for each conversation of a project, and "Ask me now" is removed
+
+Both asked for by OmicronVega. Tabs: `app/tabs.rs`, `window.rs` `entries`; one tab per project (your choice of 2026-12-23) no longer holds. **A feature is removed:** the "Ask me now" button on the PC and the phone, and `ask_me` with it, because clicking it interrupted Claude; "Answer now" takes its place. Questions are still asked by themselves as before. The phone app has the button until its next version, where it now only gets the message that the PC does not know it.
+
 ## 2026-12-31: cleaning an old TODO after a task is enforced (pushed to `main`, not released)
 
 Asked for by OmicronVega: Claude was told to and did not. The `Stop` check now sends it back once per message (`checks.rs` `clean_due`), which costs one more step of usage when it happens. OmicronVega tried it and said to push.

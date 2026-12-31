@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 22 · "Ask me now" is gone
+Clicking it interrupted Claude. Use "Answer now": Claude gets your answer when it would have asked. "Ask me when idle" stays.
+
 ## 21 · A tab for each chat of a project
 Right-click a project's tab and pick "New chat in a new tab". Each chat of the project that runs has its own tab, and switching between them keeps them all going.
 

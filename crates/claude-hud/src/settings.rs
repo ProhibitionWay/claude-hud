@@ -1019,7 +1019,7 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
                      the project's window again"
                 }
                 Park::Always => {
-                    "In Auto-Compact-AutoRun also while you are there: a question is only asked when you click \"Ask me now\". \
+                    "In Auto-Compact-AutoRun also while you are there: a question waits until you click \"Answer now\". \
                      In the other modes as \"While away\""
                 }
             };

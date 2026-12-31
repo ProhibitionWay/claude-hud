@@ -60,7 +60,7 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 - Parked questions (OmicronVega69420, 2026-12-25: four conversations stood still at a question for up to 7 hours one night). A setting,
   **off at first**: "Park questions": Off, While away, Always. Away: nobody touched the PC for 10 minutes (`clock::untouched`).
   - Always (OmicronVega69420, same day: "I'll click the button to answer questions when I'm ready"): in Auto-Compact-AutoRun all of this also
-    with the owner there, and no question opens before "Ask me now" (`Auto::always`), not even the same one again or with nothing left:
+    with the owner there, and no question opens by itself (`Auto::always`), not even the same one again or with nothing left:
     then the tab is amber. Stops within 2 minutes are sent on 3 times in a row. In the other modes as While away.
   - Claude is told to read a notes file first that several Claudes share, and to take nothing another one works on (`other_work`).
   - Auto-Compact-AutoRun: a question that would hold up the work is closed (`Auto::park`), kept with its options, and Claude is told that no
@@ -70,8 +70,8 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
     owner went away (`Auto::owner_left`, from `App::after_reset` and the keeper). Not again after `NOTHING LEFT`, until the owner writes.
   - A yellow hand with a number on the tab counts the questions that wait in the project (`App::questions`).
   - In every mode but Off, collected questions wait while something runs or a timer of Claude's own is set: an open question keeps that from Claude.
-  - They are asked too when the owner uses that conversation's window again (`Auto::owner_is_back`), or with "Ask me now".
-  - "Ask me when idle" beside it (OmicronVega69420, 2026-12-26) stays pressed, and they are asked by themselves once nothing goes on for 10 seconds
+  - They are asked too when the owner uses that conversation's window again (`Auto::owner_is_back`).
+  - "Ask me when idle" above the message field (OmicronVega69420, 2026-12-26) stays pressed, and they are asked by themselves once nothing goes on for 10 seconds
     (`Chat::idle_asks`; a server that stays open does not count, nor does a command that only waits for the turn in the queue). Until then neither the end of a turn nor the owner's return asks them.
     A second click takes it back; if Claude is idle already they come at once. Only while the app is open.
   - Permission questions and plans are not parked. Who answers from the phone should leave it off.

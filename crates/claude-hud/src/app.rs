@@ -4529,8 +4529,6 @@ impl App {
             }
             let ready =
                 self.session.is_some() && !self.chat.ended && self.chat.asks.is_empty() && self.switching.is_none();
-            let r = ui.add_enabled(ready, egui::Button::new(RichText::new("Ask me now").color(theme::accent())));
-            let now = r.on_hover_text(format!("Claude asks them together:\n{all}")).clicked();
             let waits = self.chat.auto.asks_when_idle();
             // Pressed it has the text color of pressed buttons: the accent can't be read on it in every look.
             let text = RichText::new("Ask me when idle");
@@ -4545,9 +4543,9 @@ impl App {
             if r.on_hover_text(about).clicked() {
                 self.chat.auto.ask_when_idle(!waits);
                 // It is idle already: the owner is here and does not have to wait.
-                return now || !waits && ready && self.chat.free_to_ask();
+                return !waits && ready && self.chat.free_to_ask();
             }
-            now
+            false
         });
         if back {
             self.chat.auto.take_back_answers();
@@ -4557,7 +4555,7 @@ impl App {
             self.later_at = if self.later_at.is_some() { None } else { Some(0) };
         }
         if now.inner
-            && let Some(text) = self.chat.auto.ask_me(self.chat.busy)
+            && let Some(text) = self.chat.auto.ask_now()
         {
             self.act(self.generation, Do::Send(text));
             self.chat.busy = true;

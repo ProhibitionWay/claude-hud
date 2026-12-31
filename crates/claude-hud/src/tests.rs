@@ -7837,7 +7837,7 @@ fn questions_always_wait_for_the_click_if_the_owner_wants_that() {
         assert!(chat.asks.is_empty() && chat.auto.saved().len() == 1 && !chat.needs_owner());
     }
     assert!(
-        notes(&chat).iter().any(|n| n.contains("Ask me now"))
+        notes(&chat).iter().any(|n| n.contains("Answer now"))
             && !notes(&chat).iter().any(|n| n.contains("You are away"))
     );
     // It stops, soon or late: other work, but not without end.
@@ -7856,17 +7856,12 @@ fn questions_always_wait_for_the_click_if_the_owner_wants_that() {
     assert_eq!(reply(&mut chat, 1000, false, "AUTO-RUN DONE, NOTHING LEFT"), None);
     chat.busy = false;
     assert!(chat.needs_owner() && chat.owner_is_back().is_none() && chat.owner_left().is_none());
-    // The click. In the middle of a turn that ends before Claude has read it, too.
-    for busy in [false, true] {
-        let mut chat = there();
-        happens(&mut chat, &asks_with_tool("a", "Red or blue?"));
-        assert!(chat.auto.ask_me(busy).unwrap().contains("Red or blue?"));
-        if busy {
-            reply(&mut chat, 1000, true, "A step.");
-        }
-        assert_eq!(happens(&mut chat, &asks_with_tool("b", "Red or blue?")), None);
-        assert_eq!(chat.asks.len(), 1);
-    }
+    // Asked for, the same question reaches the owner.
+    let mut chat = there();
+    happens(&mut chat, &asks_with_tool("a", "Red or blue?"));
+    assert!(chat.auto.ask_now().unwrap().contains("Red or blue?"));
+    assert_eq!(happens(&mut chat, &asks_with_tool("b", "Red or blue?")), None);
+    assert_eq!(chat.asks.len(), 1);
     // It had stopped before this was chosen, and the app was started again beside an older keeper.
     let mut chat = left_alone();
     chat.auto.away = Some(false);
@@ -7920,7 +7915,7 @@ fn live_a_question_waits_for_the_click() {
     println!("{:#?}\n{:#?}", texts(chat), notes(chat));
     assert!(chat.asks.is_empty() && !chat.auto.saved().is_empty(), "it waits in the list");
     assert!(dir.path().join("two.txt").exists() && !dir.path().join("one.txt").exists());
-    w.get_by_label("Ask me now").click();
+    w.get_by_label("Ask me when idle").click();
     wait(&mut w, |a| !a.chat.asks.is_empty());
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }
@@ -8087,20 +8082,21 @@ fn a_conversation_in_the_background_that_asks_shows_on_the_tab() {
 }
 
 #[test]
-fn saved_questions_are_counted_and_asked_at_a_click() {
+fn saved_questions_are_counted_and_answered_at_a_click() {
     let (_dir, mut w) = talk(&["Ready."], crate::theme::Look::Terminal);
-    assert!(w.query_by_label("Ask me now").is_none());
+    assert!(w.query_by_label("Answer now").is_none());
     for q in ["Wide or narrow?", "Which port?"] {
         let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":format!("ASK LATER: {q}")}]}});
         w.state_mut().chat.apply(Event::parse(&later.to_string()));
     }
     w.run_steps(12);
     w.get_by_label("2 questions for later");
-    w.get_by_label("Ask me now");
+    w.get_by_label("Answer now");
+    assert!(w.query_by_label("Ask me now").is_none(), "removed: it interrupted Claude");
     let text = w.state_mut().chat.auto.ask_now().unwrap();
     assert!(text.ends_with("- Wide or narrow?\n- Which port?"), "{text}");
     w.run_steps(12);
-    assert!(w.query_by_label("Ask me now").is_none());
+    assert!(w.query_by_label("Answer now").is_none());
 }
 
 #[test]
@@ -9012,7 +9008,7 @@ fn jarvis_never_moves_with_long_or_short_bars_in_both_looks() {
                 let line = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"ASK LATER: Red or blue?"}]}});
                 w.state_mut().event(Event::parse(&line.to_string()));
                 check(&mut w, "a question for later");
-                w.get_by_label("Ask me now");
+                w.get_by_label("Answer now");
                 w.state_mut().search();
                 check(&mut w, "the search is open");
                 w.state_mut().find = None;

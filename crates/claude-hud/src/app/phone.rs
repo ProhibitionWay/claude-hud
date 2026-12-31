@@ -550,14 +550,6 @@ impl App {
                 self.take_back(at);
             }
             "stop_task" => self.stop_task(&text("id")),
-            "ask_me" => {
-                let ready =
-                    self.session.is_some() && !self.chat.ended && self.chat.asks.is_empty() && self.switching.is_none();
-                if ready && let Some(text) = self.chat.auto.ask_me(self.chat.busy) {
-                    self.act(self.generation, Do::Send(text));
-                    self.chat.busy = true;
-                }
-            }
             "ask_idle" => self.chat.auto.ask_when_idle(v["on"] == true),
             "timed" => {
                 let said = self.phone_text(text("text").trim())?;

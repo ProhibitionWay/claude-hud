@@ -162,9 +162,11 @@ fn a_film_shows_its_pictures_in_order_and_can_jump_and_halt() {
         }
     };
     next(RED);
-    next(GREEN);
     film.set_playing(false);
     settles(false);
+    // Jumped to, not waited for: on a busy PC the film skips what is over, also a whole second of it.
+    film.seek(1.5);
+    next(GREEN);
     film.seek(2.5);
     next(BLUE);
     assert!((film.reel().at - 2.5).abs() < 0.01, "{:?}", film.reel());

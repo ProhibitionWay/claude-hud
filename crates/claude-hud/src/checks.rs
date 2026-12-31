@@ -1176,9 +1176,6 @@ pub fn show(ui: &mut Ui, looked: Option<&mut Looked>, checks: &mut Checks, defau
                      and Claude is woken when it is their turn. Knows Unreal Engine by itself. Good if several projects at once \
                      are too much for this PC";
         switch("One test at a time", about, &mut checks.turns, of(|d| d.turns), false);
-        let about = "Claude keeps the TODOs with one command: each with its dates, why it is not done and where to look. It asks \
-                     you before it adds one, and cleans up old ones a few at a time";
-        switch("Tidy TODOs", about, &mut checks.todos, of(|d| d.todos), false);
         let about = "Tells you when a file that Claude reads in every conversation, such as CLAUDE.md, gets too large";
         switch("Large note files", about, &mut checks.sizes, of(|d| d.sizes), true);
         let sizes = [5_u64, 10, 15, 20, 30, 50].map(|n| (n.to_string(), format!("{n} KB"), String::new()));
@@ -1186,18 +1183,6 @@ pub fn show(ui: &mut Ui, looked: Option<&mut Looked>, checks: &mut Checks, defau
         let default = defaults.and_then(|d| d.largest).unwrap_or(LARGEST);
         settings::pick(ui, "Too large from", "", &mut most, &sizes, &none(&format!("{default} KB")));
         checks.largest = most.and_then(|n| n.parse().ok());
-        if checks.todos.or(defaults.and_then(|d| d.todos)) == Some(true) {
-            let mut number = |name: &str, chosen: &mut Option<u64>, default: u64, all: &[u64], unit: &str| {
-                let all: Vec<_> = all.iter().map(|n| (n.to_string(), format!("{n} {unit}"), String::new())).collect();
-                let mut now = chosen.map(|n| n.to_string());
-                settings::pick(ui, name, "", &mut now, &all, &none(&format!("{default} {unit}")));
-                *chosen = now.and_then(|n| n.parse().ok());
-            };
-            let default = defaults.and_then(|d| d.todos_stale).unwrap_or(tidy::STALE);
-            number("TODO is stale after", &mut checks.todos_stale, default, &[3, 7, 14, 30, 60, 90], "days");
-            let default = defaults.and_then(|d| d.todos_clean).unwrap_or(tidy::CLEAN);
-            number("Old TODOs per task", &mut checks.todos_clean, default, &[0, 1, 2, 3, 5], "items");
-        }
         if checks.turns.or(defaults.and_then(|d| d.turns)) == Some(true) {
             let label = ui.label("Tests and builds");
             let field = TextEdit::singleline(&mut checks.turns_also).hint_text("Known by themselves").desired_width(260.0);
@@ -1218,6 +1203,27 @@ pub fn show(ui: &mut Ui, looked: Option<&mut Looked>, checks: &mut Checks, defau
                 checks.docs = text.trim().to_owned();
             }
             ui.end_row();
+        }
+        // The TODO settings stay together.
+        ui.label(RichText::new("TODOs").color(theme::accent()));
+        ui.end_row();
+        let about = "Claude keeps the TODOs with one command: each with its dates, why it is not done and where to look. It asks \
+                     you before it adds one, and cleans up old ones a few at a time";
+        let mut on = checks.todos.map(|on| on.to_string());
+        let default = defaults.and_then(|d| d.todos).unwrap_or(false);
+        settings::pick(ui, "Tidy TODOs", about, &mut on, &both, &none(settings::on_off(default)));
+        checks.todos = on.and_then(|on| on.parse().ok());
+        if checks.todos.or(defaults.and_then(|d| d.todos)) == Some(true) {
+            let mut number = |name: &str, chosen: &mut Option<u64>, default: u64, all: &[u64], unit: &str| {
+                let all: Vec<_> = all.iter().map(|n| (n.to_string(), format!("{n} {unit}").trim_end().to_owned(), String::new())).collect();
+                let mut now = chosen.map(|n| n.to_string());
+                settings::pick(ui, name, "", &mut now, &all, &none(format!("{default} {unit}").trim_end()));
+                *chosen = now.and_then(|n| n.parse().ok());
+            };
+            let default = defaults.and_then(|d| d.todos_stale).unwrap_or(tidy::STALE);
+            number("TODO is stale after", &mut checks.todos_stale, default, &[3, 7, 14, 30, 60, 90], "days");
+            let default = defaults.and_then(|d| d.todos_clean).unwrap_or(tidy::CLEAN);
+            number("Old TODOs per task", &mut checks.todos_clean, default, &[0, 1, 2, 3, 5], "");
         }
     });
     let Some(l) = looked else { return };

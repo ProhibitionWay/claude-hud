@@ -115,6 +115,11 @@ impl App {
         let size = none(format!("{} KB", all.checks.largest.unwrap_or(LARGEST)));
         let sizes = std::iter::once(size).chain([5, 10, 15, 20, 30, 50].map(|n| (n.to_string(), format!("{n} KB"))));
         checks.push(row("largest", "Too large from", "", word(mine.checks.largest), sizes.collect()));
+        // The TODO settings stay together.
+        if let Some(at) = checks.iter().position(|r| r["id"] == "todos") {
+            let todos = checks.remove(at);
+            checks.push(todos);
+        }
         let days = none(format!("{} days", all.checks.todos_stale.unwrap_or(tidy::STALE)));
         let days = std::iter::once(days).chain(STALE_DAYS.map(|n| (n.to_string(), format!("{n} days"))));
         checks.push(row("todos_stale", "TODO is stale after", "", word(mine.checks.todos_stale), days.collect()));

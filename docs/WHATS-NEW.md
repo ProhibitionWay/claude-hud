@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 14 · Removed TODOs leave the panel at once
+The TODO panel now updates as soon as Claude has removed one, also one the list had noted at a heading.
+
 ## 13 · Updates reach running conversations
 What Claude HUD tells Claude now changes with an update, without restarting your conversations. Once: choose Quit on the tray icon and start the app again.
 

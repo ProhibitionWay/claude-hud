@@ -177,15 +177,23 @@ impl Kept {
         let source =
             |v: &Value| Some(Source { name: text(&v["name"])?, path: PathBuf::new(), text: text(&v["text"])? });
         let sources: Vec<Source> = v["sources"].as_array()?.iter().filter_map(source).collect();
-        let entry = |v: &Value| {
+        let read = |v: &Value| {
             let e = Entry { area: text(&v[0])?, title: text(&v[1])?, file: number(&v[2])?, line: number(&v[3])? };
             (e.file < sources.len() && e.line > 0).then_some(e)
         };
+        let entry = |mut e: Entry| {
+            let source = &sources[e.file];
+            if source.name.to_lowercase().ends_with(".md") {
+                e.line = anchored(&source.text, e.line, &e.title);
+            }
+            e
+        };
+        let entries = v["items"].as_array()?.iter().filter_map(read).map(entry).collect();
         Some(Kept {
             patterns: v["files"].as_array()?.iter().filter_map(text).collect(),
             found: v["found"].as_u64()?,
             left: number(&v["left"]).unwrap_or_default(),
-            entries: v["items"].as_array()?.iter().filter_map(entry).collect(),
+            entries,
             sources,
         })
     }
@@ -195,6 +203,43 @@ impl Kept {
         let items: Vec<Value> = self.entries.iter().map(|e| json!([e.area, e.title, e.file, e.line])).collect();
         json!({"files": self.patterns, "found": self.found, "left": self.left, "sources": sources, "items": items})
     }
+}
+
+/// The line of an item. Haiku may give the heading that an entry stands under, and that stays when the entry is removed: the item would
+/// never go. Then it is the list entry below that says most of the title, if one says two words of it.
+fn anchored(text: &str, line: usize, title: &str) -> usize {
+    let lines: Vec<&str> = text.lines().collect();
+    let level = |l: &str| l.len() - l.trim_start_matches('#').len();
+    let depth = lines.get(line - 1).map_or(0, |l| level(l));
+    if depth == 0 {
+        return line;
+    }
+    let begins = |l: &str| {
+        let l = l.trim_start();
+        let after = l.trim_start_matches(|c: char| c.is_ascii_digit());
+        l.starts_with("- ") || l.starts_with("* ") || after.len() < l.len() && after.starts_with(". ")
+    };
+    // Each entry below the heading with the lines that go on with it.
+    let mut entries: Vec<(usize, String)> = Vec::new();
+    let mut open = false;
+    for (n, l) in lines.iter().enumerate().skip(line) {
+        if (1..=depth).contains(&level(l)) {
+            break;
+        }
+        if begins(l) {
+            entries.push((n + 1, (*l).to_owned()));
+            open = true;
+        } else if open && l.starts_with(' ') {
+            entries.iter_mut().last().into_iter().for_each(|e| e.1 += l);
+        } else {
+            open = false;
+        }
+    }
+    let ours = meaning(title);
+    let shared = |e: &(usize, String)| ours.intersection(&meaning(&e.1)).count();
+    // The first of those that say as much.
+    let best = entries.iter().rev().max_by_key(|e| shared(e));
+    best.filter(|e| shared(e) >= 2).map_or(line, |e| e.0)
 }
 
 fn held<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1371,6 +1416,17 @@ mod tests;
 #[cfg(test)]
 mod tidied_tests {
     use super::*;
+
+    #[test]
+    fn an_item_on_a_heading_goes_with_the_entry_it_is_about() {
+        let text = "## Tools\n**Check**\n- **Proof check:** any false refusal.\n- **Workspace guard:** do windows\n  stay in their clone.\n## Other\n- guard windows\n";
+        assert_eq!(anchored(text, 1, "Check windows for guard errors"), 4);
+        assert_eq!(anchored(text, 3, "Check windows for guard errors"), 3, "not a heading");
+        assert_eq!(anchored(text, 1, "Paint the roof"), 1, "nothing says it");
+        let kept = json!({"files": ["a.md"], "found": 0, "sources": [{"name": "a.md", "text": text}],
+            "items": [["Tools", "Check windows for guard errors", 0, 1]]});
+        assert_eq!(Kept::read(&kept).unwrap().entries[0].line, 4);
+    }
 
     #[test]
     fn kept_items_stand_before_the_old_ones_of_their_category() {

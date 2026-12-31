@@ -9660,6 +9660,22 @@ fn the_side_panel_starts_with_the_name_and_nothing_else() {
     assert_eq!(w.get_all_by_label("one").count(), 2, "on the tab and in the panel");
 }
 
+#[test]
+fn a_todo_that_claude_removes_leaves_the_panel_at_once() {
+    let (dir, [one]) = folders(["one"]);
+    let store = with_todos(&one, dir.path(), "- Lamps\n- Doors\n", json!([["Bugs", "Repair the lamps", 0, 1]]));
+    let mut w = window(Start { cwd: one.clone(), store, ..no_claude() });
+    wait(&mut w, |a| !a.todos.groups.is_empty());
+    std::fs::write(one.join("TODO.md"), "- Doors\n").unwrap();
+    let done =
+        json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]}});
+    w.state_mut().event(Event::parse(&done.to_string()));
+    // Sooner than the next look of its own.
+    let since = Instant::now();
+    wait(&mut w, |a| a.todos.groups.is_empty());
+    assert!(since.elapsed() < crate::todos::EVERY / 2);
+}
+
 /// A project with a TODO list that a Claude has written before.
 fn with_todos(cwd: &Path, dir: &Path, text: &str, items: serde_json::Value) -> Store {
     std::fs::write(cwd.join("TODO.md"), text).unwrap();

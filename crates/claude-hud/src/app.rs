@@ -674,6 +674,8 @@ pub struct App {
     pub todos: todos::Shown,
     /// When they were last read. `true`: they are being read.
     todos_read: Option<(Instant, bool)>,
+    /// Claude has done something since: the files of the list may say something else.
+    todos_touched: bool,
     /// The number of the last dismissed note of "What's new", and when it was read.
     news_seen: Option<(Instant, u32)>,
     /// `todos::ended` at that time.
@@ -925,6 +927,7 @@ impl App {
             queue_reads: false,
             todos: todos::Shown::default(),
             todos_read: None,
+            todos_touched: false,
             news_seen: None,
             todos_ended: 0,
             todos_due: None,
@@ -2580,6 +2583,9 @@ impl App {
         if matches!(&event, Event::System { subtype, .. } if subtype == "compact_boundary") {
             self.todos_due.get_or_insert(todos::Why::Update);
         }
+        // A TODO that Claude has removed goes at once, not with the next look.
+        self.todos_touched |= turn_end
+            || matches!(&event, Event::User { blocks, .. } if blocks.iter().any(|b| matches!(b, claude_link::Block::ToolResult(_))));
         let moment = Moment::of(&event);
         self.results.extend(result_of(&self.chat, &event));
         self.requests.extend(request_of(&self.chat, &event).filter(|_| self.may_ask));
@@ -3636,7 +3642,9 @@ impl App {
             return;
         }
         let old = |at: Instant| at.elapsed() >= todos::EVERY || self.todos_ended != todos::ended();
-        if self.todos_read.is_none_or(|(at, reads)| !reads && old(at)) {
+        let reading = self.todos_read.is_some_and(|r| r.1);
+        if !reading && (self.todos_touched || self.todos_read.is_none_or(|(at, _)| old(at))) {
+            self.todos_touched = false;
             self.todos_read = Some((Instant::now(), true));
             let (cwd, open, store) = (self.start.cwd.clone(), self.open_now.clone(), self.start.store.clone());
             self.background(move || {

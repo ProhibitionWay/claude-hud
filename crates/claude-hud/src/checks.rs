@@ -727,11 +727,53 @@ impl Judge {
                     .then(|| input["last_assistant_message"].as_str())
                     .flatten()
                     .and_then(|text| self.caused(text, session));
-                let why: Vec<String> = cause.into_iter().chain(self.moved_by_hand(session, &checks)).collect();
+                let mut why: Vec<String> = cause.into_iter().chain(self.moved_by_hand(session, &checks)).collect();
+                why.extend(self.clean_due(session, &checks));
                 (!why.is_empty()).then(|| json!({"decision": "block", "reason": why.join("\n\n")}))
             }
             _ => None,
         }
+    }
+
+    /// Whether this task changed or ran something, and how often it took an old TODO.
+    fn worked(&self, tool: &str, command: &str, session: &str) {
+        if !["Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "PowerShell"].contains(&tool) {
+            return;
+        }
+        let mut s = self.session(session);
+        let before = s.clone();
+        s["worked"] = true.into();
+        if command.contains("--todo") && command.split_whitespace().any(|w| w == "next") {
+            s["cleaned"] = (s["cleaned"].as_u64().unwrap_or(0) + 1).into();
+        }
+        if s != before {
+            self.keep(session, &s);
+        }
+    }
+
+    /// Telling Claude to clean old TODOs after its task was not enough (owner, 2026-12-31): it is sent back with the next one.
+    fn clean_due(&mut self, session: &str, checks: &Checks) -> Option<String> {
+        let mut s = self.session(session);
+        let many = checks.todos_clean.unwrap_or(tidy::CLEAN);
+        let done = s["cleaned"].as_u64().unwrap_or(0);
+        if checks.todos == Some(false) || s["worked"] != true || s["due_sent_back"] == true || done >= many {
+            return None;
+        }
+        let home = self.store.0.clone()?;
+        let next = tidy::command(home, &self.project, &["next".to_owned()], "");
+        if next == "Nothing to clean." || next.starts_with("Not done:") {
+            return None;
+        }
+        s["due_sent_back"] = true.into();
+        self.keep(session, &s);
+        self.log("TODO DUE", session, "not cleaned after a task");
+        Some(format!(
+            "[TODOs] Before you end: {} old TODO(s) are due after each finished task, and {done} were taken. Do this one now, and \
+             ask with AskUserQuestion where it says to ask. Still at work on the task, or waiting for something: finish that \
+             first.\n\n{next}\n\n{}",
+            many,
+            tidy::rule(&self.store, &self.project, many)
+        ))
     }
 
     fn hand_written(&mut self) -> Vec<(String, String)> {
@@ -844,6 +886,10 @@ impl Judge {
             s["todos_seen"] = self.hand_written().into_iter().map(|f| f.1).collect::<Vec<_>>().into();
         }
         s["todos_sent_back"] = false.into();
+        // A message of the owner, not one of the app, starts a task: an old TODO is due again after it.
+        if !text.starts_with(autorun::TAG) && !text.trim_start().starts_with('<') && !text.starts_with("[Claude HUD]") {
+            (s["worked"], s["cleaned"], s["due_sent_back"]) = (false.into(), 0.into(), false.into());
+        }
         let mut news = Vec::new();
         if s["told"] != true {
             s["told"] = true.into();
@@ -913,6 +959,7 @@ impl Judge {
 
     fn before(&mut self, input: &Value, session: &str, checks: &Checks) -> Option<Value> {
         let (tool, given) = (input["tool_name"].as_str()?, &input["tool_input"]);
+        self.worked(tool, given["command"].as_str().unwrap_or_default(), session);
         if tool == "AskUserQuestion" {
             if checks.cause == Some(false) {
                 return None;

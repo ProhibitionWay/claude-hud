@@ -398,3 +398,28 @@ fn a_todo_written_into_a_note_sends_claude_back() {
     ask(says("thanks"));
     assert_eq!(ask(stops("Done.")), json!({}));
 }
+
+#[test]
+fn a_task_without_an_old_todo_cleaned_sends_claude_back() {
+    let place = Place::new();
+    write(place.project.join("TODOs.md"), "- an old one\n").unwrap();
+    let mut ask = place.judge();
+    ask(says("do it"));
+    assert_eq!(ask(stops("Just words.")), json!({}), "no work, no task");
+    ask(uses("Bash", json!({"command": "ls"})));
+    let answer = ask(stops("Done."));
+    let why = answer["reason"].as_str().unwrap();
+    assert!(answer["decision"] == "block" && why.contains("an old one") && why.contains("old-done"), "{why}");
+    assert_eq!(ask(stops("Done.")), json!({}), "once for each message");
+    // A word of the app does not start a task anew.
+    ask(says("[Claude HUD] go on"));
+    assert_eq!(ask(stops("Done.")), json!({}));
+    // Taken by itself: nothing to say.
+    ask(says("another"));
+    ask(uses("Bash", json!({"command": "claude-hud --todo home project next | cat"})));
+    assert_eq!(ask(stops("Done.")), json!({}));
+    place.choose(Checks { todos: Some(false), ..Default::default() });
+    ask(says("third"));
+    ask(uses("Bash", json!({"command": "ls"})));
+    assert_eq!(ask(stops("Done.")), json!({}));
+}

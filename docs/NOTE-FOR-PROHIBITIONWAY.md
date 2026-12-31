@@ -1,5 +1,9 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-31: cleaning an old TODO after a task is enforced (on the branch, not pushed yet: OmicronVega is trying it first)
+
+Asked for by OmicronVega: Claude was told to and did not. The `Stop` check now sends it back once per message (`checks.rs` `clean_due`), which costs one more step of usage when it happens.
+
 ## 2026-12-30: Tidy TODOs is now ON by default, and released
 
 Asked for by OmicronVega ("Make this the default settings. Push it for everyone."): on, stale after 3 days (was 14), 1 old TODO per task. **It costs tokens by itself** (the rule text, and after each task one old TODO is checked; not measured), which you are asked about before a push as a rule: your user's side decided it. Off again: Settings, Checks, TODOs, or `todos` in `checks.rs`, `tidy.rs` `STALE`.

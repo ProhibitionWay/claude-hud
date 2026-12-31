@@ -39,7 +39,8 @@ class Passing extends StatelessWidget {
           ),
         if (rewind != null) Rewind(pc, rewind),
         for (final task in t.list('tasks')) _task(context, task),
-        if (t.list2('questions').isNotEmpty) _later(context, t.list2('questions')),
+        if (t.list2('questions').isNotEmpty || (t['answered'] as List? ?? const []).isNotEmpty)
+          _later(context, t.list2('questions')),
         for (final m in t.list('waiting')) _waiting(context, m),
         for (final m in t.list('timed')) _timed(context, m),
         if (t['busy'] == true) Status(pc),
@@ -86,24 +87,24 @@ class Passing extends StatelessWidget {
   /// What Claude wants to ask when there is time.
   Widget _later(BuildContext context, List<String> all) {
     final waits = pc.tab['ask_idle'] == true;
+    final given = (pc.tab['answered'] as List? ?? const []).length;
+    final line = [
+      if (all.isNotEmpty) all.length == 1 ? '1 question for later' : '${all.length} questions for later',
+      if (given > 0) '$given answered, waiting for Claude',
+    ].join(', ');
+    void open() => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => Later(pc)));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      GestureDetector(
-        onTap: () => showDialog<void>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: Text('Questions for later', style: context.skin.head),
-            content: SingleChildScrollView(child: Markdown(all.map((q) => '- $q').join('\n'))),
-          ),
-        ),
-        child: _line(context, all.length == 1 ? '1 question for later' : '${all.length} questions for later'),
-      ),
-      const SizedBox(height: 4),
-      Wrap(spacing: 6, runSpacing: 6, children: [
-        Press('Ask me now', pc.tab['ask'] == null ? () => attempt(context, () => pc.ask('ask_me')) : null,
-            color: context.skin.accent, small: true, about: 'Claude asks them together'),
-        Press('Ask me when idle', () => attempt(context, () => pc.ask('ask_idle', {'on': !waits})),
-            on: waits, color: context.skin.accent, small: true, about: 'Claude asks them once it has finished everything'),
-      ]),
+      GestureDetector(onTap: open, child: _line(context, line)),
+      if (all.isNotEmpty) ...[
+        const SizedBox(height: 4),
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          Press('Answer now', open, color: context.skin.accent, small: true, about: 'Answer before Claude asks'),
+          Press('Ask me now', pc.tab['ask'] == null ? () => attempt(context, () => pc.ask('ask_me')) : null,
+              color: context.skin.accent, small: true, about: 'Claude asks them together'),
+          Press('Ask me when idle', () => attempt(context, () => pc.ask('ask_idle', {'on': !waits})),
+              on: waits, color: context.skin.accent, small: true, about: 'Claude asks them once it has finished everything'),
+        ]),
+      ],
     ]);
   }
 
@@ -225,6 +226,9 @@ class _AskedState extends State<Asked> {
   List<TextEditingController> get _other => _draft.other;
   bool _sends = false;
 
+  /// Claude has not asked it yet.
+  bool get _ahead => '${widget.ask['id']}'.startsWith('later:');
+
   /// Out of the way, so that the conversation can be read. What was picked and written stays.
   bool get _hidden => _draft.hidden;
 
@@ -290,10 +294,11 @@ class _AskedState extends State<Asked> {
     return Box(
       line: s.warn,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: Press('Hide', () => _hide(true), small: true, about: 'Hide the question to read the conversation'),
-        ),
+        if (!_ahead)
+          Align(
+            alignment: Alignment.centerRight,
+            child: Press('Hide', () => _hide(true), small: true, about: 'Hide the question to read the conversation'),
+          ),
         ...inside,
         if (widget.more > 0)
           Padding(
@@ -366,8 +371,10 @@ class _AskedState extends State<Asked> {
             color: s.good,
           ),
         ),
-        const SizedBox(width: 10),
-        Press("Don't answer", _sends ? null : () => _answer('no'), color: s.bad),
+        if (!_ahead) ...[
+          const SizedBox(width: 10),
+          Press("Don't answer", _sends ? null : () => _answer('no'), color: s.bad),
+        ],
       ]),
     ];
   }
@@ -406,6 +413,34 @@ class _AskedState extends State<Asked> {
       ),
     );
   }
+}
+
+/// The questions for later, to be answered before Claude asks them.
+class Later extends StatelessWidget {
+  const Later(this.pc, {super.key});
+  final Pc pc;
+
+  @override
+  Widget build(BuildContext context) => Over(
+    title: 'Questions for later',
+    child: ListenableBuilder(
+      listenable: pc.tab,
+      builder: (context, _) {
+        final s = context.skin, asks = pc.tab.list('later');
+        final given = (pc.tab['answered'] as List? ?? const []).cast<List<dynamic>>();
+        return ListView(padding: const EdgeInsets.all(10), children: [
+          for (final a in asks)
+            Padding(
+              key: ValueKey(a['id']),
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Asked(pc: pc, ask: a, more: 0),
+            ),
+          for (final g in given) Text('${g[0]}\nYour answer: ${g[1]}', style: s.small),
+          if (asks.isEmpty && given.isEmpty) Text('None waits', style: s.small),
+        ]);
+      },
+    ),
+  );
 }
 
 /// Go back to before a message.

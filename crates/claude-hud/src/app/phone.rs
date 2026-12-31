@@ -42,6 +42,12 @@ fn is_picture(path: &Path) -> bool {
     ["png", "jpg", "jpeg", "gif", "webp", "bmp"].contains(&end.as_str())
 }
 
+/// A question for later, as the phone shows one that is asked now.
+fn later_ask(question: &str) -> Value {
+    json!({"id": format!("later:{question}"), "tool": "AskUserQuestion", "kind": "questions",
+        "questions": [crate::autorun::form(question)]})
+}
+
 impl App {
     /// The conversation on screen, for `phone::View::from`.
     pub fn phone_talk(&self) -> ((u64, u64), usize) {
@@ -176,6 +182,8 @@ impl App {
             "waiting": waiting.collect::<Vec<_>>(),
             "tasks": tasks.collect::<Vec<_>>(),
             "questions": auto.saved(),
+            "later": auto.saved().iter().map(|q| later_ask(q)).collect::<Vec<_>>(),
+            "answered": auto.answered(),
             "ask_idle": auto.asks_when_idle(),
             "suggestion": chat.suggestion,
             "parked": parked.collect::<Vec<_>>(),
@@ -618,6 +626,17 @@ impl App {
     /// Yes means only this once.
     fn phone_answer(&mut self, v: &Value) -> Result<Value, String> {
         let id = v["id"].as_str().unwrap_or_default();
+        if let Some(question) = id.strip_prefix("later:") {
+            let answer = v["answers"][0].as_str().unwrap_or_default();
+            if v["value"] != "answers" || answer.trim().is_empty() {
+                return Err("Not all questions are answered".into());
+            }
+            if !self.chat.auto.saved().iter().any(|q| q == question) {
+                return Err("This was answered already".into());
+            }
+            self.answer_later(question, answer);
+            return Ok(Value::Null);
+        }
         // It may have been answered at the PC a moment ago.
         let ask = self.chat.asks.iter().find(|a| a.request_id == id).ok_or("This was answered already")?;
         let reason = v["reason"].as_str().map(str::trim).filter(|r| !r.is_empty());

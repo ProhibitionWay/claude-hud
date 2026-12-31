@@ -11869,3 +11869,64 @@ fn a_made_picture_is_shown_once_where_it_was_sent() {
     );
     assert_eq!(seen(&chat), [0, 0, 0, 1, 1], "pages of one file are not the same picture");
 }
+
+#[test]
+fn an_answer_given_ahead_is_handed_over_when_claude_would_ask() {
+    let mut chat = Chat { auto: Auto::default().knows_how_to_ask(), ..Chat::default() };
+    chat.auto.mode = Mode::Run;
+    chat.auto.news();
+    chat.auto.tokens = Some(1000);
+    chat.auto.news();
+    let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text",
+        "text":"ASK LATER: Red or blue? (Options: Red: as before | Blue)\nASK LATER: Which port?"}]}});
+    happens(&mut chat, &later);
+    let form = crate::autorun::form(&chat.auto.saved()[0]);
+    assert_eq!(form["question"], "Red or blue?");
+    assert_eq!(form["options"][0], json!({"label":"Red","description":"as before"}));
+    let colour = chat.auto.saved()[0].clone();
+    assert!(chat.auto.answer_later(&colour, "Blue"));
+    assert_eq!(chat.auto.saved(), ["Which port?"]);
+    // Asked with the tool in the same words: the answer at once, and no question is shown.
+    let got = happens(&mut chat, &asks_with_tool("a", "Red or blue?")).unwrap();
+    assert!(got.contains("Respond") && got.contains("Blue"), "{got}");
+    assert!(chat.asks.is_empty() && chat.auto.answered().is_empty() && !chat.needs_owner());
+    // Else it comes when the reply ends.
+    assert!(chat.auto.answer_later("Which port?", "80\nnot 8080"));
+    let sent = reply(&mut chat, 1000, true, "A step.").unwrap();
+    assert!(sent.contains("ahead of time") && sent.ends_with("- Which port? => 80 not 8080"), "{sent}");
+    assert!(chat.auto.answered().is_empty() && chat.auto.saved().is_empty());
+    // A conversation read from its file does not collect it again.
+    let mut again = auto(Mode::Run);
+    happens(&mut again, &later);
+    again.auto.told(&sent);
+    assert_eq!(again.auto.saved(), ["Red or blue? (Options: Red: as before | Blue)"]);
+}
+
+#[test]
+fn a_question_for_later_is_answered_on_its_card() {
+    let (_dir, mut w) = talk(&["Ready."], crate::theme::Look::Terminal);
+    let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text",
+        "text":"ASK LATER: Red or blue? (Options: Red | Blue)"}]}});
+    w.state_mut().chat.auto.mode = Mode::Run;
+    w.state_mut().chat.apply(Event::parse(&later.to_string()));
+    w.state_mut().chat.busy = true;
+    w.run_steps(12);
+    w.get_by_label("Answer now").click();
+    w.run_steps(12);
+    w.get_by_label("Blue").click();
+    w.run_steps(6);
+    w.get_by_label("Answer").click();
+    w.run_steps(12);
+    assert_eq!(w.state().chat.auto.answered(), [("Red or blue? (Options: Red | Blue)".to_owned(), "Blue".to_owned())]);
+    w.get_by_label("1 answered, waiting for Claude");
+    w.get_by_label("Change").click();
+    w.run_steps(12);
+    assert_eq!(w.state().chat.auto.saved().len(), 1);
+    w.get_by_label("Skip").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("Skip").is_none());
+    // As a phone sends it.
+    let id = format!("later:{}", w.state().chat.auto.saved()[0]);
+    w.state_mut().phone_do("answer", &json!({"id": id, "value": "answers", "answers": ["Red"]})).unwrap();
+    assert_eq!(w.state().chat.auto.answered()[0].1, "Red");
+}

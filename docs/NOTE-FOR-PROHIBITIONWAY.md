@@ -1,5 +1,12 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-30: questions for later are answered ahead (app 0.7.9, pushed, not released)
+
+Asked for by OmicronVega. **Publish app 0.7.9, not an older one named below.**
+
+- "Answer now" beside "Ask me now", on the PC and the phone. The answer waits (`Auto::answers`) and Claude gets it at once if it asks that question with AskUserQuestion, else when its reply ends, or right away if it is idle.
+- Nothing is assumed meanwhile, and a question that is asked and waits behaves as before. The rule Claude is told now says to write choices behind an `ASK LATER:` line.
+
 ## 2026-12-30: pictures once, and a gallery on the phone (app 0.7.8, pushed, not released)
 
 Asked for by OmicronVega. **Publish app 0.7.8.**

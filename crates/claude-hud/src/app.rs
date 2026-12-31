@@ -591,6 +591,9 @@ pub struct App {
     /// Where the conversation is on the screen.
     pub shown_at: egui::Rect,
     pub(crate) draft: view::Draft,
+    /// Which question for later is open to be answered, and what is picked and written there.
+    later_at: Option<usize>,
+    later_draft: view::Draft,
     pub cache: view::Cache,
     /// Height of each unit as in `drawn`, by its first item, so what is out of sight needs no drawing.
     pub heights: HashMap<usize, f32>,
@@ -869,6 +872,8 @@ impl App {
             to_end: false,
             shown_at: egui::Rect::NOTHING,
             draft: view::Draft::default(),
+            later_at: None,
+            later_draft: view::Draft::default(),
             cache: view::Cache::default(),
             heights: HashMap::new(),
             drawn: (0.0, false),
@@ -2312,6 +2317,10 @@ impl App {
             Do::Send(text) => {
                 let session = parked.map_or(self.session.as_ref(), |i| self.parked[i].session.as_ref());
                 session.inspect(|s| s.say(&text));
+            }
+            Do::Respond(reply) => {
+                let session = parked.map_or(self.session.as_ref(), |i| self.parked[i].session.as_ref());
+                session.inspect(|s| s.send(reply));
             }
             Do::Reply(why, reply) => {
                 let session = parked.map_or(self.session.as_ref(), |i| self.parked[i].session.as_ref());
@@ -4352,17 +4361,77 @@ impl App {
         self.watch = Some((self.generation, watch));
     }
 
-    /// What Claude wants to ask when there is time.
-    fn saved_questions(&mut self, ui: &mut Ui) {
-        let saved = self.chat.auto.saved();
-        if saved.is_empty() {
+    /// One question for later, to be answered before Claude asks it.
+    fn later_card(&mut self, ui: &mut Ui) {
+        let Some(at) = self.later_at else { return };
+        let Some(question) = self.chat.auto.saved().get(at).cloned() else {
+            self.later_at = None;
+            return;
+        };
+        let ask = claude_link::Ask {
+            request_id: format!("later:{question}"),
+            tool: "AskUserQuestion".into(),
+            input: serde_json::json!({"questions": [autorun::form(&question)]}),
+            description: None,
+            suggestions: Vec::new(),
+            raw: Value::Null,
+        };
+        let speller = self.start.spelling.then_some(view::Speller {
+            base: &self.spell,
+            home: self.start.store.0.as_deref(),
+            hold: !self.start.no_spell_hold,
+        });
+        let Some(reply) = view::ask(ui, &mut self.cache.md, &ask, &mut self.later_draft, speller.as_ref()) else {
+            return;
+        };
+        let answers = reply.pointer("/response/response/updatedInput/answers").and_then(Value::as_object);
+        match answers.and_then(|a| a.values().next()?.as_str()) {
+            Some(answer) => self.answer_later(&question, answer),
+            // Skip: the next one, after the last the card goes away.
+            None => self.later_at = Some(at + 1),
+        }
+    }
+
+    /// Claude gets it when its reply ends, and at once if it is idle.
+    fn answer_later(&mut self, question: &str, answer: &str) {
+        if !self.chat.auto.answer_later(question, answer) {
             return;
         }
-        let text =
+        let ready = self.session.is_some() && !self.chat.ended && self.chat.asks.is_empty() && self.switching.is_none();
+        if ready
+            && !self.chat.busy
+            && let Some(text) = self.chat.auto.answers_now()
+        {
+            self.act(self.generation, Do::Send(text));
+            self.chat.busy = true;
+            self.to_end = true;
+        }
+    }
+
+    /// What Claude wants to ask when there is time.
+    fn saved_questions(&mut self, ui: &mut Ui) {
+        self.later_card(ui);
+        let (saved, answered) = (self.chat.auto.saved(), self.chat.auto.answered());
+        if saved.is_empty() && answered.is_empty() {
+            return;
+        }
+        let waits =
             if saved.len() == 1 { "1 question for later" } else { &format!("{} questions for later", saved.len()) };
+        let given = answered.iter().map(|(q, a)| format!("- {q}\n  {a}")).collect::<Vec<_>>().join("\n");
+        let (none, count) = (saved.is_empty(), answered.len());
+        let mut open = false;
+        let mut back = false;
         let all = saved.iter().map(|q| format!("- {q}")).collect::<Vec<_>>().join("\n");
         let now = ui.horizontal(|ui| {
-            ui.label(RichText::new(text).color(theme::dim())).on_hover_text(&all);
+            if !none {
+                ui.label(RichText::new(waits).color(theme::dim())).on_hover_text(&all);
+                open = ui.button(RichText::new("Answer now").color(theme::accent())).clicked();
+            }
+            if count > 0 {
+                let text = RichText::new(format!("{count} answered, waiting for Claude")).color(theme::dim());
+                ui.label(text).on_hover_text(&given);
+                back = ui.button("Change").on_hover_text(&given).clicked();
+            }
             let ready =
                 self.session.is_some() && !self.chat.ended && self.chat.asks.is_empty() && self.switching.is_none();
             let r = ui.add_enabled(ready, egui::Button::new(RichText::new("Ask me now").color(theme::accent())));
@@ -4385,6 +4454,13 @@ impl App {
             }
             now
         });
+        if back {
+            self.chat.auto.take_back_answers();
+            self.later_at = Some(0);
+        }
+        if open {
+            self.later_at = if self.later_at.is_some() { None } else { Some(0) };
+        }
         if now.inner
             && let Some(text) = self.chat.auto.ask_me(self.chat.busy)
         {

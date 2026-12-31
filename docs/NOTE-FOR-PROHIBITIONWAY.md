@@ -4,24 +4,24 @@
 
 Asked for by OmicronVega ("Make this the default settings. Push it for everyone."): on, stale after 3 days (was 14), 1 old TODO per task. **It costs tokens by itself** (the rule text, and after each task one old TODO is checked; not measured), which you are asked about before a push as a rule: your user's side decided it. Off again: Settings, Checks, TODOs, or `todos` in `checks.rs`, `tidy.rs` `STALE`.
 
-## 2026-12-30: TODOs written by hand are caught (pushed, not released)
+## 2026-12-30: TODOs written by hand are caught (released in v0.93.0)
 
 Asked for by OmicronVega: a Claude put new TODOs as checkboxes into a plan. With Tidy TODOs on, the `Stop` check now looks for that and sends Claude back (`tidy::written_by_hand`, `checks.rs` `moved_by_hand`).
 
-## 2026-12-30: "What's new" in the side panel (pushed, not released)
+## 2026-12-30: "What's new" in the side panel (released in v0.93.0)
 
 Asked for by OmicronVega. `whatsnew.rs`, on unless switched off (Settings, Updates). **With each change a user can see, add a note to `docs/WHATS-NEW.md`** (next number, on top, in plain words), for yours too: it is built into the app.
 
-## 2026-12-30: Tidy TODOs (pushed, not released)
+## 2026-12-30: Tidy TODOs (released in v0.93.0)
 
 Asked for by OmicronVega. A new check, **off at first**: `tidy.rs`, `--todo`, told in `checks.rs`, settings under Checks (PC and phone). See `docs/CHECKS.md`, "Tidy TODOs". No new packages.
 Also: the keeper now asks the installed exe for its checks (`fresh.rs`, `--judge`), see `docs/CHECKS.md`, "After an update". The side panel sorts such a list into Fresh, Expired and Old TODOs (`todos::Age`). A TODO with nothing to look up, or not understood, is removed (the "Tidy" message and `--todo`).
 
-## 2026-12-30: clearer refusal for a test build of the app (pushed, not released)
+## 2026-12-30: clearer refusal for a test build of the app (released in v0.93.0)
 
 Asked for by OmicronVega after "couldn't find remote ref" on an update from an unpublished build. The check (`review/phone.rs`, `unpublished`) now says to install the newest app by hand. The check itself is unchanged.
 
-## 2026-12-30: videos Claude sends can be watched (PC, and app 0.8.2; pushed, not released)
+## 2026-12-30: videos Claude sends can be watched (PC, and app 0.8.2; released in v0.93.0)
 
 Asked for by OmicronVega. **Publish app 0.8.2, not an older one named below.**
 
@@ -29,46 +29,46 @@ Asked for by OmicronVega. **Publish app 0.8.2, not an older one named below.**
 - Phone: the same preview; a tap fetches the file in 2 MB pieces (`more` with `from`) and plays it on a new activity, `VideoScreen.kt` (Android's `VideoView`).
 - Needs the new HUD on the PC: an older one does not list videos.
 
-## 2026-12-30: Claude can choose "Resource Heavy" (pushed, not released)
+## 2026-12-30: Claude can choose "Resource Heavy" (released in v0.93.0)
 
 Asked for by OmicronVega.
 
 - LIVE QUEUE, "Projects": the Resource Heavy box has a third choice, "Claude chooses". Such a Claude ends its waiting command with `heavy` or `light`; a test without it is not started until it says it (`turns.rs`, `UNSAID`, `heavy_now`).
 - `--wait-turn` takes that as a fourth word. Nothing changes for projects on On or Off.
 
-## 2026-12-30: right click copies a picture (pushed, not released)
+## 2026-12-30: right click copies a picture (released in v0.93.0)
 
 Asked for by OmicronVega. PC only.
 
 - "Copy picture" in the right-click menu of a small picture and of the large view puts the whole picture into the clipboard, also when its file has been deleted since it was shown.
 - For that the files of the pictures shown stay in memory (`view::Cache::kept`), 200 MB at most, the oldest dropped. A picture whose file was gone before the HUD ever showed it cannot be copied.
 
-## 2026-12-30: keyboard and app switching (app 0.8.0, pushed, not released)
+## 2026-12-30: keyboard and app switching (app 0.8.0, released in v0.93.0)
 
 Asked for by OmicronVega. **Publish app 0.8.0, not an older one named below.** Switching apps with the keyboard open left the screen pushed up with no keyboard. The app now lets go of the text field as it is left, and asks Android for the insets again when it gets the focus back.
 
-## 2026-12-30: a large update is checked in steps (pushed, not released)
+## 2026-12-30: a large update is checked in steps (released in v0.93.0)
 
 Asked for by OmicronVega after a PC on v0.81.1 was refused v0.91.1 ("more than Claude can check well"). **It is stuck until a release has this.**
 
 - Over `MOST`, `Review::steps` goes through the released versions between, each time the farthest that still fits, and every part of every step needs its yes. Only a single version that is too large by itself is still refused.
 - Changed in the check itself (`review.rs`): worth your own look. The phone check is as before. Each step is judged on its own, as with updating one by one.
 
-## 2026-12-30: questions for later are answered ahead (app 0.7.9, pushed, not released)
+## 2026-12-30: questions for later are answered ahead (app 0.7.9, released in v0.93.0)
 
 Asked for by OmicronVega. **Publish app 0.7.9, not an older one named below.**
 
 - "Answer now" beside "Ask me now", on the PC and the phone. The answer waits (`Auto::answers`) and Claude gets it at once if it asks that question with AskUserQuestion, else when its reply ends, or right away if it is idle.
 - Nothing is assumed meanwhile, and a question that is asked and waits behaves as before. The rule Claude is told now says to write choices behind an `ASK LATER:` line.
 
-## 2026-12-30: pictures once, and a gallery on the phone (app 0.7.8, pushed, not released)
+## 2026-12-30: pictures once, and a gallery on the phone (app 0.7.8, released in v0.93.0)
 
 Asked for by OmicronVega. **Publish app 0.7.8.**
 
 - A file's picture is shown once per turn, on the PC and the phone: where Claude sent it, else where it was seen last (`Chat::once`, `chat::shown`). Before, a made asset stood under its step, again when looked at, and again when sent.
 - Phone: "Pictures and sounds" in the side panel, all of the conversation in a grid; a tap shows one large, a swipe the next. New request `assets`, which only names what `more` already gives.
 
-## 2026-12-30: question boxes (app 0.7.7, pushed, not released)
+## 2026-12-30: question boxes (app 0.7.7, released in v0.93.0)
 
 Asked for by OmicronVega. **Publish app 0.7.7, not the 0.7.6 named below.**
 
@@ -76,7 +76,7 @@ Asked for by OmicronVega. **Publish app 0.7.7, not the 0.7.6 named below.**
 - Phone: what was picked and written for a question stays while another tab is looked at.
 - PC: the boxes of a question and of a permission's reason are spell checked like the message field, with its two switches (`view::Speller`, `Spelling::sibling`).
 
-## 2026-12-30: the phone app updates itself, and Claude reads each update first (app 0.7.6, pushed, not released)
+## 2026-12-30: the phone app updates itself, and Claude reads each update first (app 0.7.6, released in v0.93.0)
 
 Asked for by OmicronVega, who decided to push it without waiting for an OK. **What your owner should know before releasing:** a new Android permission (`REQUEST_INSTALL_PACKAGES`), a new
 connection from the app to GitHub (on unless switched off under Settings, VERSION), and the app can put a new version of itself on the phone after a tap.

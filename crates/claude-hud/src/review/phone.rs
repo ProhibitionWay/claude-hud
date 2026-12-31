@@ -53,6 +53,19 @@ fn listed(release: &str, to: &str) -> Option<String> {
     (sum.len() == 64 && sum.bytes().all(|b| b.is_ascii_hexdigit())).then(|| sum.to_owned())
 }
 
+/// A version that was never published, such as a test build, has no source to compare with: says what to do then.
+/// Other errors stay as they are.
+fn unpublished(error: String, from: &str, to: &str) -> String {
+    if !error.contains("couldn't find remote ref") {
+        return error;
+    }
+    format!(
+        "Your version of the app (v{from}) was never published, so Claude can't compare it. Install v{to} by hand, once: \
+         on the phone, open github.com/{REPO}/releases and open the .apk file. If Android refuses it, uninstall the old app \
+         first and pair with your PC again."
+    )
+}
+
 /// `from` and `to`: versions of the app, the first older than the second.
 fn versions(from: &str, to: &str) -> Result<(Version, Version), String> {
     let read = |v: &str| parse_version(v).filter(|p| dotted(*p) == v);
@@ -93,7 +106,9 @@ impl Review {
         // What Claude said yes to is held to by its commit: a tag can be moved.
         let base = match before["commits"][from].as_str() {
             Some(c) if self.commit(c).is_ok() => c.to_owned(),
-            _ => self.fetch(&format!("refs/tags/v{}", dotted(old)), "refs/phone/ours")?,
+            _ => self
+                .fetch(&format!("refs/tags/v{}", dotted(old)), "refs/phone/ours")
+                .map_err(|e| unpublished(e, from, to))?,
         };
         let (was, now) = (self.tree(&base)?, self.tree(&id)?);
         let blobs = self.blobs(&now)?;
@@ -161,6 +176,9 @@ mod tests {
         {
             assert!(versions(a, b).is_err(), "{a} {b}");
         }
+        let gone = unpublished("fatal: couldn't find remote ref refs/tags/v0.8.0".into(), "0.8.0", "0.8.2");
+        assert!(gone.contains("Install v0.8.2 by hand"), "{gone}");
+        assert_eq!(unpublished("no network".into(), "0.8.0", "0.8.2"), "no network");
         let lock = "packages:\n  args:\n    dependency: transitive\n    description:\n      name: args\n    version: \"2.7.0\"\n";
         assert_eq!(pub_packages(lock).into_iter().collect::<Vec<_>>(), ["args 2.7.0"]);
     }

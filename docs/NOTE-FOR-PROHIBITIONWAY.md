@@ -1,5 +1,9 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-30: clearer refusal for a test build of the app (pushed, not released)
+
+Asked for by OmicronVega after "couldn't find remote ref" on an update from an unpublished build. The check (`review/phone.rs`, `unpublished`) now says to install the newest app by hand. The check itself is unchanged.
+
 ## 2026-12-30: videos Claude sends can be watched (PC, and app 0.8.2; pushed, not released)
 
 Asked for by OmicronVega. **Publish app 0.8.2, not an older one named below.**

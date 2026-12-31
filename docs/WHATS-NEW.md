@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 29 · Queued messages no longer cover the chat on the phone
+With phone app 0.9.1, two or more waiting messages show as one line with their number. Tap it to see them, and again to fold them.
+
 ## 28 · Rules don't stay on the TODO list
 "Tidy" on an entry that is only a rule or a note now turns the real work behind it into a TODO, or removes the entry.
 

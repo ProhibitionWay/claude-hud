@@ -1038,12 +1038,17 @@ const ASK: &str = "with AskUserQuestion, now and not as ASK LATER: short, in pla
 
 /// "Tidy": the list is brought up to date, and nothing else (owner, 2026-12-28). What is not wanted any more only the owner knows, so that is not guessed.
 const TIDY: &str = "A rule is no TODO (owner, 2026-12-31): an item that only says how to work, what was decided or where something is, \
-    with no work left in it, does not stay. Real work behind it: write a TODO for that work in its place (ask me only for its category, \
-    if the list needs one). None: remove it, and say that it was a rule.\n\nNo longer needed, and you can prove it (done, replaced, its reason is gone): remove it. Still needed: rewrite it with what \
-    you found, short: what is done, what is missing, where in the code, what it waits for. Keep what I decided or asked for in it. You find \
-    nothing it refers to (no file, code, document, commit or words of mine), or you still don't understand what it wants: remove it too, \
-    and say that this was why. Never keep an item with a note that it is unclear.\n\nDo NOT start work on it, not even a small fix, and don't ask me whether to: change only the TODO \
-    file. Then tell me in a few lines what you removed and why, and what you updated, and end your turn.";
+    with no work left in it, does not stay. Real work behind it: that work is a TODO, in its place. None: remove it, and say that it \
+    was a rule.\n\nNo longer needed, and you can prove it (done, replaced, its reason is gone): remove it. You find nothing it refers \
+    to (no file, code, document, commit or words of mine), or you still don't understand what it wants: remove it too, and say that \
+    this was why. Never keep an item with a note that it is unclear.\n\nStill needed, and kept by `--todo` (docs/TODO-ITEMS.md): \
+    update it with `checked`. Still needed, and anywhere else (an old list, a notes file): it must not stay there, rewritten or not \
+    (owner, 2026-12-31). Make a new TODO of it with `--todo add`, with what you found, short: what is done, what is missing, where \
+    in the code, what it waits for, and what I decided or asked for in it. Then take the old entry out. Before you add, ask me \
+    which category the new ones get (run `areas` first; one question for all of them). No answer yet: leave those where they are \
+    and say so. Only where this project has no `--todo` command, rewrite it where it is.\n\nDo NOT start work on it, not even a \
+    small fix, and don't ask me whether to: change only the TODO lists. Then tell me in a few lines what you removed and why, and \
+    what you added, and end your turn.";
 
 /// What Claude is to do with an item or a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

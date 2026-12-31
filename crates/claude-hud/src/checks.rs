@@ -728,6 +728,7 @@ impl Judge {
                     .flatten()
                     .and_then(|text| self.caused(text, session));
                 let mut why: Vec<String> = cause.into_iter().chain(self.moved_by_hand(session, &checks)).collect();
+                why.extend(self.tidy_left(session, &checks));
                 why.extend(self.clean_due(session, &checks));
                 (!why.is_empty()).then(|| json!({"decision": "block", "reason": why.join("\n\n")}))
             }
@@ -803,6 +804,70 @@ impl Judge {
         self.files.read = None;
         let files = self.files.list().to_vec();
         tidy::written_by_hand(&self.project, &files)
+    }
+
+    /// The old lists that a "Tidy" message names, each as [file, how many of its entries are named, how many it has now].
+    fn old_named(&mut self, message: &str) -> Value {
+        let single = message.starts_with("Bring this TODO up to date:");
+        if !single && !message.starts_with("Bring this group of TODOs up to date:") {
+            return Value::Null;
+        }
+        let mut named: Vec<(String, usize)> = Vec::new();
+        if single {
+            let at = message.lines().nth(1).and_then(|l| l.split_once(", about line"));
+            named.extend(at.map(|(file, _)| (plain_name(file), 1)));
+        } else {
+            let mut file = None;
+            for line in message.lines().skip(1).take_while(|l| !l.is_empty()) {
+                if let Some(name) = line.strip_suffix(", about line:") {
+                    file = Some(named.len());
+                    named.push((plain_name(name), 0));
+                } else if let Some(file) = file.filter(|_| line.starts_with("- ")) {
+                    named[file].1 += 1;
+                }
+            }
+        }
+        let now = self.hand_written();
+        let due: Vec<Value> = named
+            .into_iter()
+            .filter_map(|(file, items)| {
+                let entries = now.iter().filter(|e| plain_name(&e.0) == file).count();
+                (entries > 0).then(|| json!([file, items.min(entries), entries]))
+            })
+            .collect();
+        if due.is_empty() { Value::Null } else { due.into() }
+    }
+
+    /// Asking Claude to move old TODOs over was not enough, it rewrote them in their old list (owner, 2026-12-31): it is sent
+    /// back, once.
+    fn tidy_left(&mut self, session: &str, checks: &Checks) -> Option<String> {
+        let mut s = self.session(session);
+        let due = s["tidy_due"].as_array()?.clone();
+        if checks.todos == Some(false) {
+            return None;
+        }
+        let now = self.hand_written();
+        let left: Vec<String> = due
+            .iter()
+            .filter_map(|d| {
+                let (file, named, before) = (d[0].as_str()?, d[1].as_u64()?, d[2].as_u64()?);
+                let entries = now.iter().filter(|e| plain_name(&e.0) == file).count() as u64;
+                let stand = named.saturating_sub(before.saturating_sub(entries));
+                (stand > 0).then(|| format!("- {file}: {stand} of the {named} named entries still stand there"))
+            })
+            .collect();
+        s["tidy_due"] = Value::Null;
+        self.keep(session, &s);
+        if left.is_empty() {
+            return None;
+        }
+        self.log("TODO NOT MOVED", session, &left.join(" "));
+        Some(format!(
+            "[TODOs] \"Tidy\" is not done:\n{}\nWhat is still needed must become a new TODO: ask the user its category with \
+             AskUserQuestion (first `areas`; one question for all), `add` it, then take the old entry out. What is not needed: take \
+             it out. Left there on purpose (another Claude works on it, no answer yet): change nothing and say so.",
+            left.join("\n")
+        ))
     }
 
     /// TODOs that this reply put into notes files: once for each message Claude is sent back to keep them the right way.
@@ -908,6 +973,16 @@ impl Judge {
             s["todos_seen"] = self.hand_written().into_iter().map(|f| f.1).collect::<Vec<_>>().into();
         }
         s["todos_sent_back"] = false.into();
+        if checks.todos != Some(false) && self.files.has_code() {
+            let due = self.old_named(text);
+            // A word of the app does not end the task.
+            let app = text.starts_with(autorun::TAG)
+                || text.trim_start().starts_with('<')
+                || text.starts_with("[Claude HUD]");
+            if !due.is_null() || !app {
+                s["tidy_due"] = due;
+            }
+        }
         // A message of the owner, not one of the app, starts a task: an old TODO is due again after it.
         if !text.starts_with(autorun::TAG) && !text.trim_start().starts_with('<') && !text.starts_with("[Claude HUD]") {
             (s["worked"], s["cleaned"], s["due_sent_back"]) = (false.into(), 0.into(), false.into());
@@ -1406,6 +1481,12 @@ pub fn show(ui: &mut Ui, looked: Option<&mut Looked>, checks: &mut Checks, defau
     if let Some(mistake) = gone {
         l.kept.remove(&mistake);
     }
+}
+
+/// A file of the project, however its path is written.
+fn plain_name(file: &str) -> String {
+    let file = file.split(" (a newer copy").next().unwrap_or(file);
+    file.trim().replace('\\', "/").to_lowercase()
 }
 
 #[cfg(test)]

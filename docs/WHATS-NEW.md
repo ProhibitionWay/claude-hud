@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 33 · "Tidy" turns old TODOs into new ones
+Tidying an old TODO no longer just rewrites it in its old list: Claude asks you for a category, adds what is still needed as a new TODO and takes the old entry out. If old entries are left, the app sends Claude back once.
+
 ## 32 · Change the order of "When idle" messages on the phone
 With phone app 0.9.3, two or more "When idle" messages have ▲ and ▼ buttons, as on the PC. The topmost one is sent first.
 

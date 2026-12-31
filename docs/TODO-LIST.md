@@ -27,8 +27,10 @@ has changed, the item stays.
 group goes out as one message and is worked on up to 8 items at a time, with one round of questions for each part.
 
 "Tidy" beside each of them only brings the list up to date (owner, 2026-12-28; `todos::TIDY`): a rule, with no work left in it, is
-turned into a TODO for the work behind it or removed (owner, 2026-12-31); what is proven to be no longer needed is removed, what is still needed gets what Claude found, what is unclear
-stays with a note. Claude **starts no work on it**, asks nothing and changes only the TODO file. Of one item or group only one of the two can wait at a time.
+turned into a TODO for the work behind it or removed; what is proven to be no longer needed or is not understood is removed. What is
+still needed and stands in an old list becomes a new TODO (`--todo add`, the owner picks the category) and leaves the old list
+(owner, 2026-12-31). If named entries still stand there when the turn ends, Claude is sent back once (`checks.rs`, `tidy_left`).
+Claude **starts no work on it** and changes only the TODO lists. Of one item or group only one of the two can wait at a time.
 
 Both first have Claude check **in the code as it is today** whether the TODO is out of date (owner, 2026-12-28; `todos::RESEARCH`): what the TODO, a note or a commit message says is no proof. Claude then says
 whether it was out of date and names the place that shows it, or says that it could not check. What is not about code is checked at the real thing (a setting, a file).

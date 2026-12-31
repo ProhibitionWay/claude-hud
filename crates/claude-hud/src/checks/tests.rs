@@ -400,6 +400,31 @@ fn a_todo_written_into_a_note_sends_claude_back() {
 }
 
 #[test]
+fn tidy_that_rewrites_old_entries_in_their_list_sends_claude_back() {
+    let place = Place::new();
+    place.choose(Checks { todos: Some(true), todos_clean: Some(0), ..Default::default() });
+    let list = place.project.join("TODOs.md");
+    write(&list, "- one\n- two\n- three\n").unwrap();
+    let tidy = "Bring this group of TODOs up to date: Sound (2 items)\nTODOs.md, about line:\n- 1: One\n- 2: Two\n\nRead each.";
+    let mut ask = place.judge();
+    ask(says(tidy));
+    write(&list, "- one, rewritten\n- two, rewritten\n- three\n").unwrap();
+    let answer = ask(stops("Done."));
+    let why = answer["reason"].as_str().unwrap();
+    assert!(answer["decision"] == "block" && why.contains("2 of the 2") && why.contains("`add`"), "{why}");
+    assert_eq!(ask(stops("Done.")), json!({}), "once");
+    // Moved over, or gone: nothing to say.
+    write(&list, "- one\n- two\n- three\n").unwrap();
+    ask(says(tidy));
+    write(&list, "- three\n").unwrap();
+    assert_eq!(ask(stops("Done.")), json!({}));
+    // One item, and a word of the app in between does not end it.
+    ask(says("Bring this TODO up to date: Three\nTODOs.md, about line 1, under \"Sound\", begins: three"));
+    ask(says("[Claude HUD] go on"));
+    assert!(ask(stops("Done."))["reason"].as_str().unwrap().contains("1 of the 1"));
+}
+
+#[test]
 fn a_task_without_an_old_todo_cleaned_sends_claude_back() {
     let place = Place::new();
     write(place.project.join("TODOs.md"), "- an old one\n").unwrap();

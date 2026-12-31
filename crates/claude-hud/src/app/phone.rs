@@ -133,7 +133,8 @@ impl App {
         let timed = self.timed.iter().map(|m| {
             let when = if m.idle { "when idle".to_owned() } else { timed::told(m.at, now.as_secs()) };
             let text = if m.about.is_empty() { &m.text } else { &m.about };
-            json!({"id": m.id, "text": text, "when": when, "title": m.title, "problem": m.problem})
+            let (up, down) = timed::can_shift(&self.timed, m.id);
+            json!({"id": m.id, "text": text, "when": when, "title": m.title, "problem": m.problem, "up": up, "down": down})
         });
         let queued: Vec<&str> = self.timed.iter().filter(|m| m.idle).map(|m| m.text.as_str()).collect();
         let cwd = &self.start.cwd;
@@ -601,6 +602,12 @@ impl App {
                     let m = self.timed.remove(at);
                     self.moved.extend(m.of.map(|of| (of, false)));
                 }
+                self.keep_timed();
+            }
+            "timed_up" | "timed_down" => {
+                let id =
+                    number("id").filter(|id| self.timed.iter().any(|m| m.id == *id)).ok_or("It was sent already")?;
+                timed::shift(&mut self.timed, id, what == "timed_up");
                 self.keep_timed();
             }
             "todo" => {

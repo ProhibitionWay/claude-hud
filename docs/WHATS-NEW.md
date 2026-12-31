@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 32 · Change the order of "When idle" messages on the phone
+With phone app 0.9.3, two or more "When idle" messages have ▲ and ▼ buttons, as on the PC. The topmost one is sent first.
+
 ## 31 · Your answers go first
 What you answer on the "Ask me now" card now stands at the top of the "When idle" messages, so Claude gets it before the others.
 

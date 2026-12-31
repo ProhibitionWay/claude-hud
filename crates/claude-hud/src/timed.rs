@@ -161,6 +161,12 @@ pub fn sort(all: &mut [Timed]) {
     all.sort_by_key(|m| (m.idle, if m.idle { 0 } else { m.at }));
 }
 
+/// Whether that one can move up, and down, among those that wait until Claude is idle.
+pub fn can_shift(all: &[Timed], id: u64) -> (bool, bool) {
+    let queue: Vec<u64> = all.iter().filter(|m| queued(m)).map(|m| m.id).collect();
+    queue.iter().position(|one| *one == id).map_or((false, false), |at| (at > 0, at + 1 < queue.len()))
+}
+
 /// Whether it waits until Claude is idle and can change places with others that do.
 fn queued(m: &Timed) -> bool {
     m.idle && m.problem.is_none()

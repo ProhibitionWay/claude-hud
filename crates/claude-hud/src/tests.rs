@@ -12023,6 +12023,24 @@ fn an_answered_question_leaves_the_list() {
 }
 
 #[test]
+fn a_phone_changes_the_order_of_the_messages_that_wait() {
+    let (_dir, mut w) = talk(&["Ready."], crate::theme::Look::Terminal);
+    w.state_mut().chat.busy = true;
+    for (id, text) in [(1, "a"), (2, "b"), (3, "c")] {
+        let one = crate::timed::Timed { id, idle: true, text: text.into(), ..Default::default() };
+        w.state_mut().timed.push(one);
+    }
+    let order = |w: &Harness<'static, Window>| w.state().timed.iter().map(|m| m.text.clone()).collect::<Vec<_>>();
+    assert_eq!(crate::timed::can_shift(&w.state().timed, 1), (false, true));
+    assert_eq!(crate::timed::can_shift(&w.state().timed, 3), (true, false));
+    w.state_mut().phone_do("timed_up", &json!({"id": 3})).unwrap();
+    assert_eq!(order(&w), ["a", "c", "b"]);
+    w.state_mut().phone_do("timed_down", &json!({"id": 1})).unwrap();
+    assert_eq!(order(&w), ["c", "a", "b"]);
+    assert!(w.state_mut().phone_do("timed_up", &json!({"id": 99})).is_err());
+}
+
+#[test]
 fn a_question_for_later_is_answered_on_its_card() {
     let (_dir, mut w) = talk(&["Ready."], crate::theme::Look::Terminal);
     let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text",

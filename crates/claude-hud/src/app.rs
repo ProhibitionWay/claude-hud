@@ -55,7 +55,11 @@ use std::{
 
 /// A window lower than this shows the options only if they fit beside the buttons.
 const LOW: f32 = 420.0;
-const HELPERS: &str = "Get it done";
+const HELPERS: &str = "Get it done!";
+/// The room above a line of buttons for what warns about one of them.
+const WARNING: f32 = 13.0;
+/// The buttons that use up the plan fast, and what stands above each.
+const WARNS: [(usize, &str); 2] = [(MODES + 3, "Never Stops!"), (STOP - 1, "Burns Tokens!")];
 /// Between the bars and the message field beside them.
 const GAP: f32 = 16.0;
 /// The least width of the field beside them.
@@ -79,7 +83,7 @@ const MODES: usize = 1;
 
 /// From the line above the message field down to the buttons: the same in both looks, so that all beside it is too.
 fn above_buttons(rows: &[gauges::Row], short: bool) -> f32 {
-    if short { 86.0 } else { gauges::height(rows) + 2.0 * SPACE }
+    if short { 86.0 + WARNING } else { gauges::height(rows) + 2.0 * SPACE }
 }
 
 /// The buttons under the message field: of one height, and with the same room around each text and between them.
@@ -132,9 +136,14 @@ impl Buttons {
             }
         };
         let mut new = Buttons { font, places: vec![egui::Rect::NOTHING; names.len()], apart: Vec::new() };
-        for (line, some) in rows.into_iter().enumerate() {
+        let mut down = at.y;
+        for some in rows {
             let pad = pad(&wide, &some);
-            let (mut x, y) = (at.x, at.y + line as f32 * (TALL + SPACE));
+            if WARNS.iter().any(|(n, _)| some.contains(n)) {
+                down += WARNING;
+            }
+            let (mut x, y) = (at.x, down);
+            down += TALL + SPACE;
             for n in some.clone() {
                 if n > some.start && first(n) {
                     new.apart.push(egui::pos2(x + APART / 2.0, y + TALL / 2.0));
@@ -3997,12 +4006,15 @@ impl App {
             });
             return None;
         }
-        // The card and the field are of one height, and so are the lines below them.
+        // The card is as high as the field and the room below it for the warnings above the buttons.
         let tall = gauges::height(&rows);
-        let shown =
-            ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| self.bottom(ui, tall, all.min.x, None)).inner;
+        let shown = ui
+            .scope_builder(egui::UiBuilder::new().max_rect(field), |ui| {
+                self.bottom(ui, tall - WARNING, all.min.x, None)
+            })
+            .inner;
         let width = field.min.x - all.min.x - GAP;
-        let corner = egui::pos2(field.min.x - GAP - width, shown.max.y - tall);
+        let corner = egui::pos2(field.min.x - GAP - width, shown.max.y + WARNING - tall);
         let place = egui::Rect::from_min_size(corner, egui::vec2(width, tall));
         ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
         self.shorten(ui, place.left(), place.top() + 7.0);
@@ -4077,7 +4089,8 @@ impl App {
         let (mut mode, mut agents) = (was, helpers);
         for n in MODES..STOP {
             let Some(one) = autorun::Mode::ALL.get(n - MODES).copied() else {
-                let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
+                let about = "Warning: burns tokens. Claude starts as many helper agents as the work allows, each with its own context, \
+                             so your 5-hour and weekly limits can run out much sooner";
                 let r = look.show(ui, n, HELPERS, None, helpers);
                 r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, helpers, HELPERS));
                 if r.on_hover_text(about).clicked() && self.may_change() {
@@ -4117,8 +4130,19 @@ impl App {
         let goes_on = !self.chat.busy && self.session.is_some() && self.chat.auto.stands();
         let stop = if goes_on { "Continue" } else { "Stop" };
         let look = Buttons::new(ui, egui::pos2(left, top), right - left, many, stop);
-        (self.buttons_at, self.buttons_left) = (top, left);
+        self.buttons_left = left;
         look.lines(ui);
+        for (n, warning) in WARNS {
+            let place = look.places[n];
+            if place.is_positive() {
+                let above = egui::Rect::from_min_max(place.left_top() - egui::vec2(0.0, WARNING), place.right_top());
+                let text = RichText::new(warning).size(look.font.size * 0.85).color(theme::warn());
+                ui.new_child(egui::UiBuilder::new().id_salt(("warning", n)).max_rect(above))
+                    .put(above, egui::Label::new(text).extend());
+            }
+        }
+        // Beside the line of "Send" stands the model, and above it the bars end.
+        self.buttons_at = look.places[STOP + 4].top();
         let send = look.show(ui, STOP + 4, "Send", Some(theme::accent()), false).clicked();
         let about = "Send a picture along or mention a file. You can also drop it here, or paste a picture";
         if look.show(ui, STOP + 3, "Add file", None, false).on_hover_text(about).clicked() {
@@ -4841,8 +4865,9 @@ impl App {
             let bars = if self.short { row.max(20.0) } else { lines * row + (lines - 1.0) } + SPACE;
             // From the line above to here while nothing is written: the two lines with the field between them, or the field.
             let head = if look { 1.5 * plain::RULE + 3.0 * SPACE + row.max(20.0) } else { tall + 2.0 * SPACE };
-            let over = (above_buttons(rows, self.short) - head - bars).round().max(0.0);
-            let before = (over / 2.0).floor();
+            // Short of room for the warnings above the buttons, they take the gap under the bars.
+            let over = (above_buttons(rows, self.short) - WARNING - head - bars).round().max(-SPACE - 1.0);
+            let before = (over / 2.0).floor().max(0.0);
             ui.add_space(before);
             // As near to the line above as to the buttons.
             let up = if look { 1.0 } else { 0.0 };

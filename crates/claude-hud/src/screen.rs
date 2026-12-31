@@ -198,7 +198,7 @@ const OWN: [Card; 1] = [card(
 )];
 
 /// These have a line of their own only in the defaults: in a project they are at the message field.
-const ONLY_DEFAULTS: &str = "Auto mode Stop before weekly limit usage percent week pause reset Get it done helper agents Hold questions, Restart Hold questions, AutoRun Park questions";
+const ONLY_DEFAULTS: &str = "Auto mode Stop before weekly limit usage percent week pause reset Get it done! helper agents Hold questions, Restart Hold questions, AutoRun Park questions";
 
 /// All parts of one side of the screen.
 fn cards(project: bool) -> impl Iterator<Item = &'static Card> {

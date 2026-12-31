@@ -224,7 +224,7 @@ class _FieldState extends State<Field> {
     }
     final s = context.skin;
     final yes = await sure(context, 'Are you sure?', [
-      ('"Get it done" can use a massive amount of tokens.', s.warn),
+      ('"Get it done!" can use a massive amount of tokens.', s.warn),
       ('Claude then starts as many helper agents as the work allows, each with its own context. Your 5-hour and weekly limits '
           'can run out much sooner. It stays on in this project until you switch it off.', null),
     ], 'Yes, turn it on', color: s.warn);
@@ -329,7 +329,7 @@ class _FieldState extends State<Field> {
           gap(Press('${m['name']}', () => attempt(context, () => pc.ask('auto', {'value': m['key']})),
               on: m['key'] == t['auto'], small: true, about: '${m['about']}')),
         apart(),
-        gap(Press('Get it done', () => _helpers(!agents), on: agents, small: true, about: 'Claude uses many helper agents')),
+        gap(Press('Get it done!', () => _helpers(!agents), on: agents, small: true, about: 'Claude uses many helper agents')),
         if (!chatting)
           gap(Press('Cleanup', _cleanup, small: true,
               about: 'Claude looks for files this project no longer needs. Nothing is deleted before you tick it')),

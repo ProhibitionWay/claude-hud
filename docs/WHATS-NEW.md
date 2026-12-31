@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 25 · Warnings on the two buttons that use the most
+"Get it done!" now has "Burns Tokens!" above it, and "AC-AutoPilot" has "Never Stops!". Their hover texts say what that means for your limits.
+
 ## 24 · "Ask me now" answers wait until Claude is idle
 What you answer on the card now goes into the list as a "When idle" message. You can edit or delete it there until it is sent.
 

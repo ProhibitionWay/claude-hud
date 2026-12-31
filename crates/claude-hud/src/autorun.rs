@@ -329,7 +329,8 @@ impl Mode {
                     Starts with your next message"
             }
             Mode::Pilot => {
-                "As AC-AutoRun, through the TODO list too. Questions become TODOs instead of stopping the work, each task gets \
+                "Warning: never stops by itself while there is work, so it can use up your 5-hour and weekly limits. Only \
+                    those limits and the weekly stop in the settings pause it. As AC-AutoRun, through the TODO list too. Questions become TODOs instead of stopping the work, each task gets \
                     its own branch, blocked work is committed and pushed there, and finished work is merged by itself. Starts \
                     with your next message"
             }

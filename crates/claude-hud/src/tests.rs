@@ -1690,7 +1690,7 @@ fn the_bars_shorten_to_one_line_and_back() {
             );
             let radio =
                 crate::autorun::Mode::ALL.map(|m| w.get_by_role_and_label(egui::Role::RadioButton, m.name()).rect());
-            let right = ["Send", "Add file", "Get it done"].map(|n| w.get_by_label(n).rect());
+            let right = ["Send", "Add file", "Get it done!"].map(|n| w.get_by_label(n).rect());
             assert!(line.iter().all(|l| l.max.x <= width && l.max.y <= height), "{at}: cut off, {line:?}");
             for r in radio.iter().chain(&right) {
                 assert!(line.iter().all(|l| !l.shrink(1.0).intersects(r.shrink(1.0))), "{at}: covered, {line:?} {r}");
@@ -2034,7 +2034,7 @@ fn the_modes_are_left_of_the_microphone() {
     w.run_steps(12);
     let radio = |w: &Harness<'static, Window>, name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
     let all = ["Off", "AC-Restart", "AC-AutoRun", "AC-AutoPilot"].map(|n| radio(&w, n));
-    let done = w.get_by_role_and_label(egui::Role::Button, "Get it done").rect();
+    let done = w.get_by_role_and_label(egui::Role::Button, "Get it done!").rect();
     let speak = w.get_by_label("Speak").rect();
     assert!(all.windows(2).all(|r| r[0].right() < r[1].left()) && all[3].right() < done.left(), "{all:?} {done}");
     assert!(all.iter().all(|r| (r.center().y - speak.center().y).abs() < 1.0), "on one line: {all:?} {speak}");
@@ -2042,7 +2042,7 @@ fn the_modes_are_left_of_the_microphone() {
     w.get_by_role_and_label(egui::Role::RadioButton, "AC-AutoRun").click();
     w.run_steps(3);
     for answer in ["Cancel", "Yes, turn it on"] {
-        w.get_by_role_and_label(egui::Role::Button, "Get it done").click();
+        w.get_by_role_and_label(egui::Role::Button, "Get it done!").click();
         w.run_steps(12);
         assert_eq!(store.project(&one).agents, None, "not before the answer");
         w.get_by_label(answer).click();
@@ -2055,7 +2055,7 @@ fn the_modes_are_left_of_the_microphone() {
     assert!(w.state().chat.auto.mode == Mode::Run && w.state().chat.auto.agents, "at once");
     w.get_by_role_and_label(egui::Role::RadioButton, Mode::default().name()).click();
     w.run_steps(3);
-    w.get_by_role_and_label(egui::Role::Button, "Get it done").click();
+    w.get_by_role_and_label(egui::Role::Button, "Get it done!").click();
     w.run_steps(3);
     assert_eq!(store.project(&one), Choices::default(), "the default of the app is no choice");
 }
@@ -2103,7 +2103,9 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
                     let mut all: Vec<_> = crate::autorun::Mode::ALL
                         .map(|m| w.get_by_role_and_label(egui::Role::RadioButton, m.name()).rect())
                         .into();
-                    all.extend(["Get it done", "Timer", "Speak", "Add file", "Send"].map(|n| w.get_by_label(n).rect()));
+                    all.extend(
+                        ["Get it done!", "Timer", "Speak", "Add file", "Send"].map(|n| w.get_by_label(n).rect()),
+                    );
                     assert!(!busy || before == all, "{at}: nothing jumps");
                     before.clone_from(&all);
                     all.insert(5, w.get_by_label("Stop").rect());
@@ -2113,7 +2115,7 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
                     if width > 1000.0 {
                         assert!(all.iter().all(|r| (r.min.y - all[0].min.y).abs() < 0.6), "{at}: one line, {all:?}");
                         assert!(all.windows(2).all(|r| r[0].right() < r[1].left()), "{at}: {all:?}");
-                        // Lines between the groups: "Cleanup", the modes, "Get it done", and what belongs to the message.
+                        // Lines between the groups: "Cleanup", the modes, "Get it done!", and what belongs to the message.
                         let mut lines: Vec<f32> = w.get_all_by_label("|").map(|n| n.rect().center().x).collect();
                         lines.sort_by(f32::total_cmp);
                         assert_eq!(lines.len(), 3, "{at}");
@@ -2157,7 +2159,7 @@ fn the_buttons_are_as_high_and_in_the_same_place_in_all_looks() {
                     "Commands",
                     jarvis,
                     "Collapse",
-                    "Get it done",
+                    "Get it done!",
                     "Timer",
                     "Speak",
                     "Add file",
@@ -4945,7 +4947,7 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     group(&mut w, "Context and jobs");
     let list =
         |w: &Harness<'static, Window>, name| w.query_by_role_and_label(egui::accesskit::Role::ComboBox, name).is_some();
-    assert!(!list(&w, "Auto mode") && !list(&w, "Get it done"), "those are at the message field");
+    assert!(!list(&w, "Auto mode") && !list(&w, "Get it done!"), "those are at the message field");
     w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Context limit").click();
     w.run_steps(12);
     w.get_by_label("App default: 300k");
@@ -4955,7 +4957,7 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     w.run_steps(12);
     w.get_by_role_and_label(egui::Role::RadioButton, "AC-AutoRun").click();
     w.run_steps(12);
-    w.get_by_role_and_label(egui::Role::Button, "Get it done").click();
+    w.get_by_role_and_label(egui::Role::Button, "Get it done!").click();
     w.run_steps(12);
     w.get_by_label("Yes, turn it on").click();
     w.run_steps(12);
@@ -4973,12 +4975,12 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     w.get_by_label("Settings").click();
     w.run_steps(12);
     group(&mut w, "Working by itself");
-    assert!(list(&w, "Auto mode") && list(&w, "Get it done"), "the defaults for all projects stay in the settings");
+    assert!(list(&w, "Auto mode") && list(&w, "Get it done!"), "the defaults for all projects stay in the settings");
     let agents = || store.defaults().unwrap_or_default().agents;
     for way in ["cancel", "escape", "yes"] {
-        w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Get it done").scroll_to_me();
+        w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Get it done!").scroll_to_me();
         w.run_steps(12);
-        w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Get it done").click();
+        w.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Get it done!").click();
         w.run_steps(12);
         w.get_all_by_label("On").last().unwrap().click();
         w.run_steps(12);
@@ -4991,7 +4993,7 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
         }
         w.run_steps(12);
         assert!(w.query_by_label("Are you sure?").is_none(), "{way}: the question is gone");
-        assert!(list(&w, "Get it done"), "{way}: the settings stay open");
+        assert!(list(&w, "Get it done!"), "{way}: the settings stay open");
         assert_eq!(agents(), (way == "yes").then_some(true), "{way}");
     }
 }
@@ -5048,7 +5050,7 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
             let (add, send) = (w.get_by_label("Add file").rect(), w.get_by_label("Send").rect());
             assert!(send.max.x <= width && context.max.y <= height && mode.max.y <= height, "cut off at {width}");
             assert!([context, mode].iter().all(|r| !r.intersects(add) && !r.intersects(send)), "covered at {width}");
-            let shown = w.query_by_role_and_label(egui::Role::Button, "Get it done").map(|n| n.rect());
+            let shown = w.query_by_role_and_label(egui::Role::Button, "Get it done!").map(|n| n.rect());
             assert!(shown.is_some() || height < 420.0, "the options, at {width} x {height}");
             if let Some(done) = shown {
                 let radio = |name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
@@ -5096,7 +5098,7 @@ fn nothing_is_covered_in_the_look_of_a_terminal() {
             let mode = w.get_by_label_contains("auto mode on").rect();
             let context = w.get_by_label_contains("Context ").rect();
             let radio = |name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
-            let done = w.get_by_role_and_label(egui::Role::Button, "Get it done").rect();
+            let done = w.get_by_role_and_label(egui::Role::Button, "Get it done!").rect();
             let modes = crate::autorun::Mode::ALL.map(|m| radio(m.name()));
             let right: Vec<_> = modes.into_iter().chain([w.get_by_label("Send").rect(), done]).collect();
             assert!(right.iter().chain([&mode]).all(|r| r.max.x <= width && r.max.y <= height), "cut off at {width}");

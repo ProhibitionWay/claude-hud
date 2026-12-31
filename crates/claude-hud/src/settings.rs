@@ -113,7 +113,7 @@ pub fn full_name(name: Option<&str>, titled: bool, folder: String) -> String {
 /// What to know before "Get it done" is switched on, with two buttons: yes, and no.
 pub fn sure(ui: &mut Ui, until: &str) -> (bool, bool) {
     ui.set_max_width(420.0);
-    ui.label(RichText::new("\"Get it done\" can use a massive amount of tokens.").color(theme::warn()));
+    ui.label(RichText::new("\"Get it done!\" can use a massive amount of tokens.").color(theme::warn()));
     ui.label(format!(
         "Claude then starts as many helper agents as the work allows, each with its own context. \
          Your 5-hour and weekly limits can run out much sooner. {until}"
@@ -989,7 +989,7 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
             let about = "Claude uses as many helper agents as the work allows. Uses up your plan faster";
             let both = [true, false].map(|on| (on.to_string(), on_off(on).to_owned(), String::new()));
             let mut agents = choices.agents.map(|on| on.to_string());
-            pick(ui, "Get it done", about, &mut agents, &both, on_off(false));
+            pick(ui, "Get it done!", about, &mut agents, &both, on_off(false));
             let agents = agents.and_then(|on| on.parse().ok());
             if agents == Some(true) && choices.agents != agents {
                 page.sure = true;

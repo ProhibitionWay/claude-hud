@@ -9,7 +9,7 @@ without breaking.
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` restarts the app.
 
 ## Next steps
-1. **Phone and relay** (`docs/PHONE.md`, `docs/RELAY.md`): v0.91.1 and app v0.6.2 are out (GitHub: `claude-hud-phone`; no wake lock: questions late after an hour of sleep?). v0.92.0 (several secure chats) and v0.8.1 wait for a yes. Key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup.
+1. **Phone and relay** (`docs/PHONE.md`, `docs/RELAY.md`): v0.92.0 (several secure chats) and app v0.8.1 are out (GitHub: `claude-hud-phone`; no wake lock: questions late after an hour of sleep?).. Key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup.
 2. **Making assets** (`docs/ASSETS.md`): released in v0.87.0, works on the owner's RX 9070 XT. Not tried: NVIDIA, Intel.
 3. "Gaps found" (`docs/PARITY.md`): 1, 2, 4, 6, 7 open.
 

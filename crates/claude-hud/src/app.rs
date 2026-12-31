@@ -1,6 +1,8 @@
 //! One open project: session list on the left, conversation in the middle, input below. `window.rs` holds the open ones.
 
 mod phone;
+mod tabs;
+pub use tabs::ChatTab;
 
 use crate::{
     attach::{self, Pick, Picture},
@@ -517,8 +519,15 @@ pub struct App {
     key: u64,
     /// Something ended; the window takes it back while the project is on screen.
     pub news: bool,
-    /// Still at work, but not on screen.
+    /// Not on screen: at work, or with a tab of its own.
     pub parked: Vec<Parked>,
+    /// Where the tab of the conversation on screen stands, and the last place given.
+    place: u64,
+    places: u64,
+    /// The conversation on screen came with a tab of its own, which stays also while nothing is said in it.
+    opened: bool,
+    /// Its turn ended, not only one behind it.
+    news_here: bool,
     closing: Vec<JoinHandle<()>>,
     pub chat: Chat,
     foot: Foot,
@@ -834,6 +843,10 @@ impl App {
             key,
             news: false,
             parked: Vec::new(),
+            place: 0,
+            places: 0,
+            opened: false,
+            news_here: false,
             closing: Vec::new(),
             chat: Chat::default(),
             foot: Foot::default(),
@@ -1323,6 +1336,9 @@ impl App {
                 Some("a conversation is being opened")
             }
             () if !self.pictures.is_empty() => Some("a picture is attached that was not sent"),
+            () if self.parked.iter().any(|p| !p.draft.0.is_empty() || !p.draft.1.is_empty()) => {
+                Some("something written in another tab was not sent")
+            }
             () => None,
         }
     }
@@ -1732,21 +1748,26 @@ impl App {
         self.generation = self.last_generation;
     }
 
-    /// The conversation on screen goes on in the background if it has something to do.
-    fn park(&mut self) {
+    /// The conversation on screen goes on in the background if it has something to do, or if `keep`: it has a tab.
+    fn park(&mut self, keep: bool) {
         // Whether one that is coming back is at work shows only later.
         let done = self.chat.idle() || self.chat.ended;
-        if done && !self.coming_back || !matches!(self.tab, Tab::Closed) {
+        let tabbed = keep && (self.opened || self.chat.begun()) && self.opening.is_none();
+        let nothing = done && !self.coming_back || self.session.is_none();
+        if !tabbed && nothing || !matches!(self.tab, Tab::Closed) {
             return;
         }
-        let Some(session) = self.session.take() else { return };
+        let session = self.session.take();
         self.keep_commands();
         // Nobody looks at the older parts now.
         self.chat.opened = 0;
         self.parked.push(Parked {
             generation: self.generation,
             exe: self.session_exe.clone(),
-            session: Some(session),
+            session,
+            place: self.place,
+            news: false,
+            draft: Default::default(),
             chat: std::mem::take(&mut self.chat),
             context: self.context,
             resume_at: self.resume_at.take(),
@@ -1755,12 +1776,28 @@ impl App {
             coming_back: std::mem::take(&mut self.coming_back),
             base: std::mem::take(&mut self.base),
         });
+        self.place = self.new_place();
     }
 
-    /// Brings one back on screen, as it is now.
+    /// Brings one back on screen, as it is now. The one there keeps its tab, with what is written in its field.
     pub fn unpark(&mut self, index: usize) {
+        if !self.may_switch() {
+            return;
+        }
+        let draft = (std::mem::take(&mut self.input), std::mem::take(&mut self.pictures));
+        let before = self.parked.len();
+        self.park(true);
+        let kept = self.parked.len() > before;
+        match kept {
+            true => self.parked[before].draft = draft,
+            false => (self.input, self.pictures) = draft,
+        }
         let p = self.parked.remove(index);
         self.show(Chat::default());
+        (self.place, self.opened) = (p.place, true);
+        if kept || !p.draft.0.is_empty() || !p.draft.1.is_empty() {
+            (self.input, self.pictures) = p.draft;
+        }
         self.generation = p.generation;
         self.outdated = p.exe != self.start.exe;
         self.session_exe = p.exe;
@@ -1787,7 +1824,8 @@ impl App {
 
     /// Puts another conversation on screen. The process of the last one ends, unless it is at work.
     fn show(&mut self, chat: Chat) {
-        self.park();
+        self.park(false);
+        self.opened = false;
         self.renumber();
         self.want_focus = true;
         self.tab = Tab::Closed;
@@ -2098,6 +2136,11 @@ impl App {
         // Claude in the terminal is in the place of the conversation on screen.
         let shown = matches!(self.tab, Tab::Closed)
             .then(|| kept.iter().position(|k| k.about["shown"] == true).unwrap_or_default());
+        let places = kept.iter().filter_map(|k| k.about["place"].as_u64());
+        self.places = places.fold(self.places, u64::max);
+        if let Some(place) = shown.and_then(|i| kept.get(i)?.about["place"].as_u64()) {
+            self.place = place;
+        }
         if shown.is_some() {
             self.show(Chat::default());
             self.chat.note("Loading…", false);
@@ -2191,9 +2234,13 @@ impl App {
             self.to_end = true;
             return;
         }
+        let place = a.kept.about["place"].as_u64().unwrap_or_else(|| self.new_place());
         self.parked.push(Parked {
             generation,
             exe,
+            place,
+            news: false,
+            draft: Default::default(),
             session: Some(a.session),
             chat: a.chat,
             context: None,
@@ -2218,14 +2265,14 @@ impl App {
         if let Tab::Open(t) = &mut self.tab {
             t.about(json!({"kind": "claude", "session": self.chat.session_id, "ends": ends}));
         }
-        let here = (!self.coming_back).then_some((&self.session, &self.chat, &mut self.base, true));
+        let here = (!self.coming_back).then_some((&self.session, &self.chat, &mut self.base, true, self.place));
         let parked = self.parked.iter_mut().filter(|p| !p.coming_back);
-        let parked = parked.map(|p| (&p.session, &p.chat, &mut p.base, false));
-        for (session, chat, base, shown) in here.into_iter().chain(parked) {
+        let parked = parked.map(|p| (&p.session, &p.chat, &mut p.base, false, p.place));
+        for (session, chat, base, shown, place) in here.into_iter().chain(parked) {
             let Some(s) = session else { continue };
             let now = json!({"auto": chat.auto.written(), "questions": chat.auto.beside(), "shown": shown, "id": base.id, "bytes": base.bytes,
                 "resume_at": base.resume_at, "ends": ends, "waiting": chat.waiting_written(),
-                "keep": self.start.keep.written(), "title": chat.said_first()});
+                "keep": self.start.keep.written(), "title": chat.said_first(), "place": place});
             if base.told != now {
                 s.about(&now);
                 base.told = now;
@@ -2376,6 +2423,9 @@ impl App {
                     }
                     let (what, stopped) = parked.map_or((None, true), |p| (p.apply(*event), p.chat.stopped()));
                     let goes_on = what.is_some();
+                    if let Some(p) = self.parked.iter_mut().find(|p| p.generation == g) {
+                        p.news |= turn_end && !goes_on;
+                    }
                     if let Some(what) = what {
                         self.act(g, what);
                     }
@@ -2435,7 +2485,8 @@ impl App {
                     self.wants_in(chat.task).tune(&mut chat.auto);
                     chat.auto.reopened = true;
                     let exe = self.start.exe.clone();
-                    self.parked.push(Parked { generation, exe, chat, ..Parked::default() });
+                    let place = self.new_place();
+                    self.parked.push(Parked { generation, exe, chat, place, ..Parked::default() });
                 }
                 Msg::Moved(g, command) if g == self.generation => self.start_tab(command.as_deref()),
                 Msg::Back(g, id, ended) if g == self.generation => self.back(id, ended),
@@ -2600,6 +2651,7 @@ impl App {
         }
         if turn_end {
             self.news |= !goes_on;
+            self.news_here |= !goes_on;
             self.context_id = self.session.as_ref().map(|s| s.control("get_context_usage", json!({})));
             self.list_sessions();
             self.read_changes();
@@ -3269,7 +3321,8 @@ impl App {
             }
             (None, None) => {
                 self.last_generation += 1;
-                let mut new = Parked { generation: self.last_generation, ..Parked::default() };
+                let place = self.new_place();
+                let mut new = Parked { generation: self.last_generation, place, ..Parked::default() };
                 self.wants().tune(&mut new.chat.auto);
                 self.parked.push(new);
                 self.parked.len() - 1
@@ -5216,6 +5269,8 @@ impl App {
 impl App {
     /// Runs also while the project or the window is not on screen.
     pub fn logic(&mut self, ctx: &egui::Context, window: egui::ViewportId) {
+        // The window takes `news` back once the project is on screen.
+        self.news_here &= self.news;
         self.chat.auto.requests = self.may_ask && self.chat.task.is_none();
         self.receive();
         self.shell_again();

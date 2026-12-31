@@ -14,6 +14,12 @@ use std::{
 
 #[derive(Default)]
 pub struct Parked {
+    /// Where its tab stands.
+    pub place: u64,
+    /// It finished and was not looked at since.
+    pub news: bool,
+    /// Written in its field and not sent.
+    pub draft: (String, Vec<crate::attach::Picture>),
     /// The number its events carry.
     pub generation: u64,
     /// The version it runs in.

@@ -5555,6 +5555,70 @@ fn conversations_outlive_the_window_and_end_with_their_tab() {
     keeper.join().unwrap();
 }
 
+/// Several conversations of one project, a tab each: switching keeps them all, and what is written stays with its tab.
+#[test]
+fn a_project_has_a_tab_for_each_conversation() {
+    let (dir, (host, keeper)) = (tempfile::tempdir().unwrap(), keeper("tabs"));
+    let exe = answering(dir.path());
+    let start = || Start { exe: exe.clone(), cwd: dir.path().into(), host: Some(host.clone()), ..Start::default() };
+    let titles = |a: &App| a.chat_tabs().into_iter().map(|t| (t.title, t.on)).collect::<Vec<_>>();
+    let tab = |title: &str, on: bool| (title.to_owned(), on);
+    let folder = dir.path().file_name().unwrap().to_string_lossy().into_owned();
+    let mut w = window(start());
+    w.state_mut().say("first".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    let first = w.state().session.as_ref().unwrap().pid();
+
+    // The first of that name is the tab; the side panel says it again.
+    w.get_all_by_label(&folder).next().unwrap().click_secondary();
+    w.run_steps(3);
+    w.get_by_label("New chat in a new tab").click();
+    w.run_steps(3);
+    assert_eq!(titles(w.state()), [tab("first", false), tab("New chat", true)]);
+    w.state_mut().say("other".into());
+    wait(&mut w, |a| !a.chat.busy && answers(&a.chat) == ["answer 1"]);
+    let other = w.state().session.as_ref().unwrap().pid();
+    assert!(claude_link::is_running(first), "the idle one of the other tab stays");
+
+    // The tabs keep their places, and each its own unsent words.
+    w.state_mut().write("half");
+    w.get_by_label(&format!("{folder} · first")).click();
+    w.run_steps(3);
+    assert_eq!(titles(w.state()), [tab("first", true), tab("other", false)]);
+    assert_eq!(w.state().session.as_ref().unwrap().pid(), first);
+    assert_eq!(w.state().input, "");
+    assert!(w.state().in_the_way().is_some(), "a new version would lose the words in the other tab");
+    w.get_by_label(&format!("{folder} · other")).click();
+    w.run_steps(3);
+    assert_eq!((w.state().input.as_str(), w.state().session.as_ref().unwrap().pid()), ("half", other));
+    w.state_mut().input.clear();
+
+    // Without the window they go on, and each has its tab again.
+    leave(w, &host);
+    assert!(claude_link::is_running(first) && claude_link::is_running(other));
+    let mut w = windows(start(), Restart::Nothing, Kept::default(), None);
+    wait(&mut w, |a| titles(a) == [tab("first", false), tab("other", true)] && answers(&a.chat) == ["answer 1"]);
+
+    // The cross of one of them ends that one alone.
+    w.get_by_label(&format!("Close {folder} · other")).click();
+    let end = Instant::now() + Duration::from_secs(10);
+    while claude_link::is_running(other) {
+        assert!(Instant::now() < end);
+        w.run_steps(1);
+    }
+    wait(&mut w, |a| !a.has_tabs() && answers(&a.chat) == ["answer 1"]);
+    assert_eq!((w.state().session.as_ref().unwrap().pid(), w.state_mut().input.len()), (first, 0));
+    let window: &mut Window = w.state_mut();
+    window.close_now(window.pane.open[0].key);
+    leave(w, &host);
+    let end = Instant::now() + Duration::from_secs(10);
+    while claude_link::is_running(first) || !host.list().is_empty() {
+        assert!(Instant::now() < end, "{:?}", host.list());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    keeper.join().unwrap();
+}
+
 /// Keepers of this process play the one without and the one with admin rights. Windows is never asked: that needs the owner.
 #[test]
 fn admin_rights_are_a_switch_of_the_project() {

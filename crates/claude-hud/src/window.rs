@@ -5,7 +5,7 @@ pub mod phone;
 
 use crate::{
     alert::{Alert, Wishes},
-    app::{App, Shared, Sign, Start, name_of, save_png},
+    app::{App, ChatTab, Shared, Sign, Start, name_of, save_png},
     assets,
     attach::Picture,
     history::{self, Hit},
@@ -305,6 +305,10 @@ pub struct Pane {
     pub secure: bool,
     /// The owner is asked whether to close this one although it is at work.
     pub asked: Option<u64>,
+    /// The question is about this one conversation of it.
+    asked_chat: Option<u64>,
+    /// Which project each tab in the row is of.
+    slots: Vec<usize>,
     /// The owner is asked whether to close the window although something is at work.
     pub leaving: bool,
     pub creating: Option<Creating>,
@@ -340,6 +344,8 @@ impl Pane {
             short: false,
             secure: false,
             asked: None,
+            asked_chat: None,
+            slots: Vec::new(),
             leaving: false,
             creating: None,
             renaming: None,
@@ -349,9 +355,10 @@ impl Pane {
         }
     }
 
-    /// The place among the tabs at this point.
+    /// The place among the projects at this point of the tabs.
     fn slot(&self, x: f32) -> usize {
-        ((x - self.row.0) / self.row.1).clamp(0.0, self.open.len() as f32) as usize
+        let tab = ((x - self.row.0) / self.row.1).max(0.0) as usize;
+        self.slots.get(tab).copied().unwrap_or(self.open.len())
     }
 
     fn at(&self, key: u64) -> Option<usize> {
@@ -1053,8 +1060,15 @@ impl Window {
 
     /// Opens a folder after a click of the owner: if it is to have admin rights, Windows may ask for them at once.
     pub fn open_by_hand(&mut self, cwd: PathBuf) {
-        self.open_folder(cwd.clone());
         let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
+        // A new tab for a project that runs here is a further conversation of it.
+        let fresh = self.active().is_some_and(|at| self.pane.open[at].blank());
+        let runs = |key: u64| self.at(key).is_some_and(|at| self.pane.open[at].app.is_some());
+        let further = fresh && self.pane.with(&cwd).is_some_and(runs);
+        self.open_folder(cwd.clone());
+        if further && let Some(app) = self.app_mut() {
+            app.new_tab();
+        }
         if let Some(p) = self.pane.shown().filter(|p| p.raise == Some(Raise::Wait) && same(&p.cwd, &cwd)) {
             self.raise(p.key);
         }
@@ -1430,11 +1444,43 @@ impl Window {
         self.go(key);
     }
 
-    /// Closes the tab, or asks first if that would stop something.
+    /// The tabs of this window: one for each project, or for each of its conversations where several are open.
+    fn entries(&self) -> Vec<(usize, Option<ChatTab>)> {
+        let mut all = Vec::new();
+        for (i, p) in self.pane.open.iter().enumerate() {
+            match p.app.as_ref().filter(|a| a.has_tabs()) {
+                Some(app) => all.extend(app.chat_tabs().into_iter().map(|c| (i, Some(c)))),
+                None => all.push((i, None)),
+            }
+        }
+        all
+    }
+
+    /// Puts this tab on screen.
+    fn go_to(&mut self, key: u64, chat: Option<u64>) {
+        self.go(key);
+        if let (Some(chat), Some(app)) = (chat, self.app_mut()) {
+            app.switch_tab(chat);
+        }
+    }
+
+    /// Closes one conversation of several, else the project's tab. Asks first if that would stop something.
+    fn close_entry(&mut self, key: u64, chat: Option<u64>) {
+        let Some(at) = self.at(key) else { return };
+        let app = self.pane.open[at].app.as_mut().filter(|a| a.has_tabs());
+        let (Some(chat), Some(app)) = (chat, app) else { return self.close(key) };
+        if app.tab_at_work(chat) {
+            (self.pane.asked, self.pane.asked_chat) = (Some(key), Some(chat));
+        } else {
+            app.end_tab(chat);
+        }
+    }
+
+    /// Closes the tab of the project, or asks first if that would stop something.
     pub fn close(&mut self, key: u64) {
         let Some(at) = self.at(key) else { return };
         if self.pane.open[at].app.as_ref().is_some_and(|a| a.at_work() || a.waits_for_time() > 0) {
-            self.pane.asked = Some(key);
+            (self.pane.asked, self.pane.asked_chat) = (Some(key), None);
         } else {
             self.close_now(key);
         }
@@ -1856,11 +1902,15 @@ impl Window {
         // The longer one first: a pattern without Shift also takes the key with it.
         let step = if key(both, Key::Tab) { -1 } else { key(ctrl, Key::Tab).into() };
         if step != 0 && !self.pane.open.is_empty() {
-            let at = match self.active() {
-                Some(at) => (at as i32 + step).rem_euclid(self.pane.open.len() as i32) as usize,
+            let tabs = self.entries();
+            let on = |(i, c): &(usize, Option<ChatTab>)| {
+                Some(self.pane.open[*i].key) == self.pane.active && c.as_ref().is_none_or(|c| c.on)
+            };
+            let at = match tabs.iter().position(on) {
+                Some(at) => (at as i32 + step).rem_euclid(tabs.len() as i32) as usize,
                 None => 0,
             };
-            self.go(self.pane.open[at].key);
+            self.go_entry(&tabs, at);
         }
         if !self.pane.secure && self.app().is_some_and(App::in_terminal) {
             return;
@@ -1906,20 +1956,25 @@ impl Window {
         if key(ctrl, Key::W)
             && let Some(active) = self.pane.active
         {
-            self.close(active);
+            let chat = self.app().filter(|a| a.has_tabs()).map(App::on_screen);
+            self.close_entry(active, chat);
         }
         let numbers = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8];
         for (i, number) in numbers.into_iter().enumerate() {
-            if key(ctrl, number)
-                && let Some(p) = self.pane.open.get(i)
-            {
-                self.go(p.key);
+            if key(ctrl, number) {
+                let tabs = self.entries();
+                self.go_entry(&tabs, i);
             }
         }
-        if key(ctrl, Key::Num9)
-            && let Some(p) = self.pane.open.last()
-        {
-            self.go(p.key);
+        if key(ctrl, Key::Num9) {
+            let tabs = self.entries();
+            self.go_entry(&tabs, tabs.len().saturating_sub(1));
+        }
+    }
+
+    fn go_entry(&mut self, tabs: &[(usize, Option<ChatTab>)], at: usize) {
+        if let Some((i, chat)) = tabs.get(at) {
+            self.go_to(self.pane.open[*i].key, chat.as_ref().map(|c| c.generation));
         }
     }
 
@@ -1996,35 +2051,45 @@ impl Window {
             return;
         }
         let names = self.names();
-        let count = (self.pane.open.len() + usize::from(coming.is_some())) as f32;
+        let tabs = self.entries();
+        self.pane.slots = tabs.iter().map(|t| t.0).collect();
+        let several = self.pane.open.len() + usize::from(coming.is_some()) > 1;
+        let count = (tabs.len() + usize::from(coming.is_some())) as f32;
         let room = ui.available_width() - TAB.y - 2.0 * GAP;
         let width = (room / count - GAP).clamp(90.0, TAB.x).floor();
         let (mut go, mut close, mut drag, mut out, mut carried) = (None, None, None, None, None);
-        let (mut to_window, mut rename, mut rights) = (None, None, None);
+        let (mut to_window, mut rename, mut rights, mut further) = (None, None, None, None);
         let windows: Vec<(ViewportId, String)> = self.others.iter().map(|p| (p.id, p.name())).collect();
         let strip = ui.available_rect_before_wrap().y_range().expand(AWAY);
         ScrollArea::horizontal().id_salt("tabs").max_width(room).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let left = ui.cursor().left();
                 self.pane.row = (left, width + GAP);
-                for (i, (p, name)) in self.pane.open.iter().zip(&names).enumerate() {
-                    if let Some((_, name)) = coming.as_ref().filter(|c| c.0 == i) {
+                let mut last = None;
+                for (i, chat) in &tabs {
+                    let (i, chat) = (*i, chat.as_ref());
+                    let (p, name) = (&self.pane.open[i], &names[i]);
+                    if let Some((_, name)) = coming.as_ref().filter(|c| c.0 == i && last != Some(i)) {
                         ghost(ui, name, width);
                     }
-                    let on = self.pane.active == Some(p.key) && !self.pane.secure;
-                    let (r, x) = tab(ui, p, name, on, width);
+                    last = Some(i);
+                    let name = &chat.map_or_else(|| name.clone(), |c| format!("{name} · {}", c.title));
+                    let shown = chat.is_none_or(|c| c.on);
+                    let on = shown && self.pane.active == Some(p.key) && !self.pane.secure;
+                    let (r, x) = tab(ui, p, chat, name, on, width);
                     if on && std::mem::take(&mut self.pane.reveal) {
                         r.scroll_to_me(None);
                     }
                     if x || r.middle_clicked() {
-                        close = Some(p.key);
+                        close = Some((p.key, chat.map(|c| c.generation)));
                     } else if r.clicked() {
-                        go = Some(p.key);
+                        go = Some((p.key, chat.map(|c| c.generation)));
                     }
                     let mouse = ui.input(|i| i.pointer.latest_pos());
                     if let Some(at) = mouse.filter(|_| r.dragged() || r.drag_stopped()) {
                         if strip.contains(at.y) && ui.ctx().content_rect().x_range().contains(at.x) {
-                            drag = Some((i, ((at.x - left) / (width + GAP)).clamp(0.0, count - 1.0) as usize));
+                            let to = ((at.x - left) / (width + GAP)).max(0.0) as usize;
+                            drag = Some((i, self.pane.slots[to.min(tabs.len() - 1)]));
                         } else if r.drag_stopped() {
                             out = Some((p.key, at));
                         } else {
@@ -2037,6 +2102,9 @@ impl Window {
                                 let folder = name_of(&p.cwd);
                                 let name = p.called().unwrap_or(&folder).clone();
                                 rename = Some(Renaming { key: p.key, name, folder, titled: p.titled(), asked: false });
+                            }
+                            if p.app.is_some() && !p.blank() && ui.button("New chat in a new tab").clicked() {
+                                further = Some(p.key);
                             }
                             if self.base.admin.is_some() && !p.blank() {
                                 let mut on = p.admin;
@@ -2054,7 +2122,7 @@ impl Window {
                                     ui.close();
                                 }
                             }
-                            if count > 1.0 && ui.button("Move to a new window").clicked() {
+                            if several && ui.button("Move to a new window").clicked() {
                                 to_window = Some((p.key, None));
                             }
                             for (id, name) in &windows {
@@ -2083,14 +2151,20 @@ impl Window {
             let p = self.pane.open.remove(from);
             self.pane.open.insert(to, p);
         }
-        if let Some(key) = go {
+        if let Some(key) = further {
             self.go(key);
+            if let Some(app) = self.app_mut() {
+                app.new_tab();
+            }
+        }
+        if let Some((key, chat)) = go {
+            self.go_to(key, chat);
             if self.pane.shown().is_some_and(|p| p.raise == Some(Raise::Wait)) {
                 self.raise(key);
             }
         }
-        if let Some(key) = close {
-            self.close(key);
+        if let Some((key, chat)) = close {
+            self.close_entry(key, chat);
         }
         if let Some((key, at)) = out {
             self.dropped(key, at);
@@ -2311,13 +2385,17 @@ impl Window {
         let Some(at) = self.pane.asked.and_then(|key| self.at(key)) else { return };
         let (key, name) = (self.pane.open[at].key, name_of(&self.pane.open[at].cwd));
         let app = self.pane.open[at].app.as_ref();
-        let (works, timed) = (app.is_some_and(App::at_work), app.map_or(0, App::waits_for_time));
+        let chat = self.pane.asked_chat;
+        let works = app.is_some_and(|a| chat.map_or_else(|| a.at_work(), |c| a.tab_at_work(c)));
+        let timed = app.filter(|_| chat.is_none()).map_or(0, App::waits_for_time);
         let (mut close, mut keep) = (false, ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)));
+        let what = if chat.is_some() { format!("this chat of {name}") } else { name };
         let window =
-            egui::Window::new(format!("Close {name}?")).id(egui::Id::unique("close project")).collapsible(false);
+            egui::Window::new(format!("Close {what}?")).id(egui::Id::unique("close project")).collapsible(false);
         window.resizable(false).anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
             if works {
-                ui.label("Something is still going on in this project. Closing it stops that.");
+                let here = if chat.is_some() { "chat" } else { "project" };
+                ui.label(format!("Something is still going on in this {here}. Closing it stops that."));
                 ui.label("The conversation stays in the project's list.");
             }
             if timed > 0 {
@@ -2335,7 +2413,10 @@ impl Window {
             self.focus();
         }
         if close {
-            self.close_now(key);
+            match chat {
+                Some(chat) => self.pane.open[at].app.iter_mut().for_each(|a| a.end_tab(chat)),
+                None => self.close_now(key),
+            }
         }
     }
 
@@ -3433,7 +3514,10 @@ pub fn draw_sign(ui: &Ui, at: Pos2, sign: Sign, color: egui::Color32) {
 
 /// The picture on a tab, its colour, and what it says in words.
 pub fn shown(p: &Project) -> (Sign, egui::Color32, &'static str) {
-    let sign = Window::sign(p);
+    words(p, Window::sign(p))
+}
+
+fn words(p: &Project, sign: Sign) -> (Sign, egui::Color32, &'static str) {
     let (color, state) = match sign {
         Sign::Asks => (theme::warn(), "Needs you"),
         Sign::Working => (theme::accent(), "Working"),
@@ -3451,10 +3535,10 @@ pub fn shown(p: &Project) -> (Sign, egui::Color32, &'static str) {
     (sign, color, state)
 }
 
-/// One tab. Returns also whether its cross was clicked.
-fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Response, bool) {
+/// One tab, of a project or of one of its conversations. Returns also whether its cross was clicked.
+fn tab(ui: &mut Ui, p: &Project, chat: Option<&ChatTab>, name: &str, on: bool, width: f32) -> (egui::Response, bool) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, TAB.y), Sense::hover());
-    let id = ui.scope_id().with(("project", p.key));
+    let id = ui.scope_id().with(("project", p.key, chat.map(|c| c.generation)));
     let r = ui.interact(rect, id, Sense::click_and_drag());
     r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, name));
     let cross = Rect::from_center_size(rect.right_center() - vec2(14.0, 0.0), vec2(18.0, 18.0));
@@ -3473,7 +3557,7 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
     if on && !theme::terminal() {
         paint.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(2.0, theme::accent()));
     }
-    let (sign, color, state) = shown(p);
+    let (sign, color, state) = chat.map_or_else(|| shown(p), |c| words(p, c.sign));
     let dot = rect.left_center() + vec2(13.0, 0.0);
     draw_sign(ui, dot, sign, color);
     let text = RichText::new(name).color(match sign {
@@ -3482,7 +3566,7 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
         _ if on => ui.visuals().text_color(),
         _ => theme::dim(),
     });
-    let questions = p.app.as_ref().map_or(0, App::questions);
+    let questions = chat.map_or_else(|| p.app.as_ref().map_or(0, App::questions), |c| c.questions);
     let left = if questions > 0 { 46.0 } else { 24.0 };
     if questions > 0 {
         draw_questions(ui.painter(), rect.left_center() + vec2(33.0, -0.5), questions);
@@ -3497,14 +3581,16 @@ fn tab(ui: &mut Ui, p: &Project, name: &str, on: bool, width: f32) -> (egui::Res
         ui.painter().text(cross.center(), Align2::CENTER_CENTER, "✖", TextStyle::Small.resolve(ui.style()), color);
     }
     let closed = x.on_hover_text("Close (Ctrl+W)").clicked();
-    let auto = p.app.as_ref().map(|a| format!("\n{}", a.auto_state())).unwrap_or_default();
+    let mode = p.app.as_ref().filter(|_| chat.is_none_or(|c| c.on));
+    let auto = mode.map(|a| format!("\n{}", a.auto_state())).unwrap_or_default();
     let admin = if p.admin { "\nHas admin rights" } else { "" };
     let kept = match questions {
         0 => String::new(),
         1 => "\n1 question waits for you".into(),
         n => format!("\n{n} questions wait for you"),
     };
-    (r.on_hover_text(format!("{}{admin}\n{state}{auto}{kept}", p.cwd.display())), closed)
+    let title = chat.map(|c| format!("\n{}", c.title)).unwrap_or_default();
+    (r.on_hover_text(format!("{}{title}{admin}\n{state}{auto}{kept}", p.cwd.display())), closed)
 }
 
 /// The folder that most of these are in; the first of equals.

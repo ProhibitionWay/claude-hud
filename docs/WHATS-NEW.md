@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 21 · A tab for each chat of a project
+Right-click a project's tab and pick "New chat in a new tab". Each chat of the project that runs has its own tab, and switching between them keeps them all going.
+
 ## 20 · Your answer comes before the TODO question
 Claude now finishes what you asked for first. The keep or drop question about an old TODO comes after that reply.
 

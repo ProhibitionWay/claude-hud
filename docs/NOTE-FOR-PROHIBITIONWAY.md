@@ -1,14 +1,22 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
-## 2026-12-31: card answers go out "When idle" (not pushed yet)
+## 2026-12-31: all of the below is pushed, one part waits for your OK
+
+OmicronVega said to push. It includes a removed feature (the old "Ask me now", third section down), which by `docs/COLLABORATING.md` is yours to OK before a push. No OK of yours is recorded here. **Nothing of it is released**; to undo the removal, revert `1139fac` and `34e56d3`.
+
+## 2026-12-31: warnings on two buttons (pushed to `main`, not released)
+
+Asked for by OmicronVega. "Get it done!" (was "Get it done") has "Burns Tokens!" above it, "AC-AutoPilot" has "Never Stops!", and both hover texts warn about the usage limits.
+
+## 2026-12-31: card answers go out "When idle" (pushed to `main`, not released)
 
 Asked for by OmicronVega. An answer on the "Ask me now" card is a "When idle" message now. **Removed with it:** the hidden store of answers, "N answered, waiting for Claude" and "Change" (edit the message in the list instead), and the silent answer when Claude asked the same question again.
 
-## 2026-12-31: AC-AutoPilot, and shorter mode names (not pushed yet)
+## 2026-12-31: AC-AutoPilot, and shorter mode names (pushed to `main`, not released)
 
 Asked for by OmicronVega. "Auto-Compact-Restart" and "Auto-Compact-AutoRun" are now "AC-Restart" and "AC-AutoRun". New mode "AC-AutoPilot" (`docs/AUTORUN.md`): Claude branches, commits, pushes and merges by itself and keeps questions as TODOs. Off unless picked, and not from the phone.
 
-## 2026-12-31: a tab for each conversation of a project, and "Ask me now" no longer interrupts
+## 2026-12-31: a tab for each conversation of a project, and "Ask me now" no longer interrupts (pushed to `main`, not released)
 
 Both asked for by OmicronVega. Tabs: `app/tabs.rs`, `window.rs` `entries`; one tab per project (your choice of 2026-12-23) no longer holds. **A feature is removed:** the old "Ask me now", which had Claude ask at once, and `ask_me` with it, because it interrupted Claude. "Answer now" (the answer card, which does not interrupt) now has the name "Ask me now" and stands in its place, on the PC and the phone. Questions are still asked by themselves as before. An installed phone app has both old buttons until its next version; the old one now only gets the message that the PC does not know it.
 

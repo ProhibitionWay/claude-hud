@@ -2946,7 +2946,7 @@ fn live_two_conversations_work_at_once() {
     assert!(second.len() == 2 && w.state().session.is_some(), "the idle one is still open too: {second:?}");
     w.get_by_label("Use the Write tool to create a.txt containing hi, then reply finished.").click();
     w.run_steps(12);
-    assert!(w.state().parked.is_empty());
+    assert_eq!(w.state().parked.len(), 1, "the idle one keeps its tab");
     w.get_by_label("Allow").click();
     w.run_steps(3);
     wait(&mut w, |a| !a.chat.busy);
@@ -2956,15 +2956,16 @@ fn live_two_conversations_work_at_once() {
     // Left again while it works, it is done by itself, and a click in the list of conversations finds it.
     w.state_mut().say("Reply with the word third.".into());
     w.run_steps(1);
+    let id = w.state().chat.session_id.clone().unwrap();
     w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::N);
     w.run_steps(3);
-    wait(&mut w, |a| a.parked.first().is_some_and(|p| !p.chat.busy));
+    let left = Some(id.clone());
+    wait(&mut w, |a| a.parked.iter().any(|p| p.chat.session_id == left && !p.chat.busy));
     w.run_steps(3);
-    w.get_by_label("done");
-    let id = w.state().parked[0].chat.session_id.clone().unwrap();
+    assert!(w.query_all_by_label("done").next().is_some(), "a mark on a finished tab");
     let file = history::file_of(dir.path(), &id).unwrap();
     w.state_mut().resume(id, file);
-    assert!(w.state().parked.is_empty() && w.state().session.is_some());
+    assert!(w.state().parked.iter().all(|p| p.chat.session_id != left) && w.state().session.is_some());
     assert!(texts(&w.state().chat).last().unwrap().to_lowercase().contains("third"));
     w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
 }

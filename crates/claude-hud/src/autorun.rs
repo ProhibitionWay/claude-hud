@@ -220,7 +220,7 @@ pub enum Park {
     Off,
     /// Nobody touched the PC for a while.
     Away,
-    /// Whether the owner is there or not: they answer when they are ready ("Answer now"). Only where Claude keeps working by
+    /// Whether the owner is there or not: they answer when they are ready ("Ask me now"). Only where Claude keeps working by
     /// itself, elsewhere as `Away`.
     Always,
 }
@@ -995,7 +995,7 @@ impl Auto {
         }
         (self.kept_back, self.prompted, self.sent_on) = (!self.always(), false, Some(seconds()));
         let note = if self.always() {
-            "This question waits in the list until you click \"Answer now\". Claude goes on with other work."
+            "This question waits in the list until you click \"Ask me now\". Claude goes on with other work."
         } else {
             "You are away: this question waits in the list, and Claude goes on with other work."
         };

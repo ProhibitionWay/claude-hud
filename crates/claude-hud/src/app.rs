@@ -4520,7 +4520,6 @@ impl App {
         let now = ui.horizontal(|ui| {
             if !none {
                 ui.label(RichText::new(waits).color(theme::dim())).on_hover_text(&all);
-                open = ui.button(RichText::new("Answer now").color(theme::accent())).clicked();
             }
             if count > 0 {
                 let text = RichText::new(format!("{count} answered, waiting for Claude")).color(theme::dim());
@@ -4529,6 +4528,11 @@ impl App {
             }
             let ready =
                 self.session.is_some() && !self.chat.ended && self.chat.asks.is_empty() && self.switching.is_none();
+            if !none {
+                // Opens them here to answer, so Claude is not interrupted.
+                let r = ui.button(RichText::new("Ask me now").color(theme::accent()));
+                open = r.on_hover_text(format!("Answer them now; Claude goes on meanwhile:\n{all}")).clicked();
+            }
             let waits = self.chat.auto.asks_when_idle();
             // Pressed it has the text color of pressed buttons: the accent can't be read on it in every look.
             let text = RichText::new("Ask me when idle");

@@ -7837,7 +7837,7 @@ fn questions_always_wait_for_the_click_if_the_owner_wants_that() {
         assert!(chat.asks.is_empty() && chat.auto.saved().len() == 1 && !chat.needs_owner());
     }
     assert!(
-        notes(&chat).iter().any(|n| n.contains("Answer now"))
+        notes(&chat).iter().any(|n| n.contains("Ask me now"))
             && !notes(&chat).iter().any(|n| n.contains("You are away"))
     );
     // It stops, soon or late: other work, but not without end.
@@ -8084,19 +8084,18 @@ fn a_conversation_in_the_background_that_asks_shows_on_the_tab() {
 #[test]
 fn saved_questions_are_counted_and_answered_at_a_click() {
     let (_dir, mut w) = talk(&["Ready."], crate::theme::Look::Terminal);
-    assert!(w.query_by_label("Answer now").is_none());
+    assert!(w.query_by_label("Ask me now").is_none());
     for q in ["Wide or narrow?", "Which port?"] {
         let later = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":format!("ASK LATER: {q}")}]}});
         w.state_mut().chat.apply(Event::parse(&later.to_string()));
     }
     w.run_steps(12);
     w.get_by_label("2 questions for later");
-    w.get_by_label("Answer now");
-    assert!(w.query_by_label("Ask me now").is_none(), "removed: it interrupted Claude");
+    w.get_by_label("Ask me now");
     let text = w.state_mut().chat.auto.ask_now().unwrap();
     assert!(text.ends_with("- Wide or narrow?\n- Which port?"), "{text}");
     w.run_steps(12);
-    assert!(w.query_by_label("Answer now").is_none());
+    assert!(w.query_by_label("Ask me now").is_none());
 }
 
 #[test]
@@ -9008,7 +9007,7 @@ fn jarvis_never_moves_with_long_or_short_bars_in_both_looks() {
                 let line = json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":"ASK LATER: Red or blue?"}]}});
                 w.state_mut().event(Event::parse(&line.to_string()));
                 check(&mut w, "a question for later");
-                w.get_by_label("Answer now");
+                w.get_by_label("Ask me now");
                 w.state_mut().search();
                 check(&mut w, "the search is open");
                 w.state_mut().find = None;
@@ -11991,7 +11990,7 @@ fn a_question_for_later_is_answered_on_its_card() {
     w.state_mut().chat.apply(Event::parse(&later.to_string()));
     w.state_mut().chat.busy = true;
     w.run_steps(12);
-    w.get_by_label("Answer now").click();
+    w.get_by_label("Ask me now").click();
     w.run_steps(12);
     w.get_by_label("Blue").click();
     w.run_steps(6);

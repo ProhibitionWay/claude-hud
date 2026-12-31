@@ -1,7 +1,13 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
-## 12 · Large note files get shortened\nWhen a file such as CLAUDE.md is too large, Claude is now told to shorten it itself, after your task, and to say what moved where.\n\n## 11 · TODOs nobody can look up are removed
+## 13 · Updates reach running conversations
+What Claude HUD tells Claude now changes with an update, without restarting your conversations. Once: choose Quit on the tray icon and start the app again.
+
+## 12 · Large note files get shortened
+When a file such as CLAUDE.md is too large, Claude is now told to shorten it itself, after your task, and to say what moved where.
+
+## 11 · TODOs nobody can look up are removed
 A TODO with nothing to look up, or that Claude does not understand, is removed instead of kept, and Claude tells you which.
 
 ## 10 · Your categories, and three TODO sections

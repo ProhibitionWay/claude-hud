@@ -15,6 +15,7 @@ mod cleanup;
 mod commands;
 mod find;
 mod form;
+mod fresh;
 mod gauges;
 mod history;
 mod intro;
@@ -92,7 +93,7 @@ fn main() -> eframe::Result {
         }
         // Holds the conversations: `docs/KEEPER.md`.
         Some("--keep") => {
-            claude_link::judge_with(checks::judge);
+            claude_link::judge_with(fresh::judge);
             if let Some(pipe) = std::env::args().nth(2) {
                 let (tx, clicks) = std::sync::mpsc::channel();
                 let tray = claude_link::tray::Tray::new(icon::drawn, tx);
@@ -100,6 +101,11 @@ fn main() -> eframe::Result {
                 let idle = std::time::Duration::from_secs(10);
                 let _ = claude_link::keeper::keep_shown(&pipe, alone::decide, idle, &clicks, show);
             }
+            return Ok(());
+        }
+        // The keeper asks the installed app what to tell Claude: `fresh.rs`.
+        Some("--judge") => {
+            let _ = fresh::serve(std::io::stdin().lock(), std::io::stdout());
             return Ok(());
         }
         // Claude runs it to wait for the turn of a project: `turns.rs`.
@@ -166,6 +172,7 @@ fn main() -> eframe::Result {
     let mut start = Start::default();
     // Asked now: once the file has another name, Windows may tell that one.
     let own = std::env::current_exe().ok();
+    own.iter().for_each(|exe| fresh::installed(exe.clone()));
     let mut again: Option<app::Again> = None;
     let mut folders = Vec::new();
     let mut home: Option<PathBuf> = None;

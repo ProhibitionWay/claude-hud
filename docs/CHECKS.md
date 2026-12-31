@@ -28,6 +28,12 @@ Asked for by OmicronVega (2026-12-30): TODOs were added without asking, never lo
 - **Nothing to look up, not kept:** `add` and `checked` refuse an item without a reference that is there (a file of the project, or `user: …`). The "Tidy" button, `next` and the rule tell Claude to remove such an item, or one it does not understand, and to say so.
 - Only told: whether Claude understands an item; the app does not see whether Claude runs `next` or asks before `add`. The side panel's list is made as before, from the files.
 
+## After an update
+The keeper stays the old exe as long as it holds a conversation. Its checks therefore ask the installed app (`fresh.rs`, `--judge`, one helper
+per conversation, started anew once the exe has changed), so new rules reach running conversations with their next message. Without an
+answer within 20 seconds its own checks answer. A new kind of hook (`claude-link/src/judge.rs`, `EVENTS`) still needs a new conversation,
+and a keeper from before this has to end once.
+
 ## One test at a time
 
 Asked for by OmicronVega (2026-12-25): five projects tested and built at once, with 3.3 of 63 GB of memory left. `turns.rs`.
@@ -60,7 +66,7 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
   sound, each with a switch; the sound has a choice of three and a volume of its own, 50% at first. For runs that the list calls Play-Test, once for each, looked for every 5 seconds, also
   while the window is minimized (`RequestPaintWhileHidden`: without it the notice would not be drawn). It takes no focus, not even when it is clicked (`place::on_top`). Not for one that began
   over a minute ago, a second start within 30 seconds, or a program of no project. A tool such as `cargo` that nobody announced is an Auto-Test.
-- **The order** (`live.rs`, `queue.json`; Settings of the app, LIVE QUEUE): first come, first served, unless a project has a priority or Play-Tests
+- **The order** (`fresh.rs`, `queue.json`; Settings of the app, LIVE QUEUE): first come, first served, unless a project has a priority or Play-Tests
   go first. Waiting projects are moved with the arrows, by dragging or with a right click; that holds until the priorities are changed. A
   longest turn: after it, a project can't start its next task while others wait. Nothing that runs is stopped, except by the owner:
 - **Queue order** (LIVE QUEUE, `live::Order`, `order` in `queue.json`): "Place in line" at first. Or by time, for the past 3 hours: "Longest wait

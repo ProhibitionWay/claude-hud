@@ -651,7 +651,7 @@ pub fn judge(about: &Value) -> claude_link::Judge {
 
 /// What is given to `initialize`.
 pub fn about(store: &Store, project: &Path) -> Value {
-    store.0.as_ref().map_or(Value::Null, |home| json!({"home": home, "project": project}))
+    store.0.as_ref().map_or(Value::Null, |home| json!({"home": home, "project": project, "app": crate::fresh::app()}))
 }
 
 fn deny(why: &str) -> Option<Value> {

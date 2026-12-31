@@ -11,7 +11,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-pub const STALE: u64 = 14;
+pub const STALE: u64 = 3;
 pub const CLEAN: u64 = 1;
 pub const FILE: &str = "TODO-ITEMS.md";
 const HEAD: &str = "<!-- Kept by Claude HUD: change it with its --todo command. Last numbers:";

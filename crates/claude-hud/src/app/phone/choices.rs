@@ -21,7 +21,7 @@ const CHECKS: [Check; 7] = [
         "Only one project at a time runs a test, a game opened for you, or a big build",
         false,
     ),
-    ("todos", "Tidy TODOs", "Claude keeps TODOs in one tidy list, asks before adding and cleans old ones", false),
+    ("todos", "Tidy TODOs", "Claude keeps TODOs in one tidy list, asks before adding and cleans old ones", true),
     (
         "sizes",
         "Large note files",

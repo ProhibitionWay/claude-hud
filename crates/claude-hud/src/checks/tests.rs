@@ -318,7 +318,7 @@ fn what_is_not_chosen_follows_the_defaults_and_all_is_kept() {
 
 #[test]
 fn claude_is_told_of_tidy_todos_only_where_it_is_on() {
-    for (todos, told) in [(None, false), (Some(true), true)] {
+    for (todos, told) in [(None, true), (Some(true), true), (Some(false), false)] {
         let place = Place::new();
         place.choose(Checks { todos, todos_clean: Some(2), ..Default::default() });
         let mut ask = place.judge();

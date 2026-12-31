@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 16 · Tidy TODOs is on
+Claude now keeps each project's TODOs in one tidy list, asks before adding one, and after each task checks 1 old one. A TODO goes stale after 3 days. This uses a little of your Claude usage; change it in Settings, Checks, TODOs.
+
 ## 15 · TODOs written into notes are caught
 With Tidy TODOs on, Claude can no longer just write new TODOs into a notes file: the app sends it back to add them to the TODO panel.
 

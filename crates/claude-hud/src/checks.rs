@@ -30,7 +30,7 @@ pub struct Checks {
     pub close: Option<bool>,
     /// One test or big build at a time on this PC. The only one that is off at first.
     pub turns: Option<bool>,
-    /// TODOs kept by `--todo` (`tidy.rs`), off at first: after how many days one is stale, and how many old ones Claude cleans
+    /// TODOs kept by `--todo` (`tidy.rs`), on at first: after how many days one is stale, and how many old ones Claude cleans
     /// after each finished task.
     pub todos: Option<bool>,
     pub todos_stale: Option<u64>,
@@ -744,7 +744,7 @@ impl Judge {
     /// TODOs that this reply put into notes files: once for each message Claude is sent back to keep them the right way.
     fn moved_by_hand(&mut self, session: &str, checks: &Checks) -> Option<String> {
         let mut s = self.session(session);
-        if checks.todos != Some(true) || s["todos_sent_back"] == true {
+        if checks.todos == Some(false) || s["todos_sent_back"] == true {
             return None;
         }
         let mut before: Vec<String> =
@@ -840,7 +840,7 @@ impl Judge {
             self.on_trial(session);
         }
         // What stands written now is older than this message. Kept while some are still to be moved.
-        if checks.todos == Some(true) && s["todos_owed"] != true && self.files.has_code() {
+        if checks.todos != Some(false) && s["todos_owed"] != true && self.files.has_code() {
             s["todos_seen"] = self.hand_written().into_iter().map(|f| f.1).collect::<Vec<_>>().into();
         }
         s["todos_sent_back"] = false.into();
@@ -875,7 +875,7 @@ impl Judge {
             let choose = if asks { format!("\n{}", turns::CHOOSE) } else { String::new() };
             news.push(format!("{rule}{}{choose}", turns::command(&self.store, &self.project, "Bash", "test")));
         }
-        if checks.todos == Some(true) && s["told_todos"] != true && self.files.has_code() {
+        if checks.todos != Some(false) && s["told_todos"] != true && self.files.has_code() {
             s["told_todos"] = true.into();
             let clean = checks.todos_clean.unwrap_or(tidy::CLEAN);
             news.push(tidy::rule(&self.store, &self.project, clean));
@@ -1296,10 +1296,10 @@ pub fn show(ui: &mut Ui, looked: Option<&mut Looked>, checks: &mut Checks, defau
         let about = "Claude keeps the TODOs with one command: each with its dates, why it is not done and where to look. It asks \
                      you before it adds one, and cleans up old ones a few at a time";
         let mut on = checks.todos.map(|on| on.to_string());
-        let default = defaults.and_then(|d| d.todos).unwrap_or(false);
+        let default = defaults.and_then(|d| d.todos).unwrap_or(true);
         settings::pick(ui, "Tidy TODOs", about, &mut on, &both, &none(settings::on_off(default)));
         checks.todos = on.and_then(|on| on.parse().ok());
-        if checks.todos.or(defaults.and_then(|d| d.todos)) == Some(true) {
+        if checks.todos.or(defaults.and_then(|d| d.todos)) != Some(false) {
             let mut number = |name: &str, chosen: &mut Option<u64>, default: u64, all: &[u64], unit: &str| {
                 let all: Vec<_> = all.iter().map(|n| (n.to_string(), format!("{n} {unit}").trim_end().to_owned(), String::new())).collect();
                 let mut now = chosen.map(|n| n.to_string());

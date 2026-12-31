@@ -1,5 +1,9 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-30: Tidy TODOs is now ON by default, and released
+
+Asked for by OmicronVega ("Make this the default settings. Push it for everyone."): on, stale after 3 days (was 14), 1 old TODO per task. **It costs tokens by itself** (the rule text, and after each task one old TODO is checked; not measured), which you are asked about before a push as a rule: your user's side decided it. Off again: Settings, Checks, TODOs, or `todos` in `checks.rs`, `tidy.rs` `STALE`.
+
 ## 2026-12-30: TODOs written by hand are caught (pushed, not released)
 
 Asked for by OmicronVega: a Claude put new TODOs as checkboxes into a plan. With Tidy TODOs on, the `Stop` check now looks for that and sends Claude back (`tidy::written_by_hand`, `checks.rs` `moved_by_hand`).

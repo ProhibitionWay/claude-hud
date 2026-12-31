@@ -301,7 +301,7 @@ fn copies(cwd: &Path, open: &[PathBuf]) -> Vec<PathBuf> {
 fn tidied(store: &Store, cwd: &Path, mut shown: Shown) -> Shown {
     let checks = store.project(cwd).checks.over(&store.defaults().unwrap_or_default().checks);
     let items = tidy::listed(cwd, checks.todos_stale.unwrap_or(tidy::STALE));
-    if shown.key.is_empty() || items.is_empty() && checks.todos != Some(true) {
+    if shown.key.is_empty() || items.is_empty() && checks.todos == Some(false) {
         return shown;
     }
     for group in &mut shown.groups {
@@ -1161,9 +1161,11 @@ pub fn show(ui: &mut Ui, list: &Shown, look: &Look<'_>) -> Option<Click> {
                 let groups: Vec<Group> = list.groups.iter().map(of).filter(|g| !g.items.is_empty()).collect();
                 let count: usize = groups.iter().map(|g| g.items.len()).sum();
                 let color = if age == Age::Expired && count > 0 { theme::warn() } else { theme::accent() };
+                // A title does not wrap: in a narrow panel the shorter one, under "TODO" as it stands.
+                let name = if ui.available_width() < 200.0 { name.trim_end_matches(" TODOs") } else { name };
                 let head = RichText::new(format!("{name}  ·  {count}")).color(color);
                 let head = CollapsingHeader::new(head).id_salt((look.key, name)).default_open(true);
-                let drawn = head.show(ui, |ui| {
+                let drawn = head.show_unindented(ui, |ui| {
                     for group in &groups {
                         wanted = group_view(ui, look, Some(age), group).or(wanted.take());
                     }

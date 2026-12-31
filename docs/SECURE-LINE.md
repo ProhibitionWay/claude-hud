@@ -139,6 +139,14 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
 - Something new makes the tab blink until its owner looks at the page. If the app is not in front, it also gives the sign chosen in the settings (taskbar, sound).
 - Every `@` in an approved request gets a space after it: right before a path it would hand Claude that file without a question (found and closed by ProhibitionWay's side).
 
+- **Several chats** (ProhibitionWay, 2026-12-30; `secure/chats.rs`): each with another person, or another PC of the same one, in a list at the left once there are two. Each is a
+  `Secure` of its own with its own keys, limits, options and file: the first in `secure.bin` as before, the others in `Secure Chats\<n>`. Nothing on the line has changed, so an older app
+  can be at the other end; it has one chat itself. Shared are only the list "Never send" and the port: all who are invited come to the same one, and whose secret fits the first
+  message is let in to that chat (`line::Port`, as for phones). At most 12.
+  - Not mixed up: numbers of results differ between the chats (`taken`), the undo of a field belongs to its chat, and what a Claude writes as a request while it works for one person goes to no other.
+  - A request a Claude writes waits in the chat on screen, else in the first that allows it. The page shows whose it is before the owner sends it.
+  - An app from before this does not know the other files: after going back to an older version they do not fade until the newer one runs again.
+
 **Seen:** two copies of the app on one PC, from the invitation to "Allow Write?". Tests: broken line, restarted app, wrong invitation, one in between.
 The real Claude (2.1.358, Haiku) in a project with `bypassPermissions` and allow rules asked before `Write` and before an MCP tool, and again before `Write`
 after the conversation was resumed.

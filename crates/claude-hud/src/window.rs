@@ -14,7 +14,7 @@ use crate::{
     release::{self, Getting, News, Release},
     review,
     screen::{self, Group, One},
-    secure::{Place, Secure, Task},
+    secure::{Chats, Place, Task},
     servers::{Ask, Server},
     settings::{self, Choices, Known, Page, Part},
     setup::{self, Now, Setup, Ways},
@@ -435,7 +435,7 @@ pub struct Window {
     live: Option<LiveChoice>,
     /// The sign for a Play-Test.
     pub alert: Alert,
-    pub secure: Secure,
+    pub secure: Chats,
     pub phones: crate::phone::Phones,
     frames_until_shot: u32,
     /// A new version of the app is ready to go over into.
@@ -524,7 +524,12 @@ impl Window {
             live: None,
             alert: Alert::new(Wishes::default()),
             // A picture is taken beside the app that is open: it must not write, delete or connect in its place.
-            secure: Secure::new(ctx, base.store.0.as_deref().filter(|_| base.shot.is_none()), base.never_send.clone()),
+            secure: Chats::new(
+                ctx,
+                base.store.0.as_deref().filter(|_| base.shot.is_none()),
+                &base.never_send,
+                base.secure_at,
+            ),
             phones: crate::phone::Phones::new(ctx, base.store.0.clone()),
             frames_until_shot: 60,
             newer: false,
@@ -1940,7 +1945,7 @@ impl Window {
                     if ui.button("Keys").on_hover_text("Keyboard shortcuts (Ctrl+/)").clicked() {
                         self.pane.keys = !self.pane.keys;
                     }
-                    let (waiting, new) = (self.secure.waiting(), self.secure.unseen);
+                    let (waiting, new) = (self.secure.waiting(), self.secure.is_unseen());
                     if self.base.secure.is_some() && secure_tab(ui, self.pane.secure, waiting, new).clicked() {
                         self.pane.secure = !self.pane.secure;
                         self.secure.want_focus = self.pane.secure;
@@ -3065,7 +3070,7 @@ impl eframe::App for Window {
         moved.into_iter().for_each(|(key, sent)| self.secure.moved(key, sent));
         results.into_iter().for_each(|(task, text)| self.secure.result(task, text));
         requests.into_iter().for_each(|((name, folder), text)| self.secure.wants_to_ask(name, folder, text));
-        if self.secure.chat.is_some() {
+        if self.secure.has_chat() {
             let places = self.places();
             self.secure.open_now(&places);
         }
@@ -3077,15 +3082,15 @@ impl eframe::App for Window {
             timed::fade(&self.base.store, now);
         }
         self.secure.send_results(&self.base.exe);
-        if std::mem::take(&mut self.secure.sign) {
+        if self.secure.take_sign() {
             self.shared.notify.give(ctx, ViewportId::ROOT);
         }
         if let Some(task) = self.secure.task() {
-            let result = self.start_task(&task);
+            let result = self.start_task(&task.1);
             self.secure.started(&task, result);
         }
         if let Some(back) = self.secure.back() {
-            let result = self.hand_over(&back.task, &back.folder);
+            let result = self.hand_over(&back.1.task, &back.1.folder);
             self.secure.gave_back(&back, result);
         }
         self.serve_phones();
@@ -3162,6 +3167,7 @@ impl eframe::App for Window {
         storage.set_string("keep_pictures", self.shared.keep.pictures.to_string());
         storage.set_string("secure_chat", self.base.secure.is_some().to_string());
         storage.set_string("secure_open", self.pane.secure.to_string());
+        storage.set_string("secure_at", self.secure.shown().to_string());
         storage.set_string("never_send", self.secure.never.clone());
         if self.base.shot.is_none() {
             self.secure.save();

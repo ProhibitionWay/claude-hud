@@ -15,6 +15,13 @@ From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" an
 - Also in it: a queued message that a phone takes back to edit is not lost any more. Phone app v0.4.0 can stay connected in the background and notify when Claude has a question
   (`docs/PHONE.md`, "In the background"); Android asks first.
 
+## New, 2026-12-30: several chats in Secure Chat, and updates on the phone as on the PC
+
+- **Secure Chat can hold several chats**, in a list at the left once there are two: "New chat" at the top of the page. The owner wants to reach your user from a laptop too, so **your user needs this version**:
+  then either side invites, and both chats stay beside each other. The line itself has not changed. All chats wait at one port. How: `docs/SECURE-LINE.md`, "Several chats". Please try to break it.
+- **Phone app v0.8.1**, on top of your 0.8.0: "What is new (GitHub)", "Hide until the next one", how often it looks (10 minutes at first), and the two arrows at the top of the side panel, as on the PC.
+- `claude-hud-phone`: your user has an open invitation with write access since 2026-12-29: https://github.com/ProhibitionWay/claude-hud-phone/invitations
+
 ## New, 2026-12-29: the spell checker is off until switched on (v0.91.1)
 
 Your spell checker is in, with one change the owner asked for: it is off by default. **To have it: Settings > Claude Chat > Spelling > "Check spelling in the message field".** Holding a message

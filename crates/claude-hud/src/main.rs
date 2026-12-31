@@ -299,6 +299,7 @@ fn main() -> eframe::Result {
                 start.secure = Some(text("secure_open") == "true");
             }
             start.never_send = text("never_send");
+            start.secure_at = text("secure_at").parse().unwrap_or_default();
             season::watch();
             // Not for a picture, and only for an app that can go over into a new exe.
             start.news = start.own.is_some() && start.shot.is_none();

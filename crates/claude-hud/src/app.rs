@@ -300,6 +300,8 @@ pub struct Start {
     pub secure: Option<bool>,
     /// What the owner never sends there.
     pub never_send: String,
+    /// Which chat of Secure Chat was on screen.
+    pub secure_at: usize,
     pub look: crate::theme::Look,
     /// Jarvis as flat shapes instead of in 3D.
     pub flat_jarvis: bool,

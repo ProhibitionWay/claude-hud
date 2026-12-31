@@ -7,6 +7,7 @@
 //! Nothing stays: a day after it was sent all of it goes, at both ends (`Secure::fade`). There is no setting for that.
 //! The connection to the other PC is in `line`. To try it all there is a practice partner in here.
 
+mod chats;
 pub mod deal;
 pub mod files;
 pub use claude_line as line;
@@ -14,6 +15,8 @@ pub mod transfer;
 
 use crate::{gauges, theme, timed::now, view};
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
+pub use chats::Chats;
+use chats::Doors;
 use claude_link::{Block, Event, Options, Session, gone};
 use deal::{DAY, Deal, Deals, Gift, Key, MOST_CONDITIONS, State, Wire};
 use eframe::egui::{
@@ -552,6 +555,15 @@ impl Partner {
 
 pub struct Secure {
     ctx: egui::Context,
+    /// Which of the chats it is (`Chats`).
+    slot: usize,
+    /// The ports, shared with the other chats, and the one this chat waits at.
+    doors: Doors,
+    door: Option<Arc<line::Port>>,
+    /// The numbers of results in the other chats.
+    taken: Vec<u64>,
+    /// There is no list with a button for a new chat, so it is in the head.
+    can_begin: bool,
     /// An empty folder: the locked Claude runs there.
     room: PathBuf,
     side: Side,
@@ -651,6 +663,8 @@ pub struct Secure {
     rx: Receiver<(u64, Result<String, String>)>,
 }
 
+/// How it begins if the port is not free.
+const SHUT: &str = "Port";
 const STOPPED: &str = "STOPPED BY YOUR CLAUDE";
 const NOT_BY_ITSELF: &str = "NOT SENT BY ITSELF: READ IT FIRST";
 const BY_ITSELF: &str = "For the requests you approve from now on, and only if they run in the folder \"Secure Chat\": what comes from a \
@@ -706,6 +720,11 @@ impl Secure {
         let runs = talk["runs"].as_array().into_iter().flatten().filter(|_| run != new).filter_map(Run::read).collect();
         let mut secure = Secure {
             ctx: ctx.clone(),
+            slot: 0,
+            doors: Doors::default(),
+            door: None,
+            taken: Vec::new(),
+            can_begin: false,
             room: folder.join("locked"),
             side: if peer.is_some() { Side::Person } else { Side::Nobody },
             deals,
@@ -922,23 +941,55 @@ impl Secure {
     /// Switched on by the owner? Otherwise this PC neither listens nor calls.
     pub fn switch(&mut self, on: bool) {
         if !on && self.on {
-            (self.line, self.there) = (None, false);
+            (self.line, self.door, self.there) = (None, None, false);
             if !self.talks() {
                 self.forget(None);
             }
         }
         self.on = on;
         if on && self.side == Side::Person && self.line.is_none() {
-            let wake = self.wake();
-            self.line = self.peer.as_ref().map(|p| Line::again(p, wake));
+            self.line_again();
+        }
+    }
+
+    /// To the person who is known: waits for them, or calls.
+    fn line_again(&mut self) {
+        let Some(peer) = self.peer.clone() else { return };
+        let wake = self.wake();
+        // The old one is let go only after this, so that the port stays open meanwhile.
+        let door = self.doors.at(&peer.address).filter(|_| peer.hosts);
+        self.line = Some(match &door {
+            Some(door) => door.expect(line::CHAT, &peer, wake),
+            None => Line::again(&peer, wake),
+        });
+        self.door = door;
+    }
+
+    /// Whether this chat can be reached at its port.
+    fn look_at_door(&mut self) {
+        let Some(door) = self.door.as_ref().filter(|_| self.line.is_some() && !self.there) else { return };
+        match door.problems().pop() {
+            Some((_, why)) => {
+                let port = self.peer.as_ref().map(|p| &p.address).or(self.own.as_ref().map(|o| &o.1));
+                let port = port.and_then(|a| line::port_of(a)).unwrap_or_default();
+                let why = format!("{SHUT} {port} can't be used on this PC: {why}");
+                match self.side {
+                    Side::Invites(..) => self.forget(Some(why)),
+                    _ => self.trouble = Some(why),
+                }
+            }
+            None if self.trouble.as_ref().is_some_and(|t| t.starts_with(SHUT)) => self.trouble = None,
+            None => {}
         }
     }
 
     fn invite(&mut self) {
         let Some(port) = self.port.trim().parse::<u16>().ok().filter(|p| *p > 0) else { return };
         let address = format!("{}:{port}", self.address.trim());
-        match Line::invite(address.clone(), port, INVITED, self.wake()) {
+        let door = self.doors.at(&address);
+        match door.as_ref().and_then(|d| d.invite(line::CHAT, address.clone(), INVITED, self.wake())) {
             Some((line, invitation, own)) => {
+                self.door = door;
                 (self.line, self.own, self.they_agree) = (Some(line), Some((own, address, true)), false);
                 self.side = Side::Invites(invitation.written(), Instant::now() + INVITED);
                 self.trouble = None;
@@ -1018,8 +1069,7 @@ impl Secure {
             News::Gone if self.side == Side::Person => {
                 self.there = false;
                 // The line of an invitation is for once.
-                let wake = self.wake();
-                self.line = self.peer.as_ref().map(|p| Line::again(p, wake));
+                self.line_again();
             }
             News::Gone => {
                 self.forget(Some("The connection broke off before both of you said yes. Make a new invitation.".into()))
@@ -1189,6 +1239,7 @@ impl Secure {
             let Some(news) = self.line.as_ref().and_then(Line::news) else { break };
             self.news(news);
         }
+        self.look_at_door();
         while let Ok((id, result)) = self.rx.try_recv() {
             if let Some(at) = self.jobs.iter().position(|j| j.id == id) {
                 let job = self.jobs.remove(at);
@@ -1305,7 +1356,7 @@ impl Secure {
     /// Ctrl+Z in the field would bring it back.
     fn forget_typed(&mut self) {
         self.note = None;
-        let id = egui::Id::unique(FIELD);
+        let id = egui::Id::unique((FIELD, self.slot));
         if let Some(mut typed) = egui::text_edit::TextEditState::load(&self.ctx, id) {
             typed.clear_undoer();
             typed.store(&self.ctx, id);
@@ -1668,6 +1719,12 @@ impl Secure {
         self.claude_asks && self.talks()
     }
 
+    /// Claude does a request of the other person now, in the chat that is open in this project.
+    fn works_in(&self, folder: &Path) -> bool {
+        let works = |r: &Run| r.chat.is_some() && !r.waits && r.given.is_empty();
+        self.chat.as_deref() == Some(folder) && self.runs.iter().any(works)
+    }
+
     /// Claude has written a request in this chat. It waits on the page.
     pub fn wants_to_ask(&mut self, name: String, folder: PathBuf, text: String) {
         let text = clean(&text).0.trim().to_owned();
@@ -1677,9 +1734,7 @@ impl Secure {
         self.seen.push_back(hash(&text));
         self.seen.drain(..self.seen.len().saturating_sub(RUNS));
         // While it works there for the other person, that request may have made it write this one.
-        let works = |r: &Run| r.chat.is_some() && !r.waits && r.given.is_empty();
-        let theirs = self.chat.as_ref() == Some(&folder) && self.runs.iter().any(works);
-        if theirs {
+        if self.works_in(&folder) {
             let why = format!(
                 "Claude in {name} wrote one while it works on a request of the other person. It was thrown away."
             );
@@ -1727,7 +1782,7 @@ impl Secure {
     fn number_for_result(&self) -> u64 {
         loop {
             let number = 100_000 + any() % 900_000;
-            if !self.runs.iter().any(|r| r.mark == number) {
+            if !self.runs.iter().any(|r| r.mark == number) && !self.taken.contains(&number) {
                 return number;
             }
         }
@@ -1783,6 +1838,7 @@ impl Secure {
         {
             line.say(json!({"t": "bye"}));
         }
+        self.door = None;
         let had = self.peer.take().is_some();
         if had && self.is_kept {
             // What came stays until its day is over, and that has begun already.
@@ -1860,8 +1916,8 @@ impl Secure {
         }
     }
 
-    /// The whole page.
-    pub fn ui(&mut self, ui: &mut Ui, exe: &Path, places: &[Place]) {
+    /// The whole page of this chat. True: the owner wants another one beside it.
+    fn ui(&mut self, ui: &mut Ui, exe: &Path, places: &[Place]) -> bool {
         self.fresh = 0;
         if self.unseen && ui.input(|i| i.focused) {
             self.unseen = false;
@@ -1871,10 +1927,10 @@ impl Secure {
             egui::CentralPanel::default().show(ui, |ui| {
                 ScrollArea::vertical().show(ui, |ui| view::centred(ui, |ui| self.start(ui)));
             });
-            return;
+            return false;
         }
-        let mut clicked = None;
-        Panel::top("secure head").show(ui, |ui| view::centred(ui, |ui| self.head(ui)));
+        let (mut clicked, mut begins) = (None, false);
+        Panel::top("secure head").show(ui, |ui| view::centred(ui, |ui| begins = self.head(ui)));
         Panel::bottom("secure field").show(ui, |ui| view::centred(ui, |ui| self.field(ui, &mut clicked)));
         egui::CentralPanel::default().show(ui, |ui| {
             ScrollArea::vertical().stick_to_bottom(true).auto_shrink(false).show(ui, |ui| {
@@ -1925,6 +1981,7 @@ impl Secure {
             Some(Click::Folder(folder)) => view::show_in_folder(&folder.join("files")),
             None => {}
         }
+        begins
     }
 
     fn start(&mut self, ui: &mut Ui) {
@@ -2214,7 +2271,9 @@ impl Secure {
         }
     }
 
-    fn head(&mut self, ui: &mut Ui) {
+    /// True: the owner wants a new chat.
+    fn head(&mut self, ui: &mut Ui) -> bool {
+        let mut begins = false;
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new(self.name()).color(theme::strong()));
@@ -2246,6 +2305,8 @@ impl Secure {
                 if r.clicked() {
                     self.list_open = !self.list_open;
                 }
+                let about = "With somebody else, or with another PC of this person. This chat stays as it is";
+                begins = self.can_begin && ui.button("New chat").on_hover_text(about).clicked();
             });
         });
         if let Some(why) = self.trouble.as_ref().filter(|_| !self.there) {
@@ -2267,6 +2328,16 @@ impl Secure {
             }
         }
         if self.list_open {
+            if self.side == Side::Person {
+                ui.horizontal(|ui| {
+                    let label = ui.label("What you call them:");
+                    let field = TextEdit::singleline(&mut self.who).hint_text("Only you see it").char_limit(40);
+                    let r = ui.add(field.desired_width(260.0)).labelled_by(label.id);
+                    if r.lost_focus() {
+                        self.save();
+                    }
+                });
+            }
             ui.horizontal(|ui| {
                 ui.label("Never send:");
                 let field = TextEdit::singleline(&mut self.never).hint_text("Names and words, with commas between");
@@ -2276,7 +2347,7 @@ impl Secure {
                 &mut self.claude_asks,
                 "Your Claudes may write requests: new assets, questions about Claude HUD",
             );
-            let about = "They are told that they can. Each request waits here, and only you send it. Never for files the other \
+            let about = "They are told that they can. Each request waits here or in another chat that allows it, and only you send it. Never for files the other \
                          person has already. Costs a few tokens in each chat";
             if r.on_hover_text(about).changed() {
                 self.save();
@@ -2286,6 +2357,7 @@ impl Secure {
             ));
         }
         ui.add_space(4.0);
+        begins
     }
 
     fn requests(&mut self, ui: &mut Ui, places: &[Place], clicked: &mut Option<Click>) {
@@ -2909,7 +2981,7 @@ impl Secure {
         ui.add_space(6.0);
         note(ui, self.note.as_ref());
         let at_work = self.jobs.iter().any(|j| j.what.of().is_none());
-        let id = egui::Id::unique(FIELD);
+        let id = egui::Id::unique((FIELD, self.slot));
         let area = ScrollArea::vertical().id_salt("secure draft").max_height(150.0);
         let hint = "Write a message, or something for their Claude to do";
         let enter = area.show(ui, |ui| message(ui, id, &mut self.draft, hint, !at_work)).inner;

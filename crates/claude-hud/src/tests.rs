@@ -11962,3 +11962,40 @@ fn a_right_click_copies_a_picture_also_when_its_file_is_gone() {
     }
     assert_eq!(copied, Some(([7, 5], egui::Color32::from_rgb(10, 20, 30))));
 }
+
+#[test]
+fn a_second_secure_chat_stands_in_a_list_at_the_left() {
+    let mut w = window(Start { secure: Some(true), ..no_claude() });
+    w.run_steps(12);
+    w.state_mut().pane.secure = true;
+    w.state_mut().secure.connected();
+    w.state_mut().secure.who = "Their PC".into();
+    w.run_steps(6);
+    assert!(w.query_by_label("CHATS").is_none(), "one chat needs no list");
+    w.state_mut().secure.draft = "for the PC".into();
+    w.run_steps(3);
+    w.get_by_label("New chat").click();
+    w.run_steps(6);
+    w.get_by_label("CHATS");
+    w.get_by_label("Invite someone");
+    w.state_mut().secure.connected();
+    w.state_mut().secure.who = "Their laptop".into();
+    w.run_steps(6);
+    assert!(w.state().secure.draft.is_empty());
+    // What was written in the other one can't be brought here.
+    w.event(egui::Event::Text("x".into()));
+    w.run_steps(3);
+    for _ in 0..3 {
+        w.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+        w.run_steps(3);
+    }
+    assert!(!w.state().secure.draft.contains("PC"));
+    w.state_mut().secure.hears(crate::secure::deal::Wire::Say { id: 5, text: "hi".into(), files: vec![] });
+    w.run_steps(3);
+    w.get_by_label("Their PC, connected").click();
+    w.run_steps(6);
+    assert_eq!((w.state().secure.who.as_str(), w.state().secure.draft.as_str()), ("Their PC", "for the PC"));
+    w.get_by_label_contains("Their laptop, connected").click();
+    w.run_steps(6);
+    w.get_by_label("hi");
+}

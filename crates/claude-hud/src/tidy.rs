@@ -527,11 +527,16 @@ pub fn command(home: PathBuf, project: &Path, words: &[String], input: &str) -> 
         .unwrap_or_else(|e| format!("Not done: {e}"))
 }
 
-/// What Claude is told, once in a conversation.
-pub fn rule(store: &Store, project: &Path, clean: u64) -> String {
+/// How Claude runs the command for a project.
+pub fn called(store: &Store, project: &Path) -> String {
     let slashed = |p: &Path| p.to_string_lossy().replace('\\', "/");
     let exe = std::env::current_exe().map(|e| slashed(&e)).unwrap_or_default();
     let home = store.0.as_deref().map(slashed).unwrap_or_default();
+    format!("\"{exe}\" --todo \"{home}\" \"{}\"", slashed(project))
+}
+
+/// What Claude is told, once in a conversation.
+pub fn rule(store: &Store, project: &Path, clean: u64) -> String {
     let tidy = match clean {
         0 => "Clean old ones only when the user asks, with `next`.".to_owned(),
         n => {
@@ -542,7 +547,7 @@ pub fn rule(store: &Store, project: &Path, clean: u64) -> String {
     };
     format!(
         "[TODOs] The user wants the TODOs of this project kept with one command. Don't read or edit the list files for that. In Bash:\n\
-         \"{exe}\" --todo \"{home}\" \"{}\" <command>\n\
+         {} <command>\n\
          Commands: `areas`, `list [area]`, `show CODE`, `add`, `checked CODE`, `done CODE`, `next`, `old-done KEY`. `add` and `checked` read \
          JSON from standard input (`<<'EOF'`): {{\"area\",\"type\":\"bug|change|ask|check\",\"title\",\"why\",\"done_when\",\
          \"refs\":[],\"waiting\",\"new_area\"}}. `why`: all that stands in the way, `refs`: every file:line, commit and document it needs, so that \
@@ -553,7 +558,7 @@ pub fn rule(store: &Store, project: &Path, clean: u64) -> String {
          Never add an item without asking the user first, with AskUserQuestion, all at once. The user also picks each \
          item's category (`area`): run `areas` and offer the existing ones and a new one; `new_area`: true only for one they chose. Once one is finished and proven: \
          `done CODE`. {tidy}",
-        slashed(project)
+        called(store, project)
     )
 }
 

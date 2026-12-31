@@ -1237,7 +1237,7 @@ impl Window {
                 let auto = self.base.store.project(&p.cwd).over(&self.base.defaults).auto;
                 let file = p.resume.as_ref().and_then(|id| history::file_of(&p.cwd, id));
                 let used = file.and_then(|f| f.metadata().ok()?.modified().ok()?.elapsed().ok());
-                p.kept.is_empty() && auto == Some(crate::autorun::Mode::Run) && used.is_some_and(|t| t < LATELY)
+                p.kept.is_empty() && auto.is_some_and(crate::autorun::Mode::runs) && used.is_some_and(|t| t < LATELY)
             };
             if let Some(p) = self.pane.open.last_mut() {
                 p.waiting = waiting;

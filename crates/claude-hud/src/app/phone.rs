@@ -95,7 +95,13 @@ impl App {
             })
             .collect();
         let wants = self.wants_in(chat.task);
-        let modes = autorun::Mode::ALL.map(|m| json!({"key": m.key(), "name": m.name(), "about": m.about()}));
+        // AC-AutoPilot pushes by itself: chosen at the PC only.
+        let pilot = |m: &autorun::Mode| *m != autorun::Mode::Pilot || wants.auto == Some(*m);
+        let modes: Vec<_> = autorun::Mode::ALL
+            .into_iter()
+            .filter(pilot)
+            .map(|m| json!({"key": m.key(), "name": m.name(), "about": m.about()}))
+            .collect();
         let goes_on = !chat.busy && self.session.is_some() && auto.stands();
         let mood = chat.mood();
         let since = (now.saturating_sub(chat.action_time()).as_millis() as u64 + 500) / 1000;
@@ -525,7 +531,8 @@ impl App {
                     return Err(FOR_ANOTHER.into());
                 }
                 let key = text("value");
-                let mode = autorun::Mode::ALL.into_iter().find(|m| m.key() == key).ok_or("There is no such mode")?;
+                let mode = autorun::Mode::ALL.into_iter().find(|m| m.key() == key && *m != autorun::Mode::Pilot);
+                let mode = mode.ok_or("There is no such mode")?;
                 let auto = Some(mode).filter(|m| *m != self.start.defaults.auto.unwrap_or_default());
                 self.choose(Choices { auto, ..self.mine.clone() });
             }

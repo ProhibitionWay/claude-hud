@@ -2033,13 +2033,13 @@ fn the_modes_are_left_of_the_microphone() {
     w.set_size(egui::vec2(1900.0, 900.0));
     w.run_steps(12);
     let radio = |w: &Harness<'static, Window>, name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
-    let all = ["Off", "Auto-Compact-Restart", "Auto-Compact-AutoRun"].map(|n| radio(&w, n));
+    let all = ["Off", "AC-Restart", "AC-AutoRun", "AC-AutoPilot"].map(|n| radio(&w, n));
     let done = w.get_by_role_and_label(egui::Role::Button, "Get it done").rect();
     let speak = w.get_by_label("Speak").rect();
-    assert!(all.windows(2).all(|r| r[0].right() < r[1].left()) && all[2].right() < done.left(), "{all:?} {done}");
+    assert!(all.windows(2).all(|r| r[0].right() < r[1].left()) && all[3].right() < done.left(), "{all:?} {done}");
     assert!(all.iter().all(|r| (r.center().y - speak.center().y).abs() < 1.0), "on one line: {all:?} {speak}");
     assert!(done.right() < speak.left());
-    w.get_by_role_and_label(egui::Role::RadioButton, "Auto-Compact-AutoRun").click();
+    w.get_by_role_and_label(egui::Role::RadioButton, "AC-AutoRun").click();
     w.run_steps(3);
     for answer in ["Cancel", "Yes, turn it on"] {
         w.get_by_role_and_label(egui::Role::Button, "Get it done").click();
@@ -2106,7 +2106,7 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
                     all.extend(["Get it done", "Timer", "Speak", "Add file", "Send"].map(|n| w.get_by_label(n).rect()));
                     assert!(!busy || before == all, "{at}: nothing jumps");
                     before.clone_from(&all);
-                    all.insert(4, w.get_by_label("Stop").rect());
+                    all.insert(5, w.get_by_label("Stop").rect());
                     all.insert(0, w.get_by_label("Cleanup").rect());
                     assert!(all.iter().all(|r| (r.height() - 24.0).abs() < 0.6), "{at}: one height, {all:?}");
                     assert!(all.iter().all(|r| r.min.x >= 0.0 && r.max.x <= width && r.max.y <= height), "{at}");
@@ -2117,12 +2117,12 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
                         let mut lines: Vec<f32> = w.get_all_by_label("|").map(|n| n.rect().center().x).collect();
                         lines.sort_by(f32::total_cmp);
                         assert_eq!(lines.len(), 3, "{at}");
-                        for (n, line) in [0, 3, 4].into_iter().zip(&lines) {
+                        for (n, line) in [0, 4, 5].into_iter().zip(&lines) {
                             assert!((all[n].right()..all[n + 1].left()).contains(line), "{at}: {lines:?} {all:?}");
                         }
                         // Even: the same between all, also to the lines.
                         for (n, r) in all.windows(2).enumerate() {
-                            let gap = r[1].left() - r[0].right() - if [0, 3, 4].contains(&n) { 8.0 } else { 0.0 };
+                            let gap = r[1].left() - r[0].right() - if [0, 4, 5].contains(&n) { 8.0 } else { 0.0 };
                             assert!((gap - 6.0).abs() < 1.2, "{at}: {gap} after {n}, {all:?}");
                         }
                     }
@@ -4809,6 +4809,43 @@ fn questions_that_can_wait_do_not_come_right_after_a_reset() {
 }
 
 #[test]
+fn autopilot_keeps_questions_as_todos_and_one_chat_per_project_pilots() {
+    let asks = |tool: &str| {
+        let input = json!({"questions":[{"question":"Red or blue?","options":[]}]});
+        let request = json!({"subtype":"can_use_tool","tool_name":tool,"input":input});
+        json!({"type":"control_request","request_id":tool,"request":request})
+    };
+    let mut chat = auto(Mode::Pilot);
+    chat.auto.pilot_todo = "hud --todo".into();
+    let news = chat.auto.news().unwrap();
+    assert!(news.contains("Auto-Run is ON") && news.contains("`hud --todo add`"), "{news}");
+    assert!(news.find("AC-AutoPilot is ON") > news.find("ASK LATER:"), "behind the rules it changes");
+    let told = happens(&mut chat, &asks("AskUserQuestion")).unwrap();
+    assert!(told.contains("Your question was not shown") && chat.asks.is_empty(), "{told}");
+    // A permission reaches the owner while they are there.
+    chat.auto.away = Some(false);
+    assert_eq!(happens(&mut chat, &asks("Bash")), None);
+    chat.auto.away = Some(true);
+    assert!(happens(&mut chat, &asks("Write")).unwrap().contains("away"));
+    // The end of the turn in which it asked with the tool.
+    reply(&mut chat, 1000, false, "Kept it.");
+    let sent = reply(&mut chat, 1000, false, "Should I use red?").unwrap();
+    assert!(sent.contains("add it as a TODO"), "{sent}");
+    let sent = reply(&mut chat, 1000, false, "A step.").unwrap();
+    assert!(sent.contains("AC-AutoPilot is on"), "{sent}");
+    assert_eq!(reply(&mut chat, 1000, false, "All done.\nAUTO-RUN DONE"), None);
+    // Kept over a restart of the window.
+    let back = Auto::read(&chat.auto.written());
+    assert!(back.is_pilot() && back.pilot_todo == "hud --todo");
+    let mut second = auto(Mode::Pilot);
+    second.auto.pilot_taken = true;
+    let news = second.auto.news().unwrap();
+    assert!(news.contains("one per folder") && !news.contains("AC-AutoPilot is ON") && !second.auto.is_pilot());
+    chat.auto.mode = Mode::Run;
+    assert!(chat.auto.news().unwrap().contains("AC-AutoPilot is OFF"));
+}
+
+#[test]
 fn auto_run_waits_for_continue_in_a_conversation_opened_again() {
     let mut a = Auto::default();
     a.reopened = true;
@@ -4916,7 +4953,7 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     w.run_steps(12);
     w.key_press(egui::Key::Escape);
     w.run_steps(12);
-    w.get_by_role_and_label(egui::Role::RadioButton, "Auto-Compact-AutoRun").click();
+    w.get_by_role_and_label(egui::Role::RadioButton, "AC-AutoRun").click();
     w.run_steps(12);
     w.get_by_role_and_label(egui::Role::Button, "Get it done").click();
     w.run_steps(12);
@@ -5016,7 +5053,7 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
             if let Some(done) = shown {
                 let radio = |name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
                 let clean = w.get_by_label("Cleanup").rect();
-                let options = [clean, radio("Off"), radio("Auto-Compact-Restart"), radio("Auto-Compact-AutoRun"), done];
+                let options = [clean, radio("Off"), radio("AC-Restart"), radio("AC-AutoRun"), done];
                 assert!(
                     options.iter().all(|r| r.max.x <= width && r.max.y <= height),
                     "{options:?} cut off at {width}"
@@ -7494,7 +7531,8 @@ fn two_clicks_take_the_word_and_three_the_paragraph() {
 fn questions_come_as_prompts_and_those_that_can_wait_together() {
     let used = json!({"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{}}});
     let later = |q: &str| json!({"type":"assistant","message":{"id":"m","content":[{"type":"text","text":format!("On it.\n**ASK LATER: {q}**")}]}});
-    for mode in Mode::ALL {
+    // AC-AutoPilot keeps them as TODOs instead, in a test of its own.
+    for mode in [Mode::Off, Mode::Compact, Mode::Run] {
         let mut chat = auto(mode);
         chat.auto.news();
         let sent = reply(&mut chat, 1000, false, "Built.\n\nShould I push it?");

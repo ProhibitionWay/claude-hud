@@ -1,5 +1,9 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-31: AC-AutoPilot, and shorter mode names (not pushed yet)
+
+Asked for by OmicronVega. "Auto-Compact-Restart" and "Auto-Compact-AutoRun" are now "AC-Restart" and "AC-AutoRun". New mode "AC-AutoPilot" (`docs/AUTORUN.md`): Claude branches, commits, pushes and merges by itself and keeps questions as TODOs. Off unless picked, and not from the phone.
+
 ## 2026-12-31: a tab for each conversation of a project, and "Ask me now" no longer interrupts
 
 Both asked for by OmicronVega. Tabs: `app/tabs.rs`, `window.rs` `entries`; one tab per project (your choice of 2026-12-23) no longer holds. **A feature is removed:** the old "Ask me now", which had Claude ask at once, and `ask_me` with it, because it interrupted Claude. "Answer now" (the answer card, which does not interrupt) now has the name "Ask me now" and stands in its place, on the PC and the phone. Questions are still asked by themselves as before. An installed phone app has both old buttons until its next version; the old one now only gets the message that the PC does not know it.

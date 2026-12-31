@@ -770,7 +770,10 @@ impl Judge {
         let mut s = self.session(session);
         let many = checks.todos_clean.unwrap_or(tidy::CLEAN);
         let done = s["cleaned"].as_u64().unwrap_or(0);
+        // AC-AutoPilot keeps working: the question about an old TODO would stop it.
+        let choices = self.store.project(&self.project).over(&self.store.defaults().unwrap_or_default());
         if checks.todos == Some(false)
+            || choices.auto == Some(crate::autorun::Mode::Pilot)
             || s["worked"] != true
             || s["due_sent_back"] == true
             || done >= many

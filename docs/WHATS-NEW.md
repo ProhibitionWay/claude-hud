@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 23 · AC-AutoPilot, and shorter mode names
+The buttons are now "AC-Restart" and "AC-AutoRun". The new "AC-AutoPilot" keeps working through your TODO list too. It gives each task its own branch, turns questions into TODOs under "AC-AutoPilot Questions", pushes blocked work to its branch and merges finished work by itself. Answer a question in the chat and it picks that work up again.
+
 ## 22 · "Ask me now" no longer interrupts Claude
 It now opens your saved questions for you to answer, and Claude gets the answers when it would have asked. It was called "Answer now".
 

@@ -165,6 +165,41 @@ const MORE_AGENTS: &str = "Get it done is on, and you are about to wait with few
     worked on at the same time (next steps, reviews, docs, checks that need no build)? Start agents on it now. If not, say so in one \
     line and end your turn.";
 
+/// AC-AutoPilot: AC-AutoRun, which turns questions into TODOs and gives each task a branch. `{todo}`: the TODO command.
+const PILOT: &str = "AC-AutoPilot is ON, on top of Auto-Run: keep working until every task is done, or all that is left waits for the \
+user. Where this differs from the rules about questions, TODOs and Auto-Run, this counts.
+- Tasks, in this order: what the user asked for here, then the project's handoff notes, then the project's TODO list (`{todo} list`; \
+not the category \"AC-AutoPilot Questions\", nor what waits for somebody).
+- Branches: give each task its own new branch, started from the main line (in git a branch, in Mercurial a bookmark, never a named \
+branch), and commit on it. Once the task is finished and its checks pass, merge it into the main line yourself and push as the \
+project's rules say. No version control: say so once and go on without branches.
+- Questions: ask none with AskUserQuestion and write no ASK LATER lines. Add each as a TODO, which needs no yes first: \
+`{todo} add` with area \"AC-AutoPilot Questions\" (\"new_area\": true), type \"ask\", waiting \"the user\", and refs. No answer \
+is not a yes: never assume one.
+- A question the task can go on without: go on, and leave the part that depends on it undone.
+- One it can't go on without: commit the work in progress on its branch, with the TODO's code in the commit message, and push that \
+branch, a new one that nobody else works on. Go back to where the task started and take the next one. Build nothing on a parked branch.
+- A refused permission, a plan to approve, a test only the user can do: the same. Never try another way round a refusal.
+- When the user has answered one, then at your next pause between tasks bring its branch back, finish it, merge it and run \
+`{todo} done CODE`.
+- Before you switch a branch, look at the status. With changes in the folder that are not yours (the user's, another chat's or \
+another Claude's), or another Claude at work here: don't switch; add the question and leave the files as they are.
+- Don't run `{todo} next` while this is on.
+- End your reply with the line AUTO-RUN DONE only when nothing is left but what waits for the user.";
+const PILOT_OFF: &str = "AC-AutoPilot is OFF: its rules about branches and TODO questions no longer count.";
+const PILOT_TAKEN: &str = "AC-AutoPilot is chosen, but another chat of this project is the AutoPilot: there is one per folder. Don't \
+    create, switch or merge branches here. Work as in Auto-Run.";
+/// Instead of a question that would hold up the work.
+const PILOT_ASKED: &str = "Your question was not shown, as AC-AutoPilot is on. Add it as a TODO under \"AC-AutoPilot Questions\" and \
+    go on as its rules say. No answer is not a yes.";
+const PILOT_REFUSED: &str = "A permission or plan was not shown, as AC-AutoPilot is on and the user is away. It is not a yes. Don't try \
+    another way: add it as a TODO under \"AC-AutoPilot Questions\" and go on as its rules say.";
+const PILOT_NOT_IN_TEXT: &str = "Your reply asks the user something in its text. In AC-AutoPilot add it as a TODO under \
+    \"AC-AutoPilot Questions\" and go on with other work. If it was no real question, or already has its answer, say so in one line. A \
+    closing AUTO-RUN line goes at the end of your reply again.";
+const PILOT_GO_ON: &str = "AC-AutoPilot is on. Go on with the next step or task. End your reply with the line AUTO-RUN DONE only when \
+    every task is done or all that is left waits for the user.";
+
 /// A line with a question that can wait. The app keeps it, also over a compaction or a fresh conversation.
 const LATER: &str = "ASK LATER:";
 const ASK: &str = "Questions to the user: always ask them with the AskUserQuestion tool, never only in the text of a reply.
@@ -211,6 +246,8 @@ pub enum Mode {
     Compact,
     /// Compacts at the limit and keeps working.
     Run,
+    /// As `Run`, and never waits for an answer: questions become TODOs, and each task has a branch.
+    Pilot,
 }
 
 /// When questions wait in the list while Claude takes other open work.
@@ -251,7 +288,7 @@ impl Park {
 }
 
 impl Mode {
-    pub const ALL: [Mode; 3] = [Mode::Off, Mode::Compact, Mode::Run];
+    pub const ALL: [Mode; 4] = [Mode::Off, Mode::Compact, Mode::Run, Mode::Pilot];
 
     /// In the files with the settings: stays the same.
     pub fn key(self) -> &'static str {
@@ -259,6 +296,7 @@ impl Mode {
             Mode::Off => "off",
             Mode::Compact => "compact",
             Mode::Run => "run",
+            Mode::Pilot => "pilot",
         }
     }
 
@@ -275,8 +313,9 @@ impl Mode {
     pub fn name(self) -> &'static str {
         match self {
             Mode::Off => "Off",
-            Mode::Compact => "Auto-Compact-Restart",
-            Mode::Run => "Auto-Compact-AutoRun",
+            Mode::Compact => "AC-Restart",
+            Mode::Run => "AC-AutoRun",
+            Mode::Pilot => "AC-AutoPilot",
         }
     }
 
@@ -290,12 +329,17 @@ impl Mode {
                 "Claude keeps working by itself, and compacts at the limit. It never stops to ask for a new session. \
                     Starts with your next message"
             }
+            Mode::Pilot => {
+                "As AC-AutoRun, through the TODO list too. Questions become TODOs instead of stopping the work, each task gets \
+                    its own branch, blocked work is committed and pushed there, and finished work is merged by itself. Starts \
+                    with your next message"
+            }
         }
     }
 
     /// Keeps working without the owner.
     pub fn runs(self) -> bool {
-        self == Mode::Run
+        matches!(self, Mode::Run | Mode::Pilot)
     }
 
     /// Compacts at the limit and goes on in the same conversation.
@@ -312,6 +356,8 @@ pub enum Moment {
     Ended(String),
     /// It asks the owner something: the id, and each question with its options.
     Asking(String, Vec<String>),
+    /// It asks to be allowed something, or to have a plan approved: the id.
+    Permission(String),
     /// It asks whether to stop, wrap up or go on in another session.
     Stopping(String, Vec<String>),
     /// Stopped by the owner.
@@ -335,6 +381,7 @@ impl Moment {
             Event::Ask(ask) if ask.tool == "AskUserQuestion" => {
                 Moment::Asking(ask.request_id.clone(), questions(&ask.input))
             }
+            Event::Ask(ask) => Moment::Permission(ask.request_id.clone()),
             Event::TurnEnd(t) if t.reason.as_ref().is_some_and(|r| r.starts_with("aborted")) => Moment::Broken,
             Event::TurnEnd(t) if t.is_error => Moment::Failed,
             Event::TurnEnd(t) => Moment::Ended(t.text.clone().unwrap_or_default()),
@@ -401,6 +448,12 @@ pub struct Auto {
     told_agents: bool,
     told_requests: bool,
     told_ask: bool,
+    /// The TODO command of this project, for AC-AutoPilot.
+    pub pilot_todo: String,
+    /// Another chat of this project is the AutoPilot.
+    pub pilot_taken: bool,
+    told_pilot: bool,
+    told_second: bool,
     /// Questions that could wait, until Claude is told to ask them.
     later: Vec<String>,
     /// Those the owner has answered, and Claude has not heard it yet.
@@ -496,6 +549,10 @@ impl Default for Auto {
             told_agents: false,
             told_requests: false,
             told_ask: false,
+            pilot_todo: String::new(),
+            pilot_taken: false,
+            told_pilot: false,
+            told_second: false,
             later: Vec::new(),
             answers: Vec::new(),
             when_idle: false,
@@ -575,7 +632,8 @@ impl Auto {
             "returned": self.returned,
         });
         // One `json!` can't hold more.
-        let away = json!({"park": self.park.written(), "short_rounds": self.short_rounds, "kept_back": self.kept_back, "sent_on": self.sent_on, "meanwhile": self.meanwhile, "rests": self.rests,
+        let away = json!({"park": self.park.written(), "pilot_todo": self.pilot_todo, "pilot_taken": self.pilot_taken,
+            "told_pilot": self.told_pilot, "told_second": self.told_second, "short_rounds": self.short_rounds, "kept_back": self.kept_back, "sent_on": self.sent_on, "meanwhile": self.meanwhile, "rests": self.rests,
             "asking": self.asking, "when_idle": self.when_idle, "tries": self.tries,
             "stop": self.stop, "week_known": self.week_known, "week_told": self.week_told, "week_asked": self.week_asked,
             "week_left": self.week_left, "week_at": self.week_at, "week_noted": self.week_noted});
@@ -621,6 +679,10 @@ impl Auto {
             requests: on("told_requests"),
             told_requests: on("told_requests"),
             told_ask: on("told_ask"),
+            pilot_todo: v["pilot_todo"].as_str().unwrap_or_default().to_owned(),
+            pilot_taken: on("pilot_taken"),
+            told_pilot: on("told_pilot"),
+            told_second: on("told_second"),
             later: v["later"].as_array().into_iter().flatten().filter_map(|q| q.as_str().map(str::to_owned)).collect(),
             answers: serde_json::from_value(v["answers"].clone()).unwrap_or_default(),
             present: on("present"),
@@ -693,6 +755,8 @@ impl Auto {
             wanted: self.wanted,
             agents: self.agents,
             requests: self.requests,
+            pilot_todo: self.pilot_todo.clone(),
+            pilot_taken: self.pilot_taken,
             window: self.window,
             hold_compact: self.hold_compact,
             hold_run: self.hold_run,
@@ -809,6 +873,8 @@ impl Auto {
                 self.told_compacts &= !self.mode.compacts();
                 self.told_filling = false;
                 self.told_run &= !self.mode.runs();
+                self.told_pilot &= !self.pilots();
+                self.told_second = false;
                 self.told_agents &= !self.agents;
                 self.told_requests &= !self.requests;
                 self.told_ask &= self.mode == Mode::Off;
@@ -970,10 +1036,27 @@ impl Auto {
         self.park == Park::Always && self.mode.runs()
     }
 
+    /// The AutoPilot of its project.
+    fn pilots(&self) -> bool {
+        self.mode == Mode::Pilot && !self.pilot_taken
+    }
+
+    /// It has the rules of AC-AutoPilot.
+    pub fn is_pilot(&self) -> bool {
+        self.mode == Mode::Pilot && self.told_pilot
+    }
+
+    fn away_now(&self) -> bool {
+        self.away.unwrap_or_else(|| claude_link::clock::untouched() >= AWAY)
+    }
+
     /// Questions are not shown now.
     fn parks(&self) -> bool {
-        let away = || self.away.unwrap_or_else(|| claude_link::clock::untouched() >= AWAY);
-        self.always() || self.park != Park::Off && self.mode != Mode::Off && away()
+        // AC-AutoPilot keeps them as TODOs instead.
+        if self.is_pilot() {
+            return false;
+        }
+        self.always() || self.park != Park::Off && self.mode != Mode::Off && self.away_now()
     }
 
     /// Keeps a question that holds up the work, so that other work can go on. Asked again in the same words it reaches the owner,
@@ -1181,6 +1264,15 @@ impl Auto {
             self.told_ask = ask;
             news.push(if ask { ASK } else { ASK_OFF }.to_owned());
         }
+        // Behind the rules it changes.
+        let pilot = self.pilots();
+        if std::mem::replace(&mut self.told_pilot, pilot) != pilot {
+            news.push(if pilot { PILOT.replace("{todo}", &self.pilot_todo) } else { PILOT_OFF.to_owned() });
+        }
+        let second = self.mode == Mode::Pilot && self.pilot_taken;
+        if std::mem::replace(&mut self.told_second, second) != second && second {
+            news.push(PILOT_TAKEN.to_owned());
+        }
         if std::mem::replace(&mut self.told_agents, self.agents) != self.agents {
             news.push(if self.agents { AGENTS } else { AGENTS_OFF }.to_owned());
         }
@@ -1230,10 +1322,22 @@ impl Auto {
                 if let Some(answers) = self.stored(questions) {
                     return Some(Step::Answer(id.clone(), answers));
                 }
+                if self.is_pilot() && !self.held && !plan_used_up {
+                    let note = "Claude had a question. AC-AutoPilot has it kept as a TODO.";
+                    return Some(Step::Refuse(id.clone(), format!("{TAG} {PILOT_ASKED}"), note));
+                }
                 if plan_used_up {
                     return None;
                 }
                 self.park(id, questions)
+            }
+            Moment::Permission(id) => {
+                if !self.is_pilot() || self.held || !self.away_now() {
+                    return None;
+                }
+                let note =
+                    "Claude asked to be allowed something while you were away. AC-AutoPilot has it kept as a TODO.";
+                Some(Step::Refuse(id.clone(), format!("{TAG} {PILOT_REFUSED}"), note))
             }
             Moment::Stopping(id, questions) => {
                 // With the plan used up there is a reason to stop.
@@ -1241,6 +1345,9 @@ impl Auto {
                     return None;
                 }
                 if self.refused {
+                    if self.is_pilot() {
+                        return Some(Step::Refuse(id.clone(), format!("{TAG} {PILOT_ASKED}"), "Claude asked again."));
+                    }
                     return self.park(id, questions);
                 }
                 (self.refused, self.prompted) = (true, false);
@@ -1313,7 +1420,7 @@ impl Auto {
             let then = match self.mode {
                 Mode::Off => return None,
                 Mode::Compact => THEN_WAIT,
-                Mode::Run => THEN_RUN,
+                Mode::Run | Mode::Pilot => THEN_RUN,
             };
             let news = self.news().map(|n| format!("\n\n{n}")).unwrap_or_default();
             let compacts = if self.mode.compacts() { format!("\n\n{COMPACTS}") } else { String::new() };
@@ -1344,7 +1451,7 @@ impl Auto {
         if self.mode != Mode::Off && !plan_used_up {
             if !prompted && !asked_again && asks_in_text(text) {
                 self.asked_again = true;
-                return say(NOT_IN_TEXT);
+                return say(if self.is_pilot() { PILOT_NOT_IN_TEXT } else { NOT_IN_TEXT });
             }
             // Once for each wait. At the limit it compacts first.
             if let Some(turn) = turn.filter(|t| alone && !nothing && !looked && self.meanwhile.as_ref() != Some(&t.id))
@@ -1387,7 +1494,7 @@ impl Auto {
                     let since = |r: &Vec<String>| tasks.iter().any(|t| !r.contains(&t.id));
                     !self.returned.as_ref().is_some_and(since)
                 };
-            let time = time && !parks;
+            let time = time && !parks && !self.is_pilot();
             if time {
                 self.returned = None;
             }
@@ -1432,6 +1539,9 @@ impl Auto {
             return hold(
                 "Auto-Run paused: Claude did nothing three times in a row. Your next message starts it again.",
             );
+        }
+        if self.is_pilot() {
+            return say(PILOT_GO_ON);
         }
         say(&format!("{GO_ON} {}", ends()))
     }

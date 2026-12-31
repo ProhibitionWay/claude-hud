@@ -70,7 +70,7 @@ pub struct Choices {
     pub auto: Option<Mode>,
     /// "Get it done".
     pub agents: Option<bool>,
-    /// Questions that can wait do so after a reset of the usage limit: in Auto-Compact-Restart, and in Auto-Compact-AutoRun.
+    /// Questions that can wait do so after a reset of the usage limit: in AC-Restart, and in AC-AutoRun.
     pub hold_compact: Option<bool>,
     pub hold_run: Option<bool>,
     /// While the owner is away questions wait, and Claude takes other work first.
@@ -1010,7 +1010,7 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
                 pick(ui, &format!("Hold questions, {short}"), &about, &mut hold, &both, on_off(true));
                 *chosen = hold.and_then(|on| on.parse().ok());
             }
-            let about = "Questions wait in the list above the message field. In Auto-Compact-AutoRun Claude takes other open work \
+            let about = "Questions wait in the list above the message field. In AC-AutoRun Claude takes other open work \
                          meanwhile, also when it had already stopped. Uses more of your plan. Off: they come at once, also to your phone";
             let more = |p: Park| match p {
                 Park::Off => "",
@@ -1019,7 +1019,7 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
                      the project's window again"
                 }
                 Park::Always => {
-                    "In Auto-Compact-AutoRun also while you are there: a question waits until you click \"Ask me now\". \
+                    "In AC-AutoRun also while you are there: a question waits until you click \"Ask me now\". \
                      In the other modes as \"While away\""
                 }
             };

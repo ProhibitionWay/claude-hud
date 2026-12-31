@@ -5269,11 +5269,29 @@ impl App {
 }
 
 impl App {
+    /// One AutoPilot per folder: the chat that was told first keeps it.
+    fn one_pilot(&mut self) {
+        if self.chat.auto.mode != autorun::Mode::Pilot {
+            return;
+        }
+        let called = crate::tidy::called(&self.start.store, &self.start.cwd);
+        let chats = std::iter::once(&mut self.chat).chain(self.parked.iter_mut().map(|p| &mut p.chat));
+        let mut chats: Vec<_> = chats.filter(|c| c.task.is_none()).collect();
+        let holder = chats.iter().position(|c| !c.ended && c.auto.is_pilot());
+        // None yet: the one on screen.
+        let holder = holder.unwrap_or_default();
+        for (n, chat) in chats.iter_mut().enumerate() {
+            chat.auto.pilot_taken = n != holder;
+            chat.auto.pilot_todo.clone_from(&called);
+        }
+    }
+
     /// Runs also while the project or the window is not on screen.
     pub fn logic(&mut self, ctx: &egui::Context, window: egui::ViewportId) {
         // The window takes `news` back once the project is on screen.
         self.news_here &= self.news;
         self.chat.auto.requests = self.may_ask && self.chat.task.is_none();
+        self.one_pilot();
         self.receive();
         self.shell_again();
         self.time();

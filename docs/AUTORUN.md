@@ -6,7 +6,7 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 
 ## Decided (OmicronVega69420, 2026-12-23)
 
-- New conversations start in **Auto-Compact-Restart**, for everyone. The limit is 400k tokens unless the settings say
+- New conversations start in **AC-Restart**, for everyone. The limit is 400k tokens unless the settings say
   otherwise (owner, 2026-12-23): the app's defaults, then the project. Since v0.22.0 the mode and "Get it done" too
   (`Choices::tune`), and nothing of it is per conversation. A project's mode and "Get it done" are buttons at the message field
   (`App::by_itself`), no longer on its settings page; the defaults for all projects stay in the settings. A model with less room lowers it to 80% of what it has.
@@ -18,12 +18,25 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 - A tab is amber ("Needs you") only when nothing goes on without the owner: an open question, a last line AUTO-RUN WAITING or words like
   "say when" with nothing running in the background, or an error that stopped it for good (`Chat::needs_owner`, `needs_in_text`).
 
+## AC-AutoPilot (OmicronVega69420, 2026-12-31)
+
+`Mode::Pilot`, AC-AutoRun with rules of its own (`PILOT` in `autorun.rs`). Claude does the version control, not the app.
+
+- Tasks: the chat's, the handoff notes', then the TODO list. It ends only when all are done or wait for the owner.
+- Each task has its own branch (hg: a bookmark), started from the main line; finished and checked, Claude merges it itself.
+- No question is shown: it becomes a TODO under "AC-AutoPilot Questions", added without asking. A task that can't go on is
+  committed and pushed on its branch with the TODO's code, and Claude goes back to where it started. Answered in the chat, it resumes.
+- A permission or a plan is refused and kept the same way, only while the owner is away. While there, it is shown.
+- One per folder: the other chats of the project work as AC-AutoRun (`App::one_pilot`). It switches no branch over changes not its own.
+- The old-TODO reminder at the end of a turn is off. Chosen at the PC only, not from the phone.
+- Not seen with a real Claude: branches, the push and the resume rest on the told rules.
+
 ## Steps
 
-1. **Built, in `main` since v0.21.0:** the limit, Auto-Compact-Restart, Auto-Compact-AutoRun, "Get it done".
+1. **Built, in `main` since v0.21.0:** the limit, AC-Restart, AC-AutoRun, "Get it done".
 2. Auto-Run and Auto-Restart, in which a fresh conversation took over at the limit (v0.23.0 to v0.48.2). **Removed 2026-12-24**
    (OmicronVega69420): the modes that compact do the same without losing the thread. Settings that name them count as
-   Auto-Compact-AutoRun and Auto-Compact-Restart (`Mode::read`). `Order::Restart` in `claude-link/src/keeper.rs` is left from it, unused.
+   AC-AutoRun and AC-Restart (`Mode::read`). `Order::Restart` in `claude-link/src/keeper.rs` is left from it, unused.
 3. **Built, in `main` since v0.23.0:**
    - Mode, "Get it done" and the limit come from the settings of the project (owner, 2026-12-23), so `auto.json` was left out in the merge.
    - An Auto-Run conversation that is opened again, was stopped or paused shows **Continue** next to Send and does nothing before.
@@ -39,7 +52,7 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 - The two modes that compact tell Claude so: from the first reply on, at 70% and after each compaction (`COMPACTS`, `FILLING`).
   Not with the first message: Haiku then forgot half of a question in two parts, and every reopened conversation showed the note.
   In the terminal version Claude did not know it, followed project rules to wrap up at a context limit, and asked for a new session at 376k
-  to 392k of 400k. In Auto-Compact-Restart a reply that still asks for one goes back once per turn (`asks_for_new_session`, compared
+  to 392k of 400k. In AC-Restart a reply that still asks for one goes back once per turn (`asks_for_new_session`, compared
   with the terminal's pattern on 6,400 real replies: 56 of its 57 hits, none more).
 
 - The same offer as a question (OmicronVega69420, 2026-12-23: it stops ProhibitionWay's work too): "Phase 2 is done. What next? Wrap up
@@ -53,17 +66,17 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
   asks in its text goes back once (`asks_in_text`). A question that can wait is a line `ASK LATER: <question>`. The app keeps these
   lines (`Auto::later`), also over a compaction and a takeover, and has them asked together (`ASK_NOW`): at the end of the turn; in the modes
   that keep working at the end of the work, when it waits, or after the owner has said something.
-  After a reset of the usage limit they wait longer (2026-12-24): there the owner counts as away, and Auto-Compact-Restart asks only once
+  After a reset of the usage limit they wait longer (2026-12-24): there the owner counts as away, and AC-Restart asks only once
   no command that Claude started since still runs (`Auto::returned`). Each can be switched off in the settings, under WORKING BY ITSELF. Urgent questions always come at once, unless parked (below).
   A conversation read from its file (opened again, also as admin) collects its old lines anew: those in an `ASK_NOW` message were asked and
   are dropped (`Auto::told`).
 - Parked questions (OmicronVega69420, 2026-12-25: four conversations stood still at a question for up to 7 hours one night). A setting,
   **off at first**: "Park questions": Off, While away, Always. Away: nobody touched the PC for 10 minutes (`clock::untouched`).
-  - Always (OmicronVega69420, same day: "I'll click the button to answer questions when I'm ready"): in Auto-Compact-AutoRun all of this also
+  - Always (OmicronVega69420, same day: "I'll click the button to answer questions when I'm ready"): in AC-AutoRun all of this also
     with the owner there, and no question opens by itself (`Auto::always`), not even the same one again or with nothing left:
     then the tab is amber. Stops within 2 minutes are sent on 3 times in a row. In the other modes as While away.
   - Claude is told to read a notes file first that several Claudes share, and to take nothing another one works on (`other_work`).
-  - Auto-Compact-AutoRun: a question that would hold up the work is closed (`Auto::park`), kept with its options, and Claude is told that no
+  - AC-AutoRun: a question that would hold up the work is closed (`Auto::park`), kept with its options, and Claude is told that no
     answer is not a yes and to take other open work. When it stops, it is sent to other work again (`OTHER_WORK`), until it says
     `NOTHING LEFT` or stops within 2 minutes. Then the questions are shown and it waits. The same question again is shown.
   - The same without any question, after AUTO-RUN WAITING and AUTO-RUN DONE (OmicronVega69420, same day), also if it had stopped before the

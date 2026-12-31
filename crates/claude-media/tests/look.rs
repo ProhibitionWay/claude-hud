@@ -137,3 +137,42 @@ fn server_answers_and_survives_nonsense() {
     }
     assert_eq!(out[6]["error"]["code"], -32601);
 }
+
+#[test]
+fn a_film_shows_its_pictures_in_order_and_can_jump_and_halt() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("v.mp4");
+    make_video(&file);
+    let film = claude_media::Film::play(&file, || {});
+    let next = |colour: [u8; 3]| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            if film.picture().is_some_and(|p| near(&p.get_pixel(10, 150).0[..3], colour)) {
+                return;
+            }
+            assert!(std::time::Instant::now() < end, "{colour:?}: {:?}", film.reel());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    let settles = |playing: bool| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while film.reel().playing != playing {
+            assert!(std::time::Instant::now() < end, "{:?}", film.reel());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    next(RED);
+    next(GREEN);
+    film.set_playing(false);
+    settles(false);
+    film.seek(2.5);
+    next(BLUE);
+    assert!((film.reel().at - 2.5).abs() < 0.01, "{:?}", film.reel());
+    film.set_playing(true);
+    settles(true);
+    settles(false);
+    assert!((film.reel().at - film.reel().seconds).abs() < 0.01, "it halts at the end: {:?}", film.reel());
+    // Once more from the start.
+    film.set_playing(true);
+    next(RED);
+}

@@ -5,6 +5,7 @@ pub mod assets;
 mod attach;
 mod code;
 mod desk;
+mod film;
 mod look;
 mod server;
 mod sound;
@@ -14,9 +15,11 @@ mod voice;
 
 pub use attach::{
     Attachment, attach_file, attach_pixels, preview, preview_bytes, preview_file, size, size_of_file, thumbnail,
+    video_preview, video_thumbnail,
 };
 pub use code::Code;
 pub use desk::{Desk, helper as desk_helper};
+pub use film::{Film, Reel};
 pub use look::{Look, Seen, look};
 pub use server::serve;
 pub use sound::{Playing, Sound, is_sound, set_volume, signal, volume};

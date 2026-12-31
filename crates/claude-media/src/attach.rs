@@ -73,6 +73,26 @@ pub fn thumbnail(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// A picture to know a video file by: a tenth into it, as the very first one is often black.
+fn still(path: &std::path::Path) -> Result<DynamicImage, String> {
+    let mut video = crate::Video::open(path)?;
+    let at = (video.seconds / 10.0).min(2.0);
+    Ok(video.frame(at)?.1.into())
+}
+
+/// As [`preview_file`], of a video.
+pub fn video_preview(path: &std::path::Path, side: u32) -> Result<([usize; 2], Vec<u8>), String> {
+    Ok(raw(still(path)?, side))
+}
+
+/// As [`thumbnail`], of a video: a JPEG.
+pub fn video_thumbnail(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let small = shrink(still(path)?, 400).into_rgb8();
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, 78).encode_image(&small).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
 /// How large [`preview`] will make it, without making it.
 pub fn size(base64: &str, side: u32) -> Option<[u32; 2]> {
     let bytes = BASE64_STANDARD.decode(base64).ok()?;

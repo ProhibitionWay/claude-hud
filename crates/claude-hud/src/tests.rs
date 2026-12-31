@@ -11999,3 +11999,35 @@ fn a_second_secure_chat_stands_in_a_list_at_the_left() {
     w.run_steps(6);
     w.get_by_label("hi");
 }
+
+#[test]
+fn a_video_that_claude_sent_plays_large() {
+    let (dir, mut w) = talk(&["Look."], crate::theme::Look::Terminal);
+    let file = dir.path().join("made.mp4");
+    std::fs::write(&file, include_bytes!("../fixtures/red_blue.mp4")).unwrap();
+    let call = json!([{"type":"tool_use","id":"s","name":"SendUserFile","input":{"files":[file.to_str().unwrap()]}}]);
+    let result =
+        json!([{"type":"tool_result","tool_use_id":"s","content":format!("  {} → file_uuid: x", file.display())}]);
+    w.state_mut().event(Event::parse(&saved("a", None, "assistant", call)));
+    w.state_mut().event(Event::parse(&saved("r", None, "user", result)));
+    w.run_steps(30);
+    w.get_all_by_label("Video").last().unwrap().click();
+    // The player reads the file in its own time.
+    let until = |w: &mut Harness<'static, Window>, label: &str| {
+        for _ in 0..500 {
+            w.step();
+            if w.query_by_label(label).is_some() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("no {label}");
+    };
+    until(&mut w, "Halt the video");
+    w.get_by_label("Halt the video").click();
+    until(&mut w, "Play the video");
+    w.get_by_label("Place in the video");
+    w.get_by_label("Close the picture").click();
+    w.run_steps(6);
+    assert!(!w.state().cache.is_large());
+}

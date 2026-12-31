@@ -29,7 +29,7 @@ const KINDS: &[(&str, &str)] = &[
     ("opus", "audio/ogg"),
 ];
 /// It is held in memory while it plays.
-const MOST: u64 = 256 << 20;
+pub(crate) const MOST: u64 = 256 << 20;
 
 /// The one that was started last.
 static LATEST: AtomicU64 = AtomicU64::new(0);
@@ -46,7 +46,7 @@ pub fn set_volume(to: f32) {
 }
 
 /// What the player gets: an ear hears a tenth of the strength as about half as loud, so half the way is a quarter.
-fn strength() -> f64 {
+pub(crate) fn strength() -> f64 {
     f64::from(volume()).powi(2)
 }
 
@@ -81,10 +81,20 @@ pub enum Playing {
     Failed(String),
 }
 
-enum Step {
+pub(crate) enum Step {
     Stop,
     Ended,
     Failed,
+}
+
+/// Ends the sound that plays: what calls this is the latest one now.
+pub(crate) fn claim() -> u64 {
+    LATEST.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// Whether nothing has started since.
+pub(crate) fn claimed(mine: u64) -> bool {
+    LATEST.load(Ordering::Relaxed) == mine
 }
 
 /// Dropping it stops it.
@@ -100,7 +110,7 @@ impl Sound {
     }
 
     fn start(path: &Path, volume: fn() -> f64, tell: impl Fn() + Send + 'static) -> Sound {
-        let mine = LATEST.fetch_add(1, Ordering::Relaxed) + 1;
+        let mine = claim();
         let (steps, rx) = channel();
         let now = Arc::new(Mutex::new(Playing::At(0.0)));
         let (set, done, path) = (now.clone(), steps.clone(), path.to_owned());
@@ -167,7 +177,7 @@ fn run(
     result
 }
 
-fn player(bytes: &[u8], kind: &str, volume: f64, done: Sender<Step>) -> windows::core::Result<MediaPlayer> {
+pub(crate) fn player(bytes: &[u8], kind: &str, volume: f64, done: Sender<Step>) -> windows::core::Result<MediaPlayer> {
     let stream = InMemoryRandomAccessStream::new()?;
     let writer = DataWriter::CreateDataWriter(&stream)?;
     writer.WriteBytes(bytes)?;

@@ -120,7 +120,29 @@ impl Video {
         last.map(|(time, s)| Ok((time as f64 / SECOND, self.pixels(&s)?))).transpose()
     }
 
-    fn pixels(&self, sample: &IMFSample) -> windows::core::Result<RgbaImage> {
+    /// To a full picture at or before `to`, in seconds: `read` goes on from there.
+    pub(crate) fn seek(&mut self, to: f64) -> windows::core::Result<()> {
+        let goal = (to * SECOND) as i64;
+        // SAFETY: a COM call with valid arguments.
+        unsafe { self.reader.SetCurrentPosition(&GUID::zeroed(), &PROPVARIANT::from(goal)) }
+    }
+
+    /// The next picture and its time. `None`: there are no more.
+    pub(crate) fn read(&mut self) -> windows::core::Result<Option<(f64, IMFSample)>> {
+        loop {
+            let (mut flags, mut time, mut sample) = (0, 0, None);
+            // SAFETY: COM calls with valid arguments; the result is checked.
+            unsafe { self.reader.ReadSample(VIDEO, 0, None, Some(&mut flags), Some(&mut time), Some(&mut sample))? };
+            if let Some(sample) = sample {
+                return Ok(Some((time as f64 / SECOND, sample)));
+            }
+            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                return Ok(None);
+            }
+        }
+    }
+
+    pub(crate) fn pixels(&self, sample: &IMFSample) -> windows::core::Result<RgbaImage> {
         // SAFETY: the buffer stays locked while its bytes are read, and only `len` of them are.
         let (w, h, stride, data) = unsafe {
             // The size can change in the middle of a video.

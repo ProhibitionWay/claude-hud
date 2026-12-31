@@ -8,9 +8,9 @@ use crate::{
     theme,
 };
 use claude_link::{Ask, keep::NOT_LOADED, request};
-use claude_media::Playing;
 #[cfg(not(test))]
 use claude_media::Sound;
+use claude_media::{Film, Playing, Reel};
 #[cfg(not(test))]
 pub use claude_media::{set_volume, volume};
 use eframe::egui::{
@@ -51,6 +51,8 @@ pub struct Cache {
     pub wants: bool,
     /// The files of the pictures that were shown, the oldest first: they can be copied also when they are gone.
     kept: Vec<(PathBuf, Vec<u8>)>,
+    /// The video in the large view, with its picture of now.
+    film: Option<(PathBuf, Film, Option<egui::TextureHandle>)>,
 }
 
 /// So much of picture files stays in memory, in bytes.
@@ -68,6 +70,9 @@ impl Source {
     fn whole(&self, ctx: &egui::Context) -> Option<egui::TextureHandle> {
         match self {
             Source::Data(data, _) => texture(ctx, data, WHOLE),
+            Source::File(path) if claude_media::is_video(path) => {
+                Some(load(ctx, claude_media::video_preview(path, WHOLE).ok()?))
+            }
             Source::File(path) => Some(load(ctx, claude_media::preview_file(path, WHOLE).ok()?)),
         }
     }
@@ -79,6 +84,14 @@ impl Source {
             Source::File(path) => claude_media::size_of_file(path, WHOLE),
         };
         size.map(|s| egui::vec2(s[0] as f32, s[1] as f32))
+    }
+
+    /// The video file, if it is one. A picture out of a video is none.
+    fn video(&self) -> Option<&Path> {
+        match self {
+            Source::File(path) if claude_media::is_video(path) => Some(path),
+            _ => None,
+        }
     }
 
     fn path(&self) -> Option<&Path> {
@@ -95,13 +108,14 @@ pub enum Asset<'a> {
     Data(&'a str, Option<PathBuf>),
     File(PathBuf),
     Sound(PathBuf),
+    Video(PathBuf),
 }
 
 impl Asset<'_> {
     fn path(&self) -> Option<&Path> {
         match self {
             Asset::Data(_, path) => path.as_deref(),
-            Asset::File(path) | Asset::Sound(path) => Some(path),
+            Asset::File(path) | Asset::Sound(path) | Asset::Video(path) => Some(path),
         }
     }
 }
@@ -119,6 +133,7 @@ pub fn assets(items: &[Item]) -> Vec<Asset<'_>> {
                 all.extend(chat::sent(t).into_iter().filter_map(|p| match () {
                     () if claude_media::is_picture(&p) => Some(Asset::File(p)),
                     () if claude_media::is_sound(&p) => Some(Asset::Sound(p)),
+                    () if claude_media::is_video(&p) => Some(Asset::Video(p)),
                     () => None,
                 }));
             }
@@ -238,7 +253,7 @@ impl Cache {
             }
             for (n, (data, path)) in all.iter().enumerate().filter(|(_, p)| p.0 != NOT_LOADED) {
                 match self.of_data(ui.ctx(), data) {
-                    Some(Some(p)) => match small(ui, &p, path.as_deref()) {
+                    Some(Some(p)) => match small(ui, &p, path.as_deref(), false) {
                         Picked::Large => clicked = Some(n),
                         Picked::Copy => copy = Some(Source::Data((*data).to_owned(), path.clone())),
                         Picked::Nothing => {}
@@ -271,8 +286,14 @@ impl Cache {
     fn of_file(&mut self, ctx: &egui::Context, path: &Path) -> Option<Option<egui::TextureHandle>> {
         if !self.files.contains_key(path) {
             self.turn(ctx)?;
-            let made = claude_media::preview_file(path, SHARP).ok().map(|p| load(ctx, p));
-            if made.is_some() {
+            let video = claude_media::is_video(path);
+            let made = match video {
+                true => claude_media::video_preview(path, SHARP),
+                false => claude_media::preview_file(path, SHARP),
+            };
+            let made = made.ok().map(|p| load(ctx, p));
+            // A video is not for the clipboard.
+            if made.is_some() && !video {
                 self.keep(path);
             }
             self.files.insert(path.to_owned(), made);
@@ -330,7 +351,7 @@ impl Cache {
                 let mut place = ui.allocate_exact_size(line, egui::Sense::hover()).0;
                 let made = match &all[n] {
                     Asset::Data(data, _) => self.of_data(ui.ctx(), data),
-                    Asset::File(path) => self.of_file(ui.ctx(), path),
+                    Asset::File(path) | Asset::Video(path) => self.of_file(ui.ctx(), path),
                     Asset::Sound(path) => {
                         let place = egui::Rect::from_center_size(place.center(), egui::Vec2::splat(SMALL.y));
                         ui.push_id(n, |ui| self.square(ui, place, path));
@@ -344,7 +365,7 @@ impl Cache {
                 let middle = egui::Layout::centered_and_justified(egui::Direction::TopDown);
                 let mut own = ui.new_child(egui::UiBuilder::new().id_salt(n).max_rect(place).layout(middle));
                 match made {
-                    Some(Some(p)) => match small(&mut own, &p, all[n].path()) {
+                    Some(Some(p)) => match small(&mut own, &p, all[n].path(), matches!(all[n], Asset::Video(_))) {
                         Picked::Large => clicked = Some(n),
                         Picked::Copy => copy = Some(n),
                         Picked::Nothing => {}
@@ -367,7 +388,7 @@ impl Cache {
                 Asset::Data(d, path) => {
                     (Source::Data((*d).to_owned(), path.clone()), self.pictures.get(&place(d)).cloned())
                 }
-                Asset::File(p) => (Source::File(p.clone()), self.files.get(p).cloned()),
+                Asset::File(p) | Asset::Video(p) => (Source::File(p.clone()), self.files.get(p).cloned()),
                 // Left out: there is nothing to see.
                 Asset::Sound(p) => (Source::File(p.clone()), Some(None)),
             });
@@ -504,12 +525,13 @@ impl Cache {
         let (mut clicked, mut copy) = (None, None);
         ui.horizontal_wrapped(|ui| {
             for (n, path) in all.iter().enumerate() {
-                if !claude_media::is_picture(path) {
+                let video = claude_media::is_video(path);
+                if !claude_media::is_picture(path) && !video {
                     file(ui, path);
                     continue;
                 }
                 match self.of_file(ui.ctx(), path) {
-                    Some(Some(p)) => match small(ui, &p, Some(path)) {
+                    Some(Some(p)) => match small(ui, &p, Some(path), video) {
                         Picked::Large => clicked = Some(n),
                         Picked::Copy => copy = Some(Source::File(path.clone())),
                         Picked::Nothing => {}
@@ -523,8 +545,9 @@ impl Cache {
             self.copy(ui.ctx(), &source);
         }
         if let Some(n) = clicked {
-            // Files that are no pictures are not among them.
-            let small = |p: &PathBuf| if claude_media::is_picture(p) { self.files.get(p).cloned() } else { Some(None) };
+            // Files that are no pictures or videos are not among them.
+            let seen = |p: &Path| claude_media::is_picture(p) || claude_media::is_video(p);
+            let small = |p: &PathBuf| if seen(p) { self.files.get(p).cloned() } else { Some(None) };
             let group = all.iter().map(|p| (Source::File(p.clone()), small(p))).collect();
             self.enlarge(ui.ctx(), group, n);
         }
@@ -573,13 +596,47 @@ impl Cache {
             ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
         }
         large.go(ui.ctx(), by);
-        let room = (ui.ctx().content_rect().size() - egui::vec2(60.0, 100.0)).max(egui::Vec2::splat(50.0));
-        let (picture, many) = (large.picture(room), large.all.len());
+        // The video of the one on screen runs, no other.
+        let video = large.all[large.at].0.video().map(Path::to_path_buf);
+        if self.film.as_ref().map(|f| &f.0) != video.as_ref() {
+            self.film = video.clone().map(|path| {
+                let ctx = ui.ctx().clone();
+                let film = Film::play(&path, move || ctx.request_repaint());
+                (path, film, None)
+            });
+        }
+        let reel = self.film.as_mut().map(|(_, film, texture)| {
+            if let Some(picture) = film.picture() {
+                let size = [picture.width() as usize, picture.height() as usize];
+                let picture = egui::ColorImage::from_rgba_unmultiplied(size, picture.as_raw());
+                match texture {
+                    Some(t) => t.set(picture, egui::TextureOptions::LINEAR),
+                    None => *texture = Some(ui.ctx().load_texture("film", picture, egui::TextureOptions::LINEAR)),
+                }
+            }
+            film.reel()
+        });
+        let below = if reel.is_some() { 130.0 } else { 100.0 };
+        let room = (ui.ctx().content_rect().size() - egui::vec2(60.0, below)).max(egui::Vec2::splat(50.0));
+        let (mut picture, many) = (large.picture(room), large.all.len());
+        // Its own pictures take the place of the one that stood for it.
+        if let Some((_, _, Some(t))) = &self.film {
+            let size = t.resolution_vec2();
+            picture = Some((t.id(), size * (room / size).min_elem().min(1.0)));
+        }
+        // What the owner does with the video: play or halt, and where to.
+        let space = |i: &mut egui::InputState| i.consume_key(egui::Modifiers::NONE, egui::Key::Space);
+        let mut go = reel.as_ref().filter(|_| ui.input_mut(space)).map(|r| !r.playing);
+        let mut seek = None;
         let (mut by, mut copy) = (0, false);
         let shown = egui::Modal::new(egui::Id::unique("large picture")).show(ui.ctx(), |ui| {
             let whole = picture.map_or(egui::Vec2::splat(200.0), |(_, size)| size);
             let (size, part) = large.seen(whole, room);
-            let least = if many > 1 { 180.0_f32.min(room.x) } else { ui.spacing().interact_size.x };
+            let least = match () {
+                () if reel.is_some() => 320.0_f32.min(room.x),
+                () if many > 1 => 180.0_f32.min(room.x),
+                () => ui.spacing().interact_size.x,
+            };
             ui.set_width(size.x.max(least));
             let line = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
             let right = egui::Layout::right_to_left(egui::Align::Center);
@@ -613,15 +670,33 @@ impl Cache {
                         r = r.on_hover_and_drag_cursor(egui::CursorIcon::Move);
                     }
                     r.context_menu(|ui| {
-                        copy |= copy_of(ui);
+                        if reel.is_none() {
+                            copy |= copy_of(ui);
+                        }
                         folder_of(ui, large.all[large.at].0.path());
                     });
-                    large.moved(ui, &r, whole);
+                    match &reel {
+                        // A click on a video plays or halts it, and it stays as large as it is.
+                        Some(reel) if r.clicked() => go = Some(!reel.playing),
+                        Some(_) => {}
+                        None => large.moved(ui, &r, whole),
+                    }
                 }
                 None => drop(ui.add_sized(size, egui::Spinner::new())),
             });
+            if let Some(reel) = &reel {
+                controls(ui, reel, &mut go, &mut seek);
+            }
             x.clicked()
         });
+        if let Some((_, film, _)) = &self.film {
+            if let Some(to) = seek {
+                film.seek(to);
+            }
+            if let Some(go) = go {
+                film.set_playing(go);
+            }
+        }
         if by != 0 {
             large.go(ui.ctx(), by);
             ui.ctx().request_repaint();
@@ -629,12 +704,38 @@ impl Cache {
         close |= shown.inner || shown.backdrop_response.clicked();
         let copy = copy.then(|| large.all[large.at].0.clone());
         if close {
-            self.large = None;
+            (self.large, self.film) = (None, None);
             ui.ctx().request_repaint();
         }
         if let Some(source) = copy {
             self.copy(ui.ctx(), &source);
         }
+    }
+}
+
+/// Below a video: play or halt, where it is, and how long it takes.
+fn controls(ui: &mut Ui, reel: &Reel, go: &mut Option<bool>, seek: &mut Option<f64>) {
+    let time = |s: f64| format!("{}:{:02}", s as u64 / 60, s as u64 % 60);
+    ui.horizontal(|ui| {
+        let (sign, name) = if reel.playing { ("⏸", "Halt the video") } else { ("▶", "Play the video") };
+        let r = ui.button(sign).on_hover_text(format!("{name} (Space)"));
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+        if r.clicked() {
+            *go = Some(!reel.playing);
+        }
+        let text = format!("{} / {}", time(reel.at), time(reel.seconds));
+        ui.label(RichText::new(text).color(theme::dim()));
+        let mut at = reel.at;
+        ui.spacing_mut().slider_width = (ui.available_width() - 4.0).max(40.0);
+        let bar = egui::Slider::new(&mut at, 0.0..=reel.seconds.max(0.1)).show_value(false);
+        let r = ui.add(bar);
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Place in the video"));
+        if r.changed() {
+            *seek = Some(at);
+        }
+    });
+    if let Some(why) = &reel.failed {
+        ui.label(RichText::new(why).small().color(theme::warn()));
     }
 }
 
@@ -679,15 +780,29 @@ fn copy_of(ui: &mut Ui) -> bool {
 }
 
 /// A picture in the chat, with its file, if that is known.
-fn small(ui: &mut Ui, p: &egui::TextureHandle, path: Option<&Path>) -> Picked {
-    let small = egui::Image::new(p).max_size(SMALL).corner_radius(4).alt_text("Picture");
+fn small(ui: &mut Ui, p: &egui::TextureHandle, path: Option<&Path>, video: bool) -> Picked {
+    let alt = if video { "Video" } else { "Picture" };
+    let small = egui::Image::new(p).max_size(SMALL).corner_radius(4).alt_text(alt);
     let r = ui.add(small.sense(egui::Sense::click())).on_hover_cursor(egui::CursorIcon::ZoomIn);
     let mut copy = false;
     r.context_menu(|ui| {
-        copy = copy_of(ui);
+        if !video {
+            copy = copy_of(ui);
+        }
         folder_of(ui, path);
     });
-    match r.on_hover_text("Click to see it large, right click to copy it or find its file").clicked() {
+    if video {
+        // The sign that it can be played, drawn so that every font has it.
+        let (painter, middle) = (ui.painter(), r.rect.center());
+        painter.circle_filled(middle, 14.0, Color32::from_black_alpha(160));
+        let tip = [egui::vec2(-4.0, -7.0), egui::vec2(8.0, 0.0), egui::vec2(-4.0, 7.0)].map(|d| middle + d);
+        painter.add(egui::Shape::convex_polygon(tip.to_vec(), Color32::WHITE, Stroke::NONE));
+    }
+    let about = match video {
+        true => "Click to play it, right click to find its file",
+        false => "Click to see it large, right click to copy it or find its file",
+    };
+    match r.on_hover_text(about).clicked() {
         _ if copy => Picked::Copy,
         true => Picked::Large,
         false => Picked::Nothing,

@@ -211,10 +211,13 @@ pub struct Listed {
     pub whole: String,
     /// Of its heading, from 1.
     pub line: usize,
+    /// Not checked for too long.
+    pub expired: bool,
 }
 
-/// The items of a project, as `--todo` keeps them.
-pub fn listed(project: &Path) -> Vec<Listed> {
+/// The items of a project, as `--todo` keeps them. `after`: days without a check until one is expired.
+pub fn listed(project: &Path, after: u64) -> Vec<Listed> {
+    let now = today();
     let text = std::fs::read_to_string(project.join("docs").join(FILE)).unwrap_or_default();
     let list = List::read(&text);
     let listed = |i: &Item| {
@@ -224,6 +227,7 @@ pub fn listed(project: &Path) -> Vec<Listed> {
             title: format!("{} {}", i.code, i.title),
             whole: shown(i),
             line: text.lines().position(|l| l.starts_with(&head)).map_or(1, |n| n + 1),
+            expired: stale(i, &now, after),
         }
     };
     list.items.iter().map(listed).collect()
@@ -501,7 +505,7 @@ mod tests {
         assert!(run(at, "2027-01-01", "next", "").contains("### SOU-1"));
         run(at, "2027-01-01", "checked SOU-1", "");
         let file = std::fs::read_to_string(at.join("docs").join(FILE)).unwrap();
-        let there = listed(at);
+        let there = listed(at, 14);
         assert_eq!((there[0].area.as_str(), there[0].title.as_str()), ("Sound", "SOU-1 No sound"));
         assert!(file.lines().nth(there[0].line - 1).unwrap().starts_with("### SOU-1"));
         assert!(file.contains("- Sound (SOU): 2 open, 1 waiting, 0 stale"), "{file}");

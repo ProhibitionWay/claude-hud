@@ -1,8 +1,8 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
-## 10 · Your categories, and old TODOs marked
-With "Tidy TODOs" on, you pick each new TODO's category, or make one. In the side panel, TODOs from your older lists are marked "old".
+## 10 · Your categories, and three TODO sections
+With "Tidy TODOs" on, you pick each new TODO's category, or make one. The side panel sorts them into Fresh, Expired and Old TODOs.
 
 ## 9 · A "What's new" panel
 New features are listed here after an update. Dismiss it until there is more, or switch it off under Settings, Updates.

@@ -66,9 +66,27 @@ pub struct Item {
     pub whole: String,
     pub file: PathBuf,
     pub line: usize,
-    /// From before "Tidy TODOs", in a project that has it: shown as old.
-    pub old: bool,
+    /// In which section of the side panel it stands, in a project that has "Tidy TODOs".
+    pub age: Age,
 }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Age {
+    /// Added or checked lately, or waiting for somebody.
+    #[default]
+    Fresh,
+    /// Not checked for too long.
+    Expired,
+    /// From before "Tidy TODOs".
+    Old,
+}
+
+/// The sections of a sorted list, with their names and what they say under the mouse.
+const SECTIONS: [(Age, &str, &str); 3] = [
+    (Age::Fresh, "Fresh TODOs", "Added or checked lately, or waiting for somebody"),
+    (Age::Expired, "Expired TODOs", "Not checked for too long: Claude checks them again, a few at a time"),
+    (Age::Old, "Old TODOs", "From a list from before \"Tidy TODOs\": Claude moves them over, a few at a time"),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
@@ -89,6 +107,8 @@ pub struct Shown {
     /// Files that were too much for one list.
     pub left: usize,
     pub spent: Option<Spent>,
+    /// The items are sorted into sections by their age.
+    pub sorted: bool,
 }
 
 /// What a project's list has cost so far, as Claude Code reports it: at API prices.
@@ -232,25 +252,26 @@ fn copies(cwd: &Path, open: &[PathBuf]) -> Vec<PathBuf> {
     std::iter::once(cwd.to_owned()).chain(others.cloned()).collect()
 }
 
-/// Puts the items that `--todo` keeps into the list, without any Claude, and marks all others as old.
+/// Puts the items that `--todo` keeps into the list, without any Claude, and sorts all by their age.
 fn tidied(store: &Store, cwd: &Path, mut shown: Shown) -> Shown {
-    let items = tidy::listed(cwd);
     let checks = store.project(cwd).checks.over(&store.defaults().unwrap_or_default().checks);
+    let items = tidy::listed(cwd, checks.todos_stale.unwrap_or(tidy::STALE));
     if shown.key.is_empty() || items.is_empty() && checks.todos != Some(true) {
         return shown;
     }
     for group in &mut shown.groups {
         group.items.retain(|i| !is_kept_file(&i.file));
-        group.items.iter_mut().for_each(|i| i.old = true);
+        group.items.iter_mut().for_each(|i| i.age = Age::Old);
     }
     let file = cwd.join("docs").join(tidy::FILE);
     let mut at = 0;
     for new in items {
-        let item = Item { title: new.title, whole: new.whole, file: file.clone(), line: new.line, old: false };
+        let age = if new.expired { Age::Expired } else { Age::Fresh };
+        let item = Item { title: new.title, whole: new.whole, file: file.clone(), line: new.line, age };
         match shown.groups.iter_mut().position(|g| g.name.eq_ignore_ascii_case(&new.area)) {
             // The new ones before the old ones.
             Some(g) => {
-                let after = shown.groups[g].items.iter().take_while(|i| !i.old).count();
+                let after = shown.groups[g].items.iter().take_while(|i| i.age != Age::Old).count();
                 shown.groups[g].items.insert(after, item);
             }
             None => {
@@ -260,6 +281,7 @@ fn tidied(store: &Store, cwd: &Path, mut shown: Shown) -> Shown {
         }
     }
     shown.groups.retain(|g| !g.items.is_empty());
+    shown.sorted = true;
     shown
 }
 
@@ -294,14 +316,14 @@ fn as_kept(store: &Store, cwd: &Path, open: &[PathBuf]) -> Shown {
             whole: whole(&source.text, line),
             file: source.path.clone(),
             line,
-            old: false,
+            age: Age::default(),
         };
         match groups.iter_mut().find(|g| g.name == e.area) {
             Some(g) => g.items.push(item),
             None => groups.push(Group { name: e.area.clone(), items: vec![item] }),
         }
     }
-    Shown { key, made: true, groups, changed: !change.told.is_empty(), left: kept.left, spent }
+    Shown { key, made: true, groups, changed: !change.told.is_empty(), left: kept.left, spent, sorted: false }
 }
 
 /// Writes the list anew or brings it up to date, whatever is needed. `Ok(false)`: no Claude was needed, or one is at it already.
@@ -1079,40 +1101,28 @@ pub fn show(ui: &mut Ui, list: &Shown, look: &Look<'_>) -> Option<Click> {
         let foot = 2.0 * (ui.spacing().interact_size.y + ui.spacing().item_spacing.y);
         let area = ScrollArea::vertical().id_salt(("todo list", look.key)).auto_shrink([false, true]);
         area.max_height((look.high - foot).max(60.0)).show(ui, |ui| {
-            for group in &list.groups {
-                let salt = (look.key, &group.name);
-                // The title has an id of its own, known since it was drawn last.
-                let here = ui.make_persistent_id(salt);
-                let id = ui.data(|d| d.get_temp::<egui::Id>(here));
-                let open = id.and_then(|id| CollapsingState::load(ui.ctx(), id)).is_some_and(|s| s.is_open());
-                let many = open && group.items.len() > 1;
-                let waits = |text: String| look.queued.contains(&text.as_str());
-                let whole = open && BOTH.into_iter().any(|t| waits(message_group(t, group, look.cwd)));
-                let (name, alone) = if many { short_name(ui, group) } else { (group_name(&group.name, group), false) };
-                let mut below = None;
-                let header = CollapsingHeader::new(name).id_salt(salt).show_unindented(ui, |ui| {
-                    if many && alone {
-                        let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
-                        below = Some(ui.allocate_space(size).1);
+            if !list.sorted {
+                for group in &list.groups {
+                    wanted = group_view(ui, look, None, group).or(wanted.take());
+                }
+                return;
+            }
+            for (age, name, about) in SECTIONS {
+                let of = |g: &Group| {
+                    let items = g.items.iter().filter(|i| i.age == age).cloned().collect();
+                    Group { name: g.name.clone(), items }
+                };
+                let groups: Vec<Group> = list.groups.iter().map(of).filter(|g| !g.items.is_empty()).collect();
+                let count: usize = groups.iter().map(|g| g.items.len()).sum();
+                let color = if age == Age::Expired && count > 0 { theme::warn() } else { theme::accent() };
+                let head = RichText::new(format!("{name}  ·  {count}")).color(color);
+                let head = CollapsingHeader::new(head).id_salt((look.key, name)).default_open(true);
+                let drawn = head.show(ui, |ui| {
+                    for group in &groups {
+                        wanted = group_view(ui, look, Some(age), group).or(wanted.take());
                     }
-                    for item in &group.items {
-                        let text = |t| message(t, item, &group.name, look.cwd);
-                        let queued = whole || BOTH.into_iter().any(|t| waits(text(t)));
-                        if let Some(task) = line(ui, item, queued) {
-                            wanted = Some(Click::Send(text(task)));
-                        }
-                    }
-                    ui.add_space(4.0);
                 });
-                if many {
-                    header.header_response.clone().on_hover_text(&group.name);
-                }
-                ui.data_mut(|d| d.insert_temp(here, header.header_response.id));
-                if many
-                    && let Some(task) = group_buttons(ui, below.unwrap_or(header.header_response.rect), group, whole)
-                {
-                    wanted = Some(Click::Send(message_group(task, group, look.cwd)));
-                }
+                drawn.header_response.on_hover_text(about);
             }
         });
         let small = |text: &str| RichText::new(text).small().color(theme::dim());
@@ -1127,6 +1137,43 @@ pub fn show(ui: &mut Ui, list: &Shown, look: &Look<'_>) -> Option<Click> {
             ui.add(Label::new(RichText::new(note).small().color(color)).wrap());
         }
     });
+    wanted
+}
+
+/// A category with its items. `age`: the section it stands in, if the list is sorted into them.
+fn group_view(ui: &mut Ui, look: &Look<'_>, age: Option<Age>, group: &Group) -> Option<Click> {
+    let mut wanted = None;
+    let salt = (look.key, age.map(|a| a as u8), &group.name);
+    // The title has an id of its own, known since it was drawn last.
+    let here = ui.make_persistent_id(salt);
+    let id = ui.data(|d| d.get_temp::<egui::Id>(here));
+    let open = id.and_then(|id| CollapsingState::load(ui.ctx(), id)).is_some_and(|s| s.is_open());
+    let many = open && group.items.len() > 1;
+    let waits = |text: String| look.queued.contains(&text.as_str());
+    let whole = open && BOTH.into_iter().any(|t| waits(message_group(t, group, look.cwd)));
+    let (name, alone) = if many { short_name(ui, group) } else { (group_name(&group.name, group), false) };
+    let mut below = None;
+    let header = CollapsingHeader::new(name).id_salt(salt).show_unindented(ui, |ui| {
+        if many && alone {
+            let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+            below = Some(ui.allocate_space(size).1);
+        }
+        for item in &group.items {
+            let text = |t| message(t, item, &group.name, look.cwd);
+            let queued = whole || BOTH.into_iter().any(|t| waits(text(t)));
+            if let Some(task) = line(ui, item, queued) {
+                wanted = Some(Click::Send(text(task)));
+            }
+        }
+        ui.add_space(4.0);
+    });
+    if many {
+        header.header_response.clone().on_hover_text(&group.name);
+    }
+    ui.data_mut(|d| d.insert_temp(here, header.header_response.id));
+    if many && let Some(task) = group_buttons(ui, below.unwrap_or(header.header_response.rect), group, whole) {
+        wanted = Some(Click::Send(message_group(task, group, look.cwd)));
+    }
     wanted
 }
 
@@ -1270,17 +1317,13 @@ fn line(ui: &mut Ui, item: &Item, queued: bool) -> Option<Task> {
     let buttons_wide = if stacked { resolve_wide.max(wide("Queued")) } else { both };
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        if item.old {
-            let about = "From a list from before \"Tidy TODOs\". Claude moves them over a few at a time";
-            ui.label(RichText::new("old").small().color(theme::warn())).on_hover_text(about);
-        } else {
-            ui.label(RichText::new("•").color(theme::dim()));
-        }
+        let dot = if item.age == Age::Expired { theme::warn() } else { theme::dim() };
+        ui.label(RichText::new("•").color(dot));
         let room = (ui.available_width() - buttons_wide - 14.0).max(40.0);
         let r = ui.vertical(|ui| {
             ui.set_width(room);
             let title = RichText::new(&item.title);
-            let title = if item.old { title.color(theme::dim()) } else { title };
+            let title = if item.age == Age::Old { title.color(theme::dim()) } else { title };
             ui.add(Label::new(title).wrap().selectable(false).sense(Sense::click()))
         });
         let r = r.inner;
@@ -1336,7 +1379,7 @@ mod tidied_tests {
         tidy::command(dir.path().join("settings"), dir.path(), &["add".into()], new);
         let old = |name: &str, file: &str| {
             let item =
-                Item { title: name.into(), whole: name.into(), file: dir.path().join(file), line: 1, old: false };
+                Item { title: name.into(), whole: name.into(), file: dir.path().join(file), line: 1, age: Age::Fresh };
             Group { name: name.into(), items: vec![item] }
         };
         let kept = Shown {
@@ -1347,7 +1390,7 @@ mod tidied_tests {
         };
         let shown = tidied(&store, dir.path(), kept);
         assert_eq!(shown.groups.len(), 1, "what Haiku read in the file of the command is left out");
-        let items: Vec<_> = shown.groups[0].items.iter().map(|i| (i.title.as_str(), i.old)).collect();
-        assert_eq!(items, [("SOU-1 No sound", false), ("Sound", true)]);
+        let items: Vec<_> = shown.groups[0].items.iter().map(|i| (i.title.as_str(), i.age)).collect();
+        assert_eq!(items, [("SOU-1 No sound", Age::Fresh), ("Sound", Age::Old)]);
     }
 }

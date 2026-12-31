@@ -21,7 +21,7 @@ Asked for by OmicronVega (2026-12-30): TODOs were added without asking, never lo
   with `areas`, `list [area]`, `show CODE`, `add`, `checked CODE`, `done CODE`, `next`, `old-done KEY`.
 - An item: a code (`SND-4`, never used twice), type, title, added, last checked, waiting on, done when, why not done, references.
 - **Category:** the owner picks it; `add` refuses one that is not there unless it says `new_area` (told to set it only for one the owner chose).
-- **Side panel:** the new items come straight from the file, without Haiku; items of older lists are marked "old".
+- **Side panel:** the new items come straight from the file, without Haiku; the panel has three sections: Fresh TODOs, Expired TODOs (not checked for the stale time) and Old TODOs (from older lists).
 - **Stale:** not checked for 14 days (settings) and not waiting for anybody.
 - **Cleaning:** after each finished task `next` gives the next bullet of an older list (`TODOs.md` and names
   like it, at the top, in `docs`, in `docs/TODOs`), and once those are empty the stalest item, 1 at first (settings, 0: only when asked). Done ones are removed; for one still open the user chooses.

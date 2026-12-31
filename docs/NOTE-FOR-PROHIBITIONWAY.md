@@ -6,7 +6,7 @@ Asked for by OmicronVega. `whatsnew.rs`, on unless switched off (Settings, Updat
 
 ## 2026-12-30: Tidy TODOs (pushed, not released)
 
-Asked for by OmicronVega. A new check, **off at first**: `tidy.rs`, `--todo`, told in `checks.rs`, settings under Checks (PC and phone). See `docs/CHECKS.md`, "Tidy TODOs". No new packages.
+Asked for by OmicronVega. A new check, **off at first**: `tidy.rs`, `--todo`, told in `checks.rs`, settings under Checks (PC and phone). See `docs/CHECKS.md`, "Tidy TODOs". No new packages. The side panel sorts such a list into Fresh, Expired and Old TODOs (`todos::Age`).
 
 ## 2026-12-30: clearer refusal for a test build of the app (pushed, not released)
 

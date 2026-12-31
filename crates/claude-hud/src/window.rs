@@ -488,6 +488,7 @@ impl Window {
                 no_copy: base.no_copy,
                 no_marks: base.no_marks,
                 no_todos: base.no_todos,
+                no_news: base.no_news,
                 spelling: base.spelling,
                 no_spell_hold: base.no_spell_hold,
                 keep: base.keep,
@@ -2723,6 +2724,9 @@ impl Window {
                 ui.label(RichText::new(text).small().color(theme::dim()));
             }
             One::Updates => {
+                let text =
+                    "Above the Live Queue, after an update: what it brought, in plain words, until you dismiss it.";
+                switch_off(ui, &mut self.shared.no_news, "Show What's new in the side panel", text);
                 done.check |= look_for_news(ui, &self.releases);
                 explain(ui, "The app asks GitHub itself, so that costs no tokens. What it finds is shown at the top.");
                 let text = if self.releases.build {
@@ -3161,6 +3165,7 @@ impl eframe::App for Window {
         storage.set_string("volume", format!("{:.2}", crate::view::volume()));
         storage.set_string("marks", (!self.shared.no_marks).to_string());
         storage.set_string("todos", (!self.shared.no_todos).to_string());
+        storage.set_string("whats_new", (!self.shared.no_news).to_string());
         storage.set_string("spelling", self.shared.spelling.to_string());
         storage.set_string("spell_hold", (!self.shared.no_spell_hold).to_string());
         storage.set_string("keep_text", self.shared.keep.text.to_string());

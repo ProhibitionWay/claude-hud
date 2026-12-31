@@ -137,7 +137,7 @@ const GLOBAL: [Card; 15] = [
         Group::Updates,
         One::Updates,
         "NEW VERSIONS OF THE APP",
-        "Look for new versions of the app Check now Get new versions of the app by itself GitHub release \
+        "Show What's new in the side panel notes features Look for new versions of the app Check now Get new versions of the app by itself GitHub release \
          Let Claude check each new version, and build it on this PC safe source \
          Restart by itself when a new version of the app is there",
     ),

@@ -49,6 +49,7 @@ mod todos;
 mod turns;
 mod view;
 mod watch;
+mod whatsnew;
 mod window;
 
 use app::Start;
@@ -299,6 +300,7 @@ fn main() -> eframe::Result {
             start.no_copy = text("copy_selected") == "false";
             start.no_marks = text("marks") == "false";
             start.no_todos = text("todos") == "false";
+            start.no_news = text("whats_new") == "false";
             start.spelling = text("spelling") == "true";
             start.no_spell_hold = text("spell_hold") == "false";
             // Not for a picture or the demo.

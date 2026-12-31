@@ -9680,6 +9680,8 @@ fn the_todo_buttons_fit_in_each_look() {
         let store = with_todos(&one, dir.path(), text, items);
         let mut w = window(Start { cwd: one, look, store, ..no_claude() });
         wait(&mut w, |a| !a.todos.groups.is_empty());
+        // Its note names "Tidy TODOs", and this test looks for such buttons.
+        w.state_mut().start.no_news = true;
         w.run_steps(12);
         w.get_by_label("Bugs  ·  3").click();
         w.run_steps(20);
@@ -12048,4 +12050,17 @@ fn a_video_that_claude_sent_plays_large() {
     w.get_by_label("Close the picture").click();
     w.run_steps(6);
     assert!(!w.state().cache.is_large());
+}
+
+#[test]
+fn whats_new_stands_in_the_side_panel_until_it_is_dismissed() {
+    let (dir, mut w) = talk(&["Ready."], crate::theme::Look::Terminal);
+    // The news can only be dismissed where that is kept.
+    assert!(w.query_by_label("Dismiss").is_none());
+    w.state_mut().start.store = crate::settings::Store(Some(dir.path().join("settings")));
+    w.run_steps(12);
+    w.get_by_label("Dismiss").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("Dismiss").is_none());
+    assert!(crate::whatsnew::seen(&w.state().start.store) > 0);
 }

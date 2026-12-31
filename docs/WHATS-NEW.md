@@ -1,0 +1,29 @@
+<!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
+     One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
+
+## 9 · A "What's new" panel
+New features are listed here after an update. Dismiss it until there is more, or switch it off under Settings, Updates.
+
+## 8 · Tidier TODO lists
+Switch on "Tidy TODOs" under Project settings, Checks. Claude then asks before adding a TODO, notes why it is still open, and clears out old ones a few at a time.
+
+## 7 · Watch the videos Claude sends
+A video from Claude now has a preview. Click it to play it with sound, on the PC and in the phone app (0.8.2 or newer).
+
+## 6 · Claude can say when a test is heavy
+In the Live Queue, set a project's "Resource Heavy" to "Claude chooses".
+
+## 5 · Copy a picture
+Right click a picture and choose "Copy picture", even if its file has since been deleted.
+
+## 4 · Answer questions ahead of time
+Questions Claude saved for later have "Answer now". Claude gets your answer when it would have asked.
+
+## 3 · Several chats in Secure Chat
+Keep separate conversations, listed at the left.
+
+## 2 · The phone app updates itself
+A bar shows when a new version is ready. Claude on your PC checks it before it is installed.
+
+## 1 · Spell checking
+Misspelled words get a red line in the message field. Switch it on under Settings.

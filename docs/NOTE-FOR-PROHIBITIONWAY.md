@@ -1,5 +1,9 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-30: "What's new" in the side panel (pushed, not released)
+
+Asked for by OmicronVega. `whatsnew.rs`, on unless switched off (Settings, Updates). **With each change a user can see, add a note to `docs/WHATS-NEW.md`** (next number, on top, in plain words), for yours too: it is built into the app.
+
 ## 2026-12-30: Tidy TODOs (pushed, not released)
 
 Asked for by OmicronVega. A new check, **off at first**: `tidy.rs`, `--todo`, told in `checks.rs`, settings under Checks (PC and phone). See `docs/CHECKS.md`, "Tidy TODOs". No new packages.

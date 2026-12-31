@@ -30,6 +30,7 @@ use crate::{
     timed::{self, Choosing, Timed},
     todos, turns, view,
     watch::{self, Watch},
+    whatsnew,
 };
 use claude_link::{
     Event, Host, Kept, KeptConsole, Options, Session, State, Updater, dotted, is_remote, keep::Keep, parse_version,
@@ -334,6 +335,8 @@ pub struct Start {
     pub no_marks: bool,
     /// No TODO list under the name of the project.
     pub no_todos: bool,
+    /// No "What's new" in the side panel.
+    pub no_news: bool,
     /// The message field marks misspelled words. Off until switched on.
     pub spelling: bool,
     /// A message with misspelled words goes at once.
@@ -417,6 +420,7 @@ impl Start {
             no_copy: self.no_copy,
             no_marks: self.no_marks,
             no_todos: self.no_todos,
+            no_news: self.no_news,
             spelling: self.spelling,
             no_spell_hold: self.no_spell_hold,
             makes_todos: self.makes_todos,
@@ -454,6 +458,7 @@ pub struct Shared {
     pub no_marks: bool,
     /// No TODO list under the name of the project.
     pub no_todos: bool,
+    pub no_news: bool,
     /// The message field marks misspelled words.
     pub spelling: bool,
     /// A message with misspelled words goes at once.
@@ -669,6 +674,8 @@ pub struct App {
     pub todos: todos::Shown,
     /// When they were last read. `true`: they are being read.
     todos_read: Option<(Instant, bool)>,
+    /// The number of the last dismissed note of "What's new", and when it was read.
+    news_seen: Option<(Instant, u32)>,
     /// `todos::ended` at that time.
     todos_ended: u64,
     /// The list is to be brought up to date once this project is on screen.
@@ -918,6 +925,7 @@ impl App {
             queue_reads: false,
             todos: todos::Shown::default(),
             todos_read: None,
+            news_seen: None,
             todos_ended: 0,
             todos_due: None,
             todos_note: None,
@@ -1231,6 +1239,7 @@ impl App {
             no_copy: self.start.no_copy,
             no_marks: self.start.no_marks,
             no_todos: self.start.no_todos,
+            no_news: self.start.no_news,
             spelling: self.start.spelling,
             no_spell_hold: self.start.no_spell_hold,
             keep: self.start.keep,
@@ -1253,6 +1262,7 @@ impl App {
         (self.start.no_hold, self.start.no_copy) = (now.no_hold, now.no_copy);
         (self.start.no_marks, self.start.keep) = (now.no_marks, now.keep);
         self.start.no_todos = now.no_todos;
+        self.start.no_news = now.no_news;
         (self.start.spelling, self.start.no_spell_hold) = (now.spelling, now.no_spell_hold);
         self.start.no_away = now.no_away;
         if now.no_away {
@@ -3582,6 +3592,7 @@ impl App {
             jarvis.exact_size(jarvis::HEIGHT).show(ui, |ui| self.jarvis(ui));
         }
         self.queue(ui);
+        self.news(ui);
         ui.add_space(6.0);
         let name = RichText::new(name_of(&self.start.cwd)).heading().strong().color(theme::accent());
         ui.add(egui::Label::new(name).truncate()).on_hover_text(self.start.cwd.to_string_lossy());
@@ -3730,6 +3741,27 @@ impl App {
     pub fn give_draft(&mut self, (text, pictures): (String, Vec<Picture>)) {
         self.write(&text);
         self.pictures.extend(pictures);
+    }
+
+    /// Above the queue: what is new, until it is dismissed. Without a folder of settings that could not be kept.
+    fn news(&mut self, ui: &mut Ui) {
+        if self.start.no_news || self.start.store.0.is_none() {
+            return;
+        }
+        // Another tab or window may have dismissed it.
+        if self.news_seen.is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(5)) {
+            self.news_seen = Some((Instant::now(), whatsnew::seen(&self.start.store)));
+        }
+        let seen = self.news_seen.map_or(0, |s| s.1);
+        let new: Vec<_> = whatsnew::notes().into_iter().filter(|n| n.number > seen).collect();
+        let height = (ui.available_height() - 165.0).min(whatsnew::HIGH);
+        if new.is_empty() || height < whatsnew::LOW {
+            return;
+        }
+        let panel = Panel::bottom("news").resizable(false).frame(egui::Frame::NONE).exact_size(height);
+        if panel.show(ui, |ui| whatsnew::show(ui, &new)).inner {
+            self.news_seen = Some((Instant::now(), whatsnew::dismiss(&self.start.store)));
+        }
     }
 
     /// Above that: who tests or builds, and who waits for it. Only while there is somebody, and room for the conversations.

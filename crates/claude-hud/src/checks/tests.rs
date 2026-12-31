@@ -418,6 +418,17 @@ fn a_task_without_an_old_todo_cleaned_sends_claude_back() {
     ask(says("another"));
     ask(uses("Bash", json!({"command": "claude-hud --todo home project next | cat"})));
     assert_eq!(ask(stops("Done.")), json!({}));
+    // An answer about an old TODO is no task of its own.
+    ask(says("drop it"));
+    ask(uses("Bash", json!({"command": "claude-hud --todo home project old-done 1a2b | cat"})));
+    assert_eq!(ask(stops("Dropped.")), json!({}));
+    ask(says("finished"));
+    ask(uses("Bash", json!({"command": "claude-hud --todo home project done AI-3 | cat"})));
+    assert_eq!(ask(stops("Removed.")), json!({}));
+    // Adding one is a task: the word "done" in its text settles nothing.
+    ask(says("add a TODO"));
+    ask(uses("Bash", json!({"command": "claude-hud --todo home project add <<E\n{\"why\":\"not done yet\"}\nE"})));
+    assert_eq!(ask(stops("Added."))["decision"], "block");
     place.choose(Checks { todos: Some(false), ..Default::default() });
     ask(says("third"));
     ask(uses("Bash", json!({"command": "ls"})));

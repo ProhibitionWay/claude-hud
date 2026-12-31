@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 19 · Answering an old TODO is not a task
+When you answer whether to keep or drop an old TODO, Claude no longer brings you the next one right away.
+
 ## 18 · Old TODOs come with a recommendation
 Before asking you to keep or drop an old TODO, Claude now checks whether it still matters and says which it recommends.
 

@@ -743,8 +743,22 @@ impl Judge {
         let mut s = self.session(session);
         let before = s.clone();
         s["worked"] = true.into();
-        if command.contains("--todo") && command.split_whitespace().any(|w| w == "next") {
-            s["cleaned"] = (s["cleaned"].as_u64().unwrap_or(0) + 1).into();
+        if command.contains("--todo") {
+            let words: Vec<&str> = command.split_whitespace().collect();
+            if words.contains(&"next") {
+                s["cleaned"] = (s["cleaned"].as_u64().unwrap_or(0) + 1).into();
+            }
+            // An old TODO settled: the owner answered about it, which is no task of its own (owner, 2026-12-31).
+            let code = |w: &str| {
+                w.split_once('-').is_some_and(|(a, n)| {
+                    !a.is_empty() && a.chars().all(|c| c.is_ascii_uppercase()) && n.parse::<u32>().is_ok()
+                })
+            };
+            if words.contains(&"old-done")
+                || words.windows(2).any(|w| ["done", "checked"].contains(&w[0]) && code(w[1]))
+            {
+                s["answered"] = true.into();
+            }
         }
         if s != before {
             self.keep(session, &s);
@@ -756,7 +770,12 @@ impl Judge {
         let mut s = self.session(session);
         let many = checks.todos_clean.unwrap_or(tidy::CLEAN);
         let done = s["cleaned"].as_u64().unwrap_or(0);
-        if checks.todos == Some(false) || s["worked"] != true || s["due_sent_back"] == true || done >= many {
+        if checks.todos == Some(false)
+            || s["worked"] != true
+            || s["due_sent_back"] == true
+            || done >= many
+            || (done == 0 && s["answered"] == true)
+        {
             return None;
         }
         let home = self.store.0.clone()?;
@@ -889,6 +908,7 @@ impl Judge {
         // A message of the owner, not one of the app, starts a task: an old TODO is due again after it.
         if !text.starts_with(autorun::TAG) && !text.trim_start().starts_with('<') && !text.starts_with("[Claude HUD]") {
             (s["worked"], s["cleaned"], s["due_sent_back"]) = (false.into(), 0.into(), false.into());
+            s["answered"] = false.into();
         }
         let mut news = Vec::new();
         if s["told"] != true {

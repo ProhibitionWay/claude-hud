@@ -24,7 +24,8 @@ Asked for by OmicronVega (2026-12-30): TODOs were added without asking, never lo
   lists, bullets below a to-do heading; not in `.claude` or `archive`). More than at the owner's message: Claude is sent back once per
   message to keep them with `add` and take them out. A to-do written as running text is not seen.
 - **Cleaning is enforced:** when a reply ends whose task changed or ran something and `next` was not run often enough, Claude is sent
-  back once for that message, with the next old TODO.
+  back once for that message, with the next old TODO. A reply that settled an old TODO (`old-done`, `done`, `checked`) is the
+  owner's answer about it and no task: nothing more is due.
 - **Category:** the owner picks it; `add` refuses one that is not there unless it says `new_area` (told to set it only for one the owner chose).
 - **Side panel:** the new items come straight from the file, without Haiku; the panel has three sections: Fresh TODOs, Expired TODOs (not checked for the stale time) and Old TODOs (from older lists).
 - **Stale:** not checked for 3 days (settings) and not waiting for anybody.

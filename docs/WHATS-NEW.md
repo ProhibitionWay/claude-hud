@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 15 · TODOs written into notes are caught
+With Tidy TODOs on, Claude can no longer just write new TODOs into a notes file: the app sends it back to add them to the TODO panel.
+
 ## 14 · Removed TODOs leave the panel at once
 The TODO panel now updates as soon as Claude has removed one, also one the list had noted at a heading.
 

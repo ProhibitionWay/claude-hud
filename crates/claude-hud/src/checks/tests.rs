@@ -375,3 +375,26 @@ fn one_test_at_a_time_is_off_until_it_is_chosen_and_then_projects_wait() {
     let log = std::fs::read_to_string(place.store.0.as_ref().unwrap().join("checks/log.txt")).unwrap();
     assert!(log.contains("| TURN |") && log.contains("| TURN waits |"), "{log}");
 }
+
+#[test]
+fn a_todo_written_into_a_note_sends_claude_back() {
+    let place = Place::new();
+    place.choose(Checks { todos: Some(true), ..Default::default() });
+    let plan = place.project.join("PLAN.md");
+    write(&plan, "# Plan\n- [ ] old\n").unwrap();
+    let mut ask = place.judge();
+    ask(says("add these"));
+    write(&plan, "# Plan\n- [ ] old, reworded\n").unwrap();
+    assert_eq!(ask(stops("Done.")), json!({}), "no more than there were");
+    write(&plan, "# Plan\n- [ ] old, reworded\n- [ ] new one\n").unwrap();
+    let answer = ask(stops("Done."));
+    let why = answer["reason"].as_str().unwrap();
+    assert!(answer["decision"] == "block" && why.contains("PLAN.md: new one") && why.contains("--todo"), "{why}");
+    assert_eq!(ask(stops("Done.")), json!({}), "once for each message");
+    // Still not moved: the next message does not make it old.
+    ask(says("and now?"));
+    assert!(ask(stops("Done."))["reason"].as_str().unwrap().contains("new one"));
+    write(&plan, "# Plan\n- [ ] old, reworded\n").unwrap();
+    ask(says("thanks"));
+    assert_eq!(ask(stops("Done.")), json!({}));
+}

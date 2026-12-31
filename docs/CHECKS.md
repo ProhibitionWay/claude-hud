@@ -20,6 +20,9 @@ Asked for by OmicronVega (2026-12-30): TODOs were added without asking, never lo
 - One file per project, `docs/TODO-ITEMS.md`, with contents at the top. Claude does not read it: `claude-hud --todo <settings folder> <project>`
   with `areas`, `list [area]`, `show CODE`, `add`, `checked CODE`, `done CODE`, `next`, `old-done KEY`.
 - An item: a code (`SND-4`, never used twice), type, title, added, last checked, waiting on, done when, why not done, references.
+- **Written by hand:** when a reply ends, the app looks for TODOs that it put into notes files (unticked boxes, entries of the old
+  lists, bullets below a to-do heading; not in `.claude` or `archive`). More than at the owner's message: Claude is sent back once per
+  message to keep them with `add` and take them out. A to-do written as running text is not seen.
 - **Category:** the owner picks it; `add` refuses one that is not there unless it says `new_area` (told to set it only for one the owner chose).
 - **Side panel:** the new items come straight from the file, without Haiku; the panel has three sections: Fresh TODOs, Expired TODOs (not checked for the stale time) and Old TODOs (from older lists).
 - **Stale:** not checked for 14 days (settings) and not waiting for anybody.

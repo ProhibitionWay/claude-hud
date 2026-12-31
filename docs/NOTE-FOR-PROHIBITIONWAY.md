@@ -1,5 +1,9 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-30: TODOs written by hand are caught (pushed, not released)
+
+Asked for by OmicronVega: a Claude put new TODOs as checkboxes into a plan. With Tidy TODOs on, the `Stop` check now looks for that and sends Claude back (`tidy::written_by_hand`, `checks.rs` `moved_by_hand`).
+
 ## 2026-12-30: "What's new" in the side panel (pushed, not released)
 
 Asked for by OmicronVega. `whatsnew.rs`, on unless switched off (Settings, Updates). **With each change a user can see, add a note to `docs/WHATS-NEW.md`** (next number, on top, in plain words), for yours too: it is built into the app.

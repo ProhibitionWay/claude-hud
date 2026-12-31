@@ -722,13 +722,61 @@ impl Judge {
                     ),
                 )
             }
-            "Stop" if checks.cause != Some(false) => {
-                let text = input["last_assistant_message"].as_str()?;
-                let why = self.caused(text, session)?;
-                Some(json!({"decision": "block", "reason": why}))
+            "Stop" => {
+                let cause = (checks.cause != Some(false))
+                    .then(|| input["last_assistant_message"].as_str())
+                    .flatten()
+                    .and_then(|text| self.caused(text, session));
+                let why: Vec<String> = cause.into_iter().chain(self.moved_by_hand(session, &checks)).collect();
+                (!why.is_empty()).then(|| json!({"decision": "block", "reason": why.join("\n\n")}))
             }
             _ => None,
         }
+    }
+
+    fn hand_written(&mut self) -> Vec<(String, String)> {
+        // Anew: a file may have been made just now.
+        self.files.read = None;
+        let files = self.files.list().to_vec();
+        tidy::written_by_hand(&self.project, &files)
+    }
+
+    /// TODOs that this reply put into notes files: once for each message Claude is sent back to keep them the right way.
+    fn moved_by_hand(&mut self, session: &str, checks: &Checks) -> Option<String> {
+        let mut s = self.session(session);
+        if checks.todos != Some(true) || s["todos_sent_back"] == true {
+            return None;
+        }
+        let mut before: Vec<String> =
+            s["todos_seen"].as_array()?.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+        let now = self.hand_written();
+        let count = before.len();
+        let new: Vec<_> = now
+            .iter()
+            .filter(|f| before.iter().position(|b| *b == f.1).map(|i| before.swap_remove(i)).is_none())
+            .collect();
+        // Reworded ones are not more than there were.
+        let more = now.len().saturating_sub(count).min(new.len());
+        s["todos_owed"] = (more > 0).into();
+        s["todos_sent_back"] = (more > 0).into();
+        self.keep(session, &s);
+        if more == 0 {
+            return None;
+        }
+        let shown: Vec<String> = new
+            .iter()
+            .take(20)
+            .map(|(file, text)| format!("- {file}: {}", text.chars().take(120).collect::<String>()))
+            .collect();
+        self.log("TODO BY HAND", session, &shown.join(" "));
+        Some(format!(
+            "[TODOs] {more} new TODO(s) stand written in notes files. This project keeps them only with the TODO command:\n{}\n\
+             Add each with `add`, with all its fields (first `areas`, and let the user choose the category with AskUserQuestion), \
+             then take it out of the file. No answer yet: leave them and say so. Did not write them yourself (a pull, another \
+             Claude): change nothing and say so.\n{}",
+            shown.join("\n"),
+            tidy::rule(&self.store, &self.project, 0)
+        ))
     }
 
     fn kept(&self) -> Kept {
@@ -791,6 +839,11 @@ impl Judge {
         if checks.mistakes != Some(false) {
             self.on_trial(session);
         }
+        // What stands written now is older than this message. Kept while some are still to be moved.
+        if checks.todos == Some(true) && s["todos_owed"] != true && self.files.has_code() {
+            s["todos_seen"] = self.hand_written().into_iter().map(|f| f.1).collect::<Vec<_>>().into();
+        }
+        s["todos_sent_back"] = false.into();
         let mut news = Vec::new();
         if s["told"] != true {
             s["told"] = true.into();

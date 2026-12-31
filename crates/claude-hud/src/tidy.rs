@@ -251,6 +251,62 @@ fn take(item: &mut Item, v: &Value) {
     }
 }
 
+/// The open TODOs that stand written in notes files, not kept by `--todo`: unticked boxes anywhere, the entries of the old lists,
+/// and bullets below a heading that says to do. `files`: of the project, relative. Each as (file, its first line).
+pub fn written_by_hand(project: &Path, files: &[String]) -> Vec<(String, String)> {
+    let old = old_lists(project);
+    let mut all = Vec::new();
+    for file in files {
+        let low = file.to_lowercase().replace('\\', "/");
+        let kept = low.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case(FILE));
+        if !low.ends_with(".md") || kept || low.starts_with(".claude/") || low.split('/').any(|p| p == "archive") {
+            continue;
+        }
+        let path = project.join(file);
+        if !path.metadata().is_ok_and(|m| m.len() < 1_000_000) {
+            continue;
+        }
+        let listed = old.contains(&path);
+        let (mut under, mut code) = (None, false);
+        for line in std::fs::read_to_string(&path).unwrap_or_default().lines() {
+            if line.trim_start().starts_with("```") {
+                code = !code;
+            }
+            if code {
+                continue;
+            }
+            let level = line.len() - line.trim_start_matches('#').len();
+            if level > 0 {
+                if under.is_some_and(|u| level <= u) {
+                    under = None;
+                }
+                if under.is_none() && says_to_do(line) {
+                    under = Some(level);
+                }
+                continue;
+            }
+            let inner = line.trim_start();
+            let Some(said) = inner.strip_prefix("- ").or_else(|| inner.strip_prefix("* ")) else { continue };
+            let ticked = said.to_lowercase().starts_with("[x]");
+            let at_margin = inner.len() == line.len();
+            if said.starts_with("[ ]") || !ticked && at_margin && (listed || under.is_some()) {
+                all.push((file.clone(), said.trim_start_matches("[ ]").trim().to_owned()));
+            }
+        }
+    }
+    all
+}
+
+fn says_to_do(heading: &str) -> bool {
+    let low = heading.to_lowercase();
+    let words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let pair = |a, b| words.windows(2).any(|w| w == [a, b]);
+    words.iter().any(|w| ["todo", "todos"].contains(w))
+        || pair("to", "do")
+        || pair("is", "left")
+        || pair("still", "open")
+}
+
 /// The lists from before: `TODOs.md` and names like it, at the top, in `docs` and in `docs/TODOs`.
 fn old_lists(project: &Path) -> Vec<PathBuf> {
     let docs = project.join("docs");
@@ -484,6 +540,8 @@ pub fn rule(store: &Store, project: &Path, clean: u64) -> String {
          \"refs\":[],\"waiting\",\"new_area\"}}. `why`: all that stands in the way, `refs`: every file:line, commit and document it needs, so that \
          nobody has to search again: at least one a file that is there, or \"user: <their words>\". An item without, or one you don't \
          understand, is removed. `waiting`: whom or what it waits for, then it does not go stale.\n\
+         Never write a TODO into a notes file yourself (no checkbox, no list below a to-do heading), also when the user says to add some: \
+         only `add` keeps one, and the app looks when you finish.\n\
          Never add an item without asking the user first, with AskUserQuestion, all at once. The user also picks each \
          item's category (`area`): run `areas` and offer the existing ones and a new one; `new_area`: true only for one they chose. Once one is finished and proven: \
          `done CODE`. {tidy}",
@@ -552,6 +610,18 @@ mod tests {
         let key = next.split("old-done ").nth(1).unwrap().split('.').next().unwrap().to_owned();
         assert!(run(at, "2027-01-01", &format!("old-done {key}"), "").starts_with("Removed"));
         assert_eq!(std::fs::read_to_string(&old).unwrap(), "# Open\r\n- [x] ticked\r\n- second\r\n");
+    }
+
+    #[test]
+    fn todos_written_into_notes_are_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = "# Plan\n- a fact\n  - [ ] a box\n- [x] ticked\n### Networking: what is left\n- left one\n```\n- [ ] in code\n\
+                    ```\n## Steps\n- a step\n";
+        std::fs::write(dir.path().join("PLAN.md"), plan).unwrap();
+        std::fs::write(dir.path().join("TODOs.md"), "- listed\n").unwrap();
+        let files = ["PLAN.md".to_owned(), "TODOs.md".to_owned()];
+        let found: Vec<String> = written_by_hand(dir.path(), &files).into_iter().map(|f| f.1).collect();
+        assert_eq!(found, ["a box", "left one", "listed"]);
     }
 
     #[test]

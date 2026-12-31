@@ -670,10 +670,34 @@ fn free(q: &Value, live: &Live) -> bool {
     q["what"].as_str().is_some_and(|w| !w.is_empty()) && live.free(Kind::of(q))
 }
 
-/// With those that run alone for what they do now, or may start now. `and`: another one, for what it wants.
-fn heavy_now(state: &Value, busy: &Busy, live: &Live, and: (&str, Kind)) -> Live {
+/// Why a test is not started if its Claude is to say whether it runs alone, and has not.
+const UNSAID: &str = "it has not said whether this test runs alone";
+
+/// The words for that, as the waiting command takes them.
+fn said_alone(word: &str) -> Option<bool> {
+    match word {
+        "heavy" => Some(true),
+        "light" => Some(false),
+        _ => None,
+    }
+}
+
+/// What a project that waits has said.
+fn queued_word(state: &Value, project: &str) -> Option<bool> {
+    let mut all = state["queue"].as_array().into_iter().flatten();
+    all.find(|q| q["project"] == project).and_then(|q| q["alone"].as_bool())
+}
+
+/// With those that run alone for what they do now, or may start now. `and`: another one, for what it wants, and what was said
+/// of that. One that chooses and has said nothing runs alone.
+fn heavy_now(state: &Value, busy: &Busy, live: &Live, and: (&str, Kind, Option<bool>)) -> Live {
     let told = state["granted"].as_object().into_iter().flatten().map(|g| (g.0.as_str(), Kind::of(g.1)));
-    live.with_tasks(busy.iter().map(|b| (b.0.as_str(), b.1.kind)).chain(told).chain([and]))
+    let mut out = live.with_tasks(busy.iter().map(|b| (b.0.as_str(), b.1.kind)).chain(told).chain([(and.0, and.1)]));
+    let last = |p: &str| state["alone"][p] != false;
+    let at_it = busy.keys().map(String::as_str).chain(granted(state));
+    let chose = at_it.filter(|p| last(p)).chain(Some(and.0).filter(|p| and.2.unwrap_or_else(|| last(p))));
+    out.heavy.extend(chose.filter(|p| live.chooses.contains(*p)).map(str::to_owned));
+    out
 }
 
 /// What a project waits for.
@@ -796,6 +820,9 @@ fn grant(state: &mut Value, project: &str, of: &Value, now: u64) {
         state["granted"] = json!({});
     }
     state["granted"][project] = json!({"until": now + KEPT, "what": of["what"], "kind": of["kind"]});
+    if let Some(alone) = of["alone"].as_bool() {
+        set(state, "alone", project, alone.into());
+    }
     if !state["opened"].is_object() {
         state["opened"] = json!({});
     }
@@ -881,7 +908,7 @@ fn tidy(state: &mut Value, busy: &mut Busy, now: u64, live: &Live) {
         granted.retain(|project, _| !used.contains(project));
     }
     let taken: Vec<String> = busy.keys().map(String::as_str).chain(granted(state)).map(str::to_owned).collect();
-    let live = &heavy_now(state, busy, live, ("", Kind::Auto));
+    let live = &heavy_now(state, busy, live, ("", Kind::Auto, None));
     if let Some(queue) = state["queue"].as_array_mut() {
         // One that was stopped for another one keeps its place until that is done: its Claude has to notice first.
         for q in queue.iter_mut().filter(|q| q["next"] == true && q["waits"] != true) {
@@ -994,9 +1021,15 @@ fn live_now(store: &Store) -> Live {
 fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy: Busy, live: &Live) -> Option<String> {
     tidy(state, &mut busy, now, live);
     let (what, kind) = what;
-    let room = room(state, &busy, project, &heavy_now(state, &busy, live, (project, kind)));
+    let said = state["said"].as_object_mut().and_then(|s| s.remove(project)).and_then(|v| v.as_bool());
+    let word = said.or_else(|| queued_word(state, project));
+    let at_it = busy.contains_key(project) || granted(state).any(|p| p == project);
+    if live.asks(project) && !live.alone(kind) && word.is_none() && !at_it {
+        return Some(UNSAID.into());
+    }
+    let room = room(state, &busy, project, &heavy_now(state, &busy, live, (project, kind, word)));
     // What runs alone waits for that also if its project is at work already, beside others.
-    let fits = room || !live.alone(kind);
+    let fits = room || !(live.alone(kind) || live.asks(project) && word == Some(true));
     if !fits && let Some(granted) = state["granted"].as_object_mut() {
         granted.remove(project);
     }
@@ -1015,6 +1048,11 @@ fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy:
             stopped.remove(project);
         }
         state["started"][project] = json!({"at": now, "what": what, "kind": kind.name()});
+        if let Some(word) = word {
+            // Beside one of its own that runs alone it stays alone.
+            let alone = word || goes_on && state["alone"][project] == true;
+            set(state, "alone", project, alone.into());
+        }
         if let Some(granted) = state["granted"].as_object_mut() {
             granted.remove(project);
         }
@@ -1050,6 +1088,11 @@ fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy:
     if over && let Some(q) = queue.iter_mut().find(|q| q["project"] == project) {
         // Else an order by time could give it the next turn too.
         q["stays"] = true.into();
+    }
+    if let Some(said) = said
+        && let Some(q) = queue.iter_mut().find(|q| q["project"] == project)
+    {
+        q["alone"] = said.into();
     }
     line_up(state, now, live);
     if live.held(kind) {
@@ -1106,7 +1149,8 @@ fn turn(state: &mut Value, project: &str, now: u64, mut busy: Busy, live: &Live)
         return false;
     }
     let next = if chosen { project } else { &first };
-    if !room(state, &busy, next, &heavy_now(state, &busy, live, (next, waits_for(state, next)))) {
+    let wanted = (next, waits_for(state, next), queued_word(state, next));
+    if !room(state, &busy, next, &heavy_now(state, &busy, live, wanted)) {
         state["quiet"] = Value::Null;
         return false;
     }
@@ -1194,6 +1238,8 @@ pub struct Row {
     pub waits: bool,
     /// It was stopped for another one, and is the next after that.
     pub stopped: bool,
+    /// Its Claude chooses, and this test runs alone.
+    pub alone: bool,
     /// Seconds of the last 3 hours that it waited, and that it was at work.
     pub waited: u64,
     pub held: u64,
@@ -1221,7 +1267,9 @@ fn queue(state: &mut Value, mut busy: Busy, now: u64, live: &Live) -> Queue {
         let usual = kind.and_then(|k| usual(state, project, &what, k));
         let (waited, held) = (sum(state, project, "waited", now), sum(state, project, "held", now));
         let project = project.to_owned();
-        Row { project, what, kind, since, usual, guess, waits, stopped, waited, held, ..Row::default() }
+        let chose = || v["alone"].as_bool().unwrap_or_else(|| state["alone"][&project] != false);
+        let alone = live.asks(&project) && chose();
+        Row { project, what, kind, since, usual, guess, waits, stopped, alone, waited, held, ..Row::default() }
     };
     let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     let at_work = busy.iter().map(|(project, work)| {
@@ -1246,7 +1294,8 @@ fn queue(state: &mut Value, mut busy: Busy, now: u64, live: &Live) -> Queue {
     // When each is likely to end, one after the other in the order of the list.
     let waiting: Vec<Row> = waiting.collect();
     let all = at_work.iter().chain(&waiting).filter(|r| !r.guess);
-    let alone = live.with_tasks(all.filter_map(|r| Some((r.project.as_str(), r.kind?))));
+    let mut alone = live.with_tasks(all.filter_map(|r| Some((r.project.as_str(), r.kind?))));
+    alone.heavy.extend(at_work.iter().chain(&waiting).filter(|r| r.alone).map(|r| r.project.clone()));
     let mut ends: Vec<(u64, String)> = at_work.iter().map(|r| (r.left + QUIET, r.project.clone())).collect();
     let mut more = at_work.iter().any(|r| r.more);
     let mut at = 0;
@@ -1300,7 +1349,8 @@ pub fn start_now(store: &Store, project: &str, instead: Option<&str>) -> io::Res
         if !state["queue"].as_array().is_some_and(|q| q.iter().any(waits)) {
             return;
         }
-        let alone = heavy_now(state, &busy, &live, (project, waits_for(state, project)));
+        let wanted = (project, waits_for(state, project), queued_word(state, project));
+        let alone = heavy_now(state, &busy, &live, wanted);
         let Some(out) = in_the_way(state, &busy, project, instead, &alone) else { return };
         busy.retain(|p, _| out.contains(p));
         // A build that takes no turn goes on, unless it is a part of the packaging that is stopped.
@@ -1731,6 +1781,15 @@ fn text(v: &Value) -> String {
 /// What Claude is told when it has to wait.
 pub fn refusal(store: &Store, project: &Path, (tool, kind): (&str, Kind), why: &str) -> String {
     let live = store.live();
+    let asks = live.asks(&window::plain(project));
+    let waiting = command(store, project, tool, kind.word());
+    if why == UNSAID {
+        return format!(
+            "[Taking turns] Not started: {why}, the user wants you to choose that for each test. Run this in the background, with a \
+             timeout of 7200000: {waiting}\n{CHOOSE} It ends at once if it is your turn, and then you start it."
+        );
+    }
+    let choose = if asks { format!(" {CHOOSE}") } else { String::new() };
     let most = match live.at_once() {
         1 => "One test or big build".to_owned(),
         n => format!("Tests or big builds of at most {n} projects"),
@@ -1745,8 +1804,8 @@ pub fn refusal(store: &Store, project: &Path, (tool, kind): (&str, Kind), why: &
          this in the background, with the description \"{about}\" and a timeout of 7200000: {}\nIt ends when it is your turn, and you are \
          woken: then start it within 5 minutes. The last word says what you wait for: `play` for a game the user is to try, \
          `package` for a packaged build, `test` or `compile`; it decides who comes first, so it has to be right each time you use this command. {until} Don't start the test or build another way, and never close \
-         programs of another project.",
-        command(store, project, tool, kind.word())
+         programs of another project.{choose}",
+        waiting
     )
 }
 
@@ -1771,19 +1830,24 @@ pub fn hook(home: PathBuf, project: &Path, given: &Value) -> Option<Value> {
     )
 }
 
+/// What a Claude that chooses is told about its waiting command.
+pub const CHOOSE: &str = "Put `heavy` or `light` in the place of `heavy-or-light`, each time: `heavy` if this test needs much of the \
+                          PC's memory, processor or graphics card, then it runs alone; `light` if others may test beside it.";
+
 /// The command that waits, for the shell Claude has just used.
 pub fn command(store: &Store, project: &Path, tool: &str, what: &str) -> String {
     let slashed = |p: &Path| p.to_string_lossy().replace('\\', "/");
     let exe = std::env::current_exe().map(|e| slashed(&e)).unwrap_or_default();
     let home = store.0.as_deref().map(slashed).unwrap_or_default();
-    let line = format!("\"{exe}\" --wait-turn \"{home}\" \"{}\" {what}", slashed(project));
+    let choose = if store.live().asks(&window::plain(project)) { " heavy-or-light" } else { "" };
+    let line = format!("\"{exe}\" --wait-turn \"{home}\" \"{}\" {what}{choose}", slashed(project));
     // PowerShell does not wait for a program with a window, unless it reads what that says.
     if tool == "PowerShell" { format!("& {line} | Out-String") } else { line }
 }
 
 /// `--wait-turn`: ends once it is the turn of this project. `what`: play, test, package, compile or a name; empty if it was not said. What to
-/// tell Claude.
-pub fn wait(home: PathBuf, project: &Path, what: &str) -> String {
+/// tell Claude. `alone`: `heavy` or `light`, from one that chooses.
+pub fn wait(home: PathBuf, project: &Path, what: &str, alone: &str) -> String {
     let store = Store(Some(home));
     let end = Instant::now() + WAIT;
     let go = format!("It is your turn: start the test or build within {} minutes.", KEPT / 60);
@@ -1809,15 +1873,25 @@ pub fn wait(home: PathBuf, project: &Path, what: &str) -> String {
         if live.free(kind) {
             // Takes no turn.
             let_go(state, &key, &live);
-            return true;
+            return Some(true);
         }
-        let free = ask(state, &key, (what, kind), seconds(), busy, &live).is_none();
-        if free {
+        if let Some(alone) = said_alone(alone) {
+            set(state, "said", &key, alone.into());
+        }
+        let why = ask(state, &key, (what, kind), seconds(), busy, &live);
+        if why.as_deref() == Some(UNSAID) {
+            return None;
+        }
+        if why.is_none() {
             grant(state, &key, &json!({"kind": kind.name()}), seconds());
         }
-        free
+        Some(why.is_none())
     });
-    if none_there.unwrap_or(true) {
+    let Ok(none_there) = none_there else { return go };
+    let Some(none_there) = none_there else {
+        return format!("Not in the queue: {UNSAID}. Run the same command again with it. {CHOOSE}");
+    };
+    if none_there {
         return go;
     }
     while Instant::now() < end {

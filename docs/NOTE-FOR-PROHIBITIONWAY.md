@@ -1,5 +1,12 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-30: Claude can choose "Resource Heavy" (pushed, not released)
+
+Asked for by OmicronVega.
+
+- LIVE QUEUE, "Projects": the Resource Heavy box has a third choice, "Claude chooses". Such a Claude ends its waiting command with `heavy` or `light`; a test without it is not started until it says it (`turns.rs`, `UNSAID`, `heavy_now`).
+- `--wait-turn` takes that as a fourth word. Nothing changes for projects on On or Off.
+
 ## 2026-12-30: right click copies a picture (pushed, not released)
 
 Asked for by OmicronVega. PC only.

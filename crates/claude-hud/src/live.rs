@@ -107,6 +107,8 @@ pub struct Live {
     pub same: u64,
     /// Those that test alone, by `window::plain`.
     pub heavy: BTreeSet<String>,
+    /// Those whose Claude says it for each test as it queues, by `window::plain`.
+    pub chooses: BTreeSet<String>,
     /// In minutes. 0: no limit.
     pub longest: u64,
     /// How many minutes a test may take, as Claude is told. 0: no limit.
@@ -126,6 +128,7 @@ impl Live {
     pub fn read(v: &Value) -> Live {
         let ranks = v["ranks"].as_object().into_iter().flatten();
         let heavy = v["heavy"].as_array().into_iter().flatten();
+        let chooses = v["chooses"].as_array().into_iter().flatten();
         Live {
             hidden: v["hidden"] == true,
             empty: v["empty"] == true,
@@ -138,6 +141,7 @@ impl Live {
             work: v["work"] == true,
             same: v["same"].as_u64().unwrap_or(0),
             heavy: heavy.filter_map(|p| p.as_str().map(str::to_owned)).collect(),
+            chooses: chooses.filter_map(|p| p.as_str().map(str::to_owned)).collect(),
             longest: v["longest"].as_u64().unwrap_or(0),
             test: v["test"].as_u64().unwrap_or(0),
             away: v["away"].as_u64().unwrap_or(0),
@@ -149,7 +153,7 @@ impl Live {
     pub fn written(&self) -> Value {
         json!({"hidden": self.hidden, "empty": self.empty, "times": self.times.told().0, "order": self.order.told().0, "play_first": self.play_first,
             "free_builds": !self.builds, "free_packages": self.free_packages, "light_packages": self.light_packages, "work": self.work,
-            "same": self.same, "heavy": self.heavy, "longest": self.longest, "test": self.test, "away": self.away, "ranks": self.ranks})
+            "same": self.same, "heavy": self.heavy, "chooses": self.chooses, "longest": self.longest, "test": self.test, "away": self.away, "ranks": self.ranks})
     }
 
     pub fn give(&mut self, project: &str, rank: i64) {
@@ -161,6 +165,11 @@ impl Live {
 
     pub fn at_once(&self) -> usize {
         self.same.max(1) as usize
+    }
+
+    /// Whether this one has to say if a test of it runs alone. With one at a time it makes no difference.
+    pub fn asks(&self, project: &str) -> bool {
+        self.at_once() > 1 && self.chooses.contains(project)
     }
 
     /// Whether nobody is there to play after so many seconds without the mouse or the keyboard.
@@ -283,7 +292,8 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
         }
     });
     let ranks = RANKS.map(|(n, name)| (n.to_string(), name.to_owned(), String::new()));
-    let yes = [true, false].map(|on| (on.to_string(), settings::on_off(on).to_owned(), String::new()));
+    let yes =
+        [(0, "Off"), (1, "On"), (2, "Claude chooses")].map(|(n, name)| (n.to_string(), name.to_owned(), String::new()));
     if projects.is_empty() {
         return;
     }
@@ -293,7 +303,11 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
         for (title, about) in [
             ("", ""),
             ("Priority", "High goes ahead of the others that wait. It never stops what runs"),
-            ("Resource Heavy", "It tests alone: it starts once nobody else is at it, and nobody starts beside it"),
+            (
+                "Resource Heavy",
+                "It tests alone: it starts once nobody else is at it, and nobody starts beside it. Claude chooses: it has to say for \
+                 each test, as it queues for it, whether that one runs alone",
+            ),
         ] {
             ui.label(RichText::new(title).small().color(crate::theme::dim())).on_hover_text(about);
         }
@@ -303,13 +317,20 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
             let mut rank = live.ranks.get(project).copied().unwrap_or(0);
             pick(ui, &format!("Priority of {name}"), 110.0, &mut rank, &ranks, |r| r.to_string());
             live.give(project, rank);
-            let mut heavy = live.heavy.contains(project);
-            pick(ui, &format!("{name} is Resource Heavy"), 110.0, &mut heavy, &yes, |on| on.to_string());
-            if heavy {
-                live.heavy.insert(project.clone())
-            } else {
-                live.heavy.remove(project)
+            let mut heavy: u64 = match () {
+                () if live.chooses.contains(project) => 2,
+                () => u64::from(live.heavy.contains(project)),
             };
+            pick(ui, &format!("{name} is Resource Heavy"), 130.0, &mut heavy, &yes, |n| n.to_string());
+            let keep = |set: &mut BTreeSet<String>, wanted: bool| {
+                if wanted {
+                    set.insert(project.clone())
+                } else {
+                    set.remove(project)
+                };
+            };
+            keep(&mut live.heavy, heavy == 1);
+            keep(&mut live.chooses, heavy == 2);
             ui.end_row();
         }
     });

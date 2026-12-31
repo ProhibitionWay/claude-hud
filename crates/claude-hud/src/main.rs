@@ -105,8 +105,9 @@ fn main() -> eframe::Result {
             let mut args = std::env::args_os().skip(2).map(PathBuf::from);
             if let (Some(home), Some(project)) = (args.next(), args.next()) {
                 let what = args.next().unwrap_or_default().to_string_lossy().into_owned();
+                let alone = args.next().unwrap_or_default().to_string_lossy().into_owned();
                 use std::io::Write;
-                let _ = writeln!(std::io::stdout(), "{}", turns::wait(home, &project, &what));
+                let _ = writeln!(std::io::stdout(), "{}", turns::wait(home, &project, &what, &alone));
             }
             return Ok(());
         }

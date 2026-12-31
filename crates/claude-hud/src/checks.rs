@@ -804,7 +804,9 @@ impl Judge {
             } else {
                 TURNS_RULE.into()
             };
-            news.push(format!("{rule}{}", turns::command(&self.store, &self.project, "Bash", "test")));
+            let asks = self.store.live().asks(&crate::window::plain(&self.project));
+            let choose = if asks { format!("\n{}", turns::CHOOSE) } else { String::new() };
+            news.push(format!("{rule}{}{choose}", turns::command(&self.store, &self.project, "Bash", "test")));
         }
         if s != before {
             self.keep(session, &s);

@@ -10600,6 +10600,7 @@ fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
     let choices = [
         ("Priority of A", "High"),
         ("B is Resource Heavy", "On"),
+        ("C is Resource Heavy", "Claude chooses"),
         ("Tests at the same time", "3"),
         ("Times", "Wait until its turn"),
         ("Show when empty", "On"),
@@ -10629,6 +10630,7 @@ fn the_order_of_the_queue_is_changed_by_hand_and_in_the_settings() {
     let live = store.live();
     assert_eq!((live.test, live.at_once(), live.away), (10, 3, 0), "{live:?}");
     assert!(live.heavy.iter().eq(["c:\\b"]), "{live:?}");
+    assert!(live.chooses.iter().eq(["c:\\c"]), "{live:?}");
     assert!(live.builds && live.light_packages && live.free_packages, "{live:?}");
     assert!(live.empty && !live.hidden && live.times == crate::live::Times::Wait, "{live:?}");
     assert_eq!((live.ranks.len(), kept().as_str()), (2, "cab"));

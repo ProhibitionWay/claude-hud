@@ -393,6 +393,44 @@ fn several_can_test_at_the_same_time_but_a_heavy_one_alone() {
 }
 
 #[test]
+fn a_claude_that_chooses_says_for_each_test_whether_it_runs_alone() {
+    let t = 1_000_000;
+    let live = Live { same: 2, chooses: [A.to_owned(), B.to_owned()].into(), ..Live::default() };
+    let start = |s: &mut Value, p: &str, said: Option<bool>, at: u64, busy: &[&str]| {
+        if let Some(said) = said {
+            set(s, "said", p, said.into());
+        }
+        ask(s, p, ("x.ps1", Kind::Auto), t + at, at_work(busy), &live)
+    };
+    // It has to say, and until then it is not in the queue either.
+    let s = &mut json!({});
+    assert_eq!(start(s, A, None, 0, &[]).as_deref(), Some(UNSAID));
+    assert!(s["queue"].as_array().is_none_or(Vec::is_empty));
+    assert_eq!(start(s, A, Some(false), 1, &[]), None);
+    assert_eq!(start(s, B, Some(false), 2, &[A]), None, "two light ones side by side");
+    // While it is at it, what it said holds.
+    assert_eq!(start(s, A, None, 3, &[A, B]), None);
+    // A heavy one waits for an empty PC, also beside a light one of its own.
+    assert!(start(s, B, Some(true), 4, &[A, B]).is_some());
+    assert_eq!(queued_word(s, B), Some(true));
+    let q = super::queue(s, at_work(&[A]), t + 5, &live);
+    assert!(q.waiting.is_empty() || q.waiting[0].alone, "{q:?}");
+    // Nobody starts beside one that said heavy, and the next test is to be said again.
+    let s = &mut json!({});
+    assert_eq!(start(s, A, Some(true), 0, &[]), None);
+    assert!(start(s, C, None, 1, &[A]).is_some());
+    assert!(start(s, B, Some(false), 2, &[A]).is_some());
+    let q = super::queue(s, at_work(&[A]), t + 3, &live);
+    assert!(q.at_work[0].alone && !q.waiting.iter().any(|r| r.project == B && r.alone), "{q:?}");
+    s["started"] = json!({});
+    s["queue"] = json!([]);
+    assert_eq!(start(s, A, None, 1000, &[]).as_deref(), Some(UNSAID));
+    // With one at a time there is nothing to say.
+    let one = Live { same: 1, ..live.clone() };
+    assert_eq!(ask(&mut json!({}), A, ("x.ps1", Kind::Auto), t, at_work(&[]), &one), None);
+}
+
+#[test]
 fn start_now_stops_no_more_than_it_has_to() {
     let live = Live { same: 2, heavy: [C.to_owned()].into(), ..Live::default() };
     let work = |since| Work { what: "x".into(), since, kind: Kind::Auto };

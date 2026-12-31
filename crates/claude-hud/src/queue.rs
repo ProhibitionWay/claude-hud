@@ -288,6 +288,10 @@ fn more(queue: &Queue, r: &Row, now: u64, at_work: bool) -> String {
     }];
     if queue.live.heavy.contains(&r.project) {
         lines.push("Resource Heavy: it tests alone".into());
+    } else if r.alone {
+        lines.push("Resource Heavy: its Claude chose that for this test".into());
+    } else if queue.live.asks(&r.project) {
+        lines.push("Its Claude chose: others may test beside this one".into());
     } else if !r.guess && r.kind.is_some_and(|k| queue.live.alone(k)) {
         lines.push("Resource Heavy: a packaged build runs alone".into());
     }

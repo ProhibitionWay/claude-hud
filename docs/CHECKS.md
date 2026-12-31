@@ -1,6 +1,6 @@
 # Checks of Claude's work
 
-On in every project, except "One test at a time", which is off until it is switched on. Each can be switched off for one project (Settings, "Project settings", Checks) or for all ("Global settings", Checks).
+On in every project, except "Tidy TODOs" and "One test at a time", which are off until they are switched on. Each can be switched off for one project (Settings, "Project settings", Checks) or for all ("Global settings", Checks).
 A switch counts at once, also in a conversation at work.
 
 | Check | What it does |
@@ -10,7 +10,20 @@ A switch counts at once, also in a conversation at work.
 | Mistake rules | An error that comes up in 3 conversations of a project: Claude writes a rule against it. The app tries it on the calls of the last conversations, then lets it only watch for 5 more. No false alarm: it refuses such calls from then on and says what to do instead. One false alarm: it is off for good. The rules are on the settings page and can be removed there. |
 | Large note files | Says in the chat when a file that is in every conversation (`CLAUDE.md`, rules without `paths:`) is over 10 KB. Once, then again after a week or when it has grown by a tenth. |
 | Close test programs | Claude is told once in each conversation, and again after a compaction, to close a game, editor or server that it opened for a test once it no longer needs it. One that waits for the owner's own test stays open. Only told: the app ends no program itself, since it can't know whether one is still needed or whose it is. |
+| Tidy TODOs | **Off at first.** Claude keeps the project's TODOs with one command instead of editing files, asks before it adds one, and cleans old ones a few at a time. |
 | One test at a time | **Off at first.** Only one project at a time runs a test, a game opened for the owner to try, or a big build. A command that starts one while another project is at it is refused, and Claude lets the app wait in the background until it is its turn. |
+
+## Tidy TODOs
+
+Asked for by OmicronVega (2026-12-30): TODOs were added without asking, never looked at again and mostly outdated. `tidy.rs`.
+
+- One file per project, `docs/TODO-ITEMS.md`, with contents at the top. Claude does not read it: `claude-hud --todo <settings folder> <project>`
+  with `list [area]`, `show CODE`, `add`, `checked CODE`, `done CODE`, `next`, `old-done KEY`.
+- An item: a code (`SND-4`, never used twice), type, title, added, last checked, waiting on, done when, why not done, references.
+- **Stale:** not checked for 14 days (settings) and not waiting for anybody.
+- **Cleaning:** after each finished task `next` gives the stalest item, else the next bullet of an older list (`TODOs.md` and names
+  like it, at the top, in `docs`, in `docs/TODOs`), 1 at first (settings, 0: only when asked). Done ones are removed; for one still open the user chooses.
+- Only told: the app does not see whether Claude runs `next` or asks before `add`. The side panel's list is made as before, from the files.
 
 ## One test at a time
 

@@ -1,5 +1,9 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-30: Tidy TODOs (pushed, not released)
+
+Asked for by OmicronVega. A new check, **off at first**: `tidy.rs`, `--todo`, told in `checks.rs`, settings under Checks (PC and phone). See `docs/CHECKS.md`, "Tidy TODOs". No new packages.
+
 ## 2026-12-30: clearer refusal for a test build of the app (pushed, not released)
 
 Asked for by OmicronVega after "couldn't find remote ref" on an update from an unpublished build. The check (`review/phone.rs`, `unpublished`) now says to install the newest app by hand. The check itself is unchanged.

@@ -1,0 +1,476 @@
+//! The TODOs of a project, kept by one command (`--todo`) in `docs/TODO-ITEMS.md`, so that Claude never reads or writes the whole
+//! file. Each item has a code, its dates, why it is not done and where to look. Older lists are emptied into it an entry at a
+//! time: `docs/CHECKS.md`.
+
+use crate::settings::Store;
+use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    hash::{Hash, Hasher},
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+pub const STALE: u64 = 14;
+pub const CLEAN: u64 = 1;
+const FILE: &str = "TODO-ITEMS.md";
+const HEAD: &str = "<!-- Kept by Claude HUD: change it with its --todo command. Last numbers:";
+const BY_HAND: &str = "## Written by hand";
+
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Item {
+    /// `SND-4`.
+    code: String,
+    kind: String,
+    title: String,
+    added: String,
+    checked: String,
+    waiting: String,
+    done_when: String,
+    why: String,
+    refs: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+struct List {
+    /// The name of each area, by the letters of its codes.
+    areas: BTreeMap<String, String>,
+    /// The highest number each has used: none is used twice.
+    last: BTreeMap<String, u32>,
+    items: Vec<Item>,
+    /// Lines that are not of this form stay.
+    loose: Vec<String>,
+}
+
+fn area_of(code: &str) -> &str {
+    code.split_once('-').map_or(code, |c| c.0)
+}
+
+/// Days since 1970 of `2026-12-30`.
+fn day(date: &str) -> Option<i64> {
+    let mut parts = date.splitn(3, '-').map(|p| p.parse::<i64>().ok());
+    let (y, m, d) = (parts.next()??, parts.next()??, parts.next()??);
+    let y = if m <= 2 { y - 1 } else { y };
+    let (era, of_era) = (y.div_euclid(400), y.rem_euclid(400));
+    let of_year = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    Some(era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468)
+}
+
+fn today() -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    claude_link::clock::local(now).map_or_else(String::new, |t| format!("{:04}-{:02}-{:02}", t.year, t.month, t.day))
+}
+
+fn stale(item: &Item, now: &str, after: u64) -> bool {
+    let age = day(now).zip(day(&item.checked)).map_or(0, |(now, then)| now - then);
+    item.waiting.is_empty() && after > 0 && age >= i64::try_from(after).unwrap_or(i64::MAX)
+}
+
+impl List {
+    fn read(text: &str) -> List {
+        let mut list = List::default();
+        // The field that further, indented lines belong to.
+        let mut field = "";
+        let mut by_hand = false;
+        for line in text.lines() {
+            if let Some(numbers) = line.strip_prefix(HEAD) {
+                for one in numbers.trim_end_matches("-->").split(',') {
+                    if let Some((area, n)) = one.trim().split_once(' ') {
+                        list.last.insert(area.into(), n.parse().unwrap_or(0));
+                    }
+                }
+            } else if line == BY_HAND {
+                by_hand = true;
+            } else if by_hand {
+                list.loose.push(line.into());
+            } else if let Some(head) = line.strip_prefix("### ") {
+                let mut parts = head.splitn(3, " · ");
+                let mut next = || parts.next().unwrap_or_default().trim().to_owned();
+                list.items.push(Item { code: next(), kind: next(), title: next(), ..Item::default() });
+                field = "";
+            } else if let Some(area) = line.strip_prefix("## ") {
+                if let Some((name, code)) = area.strip_suffix(')').and_then(|a| a.rsplit_once(" (")) {
+                    list.areas.insert(code.into(), name.into());
+                }
+                field = "";
+            } else if let Some(item) = list.items.last_mut() {
+                let named = line.strip_prefix("- ").and_then(|l| l.split_once(':'));
+                match named {
+                    Some(("Added", v)) => (item.added, field) = (v.trim().into(), ""),
+                    Some(("Last checked", v)) => (item.checked, field) = (v.trim().into(), ""),
+                    Some(("Waiting on", v)) => (item.waiting, field) = (v.trim().into(), ""),
+                    Some(("Done when", v)) => (item.done_when, field) = (v.trim().into(), "done"),
+                    Some(("Why not done", v)) => (item.why, field) = (v.trim().into(), "why"),
+                    Some(("References", _)) => field = "refs",
+                    _ if line.trim().is_empty() => {}
+                    _ => match (field, line.strip_prefix("  ")) {
+                        ("refs", Some(more)) => item.refs.push(more.trim_start_matches("- ").into()),
+                        ("done", Some(more)) => item.done_when = format!("{}\n{more}", item.done_when),
+                        ("why", Some(more)) => item.why = format!("{}\n{more}", item.why),
+                        _ => list.loose.push(line.into()),
+                    },
+                }
+            }
+        }
+        list
+    }
+
+    fn written(&self, now: &str, after: u64) -> String {
+        let last: Vec<String> = self.last.iter().map(|(a, n)| format!("{a} {n}")).collect();
+        let mut text = format!("# TODOs\n{HEAD} {} -->\n\n## Contents\n", last.join(", "));
+        text += &format!("As of {now}. Stale: not checked for {after} days.\n\n");
+        let of = |area: &str| self.items.iter().filter(|i| area_of(&i.code) == area).collect::<Vec<_>>();
+        for (area, name) in &self.areas {
+            let items = of(area);
+            if items.is_empty() {
+                continue;
+            }
+            let waiting = items.iter().filter(|i| !i.waiting.is_empty()).count();
+            let old: Vec<&str> = items.iter().filter(|i| stale(i, now, after)).map(|i| i.code.as_str()).collect();
+            text += &format!(
+                "- {name} ({area}): {} open, {waiting} waiting, {} stale {}\n",
+                items.len(),
+                old.len(),
+                old.join(" ")
+            );
+        }
+        let indented = |v: &str| v.trim().replace('\n', "\n  ");
+        for (area, name) in &self.areas {
+            let items = of(area);
+            if items.is_empty() {
+                continue;
+            }
+            text += &format!("\n## {name} ({area})\n");
+            for i in items {
+                text += &format!(
+                    "\n### {} · {} · {}\n- Added: {}\n- Last checked: {}\n",
+                    i.code, i.kind, i.title, i.added, i.checked
+                );
+                if !i.waiting.is_empty() {
+                    text += &format!("- Waiting on: {}\n", i.waiting);
+                }
+                text += &format!(
+                    "- Done when: {}\n- Why not done: {}\n- References:\n",
+                    indented(&i.done_when),
+                    indented(&i.why)
+                );
+                for r in &i.refs {
+                    text += &format!("  - {r}\n");
+                }
+            }
+        }
+        if !self.loose.is_empty() {
+            text += &format!("\n{BY_HAND}\n{}\n", self.loose.join("\n"));
+        }
+        text
+    }
+
+    /// The letters for an area: the ones it has, else new ones.
+    fn letters(&mut self, name: &str) -> String {
+        if let Some((code, _)) = self.areas.iter().find(|a| a.1.eq_ignore_ascii_case(name)) {
+            return code.clone();
+        }
+        let plain: String = name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_uppercase();
+        let plain = if plain.is_empty() { "GEN".to_owned() } else { plain };
+        let taken = |code: &str| self.areas.contains_key(code) || self.last.contains_key(code);
+        let short = (3..=plain.len().max(3)).map(|n| plain.chars().take(n).collect::<String>()).find(|c| !taken(c));
+        let code = short.or_else(|| (2..).map(|n| format!("{plain}{n}")).find(|c| !taken(c))).unwrap_or_default();
+        self.areas.insert(code.clone(), name.to_owned());
+        code
+    }
+
+    fn line(&self, i: &Item, now: &str, after: u64) -> String {
+        let mark = if !i.waiting.is_empty() {
+            format!(" (waiting on {})", i.waiting)
+        } else if stale(i, now, after) {
+            " (stale)".into()
+        } else {
+            String::new()
+        };
+        format!("{} {} {}{mark}", i.code, i.kind, i.title)
+    }
+}
+
+fn shown(i: &Item) -> String {
+    let mut list = List { items: vec![i.clone()], ..List::default() };
+    list.areas.insert(area_of(&i.code).into(), "Item".into());
+    let all = list.written("", 0);
+    all[all.find("### ").unwrap_or(0)..].to_owned()
+}
+
+/// What stands in the JSON over what is there.
+fn take(item: &mut Item, v: &Value) {
+    let line = |v: &str| v.split_whitespace().collect::<Vec<_>>().join(" ");
+    let set = |to: &mut String, key: &str, one_line: bool| {
+        if let Some(v) = v[key].as_str() {
+            *to = if one_line { line(v) } else { v.trim().to_owned() };
+        }
+    };
+    set(&mut item.kind, "type", true);
+    set(&mut item.title, "title", true);
+    set(&mut item.waiting, "waiting", true);
+    set(&mut item.done_when, "done_when", false);
+    set(&mut item.why, "why", false);
+    if let Some(refs) = v["refs"].as_array() {
+        item.refs = refs.iter().filter_map(Value::as_str).map(line).collect();
+    }
+}
+
+/// The lists from before: `TODOs.md` and names like it, at the top, in `docs` and in `docs/TODOs`.
+fn old_lists(project: &Path) -> Vec<PathBuf> {
+    let docs = project.join("docs");
+    let inner = docs.join("TODOs");
+    let mut all = Vec::new();
+    for dir in [project.to_path_buf(), docs, inner.clone()] {
+        let mut here: Vec<PathBuf> =
+            std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|f| f.path()).collect();
+        here.sort();
+        all.extend(here.into_iter().filter(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+            let Some(stem) = name.strip_suffix(".md") else { return false };
+            let named = stem.ends_with("todo") || stem.ends_with("todos");
+            p.is_file() && (named || (dir == inner && stem != "readme"))
+        }));
+    }
+    all
+}
+
+struct Entry {
+    file: PathBuf,
+    /// The first line, counted from 0, and how many there are.
+    from: usize,
+    lines: usize,
+    text: String,
+    key: String,
+}
+
+/// The entries of a list: each bullet at the margin that is not ticked, with what is indented below it.
+fn entries(file: &Path) -> Vec<Entry> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().collect();
+    let bullet = |l: &str| l.starts_with("- ") || l.starts_with("* ");
+    let mut all = Vec::new();
+    for (from, first) in lines.iter().enumerate() {
+        if !bullet(first) || first[2..].to_lowercase().starts_with("[x]") {
+            continue;
+        }
+        let more = lines[from + 1..].iter().take_while(|l| l.starts_with([' ', '\t'])).count();
+        let text = lines[from..=from + more].join("\n");
+        let mut hash = std::hash::DefaultHasher::new();
+        text.hash(&mut hash);
+        let key = format!("{:08x}", hash.finish() as u32);
+        all.push(Entry { file: file.into(), from, lines: more + 1, text, key });
+    }
+    all
+}
+
+fn drop_entry(entry: &Entry) -> std::io::Result<()> {
+    let text = std::fs::read_to_string(&entry.file)?;
+    let all = text.split_inclusive('\n').enumerate();
+    let left: String = all.filter(|(n, _)| *n < entry.from || *n >= entry.from + entry.lines).map(|l| l.1).collect();
+    std::fs::write(&entry.file, left)
+}
+
+/// One Claude at a time writes. A lock that is left over counts for nothing after some seconds.
+struct Lock(PathBuf);
+
+impl Lock {
+    fn take(at: PathBuf) -> Lock {
+        for _ in 0..100 {
+            if std::fs::OpenOptions::new().write(true).create_new(true).open(&at).is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Lock(at)
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// `words`: the command and its code. `input`: the JSON of `add` and `checked`.
+fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> Result<String, String> {
+    let docs = project.join("docs");
+    let file = docs.join(FILE);
+    std::fs::create_dir_all(&docs).map_err(|e| e.to_string())?;
+    let _lock = Lock::take(docs.join(".todo-lock"));
+    let mut list = match std::fs::read_to_string(&file) {
+        Ok(text) => List::read(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => List::default(),
+        Err(e) => return Err(e.to_string()),
+    };
+    let verb = words.first().map_or("", String::as_str);
+    let arg = words.get(1).map_or("", String::as_str);
+    let at = |list: &List| {
+        let found = list.items.iter().position(|i| i.code.eq_ignore_ascii_case(arg));
+        found.ok_or_else(|| format!("There is no item {arg}"))
+    };
+    let json = || match input.trim().trim_start_matches('\u{feff}') {
+        "" => Ok(Value::Null),
+        text => serde_json::from_str(text).map_err(|e| format!("That is no JSON: {e}")),
+    };
+    let save = |list: &List| std::fs::write(&file, list.written(now, after)).map_err(|e| e.to_string());
+    match verb {
+        "list" => {
+            let wanted = |i: &&Item| {
+                let area = area_of(&i.code);
+                let name = list.areas.get(area).map_or("", String::as_str);
+                arg.is_empty() || area.eq_ignore_ascii_case(arg) || name.eq_ignore_ascii_case(arg)
+            };
+            let lines: Vec<String> = list.items.iter().filter(wanted).map(|i| list.line(i, now, after)).collect();
+            Ok(if lines.is_empty() { "No items.".into() } else { lines.join("\n") })
+        }
+        "show" => Ok(shown(&list.items[at(&list)?])),
+        "add" => {
+            let v: Value = json()?;
+            let mut item = Item { kind: "change".into(), added: now.into(), checked: now.into(), ..Item::default() };
+            take(&mut item, &v);
+            let area = v["area"].as_str().unwrap_or_default().trim().replace(['\n', '(', ')'], " ");
+            let none =
+                item.title.is_empty() || item.why.is_empty() || item.done_when.is_empty() || item.refs.is_empty();
+            if area.is_empty() || none {
+                return Err("An item needs area, title, why, done_when and refs".into());
+            }
+            // From an older list it may bring the day it was written.
+            if let Some(added) = v["added"].as_str().filter(|d| day(d).is_some()) {
+                item.added = added.into();
+            }
+            let letters = list.letters(&area);
+            let n = list.last.entry(letters.clone()).or_default();
+            *n += 1;
+            item.code = format!("{letters}-{n}");
+            let said = format!("Added {}", item.code);
+            list.items.push(item);
+            save(&list).map(|()| said)
+        }
+        "checked" => {
+            let (i, v) = (at(&list)?, json()?);
+            take(&mut list.items[i], &v);
+            list.items[i].checked = now.into();
+            save(&list).map(|()| format!("{} checked on {now}", list.items[i].code))
+        }
+        "done" => {
+            let gone = list.items.remove(at(&list)?);
+            save(&list).map(|()| format!("Removed {} {}", gone.code, gone.title))
+        }
+        "next" => {
+            let old = list.items.iter().filter(|i| stale(i, now, after)).min_by(|a, b| a.checked.cmp(&b.checked));
+            if let Some(item) = old {
+                return Ok(format!(
+                    "Stale. Check it against what it refers to. Finished: done {0}. Still open: ask the user to keep or drop it; \
+                     keep: checked {0} with what you found; drop: done {0}.\n\n{1}",
+                    item.code,
+                    shown(item)
+                ));
+            }
+            let Some(entry) = old_lists(project).iter().flat_map(|f| entries(f)).next() else {
+                return Ok("Nothing to clean.".into());
+            };
+            Ok(format!(
+                "From an old list, {}:{}. Check whether it is still open. Finished: old-done {key}. Still open: ask the user to keep \
+                 or drop it; keep: add it, then old-done {key}; drop: old-done {key}.\n\n{}",
+                entry.file.display(),
+                entry.from + 1,
+                entry.text,
+                key = entry.key
+            ))
+        }
+        "old-done" => {
+            let found = old_lists(project).iter().flat_map(|f| entries(f)).find(|e| e.key == arg);
+            let entry = found.ok_or("That entry is not there any more: ask with next again")?;
+            drop_entry(&entry).map_err(|e| e.to_string())?;
+            Ok(format!("Removed from {}", entry.file.display()))
+        }
+        _ => Err("The commands: list [area], show CODE, add, checked CODE, done CODE, next, old-done KEY".into()),
+    }
+}
+
+/// `--todo <folder of the settings> <project> <command> [code]`. What to print.
+pub fn command(home: PathBuf, project: &Path, words: &[String], input: &str) -> String {
+    let store = Store(Some(home));
+    let checks = store.project(project).checks.over(&store.defaults().unwrap_or_default().checks);
+    act(project, checks.todos_stale.unwrap_or(STALE), &today(), words, input)
+        .unwrap_or_else(|e| format!("Not done: {e}"))
+}
+
+/// What Claude is told, once in a conversation.
+pub fn rule(store: &Store, project: &Path, clean: u64) -> String {
+    let slashed = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let exe = std::env::current_exe().map(|e| slashed(&e)).unwrap_or_default();
+    let home = store.0.as_deref().map(slashed).unwrap_or_default();
+    let tidy = match clean {
+        0 => "Clean old ones only when the user asks, with `next`.".to_owned(),
+        n => {
+            format!("Each time you have finished what the user asked for, run `next` {n} time(s) and do what it says.")
+        }
+    };
+    format!(
+        "[TODOs] The user wants the TODOs of this project kept with one command. Don't read or edit the list files for that. In Bash:\n\
+         \"{exe}\" --todo \"{home}\" \"{}\" <command>\n\
+         Commands: `list [area]`, `show CODE`, `add`, `checked CODE`, `done CODE`, `next`, `old-done KEY`. `add` and `checked` read \
+         JSON from standard input (`<<'EOF'`): {{\"area\",\"type\":\"bug|change|ask|check\",\"title\",\"why\",\"done_when\",\
+         \"refs\":[],\"waiting\"}}. `why`: all that stands in the way, `refs`: every file:line, commit and document it needs, so that \
+         nobody has to search again. `waiting`: whom or what it waits for, then it does not go stale.\n\
+         Never add an item without asking the user first, with AskUserQuestion, all at once. Once one is finished and proven: \
+         `done CODE`. {tidy}",
+        slashed(project)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(at: &Path, now: &str, words: &str, input: &str) -> String {
+        let words: Vec<String> = words.split(' ').map(str::to_owned).collect();
+        act(at, 14, now, &words, input).unwrap_or_else(|e| e)
+    }
+
+    #[test]
+    fn items_keep_their_dates_go_stale_and_old_lists_are_emptied() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        let new = r#"{"area":"Sound","type":"bug","title":"No sound","why":"Not looked at.\nSecond line.",
+            "done_when":"A clip plays","refs":["a.rs:1","b.md"]}"#;
+        assert_eq!(run(at, "2026-12-01", "add", new), "Added SOU-1");
+        assert_eq!(run(at, "2026-12-01", "add", new), "Added SOU-2");
+        assert!(run(at, "2026-12-01", "add", r#"{"area":"Sound","title":"x"}"#).contains("needs"));
+        assert_eq!(run(at, "2026-12-02", "done SOU-2", ""), "Removed SOU-2 No sound");
+        // A number is not used twice.
+        assert_eq!(run(at, "2026-12-02", "add", new), "Added SOU-3");
+        let shown = run(at, "2026-12-02", "show sou-1", "");
+        for part in ["Added: 2026-12-01", "Last checked: 2026-12-01", "Not looked at.\n  Second line.", "  - b.md"] {
+            assert!(shown.contains(part), "{part} in {shown}");
+        }
+        assert_eq!(run(at, "2026-12-02", "checked SOU-3", r#"{"waiting":"a friend"}"#), "SOU-3 checked on 2026-12-02");
+        assert_eq!(
+            run(at, "2027-01-01", "list", ""),
+            "SOU-1 bug No sound (stale)\nSOU-3 bug No sound (waiting on a friend)"
+        );
+        assert!(run(at, "2027-01-01", "next", "").contains("### SOU-1"));
+        run(at, "2027-01-01", "checked SOU-1", "");
+        let file = std::fs::read_to_string(at.join("docs").join(FILE)).unwrap();
+        assert!(file.contains("- Sound (SOU): 2 open, 1 waiting, 0 stale"), "{file}");
+        assert_eq!(List::read(&file).written("2027-01-01", 14), file);
+
+        let old = at.join("docs").join("TODOs.md");
+        std::fs::write(&old, "# Open\r\n- [x] ticked\r\n- first\r\n  more of it\r\n- second\r\n").unwrap();
+        std::fs::write(at.join("docs").join("TODO-LIST.md"), "- a design, no list\n").unwrap();
+        let next = run(at, "2027-01-01", "next", "");
+        assert!(next.contains("- first\n  more of it"), "{next}");
+        let key = next.split("old-done ").nth(1).unwrap().split('.').next().unwrap().to_owned();
+        assert!(run(at, "2027-01-01", &format!("old-done {key}"), "").starts_with("Removed"));
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "# Open\r\n- [x] ticked\r\n- second\r\n");
+    }
+
+    #[test]
+    fn days_are_counted_over_months_and_years() {
+        assert_eq!(day("1970-01-01"), Some(0));
+        assert_eq!(day("2027-01-01").unwrap() - day("2026-12-31").unwrap(), 1);
+        assert_eq!(day("2028-03-01").unwrap() - day("2028-02-28").unwrap(), 2);
+    }
+}

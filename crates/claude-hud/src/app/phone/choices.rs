@@ -2,13 +2,15 @@
 //! and a new one needs no new app. What gives Claude more power stays at the PC: admin rights, permission rules, MCP servers.
 
 use super::*;
-use crate::{checks::LARGEST, settings::on_off};
+use crate::{checks::LARGEST, settings::on_off, tidy};
 
 const LONGEST: usize = 60;
+const STALE_DAYS: [u64; 6] = [3, 7, 14, 30, 60, 90];
+const PER_TASK: [u64; 5] = [0, 1, 2, 3, 5];
 const STEPS: [u64; 11] = [100, 150, 200, 250, 300, 400, 500, 600, 700, 800, 1000];
 /// Checks, each with what it does. The last is what counts if nobody has chosen.
 type Check = (&'static str, &'static str, &'static str, bool);
-const CHECKS: [Check; 6] = [
+const CHECKS: [Check; 7] = [
     ("design", "Design check", "Before Claude changes code, it shows what your design documents say about it", true),
     ("cause", "Cause check", "When Claude says why something happens, it shows the line of code that proves it", true),
     ("mistakes", "Mistake rules", "A mistake made in several conversations becomes a rule that stops it", true),
@@ -19,6 +21,7 @@ const CHECKS: [Check; 6] = [
         "Only one project at a time runs a test, a game opened for you, or a big build",
         false,
     ),
+    ("todos", "Tidy TODOs", "Claude keeps TODOs in one tidy list, asks before adding and cleans old ones", false),
     (
         "sizes",
         "Large note files",
@@ -35,6 +38,7 @@ fn check<'a>(all: &'a mut checks::Checks, id: &str) -> Option<&'a mut Option<boo
         "close" => &mut all.close,
         "turns" => &mut all.turns,
         "sizes" => &mut all.sizes,
+        "todos" => &mut all.todos,
         _ => return None,
     })
 }
@@ -111,6 +115,12 @@ impl App {
         let size = none(format!("{} KB", all.checks.largest.unwrap_or(LARGEST)));
         let sizes = std::iter::once(size).chain([5, 10, 15, 20, 30, 50].map(|n| (n.to_string(), format!("{n} KB"))));
         checks.push(row("largest", "Too large from", "", word(mine.checks.largest), sizes.collect()));
+        let days = none(format!("{} days", all.checks.todos_stale.unwrap_or(tidy::STALE)));
+        let days = std::iter::once(days).chain(STALE_DAYS.map(|n| (n.to_string(), format!("{n} days"))));
+        checks.push(row("todos_stale", "TODO is stale after", "", word(mine.checks.todos_stale), days.collect()));
+        let many = none(format!("{}", all.checks.todos_clean.unwrap_or(tidy::CLEAN)));
+        let many = std::iter::once(many).chain(PER_TASK.map(|n| (n.to_string(), n.to_string())));
+        checks.push(row("todos_clean", "Old TODOs per task", "", word(mine.checks.todos_clean), many.collect()));
         let now = self.wants();
         let skills: Vec<Value> = self
             .skills
@@ -147,6 +157,8 @@ impl App {
             "titled" => mine.titled = on()? && mine.name.is_some(),
             "limit" => mine.limit = number(&STEPS.map(|k| k * 1000))?,
             "check" => mine.check = number(&[0, 10, 15, 20, 30, 60])?,
+            "todos_stale" => mine.checks.todos_stale = number(&STALE_DAYS)?,
+            "todos_clean" => mine.checks.todos_clean = number(&PER_TASK)?,
             "largest" => mine.checks.largest = number(&[5, 10, 15, 20, 30, 50])?,
             _ => match (id.strip_prefix("skill:"), check(&mut mine.checks, id)) {
                 (Some(name), _) => {

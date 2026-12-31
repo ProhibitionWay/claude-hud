@@ -317,6 +317,17 @@ fn what_is_not_chosen_follows_the_defaults_and_all_is_kept() {
 }
 
 #[test]
+fn claude_is_told_of_tidy_todos_only_where_it_is_on() {
+    for (todos, told) in [(None, false), (Some(true), true)] {
+        let place = Place::new();
+        place.choose(Checks { todos, todos_clean: Some(2), ..Default::default() });
+        let mut ask = place.judge();
+        let answer = ask(says("hello"))["hookSpecificOutput"]["additionalContext"].to_string();
+        assert_eq!(answer.contains("--todo") && answer.contains("run `next` 2 time(s)"), told, "{answer}");
+    }
+}
+
+#[test]
 fn one_test_at_a_time_is_off_until_it_is_chosen_and_then_projects_wait() {
     let place = Place::new();
     let other = place.project.parent().unwrap().join("other");

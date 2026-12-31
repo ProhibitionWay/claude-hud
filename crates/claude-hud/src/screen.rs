@@ -177,7 +177,7 @@ const PARTS: [Card; 6] = [
         One::Part(Part::Checks),
         "",
         "Design check Cause check Mistake rules Close test programs One test at a time Large note files Too large from \
-         Tests and builds Design documents",
+         Tidy TODOs stale old per task Tests and builds Design documents",
     ),
     card(
         Group::Part(Part::Rules),

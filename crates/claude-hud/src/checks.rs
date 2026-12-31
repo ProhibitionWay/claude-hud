@@ -6,7 +6,7 @@
 use crate::{
     attach, autorun,
     settings::{self, Store},
-    theme, turns,
+    theme, tidy, turns,
 };
 use eframe::egui::{self, RichText, TextEdit, Ui};
 use regex::Regex;
@@ -30,6 +30,11 @@ pub struct Checks {
     pub close: Option<bool>,
     /// One test or big build at a time on this PC. The only one that is off at first.
     pub turns: Option<bool>,
+    /// TODOs kept by `--todo` (`tidy.rs`), off at first: after how many days one is stale, and how many old ones Claude cleans
+    /// after each finished task.
+    pub todos: Option<bool>,
+    pub todos_stale: Option<u64>,
+    pub todos_clean: Option<u64>,
     /// Scripts and programs that count as a test besides the known ones, with commas between.
     pub turns_also: String,
     /// Folders or files with the design documents, with commas between. Empty: found by their names.
@@ -50,6 +55,9 @@ impl Checks {
             sizes: on("sizes"),
             close: on("close"),
             turns: on("turns"),
+            todos: on("todos"),
+            todos_stale: v["todos_stale"].as_u64(),
+            todos_clean: v["todos_clean"].as_u64().map(|n| n.min(20)),
             turns_also: v["turns_also"].as_str().unwrap_or_default().to_owned(),
             docs: v["docs"].as_str().unwrap_or_default().to_owned(),
             largest: v["largest"].as_u64().filter(|n| *n > 0),
@@ -58,6 +66,7 @@ impl Checks {
 
     pub fn written(&self) -> Value {
         json!({"design": self.design, "cause": self.cause, "mistakes": self.mistakes, "sizes": self.sizes, "close": self.close,
+            "todos": self.todos, "todos_stale": self.todos_stale, "todos_clean": self.todos_clean,
             "turns": self.turns, "turns_also": self.turns_also, "docs": self.docs, "largest": self.largest})
     }
 
@@ -69,6 +78,9 @@ impl Checks {
             sizes: self.sizes.or(defaults.sizes),
             close: self.close.or(defaults.close),
             turns: self.turns.or(defaults.turns),
+            todos: self.todos.or(defaults.todos),
+            todos_stale: self.todos_stale.or(defaults.todos_stale),
+            todos_clean: self.todos_clean.or(defaults.todos_clean),
             // Each belongs to its place: what a project names is a program of that project.
             turns_also: self.turns_also.clone(),
             docs: if self.docs.trim().is_empty() { defaults.docs.clone() } else { self.docs.clone() },
@@ -808,6 +820,11 @@ impl Judge {
             let choose = if asks { format!("\n{}", turns::CHOOSE) } else { String::new() };
             news.push(format!("{rule}{}{choose}", turns::command(&self.store, &self.project, "Bash", "test")));
         }
+        if checks.todos == Some(true) && s["told_todos"] != true && self.files.has_code() {
+            s["told_todos"] = true.into();
+            let clean = checks.todos_clean.unwrap_or(tidy::CLEAN);
+            news.push(tidy::rule(&self.store, &self.project, clean));
+        }
         if s != before {
             self.keep(session, &s);
         }
@@ -1159,6 +1176,9 @@ pub fn show(ui: &mut Ui, looked: Option<&mut Looked>, checks: &mut Checks, defau
                      and Claude is woken when it is their turn. Knows Unreal Engine by itself. Good if several projects at once \
                      are too much for this PC";
         switch("One test at a time", about, &mut checks.turns, of(|d| d.turns), false);
+        let about = "Claude keeps the TODOs with one command: each with its dates, why it is not done and where to look. It asks \
+                     you before it adds one, and cleans up old ones a few at a time";
+        switch("Tidy TODOs", about, &mut checks.todos, of(|d| d.todos), false);
         let about = "Tells you when a file that Claude reads in every conversation, such as CLAUDE.md, gets too large";
         switch("Large note files", about, &mut checks.sizes, of(|d| d.sizes), true);
         let sizes = [5_u64, 10, 15, 20, 30, 50].map(|n| (n.to_string(), format!("{n} KB"), String::new()));
@@ -1166,6 +1186,18 @@ pub fn show(ui: &mut Ui, looked: Option<&mut Looked>, checks: &mut Checks, defau
         let default = defaults.and_then(|d| d.largest).unwrap_or(LARGEST);
         settings::pick(ui, "Too large from", "", &mut most, &sizes, &none(&format!("{default} KB")));
         checks.largest = most.and_then(|n| n.parse().ok());
+        if checks.todos.or(defaults.and_then(|d| d.todos)) == Some(true) {
+            let mut number = |name: &str, chosen: &mut Option<u64>, default: u64, all: &[u64], unit: &str| {
+                let all: Vec<_> = all.iter().map(|n| (n.to_string(), format!("{n} {unit}"), String::new())).collect();
+                let mut now = chosen.map(|n| n.to_string());
+                settings::pick(ui, name, "", &mut now, &all, &none(&format!("{default} {unit}")));
+                *chosen = now.and_then(|n| n.parse().ok());
+            };
+            let default = defaults.and_then(|d| d.todos_stale).unwrap_or(tidy::STALE);
+            number("TODO is stale after", &mut checks.todos_stale, default, &[3, 7, 14, 30, 60, 90], "days");
+            let default = defaults.and_then(|d| d.todos_clean).unwrap_or(tidy::CLEAN);
+            number("Old TODOs per task", &mut checks.todos_clean, default, &[0, 1, 2, 3, 5], "items");
+        }
         if checks.turns.or(defaults.and_then(|d| d.turns)) == Some(true) {
             let label = ui.label("Tests and builds");
             let field = TextEdit::singleline(&mut checks.turns_also).hint_text("Known by themselves").desired_width(260.0);

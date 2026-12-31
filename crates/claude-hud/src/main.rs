@@ -42,6 +42,7 @@ mod table;
 mod terminal;
 #[cfg(test)]
 mod tests;
+mod tidy;
 mod timed;
 mod timers;
 mod todos;
@@ -108,6 +109,21 @@ fn main() -> eframe::Result {
                 let alone = args.next().unwrap_or_default().to_string_lossy().into_owned();
                 use std::io::Write;
                 let _ = writeln!(std::io::stdout(), "{}", turns::wait(home, &project, &what, &alone));
+            }
+            return Ok(());
+        }
+        // Claude keeps the TODOs of a project with it: `tidy.rs`.
+        Some("--todo") => {
+            let mut args = std::env::args_os().skip(2);
+            if let (Some(home), Some(project)) = (args.next(), args.next()) {
+                let words: Vec<String> = args.map(|a| a.to_string_lossy().into_owned()).collect();
+                let mut input = String::new();
+                use std::io::{Read, Write};
+                if matches!(words.first().map(String::as_str), Some("add" | "checked")) {
+                    let _ = std::io::stdin().read_to_string(&mut input);
+                }
+                let said = tidy::command(home.into(), &PathBuf::from(project), &words, &input);
+                let _ = writeln!(std::io::stdout(), "{said}");
             }
             return Ok(());
         }

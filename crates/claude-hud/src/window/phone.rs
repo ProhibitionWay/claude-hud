@@ -5,9 +5,22 @@ use crate::{attach, changes, find, phone};
 use std::path::Component;
 
 const FILES: usize = 40;
+/// The newest notes of "What's new" that a phone gets.
+const NEWS: usize = 10;
 const HITS: usize = 60;
 /// Bytes of a file that comes from a phone.
 const BIG: usize = 15_000_000;
+
+fn sign_name(sign: Sign) -> &'static str {
+    match sign {
+        Sign::Quiet => "quiet",
+        Sign::Shell => "shell",
+        Sign::Done => "done",
+        Sign::Limit => "limit",
+        Sign::Working => "working",
+        Sign::Asks => "asks",
+    }
+}
 
 fn gone() -> String {
     "This project is not open any more".into()
@@ -71,23 +84,25 @@ impl Window {
         p.app.as_mut().ok_or_else(|| why.to_owned())
     }
 
-    fn phone_hub(&self) -> Value {
+    pub(crate) fn phone_hub(&self) -> Value {
         let mut tabs = Vec::new();
         for p in self.panes().flat_map(|p| &p.open).filter(|p| !p.blank()) {
-            let sign = match Window::sign(p) {
-                Sign::Quiet => "quiet",
-                Sign::Shell => "shell",
-                Sign::Done => "done",
-                Sign::Limit => "limit",
-                Sign::Working => "working",
-                Sign::Asks => "asks",
-            };
+            let sign = sign_name(Window::sign(p));
             let chat = self.base.store.chat_folder().is_some_and(|d| same(&d, &p.cwd));
             let name = if chat && p.called().is_none() { "Chat".to_owned() } else { p.name() };
             let questions = p.app.as_ref().map_or(0, App::questions);
-            tabs.push(json!({"key": p.key, "name": name, "sign": sign, "admin": p.admin, "chat": chat, "questions": questions}));
+            let mut tab = json!({"key": p.key, "name": name, "sign": sign, "admin": p.admin, "chat": chat, "questions": questions});
+            // Several conversations of a project have a tab each, as on the PC.
+            if let Some(app) = p.app.as_ref().filter(|a| a.has_tabs()) {
+                let one = |c: ChatTab| json!({"at": c.generation, "on": c.on, "title": c.title, "sign": sign_name(c.sign), "questions": c.questions});
+                tab["chats"] = app.chat_tabs().into_iter().map(one).collect();
+            }
+            tabs.push(tab);
         }
-        json!({"tabs": tabs, "look": self.base.look.written(), "version": env!("CARGO_PKG_VERSION"),
+        let news = if self.shared.no_news { Vec::new() } else { crate::whatsnew::notes() };
+        let news: Vec<Value> =
+            news.iter().take(NEWS).map(|n| json!({"number": n.number, "title": n.title, "text": n.text})).collect();
+        json!({"tabs": tabs, "news": news, "look": self.base.look.written(), "version": env!("CARGO_PKG_VERSION"),
             "pc": std::env::var("COMPUTERNAME").unwrap_or_default(), "address": self.phones.address()})
     }
 

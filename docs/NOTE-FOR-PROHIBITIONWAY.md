@@ -1,5 +1,9 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-31: the phone app catches up (v0.95.0, phone app 0.9.0), one part changes what a phone may do
+
+Asked for by OmicronVega. The phone has a tab for each chat of a project (with "New chat in a new tab" and closing one chat), the Fresh/Expired/Old TODO sections, "What's new", and the two warnings. **A phone may now switch on AC-AutoPilot**, which commits, pushes and merges by itself; the app asks "Are you sure?" first, the PC takes the request without it. OmicronVega chose this after being told the project's rule that a lost phone must not get a freer mode. That is a change to permissions, yours to OK first (`docs/COLLABORATING.md`), and **no OK of yours is recorded here**. To take it back: put the two filters for `Mode::Pilot` back into `app/phone.rs` and release the next version. Not tried on a real phone.
+
 ## 2026-12-31: all of the below is released in v0.94.0, with a removed feature
 
 OmicronVega said to push and then to release, after being told that removing a feature (the old "Ask me now", third section down) is yours to OK first (`docs/COLLABORATING.md`). **No OK of yours is recorded here.** To undo the removal, revert `1139fac` and `34e56d3` and release the next version. Live tests with the real Claude: `claude-link` 5 passed; in `claude-hud` these four fail the same way on v0.93.0 as now, cause not looked up: `live_a_version_is_read_and_built`, `live_claude_tells_an_honest_update_from_a_harmful_one`, `live_always_allow_asks_only_once`, `live_going_back_undoes_files_and_talk`. AC-AutoPilot's branches, pushes and resuming have not been seen with a real Claude. The phone app is not rebuilt.

@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 26 · The phone app has caught up
+With phone app 0.9.0: a tab for each chat of a project, Fresh, Expired and Old TODOs, this "What's new" panel, the two warnings, and AC-AutoPilot, which asks "Are you sure?" first.
+
 ## 25 · Warnings on the two buttons that use the most
 "Get it done!" now has "Burns Tokens!" above it, and "AC-AutoPilot" has "Never Stops!". Their hover texts say what that means for your limits.
 

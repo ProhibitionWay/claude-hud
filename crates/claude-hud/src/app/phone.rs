@@ -60,6 +60,14 @@ fn is_picture(path: &Path) -> bool {
     ["png", "jpg", "jpeg", "gif", "webp", "bmp"].contains(&end.as_str())
 }
 
+fn age_name(age: todos::Age) -> &'static str {
+    match age {
+        todos::Age::Fresh => "fresh",
+        todos::Age::Expired => "expired",
+        todos::Age::Old => "old",
+    }
+}
+
 /// A question for later, as the phone shows one that is asked now.
 fn later_ask(question: &str) -> Value {
     json!({"id": format!("later:{question}"), "tool": "AskUserQuestion", "kind": "questions",
@@ -95,11 +103,9 @@ impl App {
             })
             .collect();
         let wants = self.wants_in(chat.task);
-        // AC-AutoPilot pushes by itself: chosen at the PC only.
-        let pilot = |m: &autorun::Mode| *m != autorun::Mode::Pilot || wants.auto == Some(*m);
+        // AC-AutoPilot too: the phone asks "Are you sure?" first (owner OmicronVega, 2026-12-31).
         let modes: Vec<_> = autorun::Mode::ALL
             .into_iter()
-            .filter(pilot)
             .map(|m| json!({"key": m.key(), "name": m.name(), "about": m.about()}))
             .collect();
         let goes_on = !chat.busy && self.session.is_some() && auto.stands();
@@ -135,7 +141,8 @@ impl App {
             let items = g.items.iter().map(|i| {
                 let file = i.file.strip_prefix(cwd).unwrap_or(&i.file).display().to_string();
                 let waits = queued.contains(&todos::message(TodoTask::Resolve, i, &g.name, cwd).as_str());
-                json!({"title": i.title, "whole": cut(&i.whole).0, "file": file, "line": i.line, "waits": waits})
+                json!({"title": i.title, "whole": cut(&i.whole).0, "file": file, "line": i.line, "waits": waits,
+                    "age": age_name(i.age)})
             });
             json!({"name": g.name, "items": items.collect::<Vec<_>>()})
         });
@@ -216,6 +223,7 @@ impl App {
         let last = json!({
             "todos": if self.phone_has_todos() { Some(todos.collect::<Vec<_>>()) } else { None },
             "todos_made": self.todos.made,
+            "todos_sorted": self.todos.sorted,
             "todos_changed": self.todos.changed,
             "todos_works": todos::at_work(&self.todos.key),
             "queue": {
@@ -480,6 +488,17 @@ impl App {
             }
             "answer" => return self.phone_answer(v),
             "new_chat" => self.new_chat(),
+            "new_tab" => self.new_tab(),
+            "end_chat" => {
+                let at = number("at").ok_or("It is not there any more")?;
+                if !self.chat_tabs().iter().any(|c| c.generation == at) {
+                    return Err("It is not there any more".into());
+                }
+                if v["sure"] != true && self.tab_at_work(at) {
+                    return Ok(json!({"sure": true}));
+                }
+                self.end_tab(at);
+            }
             "resume" => {
                 let id = text("id");
                 let saved =
@@ -530,7 +549,7 @@ impl App {
                     return Err(FOR_ANOTHER.into());
                 }
                 let key = text("value");
-                let mode = autorun::Mode::ALL.into_iter().find(|m| m.key() == key && *m != autorun::Mode::Pilot);
+                let mode = autorun::Mode::ALL.into_iter().find(|m| m.key() == key);
                 let mode = mode.ok_or("There is no such mode")?;
                 let auto = Some(mode).filter(|m| *m != self.start.defaults.auto.unwrap_or_default());
                 self.choose(Choices { auto, ..self.mine.clone() });
@@ -588,9 +607,14 @@ impl App {
                 let task = if v["tidy"] == true { TodoTask::Tidy } else { TodoTask::Resolve };
                 let name = text("group");
                 let group = self.todos.groups.iter().find(|g| g.name == name).ok_or("The list has changed")?;
+                // From a section of a sorted list, its buttons mean what stands in that section.
+                let mut group = group.clone();
+                if let Some(age) = v["age"].as_str() {
+                    group.items.retain(|i| age_name(i.age) == age);
+                }
                 let title = v["title"].as_str();
                 let text = match title {
-                    None => todos::message_group(task, group, &self.start.cwd),
+                    None => todos::message_group(task, &group, &self.start.cwd),
                     Some(title) => {
                         let item =
                             group.items.iter().find(|i| i.title == title && Some(i.line as u64) == number("line"));

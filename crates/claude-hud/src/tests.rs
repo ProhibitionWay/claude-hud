@@ -12171,3 +12171,30 @@ fn whats_new_stands_in_the_side_panel_until_it_is_dismissed() {
     assert!(w.query_by_label("Dismiss").is_none());
     assert!(crate::whatsnew::seen(&w.state().start.store) > 0);
 }
+
+/// A phone has the tabs of a project's chats too, makes and closes them, and may pick AC-AutoPilot.
+#[test]
+fn a_phone_has_the_chat_tabs_and_autopilot() {
+    let (_dir, mut w) = talk(&["Ready."], crate::theme::Look::Terminal);
+    let chats = |w: &Harness<'static, Window>| w.state().phone_hub()["tabs"][0]["chats"].clone();
+    assert!(chats(&w).is_null(), "one chat is the project's tab");
+    let said = Item::User { text: "hello".into(), pictures: vec![], uuid: None };
+    w.state_mut().chat.items.insert(0, said);
+    w.state_mut().phone_do("new_tab", &json!({})).unwrap();
+    w.run_steps(6);
+    let two = chats(&w);
+    assert_eq!((two.as_array().unwrap().len(), &two[0]["on"], &two[1]["on"]), (2, &json!(false), &json!(true)));
+    let news = w.state().phone_hub()["news"].clone();
+    assert!(news[0]["number"].as_u64().unwrap() >= 26 && news[0]["title"].is_string(), "{news}");
+
+    assert!(w.state_mut().phone_do("end_chat", &json!({"at": 999})).is_err());
+    w.state_mut().phone_do("end_chat", &json!({"at": two[1]["at"]})).unwrap();
+    w.run_steps(6);
+    assert!(chats(&w).is_null());
+
+    w.state_mut().phone_do("auto", &json!({"value": "pilot"})).unwrap();
+    w.run_steps(3);
+    let state = w.state_mut().phone_state();
+    assert_eq!(state["auto"], "pilot");
+    assert!(state["autos"].as_array().unwrap().iter().any(|m| m["key"] == "pilot"));
+}

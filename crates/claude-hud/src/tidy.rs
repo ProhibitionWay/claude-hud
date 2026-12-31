@@ -327,6 +327,25 @@ impl Drop for Lock {
     }
 }
 
+/// An item that nobody can look up is not kept (owner, 2026-12-30). One reference has to be there: a file of the project (a line number
+/// may follow), or the user's own words behind "user:".
+fn referred(project: &Path, refs: &[String]) -> Result<(), String> {
+    let there = |r: &String| match r.strip_prefix("user:") {
+        Some(words) => !words.trim().is_empty(),
+        None => {
+            let line = |c: char| c.is_ascii_digit() || c == ':' || c == '-';
+            let path = r.trim_end_matches(line);
+            !path.is_empty() && (project.join(r).is_file() || project.join(path).is_file())
+        }
+    };
+    if refs.iter().any(there) {
+        return Ok(());
+    }
+    Err("None of its refs is there: a file of the project (a line number may follow), or \"user: <their words>\". An item \
+         with nothing to look up, or that you don't understand, is removed, not kept: `done CODE`, or `old-done KEY` for one of an old list"
+        .into())
+}
+
 /// `words`: the command and its code. `input`: the JSON of `add` and `checked`.
 fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> Result<String, String> {
     let docs = project.join("docs");
@@ -371,6 +390,7 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
             if area.is_empty() || none {
                 return Err("An item needs area, title, why, done_when and refs".into());
             }
+            referred(project, &item.refs)?;
             // From an older list it may bring the day it was written.
             if let Some(added) = v["added"].as_str().filter(|d| day(d).is_some()) {
                 item.added = added.into();
@@ -394,6 +414,7 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
         "checked" => {
             let (i, v) = (at(&list)?, json()?);
             take(&mut list.items[i], &v);
+            referred(project, &list.items[i].refs)?;
             list.items[i].checked = now.into();
             save(&list).map(|()| format!("{} checked on {now}", list.items[i].code))
         }
@@ -405,7 +426,8 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
             // The older lists first: until they are empty, no item of the new one is looked at again.
             if let Some(entry) = old_lists(project).iter().flat_map(|f| entries(f)).next() {
                 return Ok(format!(
-                    "From an old list, {}:{}. Check whether it is still open. Finished: old-done {key}. Still open: ask the user to keep \
+                    "From an old list, {}:{}. Check whether it is still open. Finished: old-done {key}. You find nothing it refers to, or don't \
+                     understand it: old-done {key}, and tell the user. Still open: ask the user to keep \
                      or drop it; keep: add it, then old-done {key}; drop: old-done {key}.\n\n{}",
                     entry.file.display(),
                     entry.from + 1,
@@ -416,7 +438,8 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
             let old = list.items.iter().filter(|i| stale(i, now, after)).min_by(|a, b| a.checked.cmp(&b.checked));
             let Some(item) = old else { return Ok("Nothing to clean.".into()) };
             Ok(format!(
-                "Stale. Check it against what it refers to. Finished: done {0}. Still open: ask the user to keep or drop it; \
+                "Stale. Check it against what it refers to. Finished, or what it refers to is gone, or you don't \
+                 understand it: done {0}, and tell the user. Still open: ask the user to keep or drop it; \
                  keep: checked {0} with what you found; drop: done {0}.\n\n{1}",
                 item.code,
                 shown(item)
@@ -459,7 +482,8 @@ pub fn rule(store: &Store, project: &Path, clean: u64) -> String {
          Commands: `areas`, `list [area]`, `show CODE`, `add`, `checked CODE`, `done CODE`, `next`, `old-done KEY`. `add` and `checked` read \
          JSON from standard input (`<<'EOF'`): {{\"area\",\"type\":\"bug|change|ask|check\",\"title\",\"why\",\"done_when\",\
          \"refs\":[],\"waiting\",\"new_area\"}}. `why`: all that stands in the way, `refs`: every file:line, commit and document it needs, so that \
-         nobody has to search again. `waiting`: whom or what it waits for, then it does not go stale.\n\
+         nobody has to search again: at least one a file that is there, or \"user: <their words>\". An item without, or one you don't \
+         understand, is removed. `waiting`: whom or what it waits for, then it does not go stale.\n\
          Never add an item without asking the user first, with AskUserQuestion, all at once. The user also picks each \
          item's category (`area`): run `areas` and offer the existing ones and a new one; `new_area`: true only for one they chose. Once one is finished and proven: \
          `done CODE`. {tidy}",
@@ -480,6 +504,14 @@ mod tests {
     fn items_keep_their_dates_go_stale_and_old_lists_are_emptied() {
         let dir = tempfile::tempdir().unwrap();
         let at = dir.path();
+        std::fs::write(at.join("a.rs"), "").unwrap();
+        // Nothing to look up: not kept.
+        for refs in ["gone.rs:3", "a commit", "user: ", ":1"] {
+            let lost = format!(
+                r#"{{"area":"Sound","new_area":true,"title":"x","why":"w","done_when":"d","refs":["{refs}"]}}"#
+            );
+            assert!(run(at, "2026-12-01", "add", &lost).contains("None of its refs"), "{refs}");
+        }
         let new = r#"{"area":"Sound","type":"bug","title":"No sound","why":"Not looked at.\nSecond line.",
             "done_when":"A clip plays","refs":["a.rs:1","b.md"]}"#;
         // A category nobody has chosen is not made up.

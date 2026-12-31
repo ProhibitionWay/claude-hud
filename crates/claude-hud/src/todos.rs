@@ -993,8 +993,9 @@ const ASK: &str = "with AskUserQuestion, now and not as ASK LATER: short, in pla
 
 /// "Tidy": the list is brought up to date, and nothing else (owner, 2026-12-28). What is not wanted any more only the owner knows, so that is not guessed.
 const TIDY: &str = "No longer needed, and you can prove it (done, replaced, its reason is gone): remove it. Still needed: rewrite it with what \
-    you found, short: what is done, what is missing, where in the code, what it waits for. Keep what I decided or asked for in it. Not sure: \
-    keep it, and add what is unclear.\n\nDo NOT start work on it, not even a small fix, and don't ask me whether to: change only the TODO \
+    you found, short: what is done, what is missing, where in the code, what it waits for. Keep what I decided or asked for in it. You find \
+    nothing it refers to (no file, code, document, commit or words of mine), or you still don't understand what it wants: remove it too, \
+    and say that this was why. Never keep an item with a note that it is unclear.\n\nDo NOT start work on it, not even a small fix, and don't ask me whether to: change only the TODO \
     file. Then tell me in a few lines what you removed and why, and what you updated, and end your turn.";
 
 /// What Claude is to do with an item or a group.
@@ -1375,7 +1376,7 @@ mod tidied_tests {
     fn kept_items_stand_before_the_old_ones_of_their_category() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store(Some(dir.path().join("settings")));
-        let new = r#"{"area":"sound","new_area":true,"title":"No sound","why":"w","done_when":"d","refs":["a"]}"#;
+        let new = r#"{"area":"sound","new_area":true,"title":"No sound","why":"w","done_when":"d","refs":["user: a"]}"#;
         tidy::command(dir.path().join("settings"), dir.path(), &["add".into()], new);
         let old = |name: &str, file: &str| {
             let item =

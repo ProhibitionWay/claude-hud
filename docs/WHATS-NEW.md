@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 11 · TODOs nobody can look up are removed
+A TODO with nothing to look up, or that Claude does not understand, is removed instead of kept, and Claude tells you which.
+
 ## 10 · Your categories, and three TODO sections
 With "Tidy TODOs" on, you pick each new TODO's category, or make one. The side panel sorts them into Fresh, Expired and Old TODOs.
 

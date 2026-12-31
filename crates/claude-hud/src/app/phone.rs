@@ -4,6 +4,7 @@ use super::*;
 use crate::{cleanup, phone::tone, todos::Task as TodoTask};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use claude_link::request;
+use std::io::{Read as _, Seek as _, SeekFrom};
 
 mod choices;
 
@@ -35,6 +36,23 @@ fn freedom(mode: &str) -> Option<u8> {
 
 fn seconds(t: SystemTime) -> u64 {
     t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// So much of a file goes in one message.
+const PIECE: u64 = 2_000_000;
+
+/// The part of a file that begins at `from`, and how large all of it is.
+fn piece_of(file: &Path, from: u64) -> Result<Value, String> {
+    let read = || -> std::io::Result<(u64, Vec<u8>)> {
+        let mut file = std::fs::File::open(file)?;
+        let size = file.metadata()?.len();
+        file.seek(SeekFrom::Start(from))?;
+        let mut piece = Vec::new();
+        file.take(PIECE).read_to_end(&mut piece)?;
+        Ok((size, piece))
+    };
+    let (size, piece) = read().map_err(|e| e.to_string())?;
+    Ok(json!({"size": size, "data": BASE64_STANDARD.encode(piece)}))
 }
 
 fn is_picture(path: &Path) -> bool {
@@ -320,7 +338,10 @@ impl App {
                 let files = chat::sent(t);
                 if !files.is_empty() {
                     let name = |f: &PathBuf| f.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    v["files"] = files.iter().map(|f| json!({"name": name(f), "picture": is_picture(f)})).collect();
+                    v["files"] = files
+                        .iter()
+                        .map(|f| json!({"name": name(f), "picture": is_picture(f), "video": claude_media::is_video(f)}))
+                        .collect();
                     v["caption"] = t.input["caption"].clone();
                 } else if let Some(r) = &t.result {
                     v["result"] = short(&r.text).into();
@@ -350,9 +371,10 @@ impl App {
                     all.extend(here.map(|(n, _)| picture(i, n)));
                     for (n, file) in chat::sent(t).iter().enumerate() {
                         let sound = claude_media::is_sound(file);
-                        if sound || is_picture(file) {
+                        let video = claude_media::is_video(file);
+                        if sound || video || is_picture(file) {
                             let name = file.file_name().unwrap_or_default().to_string_lossy();
-                            all.push(json!({"item": i, "what": "file", "nth": n, "name": name, "sound": sound}));
+                            all.push(json!({"item": i, "what": "file", "nth": n, "name": name, "sound": sound, "video": video}));
                         }
                     }
                 }
@@ -379,6 +401,16 @@ impl App {
                 // The thumbnail of a larger one can still go.
                 let most = if small { 60_000_000 } else { 15_000_000 };
                 let file = chat::sent(t).into_iter().nth(nth).ok_or(GONE)?;
+                if claude_media::is_video(&file) && small {
+                    return Ok(Box::new(move || {
+                        let bytes = claude_media::video_thumbnail(&file)?;
+                        Ok(json!({"data": BASE64_STANDARD.encode(bytes)}))
+                    }));
+                }
+                // A video is too big for one message: it goes in pieces, each from where the phone says.
+                if let Some(from) = v["from"].as_u64() {
+                    return Ok(Box::new(move || piece_of(&file, from)));
+                }
                 Ok(Box::new(move || {
                     let size = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
                     if size > most {

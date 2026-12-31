@@ -1,8 +1,9 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
-## 2026-12-31: cleaning an old TODO after a task is enforced (on the branch, not pushed yet: OmicronVega is trying it first)
+## 2026-12-31: cleaning an old TODO after a task is enforced (pushed to `main`, not released)
 
-Asked for by OmicronVega: Claude was told to and did not. The `Stop` check now sends it back once per message (`checks.rs` `clean_due`), which costs one more step of usage when it happens.
+Asked for by OmicronVega: Claude was told to and did not. The `Stop` check now sends it back once per message (`checks.rs` `clean_due`), which costs one more step of usage when it happens. OmicronVega tried it and said to push.
+With it: before asking keep or drop, Claude researches whether the item still matters (more usage, not measured); the question comes after the reply, as an `ASK LATER:` line; a reply that settles an old TODO is not sent back.
 
 ## 2026-12-30: Tidy TODOs is now ON by default, and released
 

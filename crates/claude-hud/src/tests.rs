@@ -12027,6 +12027,24 @@ fn a_video_that_claude_sent_plays_large() {
     w.get_by_label("Halt the video").click();
     until(&mut w, "Play the video");
     w.get_by_label("Place in the video");
+    // A phone gets it in the list, with a small picture, and all of it in pieces.
+    let all = w.state_mut().phone_do("assets", &json!({})).unwrap();
+    assert_eq!(all[0]["video"], true);
+    let item = all[0]["item"].clone();
+    let more = |w: &mut Harness<'static, Window>, mut v: serde_json::Value| {
+        v["what"] = "file".into();
+        v["item"] = item.clone();
+        w.state().phone_more(&v).unwrap()().unwrap()
+    };
+    assert!(more(&mut w, json!({"small": true}))["data"].as_str().is_some_and(|d| !d.is_empty()));
+    let size = std::fs::metadata(&file).unwrap().len();
+    let piece = more(&mut w, json!({"from": 4000}));
+    assert_eq!(piece["size"], size);
+    let bytes = include_bytes!("../fixtures/red_blue.mp4");
+    assert_eq!(
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, piece["data"].as_str().unwrap()).unwrap(),
+        bytes[4000..]
+    );
     w.get_by_label("Close the picture").click();
     w.run_steps(6);
     assert!(!w.state().cache.is_large());

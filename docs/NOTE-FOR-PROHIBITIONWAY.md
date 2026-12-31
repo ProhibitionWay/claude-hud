@@ -1,5 +1,13 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-30: videos Claude sends can be watched (PC, and app 0.8.2; pushed, not released)
+
+Asked for by OmicronVega. **Publish app 0.8.2, not an older one named below.**
+
+- PC: a video sent with SendUserFile has a small picture with ▶ and plays in the large view (pause, slider, sound). `claude-media/src/film.rs`, Media Foundation as for the attached videos; no new packages.
+- Phone: the same preview; a tap fetches the file in 2 MB pieces (`more` with `from`) and plays it on a new activity, `VideoScreen.kt` (Android's `VideoView`).
+- Needs the new HUD on the PC: an older one does not list videos.
+
 ## 2026-12-30: Claude can choose "Resource Heavy" (pushed, not released)
 
 Asked for by OmicronVega.

@@ -29,7 +29,7 @@ Asked for by OmicronVega (2026-12-30): TODOs were added without asking, never lo
 - **Side panel:** the new items come straight from the file, without Haiku; the panel has three sections: Fresh TODOs, Expired TODOs (not checked for the stale time) and Old TODOs (from older lists).
 - **Stale:** not checked for 3 days (settings) and not waiting for anybody.
 - **Cleaning:** after each finished task `next` gives the next bullet of an older list (`TODOs.md` and names
-  like it, at the top, in `docs`, in `docs/TODOs`), and once those are empty the stalest item, 1 at first (settings, 0: only when asked). Done ones are removed; for one still open the user chooses.
+  like it, at the top, in `docs`, in `docs/TODOs`), and once those are empty the stalest item, 1 at first (settings, 0: only when asked). Done ones are removed; for one still open Claude first researches whether it still matters, then the user chooses, with that finding and a recommendation.
 - **Nothing to look up, not kept:** `add` and `checked` refuse an item without a reference that is there (a file of the project, or `user: …`). The "Tidy" button, `next` and the rule tell Claude to remove such an item, or one it does not understand, and to say so.
 - Only told: whether Claude understands an item; the app does not see whether Claude runs `next` or asks before `add`. The side panel's list is made as before, from the files.
 

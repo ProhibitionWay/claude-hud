@@ -483,8 +483,8 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
             if let Some(entry) = old_lists(project).iter().flat_map(|f| entries(f)).next() {
                 return Ok(format!(
                     "From an old list, {}:{}. Check whether it is still open. Finished: old-done {key}. You find nothing it refers to, or don't \
-                     understand it: old-done {key}, and tell the user. Still open: ask the user to keep \
-                     or drop it; keep: add it, then old-done {key}; drop: old-done {key}.\n\n{}",
+                     understand it: old-done {key}, and tell the user. \
+                     Still open: first find out whether it still matters (read the code, logs and history it touches, and count what you can), then ask the user to keep or drop it, saying what you found and which you recommend; keep: add it, then old-done {key}; drop: old-done {key}.\n\n{}",
                     entry.file.display(),
                     entry.from + 1,
                     entry.text,
@@ -495,7 +495,8 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
             let Some(item) = old else { return Ok("Nothing to clean.".into()) };
             Ok(format!(
                 "Stale. Check it against what it refers to. Finished, or what it refers to is gone, or you don't \
-                 understand it: done {0}, and tell the user. Still open: ask the user to keep or drop it; \
+                 understand it: done {0}, and tell the user. \
+                 Still open: first find out whether it still matters (read the code, logs and history it touches, and count what you can), then ask the user to keep or drop it, saying what you found and which you recommend; \
                  keep: checked {0} with what you found; drop: done {0}.\n\n{1}",
                 item.code,
                 shown(item)

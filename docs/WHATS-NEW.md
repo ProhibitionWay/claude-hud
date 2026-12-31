@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 18 · Old TODOs come with a recommendation
+Before asking you to keep or drop an old TODO, Claude now checks whether it still matters and says which it recommends.
+
 ## 17 · Old TODOs really get cleaned up
 If Claude finishes a task without checking an old TODO, the app now sends it back to do that.
 

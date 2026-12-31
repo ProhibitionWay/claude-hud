@@ -83,6 +83,8 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     if (_asks) return;
     switch (state) {
       case AppLifecycleState.inactive:
+        // Left open while the app is switched, the screen can stay pushed up without a keyboard on the way back.
+        FocusManager.instance.primaryFocus?.unfocus();
         _behind.leave();
       case AppLifecycleState.paused:
         _left = DateTime.now();

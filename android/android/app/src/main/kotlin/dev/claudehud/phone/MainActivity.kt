@@ -65,6 +65,12 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Back from another app the room kept for the keyboard can be an old figure: Android tells it again.
+        if (hasFocus) window.decorView.requestApplyInsets()
+    }
+
     private fun tabOf(intent: Intent?): Int? = intent?.getIntExtra(Notices.TAB, -1)?.takeIf { it >= 0 }
 
     override fun onNewIntent(intent: Intent) {

@@ -1,5 +1,9 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-30: keyboard and app switching (app 0.8.0, pushed, not released)
+
+Asked for by OmicronVega. **Publish app 0.8.0, not an older one named below.** Switching apps with the keyboard open left the screen pushed up with no keyboard. The app now lets go of the text field as it is left, and asks Android for the insets again when it gets the focus back.
+
 ## 2026-12-30: a large update is checked in steps (pushed, not released)
 
 Asked for by OmicronVega after a PC on v0.81.1 was refused v0.91.1 ("more than Claude can check well"). **It is stuck until a release has this.**

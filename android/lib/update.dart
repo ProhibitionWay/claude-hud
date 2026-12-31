@@ -12,6 +12,7 @@ import 'store.dart';
 
 /// Where the app is published (`tools/phone-publish.ps1`).
 const _releases = 'https://api.github.com/repos/ProhibitionWay/claude-hud-phone/releases/latest';
+const _pages = 'https://github.com/ProhibitionWay/claude-hud-phone/releases/tag/v';
 const _files = 'https://github.com/ProhibitionWay/claude-hud-phone/releases/download/';
 
 /// A published app is some 36 MB. More than this is not one.
@@ -23,6 +24,9 @@ class Release {
   const Release(this.version, this.url, this.size, this.sha256);
   final String version, url, sha256;
   final int size;
+
+  /// Says what is new.
+  Uri get page => Uri.parse('$_pages$version');
 
   /// From what GitHub says of its newest release. Null: it has no app that may be installed.
   static Release? read(Object? from) {
@@ -143,8 +147,9 @@ class Updates {
   final Outside outside;
   final String version;
 
-  /// GitHub is not asked more often.
-  static const _again = Duration(hours: 1);
+  /// How often GitHub is asked while the app is in front, in minutes, as on the PC. 0: only when the app starts.
+  static const often = [2, 5, 10, 30, 60, 0];
+  final every = ValueNotifier(10);
 
   /// Whether it looks by itself.
   final on = ValueNotifier(true);
@@ -158,10 +163,60 @@ class Updates {
   DateTime? _looked;
   bool _read = false;
 
+  /// The owner does not want to see this one, nor those before it.
+  String? _hidden;
+  Timer? _clock;
+
   Future<void> _load() async {
     if (_read) return;
     _read = true;
     on.value = await store.read('updates') != 'off';
+    final kept = int.tryParse(await store.read('updates_every') ?? '');
+    if (often.contains(kept)) every.value = kept!;
+    _hidden = await store.read('updates_hidden');
+  }
+
+  /// The app is in front: looks now, and again from time to time.
+  void watch() {
+    unawaited(look());
+    _clock ??= Timer.periodic(const Duration(minutes: 1), (_) => unawaited(look()));
+  }
+
+  void rest() {
+    _clock?.cancel();
+    _clock = null;
+  }
+
+  void lookEvery(int minutes) {
+    every.value = minutes;
+    store.write('updates_every', '$minutes');
+  }
+
+  void hide() {
+    _hide(found.value?.version);
+    found.value = null;
+    says.value = null;
+  }
+
+  void _hide(String? version) {
+    _hidden = version;
+    store.write('updates_hidden', version);
+  }
+
+  /// The button at the top: what is found is installed too. Else what came of it, for the owner.
+  Future<String?> lookAndGet() async {
+    await look(asked: true);
+    if (found.value == null) return says.value ?? 'A build for tries has no updates';
+    await install();
+    return null;
+  }
+
+  bool _due() {
+    final looked = _looked;
+    if (looked == null) return true;
+    // The clock that asks is not in step with this one.
+    final since = DateTime.now().difference(looked) + const Duration(seconds: 20);
+    return every.value > 0 && since >= Duration(minutes: every.value);
   }
 
   void lookWith(bool yes) {
@@ -180,13 +235,18 @@ class Updates {
     await _load();
     if (Release.numbers(version) == null || busy.value) return;
     if (!asked) {
-      if (!on.value || (_looked != null && DateTime.now().difference(_looked!) < _again)) return;
+      if (!on.value || !_due()) return;
     }
     _looked = DateTime.now();
-    if (asked) says.value = 'Looking…';
+    if (asked) {
+      says.value = 'Looking…';
+      _hide(null);
+    }
     try {
       final newest = Release.read(await outside.newest());
-      found.value = newest != null && Release.newer(newest.version, version) ? newest : null;
+      final isNew = newest != null && Release.newer(newest.version, version);
+      final hidden = isNew && _hidden != null && !Release.newer(newest.version, _hidden!);
+      found.value = isNew && !hidden ? newest : null;
       if (asked) {
         says.value = newest == null ? 'GitHub has no app to install' : (found.value == null ? 'This is the newest' : null);
       }

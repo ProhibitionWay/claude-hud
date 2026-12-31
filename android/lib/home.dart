@@ -6,6 +6,7 @@ import 'dart:math';
 
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'around.dart';
 import 'field.dart';
@@ -161,6 +162,15 @@ class Newer extends StatelessWidget {
   const Newer(this.updates, {super.key});
   final Updates updates;
 
+  Future<void> _more(BuildContext context, Release newer) async {
+    final what = await choose<String>(context, 'Version ${newer.version}', const [
+      ('new', 'What is new (GitHub)', 'Opens its page in the browser'),
+      ('hide', 'Hide until the next one', ''),
+    ], null);
+    if (what == 'new') await launchUrl(newer.page, mode: LaunchMode.externalApplication);
+    if (what == 'hide') updates.hide();
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([updates.found, updates.says, updates.busy]),
@@ -176,7 +186,13 @@ class Newer extends StatelessWidget {
                 style: s.body.copyWith(fontSize: 14), maxLines: 6, overflow: TextOverflow.ellipsis),
           ),
           const SizedBox(width: 8),
-          Press('Update', updates.busy.value ? null : updates.install, small: true),
+          if (updates.busy.value)
+            const Busy()
+          else ...[
+            Press('Get it now!', updates.install, small: true, about: 'Claude on the PC reads what changed, then Android asks you'),
+            const SizedBox(width: 6),
+            Press('', () => _more(context, newer), icon: Icons.more_vert, small: true, about: 'What is new, or hide it'),
+          ],
         ]),
       );
     },

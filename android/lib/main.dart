@@ -52,7 +52,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _behind;
-    unawaited(pc.updates.look());
+    pc.updates.watch();
     if (_locked) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _unlock());
     } else {
@@ -63,6 +63,7 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   @override
   void dispose() {
     _ends?.cancel();
+    pc.updates.rest();
     _behind.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -88,13 +89,14 @@ class _AppState extends State<App> with WidgetsBindingObserver {
         _behind.leave();
       case AppLifecycleState.paused:
         _left = DateTime.now();
+        pc.updates.rest();
         _ends?.cancel();
         _ends = Timer(_away, () => _behind.stays ? pc.rest() : pc.hangUp());
       case AppLifecycleState.resumed:
         _ends?.cancel();
         _behind.back();
         pc.wake();
-        unawaited(pc.updates.look());
+        pc.updates.watch();
         final left = _left;
         _left = null;
         if (left == null) return;

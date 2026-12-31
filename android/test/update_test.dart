@@ -73,7 +73,7 @@ void main() {
     expect(Release.newer('9.0.0', 'test'), isFalse);
   });
 
-  test('it looks once an hour by itself, not while switched off, and never in a build for tries', () async {
+  test('it looks from time to time by itself, not while switched off, and never in a build for tries', () async {
     final store = MemoryStore(), out = Faked(release('v0.8.0'));
     final u = Updates(store, outside: out, version: '0.7.0');
     await u.look();
@@ -91,6 +91,40 @@ void main() {
     final tries = Updates(MemoryStore(), outside: out, version: 'test');
     await tries.look(asked: true);
     expect(out.asked, 2);
+  });
+
+  test('one that was hidden stays away until the next one, or until the owner looks', () async {
+    final store = MemoryStore(), out = Faked(release('v0.8.0'));
+    Updates fresh() => Updates(store, outside: out, version: '0.7.0');
+    final u = fresh();
+    await u.look();
+    u.hide();
+    expect(u.found.value, isNull);
+    final again = fresh();
+    await again.look();
+    expect(again.found.value, isNull);
+    out.answer = release('v0.9.0');
+    final next = fresh();
+    await next.look();
+    expect(next.found.value?.page.toString(), 'https://github.com/ProhibitionWay/claude-hud-phone/releases/tag/v0.9.0');
+    next.hide();
+    await next.look(asked: true);
+    expect(next.found.value?.version, '0.9.0');
+  });
+
+  test('how often it looks is kept, and the button at the top installs what it finds', () async {
+    final store = MemoryStore(), out = Faked(release('v0.7.0'));
+    Updates fresh() => Updates(store, outside: out, version: '0.7.0', check: (_, _) async => const Checked(sum, 'ok'));
+    final u = fresh();
+    expect(await u.lookAndGet(), 'This is the newest');
+    u.lookEvery(0);
+    final again = fresh();
+    await again.look();
+    await again.look();
+    expect((again.every.value, out.asked), (0, 2));
+    out.answer = release('v0.8.0');
+    expect(await again.lookAndGet(), isNull);
+    expect(out.installed, [('update.apk', sum)]);
   });
 
   test('what goes wrong is said, and by itself it says nothing', () async {
@@ -116,18 +150,18 @@ void main() {
       return Checked(says, 'A button is new.');
     });
     await t.pumpWidget(Dress(skin: Skin(Look.jarvis), child: MaterialApp(home: Scaffold(body: Newer(u)))));
-    expect(find.text('Update'), findsNothing);
+    expect(find.text('Get it now!'), findsNothing);
     await u.look();
     await t.pump();
     expect(find.text('Version 0.8.0 of this app is out'), findsOneWidget);
-    await t.tap(find.text('Update'));
+    await t.tap(find.text('Get it now!'));
     await t.pumpAndSettle();
     expect(out.installed, [('update.apk', sum)]);
     expect(asked, [('0.7.0', '0.8.0')]);
     expect(find.text('Not installed'), findsOneWidget);
 
     out.breaks = true;
-    await t.tap(find.text('Update'));
+    await t.tap(find.text('Get it now!'));
     await t.pumpAndSettle();
     expect(find.text('The download did not work. Try again'), findsOneWidget);
     expect(out.installed.length, 1);
@@ -135,15 +169,15 @@ void main() {
     // Claude has read another file, says no, or nobody can ask: nothing is downloaded or installed.
     out.breaks = false;
     says = sum.replaceFirst('0', 'f');
-    await t.tap(find.text('Update'));
+    await t.tap(find.text('Get it now!'));
     await t.pumpAndSettle();
     expect(find.textContaining('saw another file'), findsOneWidget);
     u.check = (_, _) async => throw 'Claude stopped it: it sends your files away.';
-    await t.tap(find.text('Update'));
+    await t.tap(find.text('Get it now!'));
     await t.pumpAndSettle();
     expect(find.text('Not installed. Claude stopped it: it sends your files away.'), findsOneWidget);
     u.check = null;
-    await t.tap(find.text('Update'));
+    await t.tap(find.text('Get it now!'));
     await t.pumpAndSettle();
     expect(find.text('Not installed. No PC can check it'), findsOneWidget);
     expect(out.installed.length, 1);

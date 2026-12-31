@@ -54,8 +54,8 @@ Switch on admin rights, change permission rules or MCP servers. Commands behind 
 path, terminal screens, forms of MCP servers. The PC refuses it, whatever the app says; it writes a list of what each phone has done (`phones.log`).
 
 ## Updates
-`update.dart`, `Updates.kt`. When the app is opened it asks GitHub for the newest release of `claude-hud-phone`, at most once an hour, and shows a bar if it is newer than
-`VERSION` of the build. On the tap the PC checks it first (below). Only then it downloads that APK, checks size and SHA-256 as GitHub lists them, and hands it to Android, which asks the owner and refuses another
+`update.dart`, `Updates.kt`. As on the PC: while the app is in front it asks GitHub for the newest release of `claude-hud-phone`, every 10 minutes at first (Settings, VERSION: 2 minutes to only at the start), and shows a bar if it is newer than
+`VERSION` of the build, with "Get it now!", "What is new (GitHub)" and "Hide until the next one". The two arrows at the top of the side panel look at once and get what they find. On the tap the PC checks it first (below). Only then it downloads that APK, checks size and SHA-256 as GitHub lists them, and hands it to Android, which asks the owner and refuses another
 signing key. The first time the owner also has to allow the app to install apps. Switched off under Settings, VERSION. A build without a version never looks.
 
 **The check (owner OmicronVega, 2026-12-30: the same as before a new Claude HUD).** No new version is installed before a locked Claude (Sonnet, no tools) on the

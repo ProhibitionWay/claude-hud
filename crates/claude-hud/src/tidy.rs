@@ -17,6 +17,9 @@ pub const FILE: &str = "TODO-ITEMS.md";
 const HEAD: &str = "<!-- Kept by Claude HUD: change it with its --todo command. Last numbers:";
 const BY_HAND: &str = "## Written by hand";
 
+/// The line of an item whose work is parked on a branch.
+pub const PARKED: &str = "Parked on branch";
+
 #[derive(Debug, Default, Clone, PartialEq)]
 struct Item {
     /// `SND-4`.
@@ -26,6 +29,8 @@ struct Item {
     added: String,
     checked: String,
     waiting: String,
+    /// Where the work on it is parked (AC-AutoPilot).
+    branch: String,
     done_when: String,
     why: String,
     refs: Vec<String>,
@@ -99,6 +104,7 @@ impl List {
                     Some(("Added", v)) => (item.added, field) = (v.trim().into(), ""),
                     Some(("Last checked", v)) => (item.checked, field) = (v.trim().into(), ""),
                     Some(("Waiting on", v)) => (item.waiting, field) = (v.trim().into(), ""),
+                    Some((PARKED, v)) => (item.branch, field) = (v.split('`').nth(1).unwrap_or_default().into(), ""),
                     Some(("Done when", v)) => (item.done_when, field) = (v.trim().into(), "done"),
                     Some(("Why not done", v)) => (item.why, field) = (v.trim().into(), "why"),
                     Some(("References", _)) => field = "refs",
@@ -148,6 +154,14 @@ impl List {
                 );
                 if !i.waiting.is_empty() {
                     text += &format!("- Waiting on: {}\n", i.waiting);
+                }
+                // The item itself says how the work is taken up again: whoever reads it needs nothing else.
+                if !i.branch.is_empty() {
+                    text += &format!(
+                        "- {PARKED}: `{}`. Once the user has answered: switch to it, finish the work (not only the answer), \
+                         merge it into the main line, push as the project's rules say, then `done {}`.\n",
+                        i.branch, i.code
+                    );
                 }
                 text += &format!(
                     "- Done when: {}\n- Why not done: {}\n- References:\n",
@@ -244,6 +258,7 @@ fn take(item: &mut Item, v: &Value) {
     set(&mut item.kind, "type", true);
     set(&mut item.title, "title", true);
     set(&mut item.waiting, "waiting", true);
+    set(&mut item.branch, "branch", true);
     set(&mut item.done_when, "done_when", false);
     set(&mut item.why, "why", false);
     if let Some(refs) = v["refs"].as_array() {
@@ -612,6 +627,12 @@ mod tests {
         assert_eq!((there[0].area.as_str(), there[0].title.as_str()), ("Sound", "SOU-1 No sound"));
         assert!(file.lines().nth(there[0].line - 1).unwrap().starts_with("### SOU-1"));
         assert!(file.contains("- Sound (SOU): 2 open, 1 waiting, 0 stale"), "{file}");
+        assert_eq!(List::read(&file).written("2027-01-01", 14), file);
+        // Parked work: the item says how to get back to it, and keeps that.
+        run(at, "2027-01-01", "checked SOU-1", r#"{"branch":"no-sound"}"#);
+        let parked = run(at, "2027-01-01", "show SOU-1", "");
+        assert!(parked.contains("- Parked on branch: `no-sound`. Once") && parked.contains("`done SOU-1`"), "{parked}");
+        let file = std::fs::read_to_string(at.join("docs").join(FILE)).unwrap();
         assert_eq!(List::read(&file).written("2027-01-01", 14), file);
 
         let old = at.join("docs").join("TODOs.md");

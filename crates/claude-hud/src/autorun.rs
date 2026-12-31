@@ -175,10 +175,12 @@ branch), and commit on it. Once the task is finished and its checks pass, merge 
 project's rules say. No version control: say so once and go on without branches.
 - Questions: ask none with AskUserQuestion and write no ASK LATER lines. Add each as a TODO, which needs no yes first: \
 `{todo} add` with area \"AC-AutoPilot Questions\" (\"new_area\": true), type \"ask\", waiting \"the user\", and refs. No answer \
-is not a yes: never assume one.
+is not a yes: never assume one. Except after the user clicked \"Do\" at a TODO (their message starts \"Resolve the TODO\"): they \
+are there, so ask them with AskUserQuestion.
 - A question the task can go on without: go on, and leave the part that depends on it undone.
 - One it can't go on without: commit the work in progress on its branch, with the TODO's code in the commit message, and push that \
-branch, a new one that nobody else works on. Go back to where the task started and take the next one. Build nothing on a parked branch.
+branch, a new one that nobody else works on. Give the TODO \"branch\": \"<its name>\" (`{todo} checked CODE` adds it), so that \
+it says itself how to get back. Go back to where the task started and take the next one. Build nothing on a parked branch.
 - A refused permission, a plan to approve, a test only the user can do: the same. Never try another way round a refusal.
 - When the user has answered one, then at your next pause between tasks bring its branch back, finish it, merge it and run \
 `{todo} done CODE`.
@@ -450,6 +452,8 @@ pub struct Auto {
     pub pilot_todo: String,
     /// Another chat of this project is the AutoPilot.
     pub pilot_taken: bool,
+    /// The owner clicked "Do": until that turn ends, AC-AutoPilot lets Claude ask them.
+    pub asks: bool,
     told_pilot: bool,
     told_second: bool,
     /// Questions that could wait, until Claude is told to ask them.
@@ -548,6 +552,7 @@ impl Default for Auto {
             pilot_todo: String::new(),
             pilot_taken: false,
             told_pilot: false,
+            asks: false,
             told_second: false,
             later: Vec::new(),
             when_idle: false,
@@ -1272,7 +1277,7 @@ impl Auto {
                 None
             }
             Moment::Asking(id, questions) => {
-                if self.is_pilot() && !self.held && !plan_used_up {
+                if self.is_pilot() && !self.asks && !self.held && !plan_used_up {
                     let note = "Claude had a question. AC-AutoPilot has it kept as a TODO.";
                     return Some(Step::Refuse(id.clone(), format!("{TAG} {PILOT_ASKED}"), note));
                 }
@@ -1295,7 +1300,7 @@ impl Auto {
                     return None;
                 }
                 if self.refused {
-                    if self.is_pilot() {
+                    if self.is_pilot() && !self.asks {
                         return Some(Step::Refuse(id.clone(), format!("{TAG} {PILOT_ASKED}"), "Claude asked again."));
                     }
                     return self.park(id, questions);
@@ -1305,6 +1310,7 @@ impl Auto {
                 Some(Step::Refuse(id.clone(), format!("{TAG} {NO_STOP}"), note))
             }
             Moment::Broken | Moment::Failed => {
+                self.asks = false;
                 (self.look_at, self.looking, self.rests) = (None, false, false);
                 (self.warned, self.compacting, self.compacted, self.held) = (false, false, false, true);
                 // The owner knows of a turn they stopped.
@@ -1338,6 +1344,7 @@ impl Auto {
                 let looked = std::mem::take(&mut self.looking);
                 let plan_used_up = plan_used_up || self.full.is_some();
                 let step = self.ended(text, tasks, plan_used_up, looked);
+                self.asks = false;
                 self.plan_look(text, tasks, looked, step.is_none() && !plan_used_up);
                 step
             }

@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 27 · "Do" finishes parked AC-AutoPilot work
+A TODO for work that AC-AutoPilot set aside now names its branch. Click "Do": Claude asks you the question, even with AC-AutoPilot on, then goes back to the branch and finishes the work.
+
 ## 26 · The phone app has caught up
 With phone app 0.9.0: a tab for each chat of a project, Fresh, Expired and Old TODOs, this "What's new" panel, the two warnings, and AC-AutoPilot, which asks "Are you sure?" first.
 

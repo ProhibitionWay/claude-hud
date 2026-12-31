@@ -5469,6 +5469,7 @@ pub fn compose(chat: &mut Chat, text: String, pictures: Vec<Picture>, waits: boo
     let command = command_of(&text);
     let mut shells = if command.is_some() { Vec::new() } else { chat.take_shells() };
     chat.spoken();
+    chat.auto.asks |= text.starts_with(todos::RESOLVE);
     if command.is_none() {
         shells.extend(chat.auto.news());
     }

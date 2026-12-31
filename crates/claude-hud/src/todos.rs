@@ -1070,10 +1070,19 @@ fn found_at(file: &Path, cwd: &Path) -> String {
     }
 }
 
+/// How "Do" starts: AC-AutoPilot lets Claude ask after it, as the owner is there.
+pub const RESOLVE: &str = "Resolve the TODO";
+/// Added to "Do" for work that waits on a branch.
+const BACK: &str = " Work on it is parked on a branch: once I have answered, switch to that branch and finish it as its \
+    \"Parked on branch\" line says.";
+
 /// What Claude is told when the owner clicks "Do" or "Tidy". `head`: what the item stands under.
 pub fn message(task: Task, item: &Item, head: &str, cwd: &Path) -> String {
-    let start = if task == Task::Resolve { "Resolve the TODO" } else { "Bring this TODO up to date" };
-    let end = task.told("Then ask me what you need to know");
+    let start = if task == Task::Resolve { RESOLVE } else { "Bring this TODO up to date" };
+    let mut end = task.told("Then ask me what you need to know");
+    if task == Task::Resolve && item.whole.contains(crate::tidy::PARKED) {
+        end += BACK;
+    }
     let begins: String = item.whole.chars().take(80).collect();
     format!(
         "{start}: {}\n{}, about line {}, under \"{head}\", begins: {}\n\nRead the whole item there. If it is gone or another Claude \
@@ -1088,7 +1097,10 @@ pub fn message(task: Task, item: &Item, head: &str, cwd: &Path) -> String {
 /// The same for all items of a group, in one message: what belongs together is looked up once.
 pub fn message_group(task: Task, group: &Group, cwd: &Path) -> String {
     let start = if task == Task::Resolve { "Resolve the TODO group" } else { "Bring this group of TODOs up to date" };
-    let end = task.told("Then ask me about them together");
+    let mut end = task.told("Then ask me about them together");
+    if task == Task::Resolve && group.items.iter().any(|i| i.whole.contains(crate::tidy::PARKED)) {
+        end += BACK;
+    }
     let mut list = String::new();
     let mut file = None;
     for item in &group.items {

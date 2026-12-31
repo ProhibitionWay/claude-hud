@@ -4840,6 +4840,13 @@ fn autopilot_keeps_questions_as_todos_and_one_chat_per_project_pilots() {
     // Kept over a restart of the window.
     let back = Auto::read(&chat.auto.written());
     assert!(back.is_pilot() && back.pilot_todo == "hud --todo");
+    // After "Do" the owner is there: the question is shown, until that turn ends.
+    chat.auto.asks = true;
+    let waiting = chat.asks.len();
+    assert_eq!(happens(&mut chat, &asks("AskUserQuestion")), None);
+    assert_eq!(chat.asks.len(), waiting + 1);
+    reply(&mut chat, 1000, false, "Done.\nAUTO-RUN DONE");
+    assert!(!chat.auto.asks);
     let mut second = auto(Mode::Pilot);
     second.auto.pilot_taken = true;
     let news = second.auto.news().unwrap();

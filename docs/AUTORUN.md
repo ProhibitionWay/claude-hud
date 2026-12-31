@@ -31,6 +31,8 @@ answers go into the one that still waits. So a chat that keeps working by itself
 - Each task has its own branch (hg: a bookmark), started from the main line; finished and checked, Claude merges it itself.
 - No question is shown: it becomes a TODO under "AC-AutoPilot Questions", added without asking. A task that can't go on is
   committed and pushed on its branch with the TODO's code, and Claude goes back to where it started. Answered in the chat, it resumes.
+- Its TODO names the branch (`"branch"`), and the list writes under it how to finish there. "Do" at a TODO lets Claude
+  ask with AC-AutoPilot on, until that turn ends (`Auto::asks`).
 - A permission or a plan is refused and kept the same way, only while the owner is away. While there, it is shown.
 - One per folder: the other chats of the project work as AC-AutoRun (`App::one_pilot`). It switches no branch over changes not its own.
 - The old-TODO reminder at the end of a turn is off. Chosen at the PC only, not from the phone.

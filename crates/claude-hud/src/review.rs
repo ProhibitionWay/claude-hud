@@ -25,9 +25,14 @@ const NO_WINDOW: u32 = 0x0800_0000;
 const BELOW_NORMAL: u32 = 0x4000;
 /// So much Claude reads in one go, in bytes. A version that changes more is read in parts, and each needs a yes.
 const PART: usize = 300_000;
-/// More than that nobody checks well.
+/// More than that nobody checks well in one go: a longer way is read in steps, through the versions between.
 const MOST: usize = 1_500_000;
 const PATIENCE: Duration = Duration::from_secs(900);
+const TOO_BIG: &str = "It changes more than Claude can check well.";
+/// Path, then kind and id of each file.
+type Tree = BTreeMap<String, (String, String)>;
+/// Path, then content.
+type Blobs = BTreeMap<String, Vec<u8>>;
 const CRATES: &str = "registry+https://github.com/rust-lang/crates.io-index";
 /// Begins what is said if Claude found something.
 pub const STOPPED: &str = "Claude stopped it: ";
@@ -187,7 +192,7 @@ impl Review {
             };
             keep(&self.room, v).err().unwrap_or_else(|| format!("{STOPPED}{said}"))
         };
-        let (old, tree) = (self.tree(&base)?, self.tree(&id)?);
+        let tree = self.tree(&id)?;
         fits(&tree).map_err(|why| stop(&why, true))?;
         let blobs = self.blobs(&tree)?;
         let text = |path: &str| {
@@ -212,30 +217,38 @@ impl Review {
             })?;
             return Err(format!("Not installed by itself: {said}"));
         }
-        let parts = self.changes(&base, &id, &old, &tree, &blobs).map_err(|why| match why {
+        let steps = self.steps((ours, &base), (new, &id), &tree, &blobs).map_err(|why| match why {
             Bad::Found(why) => stop(&why, true),
+            Bad::Big => stop(TOO_BIG, true),
             Bad::Failed(why) => why,
         })?;
 
         self.step.store(READING, Ordering::Relaxed);
         let mut said = "Only things that are not part of the code have changed.".to_owned();
-        let count = parts.len();
-        for (i, part) in parts.iter().enumerate() {
-            let head =
-                format!("These are the changes from v{} to v{}, part {} of {count}.", dotted(ours), dotted(new), i + 1);
-            let answer = secure::ask_model(
-                Some(MODEL),
-                &self.claude,
-                &self.locked,
-                RULES,
-                &secure::marked(&head, part),
-                &AtomicBool::new(false),
-                PATIENCE,
-            )
-            .map_err(|e| format!("The check did not work, so nothing was installed. {e}"))?;
-            secure::verdict(&answer).map_err(|why| stop(&why, true))?;
-            let why = answer.trim().split_once('\n').map_or("", |a| a.1).trim().to_owned();
-            said = if i == 0 { why } else { said + " " + &why };
+        let mut first = true;
+        for (from, to, parts) in &steps {
+            let count = parts.len();
+            for (i, part) in parts.iter().enumerate() {
+                let head = format!(
+                    "These are the changes from v{} to v{}, part {} of {count}.",
+                    dotted(*from),
+                    dotted(*to),
+                    i + 1
+                );
+                let answer = secure::ask_model(
+                    Some(MODEL),
+                    &self.claude,
+                    &self.locked,
+                    RULES,
+                    &secure::marked(&head, part),
+                    &AtomicBool::new(false),
+                    PATIENCE,
+                )
+                .map_err(|e| format!("The check did not work, so nothing was installed. {e}"))?;
+                secure::verdict(&answer).map_err(|why| stop(&why, true))?;
+                let why = answer.trim().split_once('\n').map_or("", |a| a.1).trim().to_owned();
+                said = if std::mem::take(&mut first) { why } else { said + " " + &why };
+            }
         }
 
         self.step.store(BUILDING, Ordering::Relaxed);
@@ -277,6 +290,57 @@ impl Review {
             rest = rest.get(end + 2 + size..).ok_or_else(bad)?;
         }
         Ok(all)
+    }
+
+    /// The released versions between these two, the oldest first.
+    fn between(&self, from: Version, to: Version) -> Result<Vec<Version>, String> {
+        let list = self.git(&["ls-remote", "--tags", &self.url])?;
+        let all = String::from_utf8_lossy(&list);
+        let names = all.lines().filter_map(|l| l.split_once("refs/tags/v").map(|t| t.1));
+        let all: BTreeSet<Version> =
+            names.filter_map(|n| parse_version(n).filter(|v| dotted(*v) == n && *v > from && *v < to)).collect();
+        Ok(all.into_iter().collect())
+    }
+
+    /// What Claude has to read, step by step: all at once if it can be, else each time as far as still fits. `tree` and
+    /// `blobs` are those of the new version. Every change on the way is in one of the steps.
+    fn steps(
+        &self,
+        (ours, base): (Version, &str),
+        (new, id): (Version, &str),
+        tree: &Tree,
+        blobs: &Blobs,
+    ) -> Result<Vec<(Version, Version, Vec<String>)>, Bad> {
+        let (mut from, mut at, mut old) = (ours, base.to_owned(), self.tree(base).map_err(Bad::Failed)?);
+        let (mut all, mut between) = (Vec::new(), None);
+        loop {
+            match self.changes(&at, id, &old, tree, blobs) {
+                Err(Bad::Big) => {}
+                parts => {
+                    all.push((from, new, parts?));
+                    return Ok(all);
+                }
+            }
+            let between = match &between {
+                Some(b) => b,
+                None => between.insert(self.between(ours, new).map_err(Bad::Failed)?),
+            };
+            let mut far = None;
+            for &v in between.iter().filter(|v| **v > from) {
+                let next = self.fetch(&format!("refs/tags/v{}", dotted(v)), "refs/hud/step").map_err(Bad::Failed)?;
+                let next_tree = self.tree(&next).map_err(Bad::Failed)?;
+                let next_blobs = self.blobs(&next_tree).map_err(Bad::Failed)?;
+                match self.changes(&at, &next, &old, &next_tree, &next_blobs) {
+                    Ok(parts) => far = Some((v, next, next_tree, parts)),
+                    Err(Bad::Big) => break,
+                    Err(e) => return Err(e),
+                }
+            }
+            // One version alone is more than can be read.
+            let Some((v, next, next_tree, parts)) = far else { return Err(Bad::Big) };
+            all.push((from, v, parts));
+            (from, at, old) = (v, next, next_tree);
+        }
     }
 
     /// All that is different, in parts for Claude.
@@ -334,7 +398,7 @@ impl Review {
             texts.push(visible(&String::from_utf8_lossy(&self.git(&args).map_err(Bad::Failed)?)));
         }
         if texts.iter().map(String::len).sum::<usize>() > MOST {
-            return Err(Bad::Found("It changes more than Claude can check well.".into()));
+            return Err(Bad::Big);
         }
         Ok(parts(&list, &texts, PART))
     }
@@ -361,6 +425,8 @@ impl Review {
 enum Bad {
     /// Something that is never installed.
     Found(String),
+    /// More than one go holds.
+    Big,
     /// It could not be found out.
     Failed(String),
 }

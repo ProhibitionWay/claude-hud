@@ -1,5 +1,12 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-30: a large update is checked in steps (pushed, not released)
+
+Asked for by OmicronVega after a PC on v0.81.1 was refused v0.91.1 ("more than Claude can check well"). **It is stuck until a release has this.**
+
+- Over `MOST`, `Review::steps` goes through the released versions between, each time the farthest that still fits, and every part of every step needs its yes. Only a single version that is too large by itself is still refused.
+- Changed in the check itself (`review.rs`): worth your own look. The phone check is as before. Each step is judged on its own, as with updating one by one.
+
 ## 2026-12-30: questions for later are answered ahead (app 0.7.9, pushed, not released)
 
 Asked for by OmicronVega. **Publish app 0.7.9, not an older one named below.**

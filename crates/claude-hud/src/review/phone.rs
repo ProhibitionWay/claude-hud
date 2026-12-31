@@ -115,6 +115,7 @@ impl Review {
         }
         let parts = self.changes(&base, &id, &was, &now, &blobs).map_err(|why| match why {
             Bad::Found(why) => stop(&why),
+            Bad::Big => stop(super::TOO_BIG),
             Bad::Failed(why) => why,
         })?;
         let mut said = "Only things that are not part of the code have changed.".to_owned();

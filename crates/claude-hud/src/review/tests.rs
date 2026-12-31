@@ -1,5 +1,12 @@
 use super::*;
 
+fn said(b: Bad) -> String {
+    match b {
+        Bad::Found(why) | Bad::Failed(why) => why,
+        Bad::Big => TOO_BIG.into(),
+    }
+}
+
 /// A repository with two versions, as GitHub would have it, and a review of it.
 struct Try {
     dir: tempfile::TempDir,
@@ -61,9 +68,17 @@ impl Try {
         let (base, id) = (r.pin([1, 0, 0])?, r.fetch("refs/tags/v1.1.0", "refs/hud/new")?);
         let (old, new) = (r.tree(&base)?, r.tree(&id)?);
         let blobs = r.blobs(&new)?;
-        r.changes(&base, &id, &old, &new, &blobs).map_err(|b| match b {
-            Bad::Found(why) | Bad::Failed(why) => why,
-        })
+        r.changes(&base, &id, &old, &new, &blobs).map_err(said)
+    }
+
+    /// The steps from 1.0.0 to this one, as their two ends.
+    fn steps(&self, to: &str) -> Result<Vec<(Version, Version)>, String> {
+        let r = &self.review;
+        let (new, ref_) = (parse_version(to).unwrap(), format!("refs/tags/v{to}"));
+        let (base, id) = (r.pin([1, 0, 0])?, r.fetch(&ref_, "refs/hud/new")?);
+        let tree = r.tree(&id)?;
+        let steps = r.steps(([1, 0, 0], &base), (new, &id), &tree, &r.blobs(&tree)?).map_err(said)?;
+        Ok(steps.into_iter().map(|s| (s.0, s.1)).collect())
     }
 }
 
@@ -195,6 +210,21 @@ fn only_plain_files_that_people_can_read() {
     t.write("crates/helper.bin", b"MZ\0\0");
     t.release("1.1.0", &[]);
     assert!(t.parts().unwrap_err().contains("finished program"));
+}
+
+#[test]
+fn a_way_too_long_for_one_go_is_read_through_the_versions_between() {
+    let t = Try::new();
+    let much = "let x = 1;\n".repeat(MOST / 2 / 11);
+    t.release("1.1.0", &[("crates/b.rs", &much)]);
+    t.release("1.2.0", &[("crates/c.rs", &much)]);
+    t.release("1.3.0", &[("crates/d.rs", &much)]);
+    assert_eq!(t.steps("1.1.0").unwrap(), [([1, 0, 0], [1, 1, 0])]);
+    let all = t.steps("1.3.0").unwrap();
+    assert_eq!(all, [([1, 0, 0], [1, 1, 0]), ([1, 1, 0], [1, 2, 0]), ([1, 2, 0], [1, 3, 0])]);
+    // One version alone is too much: there is no way through.
+    t.release("1.4.0", &[("crates/e.rs", &much.repeat(3))]);
+    assert_eq!(t.steps("1.4.0").unwrap_err(), TOO_BIG);
 }
 
 #[test]

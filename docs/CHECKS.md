@@ -26,6 +26,8 @@ Asked for by OmicronVega (2026-12-30): TODOs were added without asking, never lo
 - **Cleaning is enforced:** when a reply ends whose task changed or ran something and `next` was not run often enough, Claude is sent
   back once for that message, with the next old TODO. A reply that settled an old TODO (`old-done`, `done`, `checked`) is the
   owner's answer about it and no task: nothing more is due.
+- **The answer comes first:** the keep or drop question about an old TODO is an `ASK LATER:` line at the end of the reply, which the
+  app asks after it.
 - **Category:** the owner picks it; `add` refuses one that is not there unless it says `new_area` (told to set it only for one the owner chose).
 - **Side panel:** the new items come straight from the file, without Haiku; the panel has three sections: Fresh TODOs, Expired TODOs (not checked for the stale time) and Old TODOs (from older lists).
 - **Stale:** not checked for 3 days (settings) and not waiting for anybody.

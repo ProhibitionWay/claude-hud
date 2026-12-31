@@ -402,6 +402,11 @@ fn referred(project: &Path, refs: &[String]) -> Result<(), String> {
         .into())
 }
 
+/// The question about an old TODO never comes before the answer the owner waits for (owner, 2026-12-31).
+const AFTER: &str = "The answer to what the user asked for comes first: write it, and put the question about the old TODO at the end of \
+                     the reply on a line of its own, \"ASK LATER: <the item, what you found, what you recommend> (Options: ...)\". Only where \
+                     questions are not collected that way, ask with AskUserQuestion, after the whole answer is written.";
+
 /// `words`: the command and its code. `input`: the JSON of `add` and `checked`.
 fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> Result<String, String> {
     let docs = project.join("docs");
@@ -484,7 +489,7 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
                 return Ok(format!(
                     "From an old list, {}:{}. Check whether it is still open. Finished: old-done {key}. You find nothing it refers to, or don't \
                      understand it: old-done {key}, and tell the user. \
-                     Still open: first find out whether it still matters (read the code, logs and history it touches, and count what you can), then ask the user to keep or drop it, saying what you found and which you recommend; keep: add it, then old-done {key}; drop: old-done {key}.\n\n{}",
+                     Still open: first find out whether it still matters (read the code, logs and history it touches, and count what you can), then ask the user to keep or drop it, saying what you found and which you recommend; keep: add it, then old-done {key}; drop: old-done {key}. {AFTER}\n\n{}",
                     entry.file.display(),
                     entry.from + 1,
                     entry.text,
@@ -497,7 +502,7 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
                 "Stale. Check it against what it refers to. Finished, or what it refers to is gone, or you don't \
                  understand it: done {0}, and tell the user. \
                  Still open: first find out whether it still matters (read the code, logs and history it touches, and count what you can), then ask the user to keep or drop it, saying what you found and which you recommend; \
-                 keep: checked {0} with what you found; drop: done {0}.\n\n{1}",
+                 keep: checked {0} with what you found; drop: done {0}. {AFTER}\n\n{1}",
                 item.code,
                 shown(item)
             ))
@@ -530,7 +535,9 @@ pub fn rule(store: &Store, project: &Path, clean: u64) -> String {
     let tidy = match clean {
         0 => "Clean old ones only when the user asks, with `next`.".to_owned(),
         n => {
-            format!("Each time you have finished what the user asked for, run `next` {n} time(s) and do what it says.")
+            format!(
+                "Each time you have finished what the user asked for, run `next` {n} time(s) and do what it says. {AFTER}"
+            )
         }
     };
     format!(

@@ -788,7 +788,7 @@ impl Judge {
         self.log("TODO DUE", session, "not cleaned after a task");
         Some(format!(
             "[TODOs] Before you end: {} old TODO(s) are due after each finished task, and {done} were taken. Do this one now, and \
-             ask with AskUserQuestion where it says to ask. Still at work on the task, or waiting for something: finish that \
+             ask where and how it says to ask; do not repeat your answer. Still at work on the task, or waiting for something: finish that \
              first.\n\n{next}\n\n{}",
             many,
             tidy::rule(&self.store, &self.project, many)

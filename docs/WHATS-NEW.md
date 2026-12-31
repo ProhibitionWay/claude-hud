@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 20 · Your answer comes before the TODO question
+Claude now finishes what you asked for first. The keep or drop question about an old TODO comes after that reply.
+
 ## 19 · Answering an old TODO is not a task
 When you answer whether to keep or drop an old TODO, Claude no longer brings you the next one right away.
 

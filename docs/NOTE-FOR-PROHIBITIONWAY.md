@@ -1,5 +1,9 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2026-12-31: card answers go out "When idle" (not pushed yet)
+
+Asked for by OmicronVega. An answer on the "Ask me now" card is a "When idle" message now. **Removed with it:** the hidden store of answers, "N answered, waiting for Claude" and "Change" (edit the message in the list instead), and the silent answer when Claude asked the same question again.
+
 ## 2026-12-31: AC-AutoPilot, and shorter mode names (not pushed yet)
 
 Asked for by OmicronVega. "Auto-Compact-Restart" and "Auto-Compact-AutoRun" are now "AC-Restart" and "AC-AutoRun". New mode "AC-AutoPilot" (`docs/AUTORUN.md`): Claude branches, commits, pushes and merges by itself and keeps questions as TODOs. Off unless picked, and not from the phone.

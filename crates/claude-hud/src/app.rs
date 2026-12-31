@@ -2380,10 +2380,6 @@ impl App {
                 let session = parked.map_or(self.session.as_ref(), |i| self.parked[i].session.as_ref());
                 session.inspect(|s| s.say(&text));
             }
-            Do::Respond(reply) => {
-                let session = parked.map_or(self.session.as_ref(), |i| self.parked[i].session.as_ref());
-                session.inspect(|s| s.send(reply));
-            }
             Do::Reply(why, reply) => {
                 let session = parked.map_or(self.session.as_ref(), |i| self.parked[i].session.as_ref());
                 session.inspect(|s| {
@@ -4487,52 +4483,45 @@ impl App {
         }
     }
 
-    /// Claude gets it when its reply ends, and at once if it is idle.
+    /// Claude gets it as a "When idle" message. More answers go into the one that still waits.
     fn answer_later(&mut self, question: &str, answer: &str) {
-        if !self.chat.auto.answer_later(question, answer) {
+        let answer = answer.split_whitespace().collect::<Vec<_>>().join(" ");
+        if answer.is_empty() || !self.chat.auto.answer_later(question) {
             return;
         }
-        let ready = self.session.is_some() && !self.chat.ended && self.chat.asks.is_empty() && self.switching.is_none();
-        if ready
-            && !self.chat.busy
-            && let Some(text) = self.chat.auto.answers_now()
-        {
-            self.act(self.generation, Do::Send(text));
-            self.chat.busy = true;
-            self.to_end = true;
+        let line = format!("\n- {question}{}{answer}", autorun::GIVEN);
+        let here = Some(self.generation);
+        let waits = self
+            .timed
+            .iter_mut()
+            .find(|m| m.idle && m.here == here && m.problem.is_none() && m.text.starts_with(autorun::ANSWERS));
+        match waits {
+            Some(m) => {
+                m.text.push_str(&line);
+                self.keep_timed();
+            }
+            None => self.when_idle(Timed { text: format!("{}{line}", autorun::ANSWERS), ..Timed::default() }),
         }
     }
 
     /// What Claude wants to ask when there is time.
     fn saved_questions(&mut self, ui: &mut Ui) {
         self.later_card(ui);
-        let (saved, answered) = (self.chat.auto.saved(), self.chat.auto.answered());
-        if saved.is_empty() && answered.is_empty() {
+        let saved = self.chat.auto.saved();
+        if saved.is_empty() {
             return;
         }
         let waits =
             if saved.len() == 1 { "1 question for later" } else { &format!("{} questions for later", saved.len()) };
-        let given = answered.iter().map(|(q, a)| format!("- {q}\n  {a}")).collect::<Vec<_>>().join("\n");
-        let (none, count) = (saved.is_empty(), answered.len());
         let mut open = false;
-        let mut back = false;
         let all = saved.iter().map(|q| format!("- {q}")).collect::<Vec<_>>().join("\n");
         let now = ui.horizontal(|ui| {
-            if !none {
-                ui.label(RichText::new(waits).color(theme::dim())).on_hover_text(&all);
-            }
-            if count > 0 {
-                let text = RichText::new(format!("{count} answered, waiting for Claude")).color(theme::dim());
-                ui.label(text).on_hover_text(&given);
-                back = ui.button("Change").on_hover_text(&given).clicked();
-            }
+            ui.label(RichText::new(waits).color(theme::dim())).on_hover_text(&all);
             let ready =
                 self.session.is_some() && !self.chat.ended && self.chat.asks.is_empty() && self.switching.is_none();
-            if !none {
-                // Opens them here to answer, so Claude is not interrupted.
-                let r = ui.button(RichText::new("Ask me now").color(theme::accent()));
-                open = r.on_hover_text(format!("Answer them now; Claude goes on meanwhile:\n{all}")).clicked();
-            }
+            // Opens them here to answer, so Claude is not interrupted.
+            let r = ui.button(RichText::new("Ask me now").color(theme::accent()));
+            open = r.on_hover_text(format!("Answer them now; Claude gets the answers when idle:\n{all}")).clicked();
             let waits = self.chat.auto.asks_when_idle();
             // Pressed it has the text color of pressed buttons: the accent can't be read on it in every look.
             let text = RichText::new("Ask me when idle");
@@ -4551,10 +4540,6 @@ impl App {
             }
             false
         });
-        if back {
-            self.chat.auto.take_back_answers();
-            self.later_at = Some(0);
-        }
         if open {
             self.later_at = if self.later_at.is_some() { None } else { Some(0) };
         }

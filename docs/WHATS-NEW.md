@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 24 · "Ask me now" answers wait until Claude is idle
+What you answer on the card now goes into the list as a "When idle" message. You can edit or delete it there until it is sent.
+
 ## 23 · AC-AutoPilot, and shorter mode names
 The buttons are now "AC-Restart" and "AC-AutoRun". The new "AC-AutoPilot" keeps working through your TODO list too. It gives each task its own branch, turns questions into TODOs under "AC-AutoPilot Questions", pushes blocked work to its branch and merges finished work by itself. Answer a question in the chat and it picks that work up again.
 

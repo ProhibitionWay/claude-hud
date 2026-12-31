@@ -207,13 +207,12 @@ const ASK: &str = "Questions to the user: always ask them with the AskUserQuesti
 - If it can wait, do not interrupt the work: write it on a line of its own, \"ASK LATER: <the question, with what one has to know \
 to answer it>\", and go on. The app collects these lines and gives them back to you when it is time to ask them all together.
 - Where there are choices, write them behind the question as \"(Options: A | B)\". The user may answer such a line at any time, and \
-you then get the answer when your reply ends, or at once if you ask that question with AskUserQuestion in the same words. Until then \
+you then get the answer as a message of theirs once you are idle. Until then \
 assume nothing.";
-/// Behind it stand the questions the owner answered before they were asked.
-const ANSWERED: &str =
-    "The user has answered these questions of yours ahead of time. Act on the answers, and don't ask them again:";
+/// Starts the message with what the owner answered on a saved question's card. Behind it: a line for each.
+pub const ANSWERS: &str = "Answers to questions you kept for later (don't ask them again):";
 /// Between a question and its answer.
-const GIVEN: &str = " => ";
+pub const GIVEN: &str = " => ";
 const ASK_OFF: &str =
     "The rule to ask with AskUserQuestion and to collect questions with ASK LATER lines no longer counts.";
 const NOT_IN_TEXT: &str = "Your reply asks the user something in its text. Ask it with the AskUserQuestion tool now, with what they have to \
@@ -393,8 +392,6 @@ impl Moment {
 #[derive(Debug, PartialEq)]
 pub enum Step {
     Say(String),
-    /// The question with this id has its answers already, one for each.
-    Answer(String, Vec<String>),
     /// The question with this id does not reach the owner. What Claude is told, and what the chat notes.
     Refuse(String, String, &'static str),
     Compact,
@@ -456,8 +453,6 @@ pub struct Auto {
     told_second: bool,
     /// Questions that could wait, until Claude is told to ask them.
     later: Vec<String>,
-    /// Those the owner has answered, and Claude has not heard it yet.
-    answers: Vec<(String, String)>,
     /// The owner clicked "Ask me when idle": they are asked once nothing goes on.
     when_idle: bool,
     /// Since when nothing goes on, while they wait for that.
@@ -554,7 +549,6 @@ impl Default for Auto {
             told_pilot: false,
             told_second: false,
             later: Vec::new(),
-            answers: Vec::new(),
             when_idle: false,
             idle_since: None,
             present: false,
@@ -610,7 +604,6 @@ impl Auto {
             "told_agents": self.told_agents, "told_requests": self.told_requests,
             "told_ask": self.told_ask,
             "later": self.later,
-            "answers": self.answers,
             "present": self.present,
             "prompted": self.prompted,
             "asked_again": self.asked_again,
@@ -684,7 +677,6 @@ impl Auto {
             told_pilot: on("told_pilot"),
             told_second: on("told_second"),
             later: v["later"].as_array().into_iter().flatten().filter_map(|q| q.as_str().map(str::to_owned)).collect(),
-            answers: serde_json::from_value(v["answers"].clone()).unwrap_or_default(),
             present: on("present"),
             prompted: on("prompted"),
             asked_again: on("asked_again"),
@@ -720,7 +712,7 @@ impl Auto {
 
     /// What a keeper from before the questions drops from [`Auto::written`]. It hands back untouched what stands beside.
     pub fn beside(&self) -> Value {
-        json!({"told_ask": self.told_ask, "later": self.later, "answers": self.answers, "rests": self.rests,
+        json!({"told_ask": self.told_ask, "later": self.later, "rests": self.rests,
             "when_idle": self.when_idle})
     }
 
@@ -896,63 +888,23 @@ impl Auto {
         &self.later
     }
 
-    /// What has Claude ask them now, all together. What the owner has answered already goes with it.
+    /// What has Claude ask them now, all together.
     pub fn ask_now(&mut self) -> Option<String> {
-        let answered = self.answers_now();
         if self.later.is_empty() {
-            return answered;
+            return None;
         }
         (self.asking, self.kept_back, self.sent_on) = (1, false, None);
         (self.when_idle, self.idle_since) = (false, None);
         let list: Vec<String> = self.later.drain(..).map(|q| format!("- {q}")).collect();
-        let ask = format!("{TAG} {ASK_NOW}\n{}", list.join("\n"));
-        Some(answered.map_or(ask.clone(), |a| format!("{a}\n\n{ask}")))
+        Some(format!("{TAG} {ASK_NOW}\n{}", list.join("\n")))
     }
 
-    /// Those the owner has answered ahead of time, for Claude to read. It counts as heard.
-    pub fn answers_now(&mut self) -> Option<String> {
-        if self.answers.is_empty() {
-            return None;
-        }
-        let list: Vec<String> = self.answers.drain(..).map(|(q, a)| format!("- {q}{GIVEN}{a}")).collect();
-        Some(format!("{TAG} {ANSWERED}\n{}", list.join("\n")))
-    }
-
-    /// The answered ones that wait for Claude.
-    pub fn answered(&self) -> &[(String, String)] {
-        &self.answers
-    }
-
-    /// The owner answers one that waits, as it is saved.
-    pub fn answer_later(&mut self, question: &str, answer: &str) -> bool {
-        let answer = answer.split_whitespace().collect::<Vec<_>>().join(" ");
-        let Some(at) = self.later.iter().position(|q| q == question).filter(|_| !answer.is_empty()) else {
-            return false;
-        };
-        self.answers.push((self.later.remove(at), answer));
+    /// The owner has answered one that waits: it leaves the list, and the answer goes to Claude as a message.
+    pub fn answer_later(&mut self, question: &str) -> bool {
+        let Some(at) = self.later.iter().position(|q| q == question) else { return false };
+        self.later.remove(at);
         self.when_idle &= !self.later.is_empty();
         true
-    }
-
-    /// The answered ones wait again, to be answered anew.
-    pub fn take_back_answers(&mut self) {
-        self.later.extend(self.answers.drain(..).map(|a| a.0));
-    }
-
-    /// The answers to all of these, if the owner gave each of them ahead of time.
-    fn stored(&mut self, questions: &[String]) -> Option<Vec<String>> {
-        let same = |a: &str, b: &str| head(a).to_lowercase() == head(b).to_lowercase();
-        let at = |q: &String| self.answers.iter().position(|a| same(&a.0, q));
-        let found: Option<Vec<usize>> = questions.iter().map(at).collect();
-        let found = found.filter(|f| !f.is_empty())?;
-        let all = found.iter().map(|&i| self.answers[i].1.clone()).collect();
-        let mut n = 0;
-        self.answers.retain(|_| {
-            n += 1;
-            !found.contains(&(n - 1))
-        });
-        self.later.retain(|q| !questions.iter().any(|asked| same(q, asked)));
-        Some(all)
     }
 
     /// They wait until nothing goes on.
@@ -987,14 +939,14 @@ impl Auto {
 
     /// Claude was told to ask these. A conversation read from its file collects them all again, also those asked long ago.
     pub fn told(&mut self, text: &str) {
-        if let Some((_, list)) = text.split_once(ANSWERED) {
+        if let Some((_, list)) = text.split_once(ANSWERS) {
             let heard = |q: &String| {
                 list.lines().any(|l| {
                     l.strip_prefix("- ").and_then(|l| l.strip_prefix(q.as_str())).is_some_and(|l| l.starts_with(GIVEN))
                 })
             };
             self.later.retain(|q| !heard(q));
-            self.answers.retain(|a| !heard(&a.0));
+            self.when_idle &= !self.later.is_empty();
         }
         if let Some((_, at)) = text.split_once(WEEK_RESETS) {
             let digits: String = at.chars().take_while(char::is_ascii_digit).collect();
@@ -1319,9 +1271,6 @@ impl Auto {
                 None
             }
             Moment::Asking(id, questions) => {
-                if let Some(answers) = self.stored(questions) {
-                    return Some(Step::Answer(id.clone(), answers));
-                }
                 if self.is_pilot() && !self.held && !plan_used_up {
                     let note = "Claude had a question. AC-AutoPilot has it kept as a TODO.";
                     return Some(Step::Refuse(id.clone(), format!("{TAG} {PILOT_ASKED}"), note));
@@ -1433,13 +1382,6 @@ impl Auto {
         }
         if self.held {
             return None;
-        }
-        // Answered while it worked: this is where it would have asked.
-        if !plan_used_up
-            && !self.over()
-            && let Some(text) = self.answers_now()
-        {
-            return Some(Step::Say(text));
         }
         // It waits for its turn, and the owner wants that time used.
         let turn = tasks.iter().find(|t| t.about.starts_with(crate::turns::MEANWHILE));

@@ -145,8 +145,6 @@ pub enum Do {
     Send(String),
     /// What to say first, so that it is there when Claude reads the answer to its question behind it.
     Reply(String, Value),
-    /// The answer to what it asks, without a word of the app.
-    Respond(Value),
 }
 
 #[derive(Default)]
@@ -427,15 +425,6 @@ impl Chat {
     fn take(&mut self, step: Step) -> Option<Do> {
         let text = match step {
             Step::Say(text) => text,
-            Step::Answer(id, given) => {
-                let ask = self.asks.iter().find(|a| a.request_id == id)?;
-                let asked = ask.input["questions"].as_array().into_iter().flatten();
-                let asked = asked.map(|q| q["question"].as_str().unwrap_or_default().to_owned());
-                let reply = request::answer_questions(ask, &asked.zip(given).collect::<Vec<_>>());
-                self.answered(&id);
-                self.note("Claude asked what you had answered already: it got your answer", false);
-                return Some(Do::Respond(reply));
-            }
             Step::Refuse(id, why, note) => {
                 let reply = request::deny(self.asks.iter().find(|a| a.request_id == id)?, autorun::CLOSED);
                 self.answered(&id);
@@ -1011,6 +1000,13 @@ impl Chat {
             }
             t if t.starts_with("<task-notification>") => {
                 self.note(between(t, "summary").unwrap_or("Background task ended").trim(), false);
+            }
+            t if t.starts_with(autorun::ANSWERS) => {
+                self.auto.told(t);
+                if replay {
+                    self.spoken(); // written on the phone
+                }
+                self.items.push(Item::User { text, pictures, uuid });
             }
             t if t.starts_with(autorun::TAG) => {
                 self.auto.told(t);

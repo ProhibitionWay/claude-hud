@@ -18,6 +18,11 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 - A tab is amber ("Needs you") only when nothing goes on without the owner: an open question, a last line AUTO-RUN WAITING or words like
   "say when" with nothing running in the background, or an error that stopped it for good (`Chat::needs_owner`, `needs_in_text`).
 
+## Answers on the card (OmicronVega69420, 2026-12-31)
+
+What is answered on the "Ask me now" card becomes a "When idle" message (`App::answer_later`, it starts with `ANSWERS`); more
+answers go into the one that still waits. So a chat that keeps working by itself gets them when it stops, not in between.
+
 ## AC-AutoPilot (OmicronVega69420, 2026-12-31)
 
 `Mode::Pilot`, AC-AutoRun with rules of its own (`PILOT` in `autorun.rs`). Claude does the version control, not the app.

@@ -207,7 +207,6 @@ impl App {
             "tasks": tasks.collect::<Vec<_>>(),
             "questions": auto.saved(),
             "later": auto.saved().iter().map(|q| later_ask(q)).collect::<Vec<_>>(),
-            "answered": auto.answered(),
             "ask_idle": auto.asks_when_idle(),
             "suggestion": chat.suggestion,
             "parked": parked.collect::<Vec<_>>(),

@@ -4507,7 +4507,7 @@ impl App {
         }
     }
 
-    /// Claude gets it as a "When idle" message. More answers go into the one that still waits.
+    /// Claude gets it as a "When idle" message, the first of those that wait. More answers go into the one that still waits.
     fn answer_later(&mut self, question: &str, answer: &str) {
         let answer = answer.split_whitespace().collect::<Vec<_>>().join(" ");
         if answer.is_empty() || !self.chat.auto.answer_later(question) {
@@ -4519,13 +4519,22 @@ impl App {
             .timed
             .iter_mut()
             .find(|m| m.idle && m.here == here && m.problem.is_none() && m.text.starts_with(autorun::ANSWERS));
-        match waits {
+        let id = match waits {
             Some(m) => {
                 m.text.push_str(&line);
-                self.keep_timed();
+                m.id
             }
-            None => self.when_idle(Timed { text: format!("{}{line}", autorun::ANSWERS), ..Timed::default() }),
+            None => {
+                self.when_idle(Timed { text: format!("{}{line}", autorun::ANSWERS), ..Timed::default() });
+                self.timed_id
+            }
+        };
+        // Claude may be waiting on an answer to go on, so it goes before what else waits.
+        let first = self.timed.iter().position(|m| m.idle);
+        if let (Some(first), Some(at)) = (first, self.timed.iter().position(|m| m.id == id)) {
+            self.timed[first..=at].rotate_right(1);
         }
+        self.keep_timed();
     }
 
     /// What Claude wants to ask when there is time.

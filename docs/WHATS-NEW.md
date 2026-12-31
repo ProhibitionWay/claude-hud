@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 31 · Your answers go first
+What you answer on the "Ask me now" card now stands at the top of the "When idle" messages, so Claude gets it before the others.
+
 ## 30 · More room for TODOs in the phone's side panel
 With phone app 0.9.2, on short screens such as an unfolded phone, the figure and buttons below the lists take less space, so about twice as much of the TODO list shows.
 

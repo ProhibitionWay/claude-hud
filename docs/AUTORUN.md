@@ -20,8 +20,8 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 
 ## Answers on the card (OmicronVega69420, 2026-12-31)
 
-What is answered on the "Ask me now" card becomes a "When idle" message (`App::answer_later`, it starts with `ANSWERS`); more
-answers go into the one that still waits. So a chat that keeps working by itself gets them when it stops, not in between.
+What is answered on the "Ask me now" card becomes a "When idle" message (`App::answer_later`, it starts with `ANSWERS`), the
+first of those that wait (owner, 2026-12-31); more answers go into the one that still waits. So a chat that keeps working by itself gets them when it stops, not in between.
 
 ## AC-AutoPilot (OmicronVega69420, 2026-12-31)
 

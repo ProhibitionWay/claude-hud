@@ -12030,6 +12030,9 @@ fn a_question_for_later_is_answered_on_its_card() {
     w.state_mut().chat.auto.mode = Mode::Run;
     w.state_mut().chat.apply(Event::parse(&later.to_string()));
     w.state_mut().chat.busy = true;
+    // Written before the answers: they go in front of it all the same.
+    let own = crate::timed::Timed { id: 99, idle: true, text: "my own".into(), ..Default::default() };
+    w.state_mut().timed.push(own);
     w.run_steps(12);
     w.get_by_label("Ask me now").click();
     w.run_steps(12);
@@ -12042,10 +12045,10 @@ fn a_question_for_later_is_answered_on_its_card() {
         all.map(|m| (m.idle, m.text.clone())).collect::<Vec<_>>()
     };
     let one = format!("{}\n- Red or blue? (Options: Red | Blue) => Blue", crate::autorun::ANSWERS);
-    assert_eq!(queued(&w), [(true, one.clone())]);
+    assert_eq!(queued(&w), [(true, one.clone()), (true, "my own".into())]);
     // As a phone sends it: into the message that still waits.
     w.state_mut().phone_do("answer", &json!({"id":"later:Which port?", "value":"answers", "answers":["80"]})).unwrap();
-    assert_eq!(queued(&w), [(true, format!("{one}\n- Which port? => 80"))]);
+    assert_eq!(queued(&w), [(true, format!("{one}\n- Which port? => 80")), (true, "my own".into())]);
     assert!(w.state().chat.auto.saved().is_empty());
 }
 

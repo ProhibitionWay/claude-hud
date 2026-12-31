@@ -25,7 +25,7 @@ const CHECKS: [Check; 7] = [
     (
         "sizes",
         "Large note files",
-        "Tells you when a file that Claude always reads, such as CLAUDE.md, gets too large",
+        "Tells you when a file that Claude always reads, such as CLAUDE.md, gets too large, and Claude is told to shorten it",
         true,
     ),
 ];

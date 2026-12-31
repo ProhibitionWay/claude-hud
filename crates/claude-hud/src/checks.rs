@@ -684,6 +684,8 @@ impl Judge {
                 s["told"] = false.into();
                 s["told_close"] = false.into();
                 s["told_turns"] = false.into();
+                s["told_todos"] = false.into();
+                s["told_large"] = false.into();
                 self.keep(session, &s);
                 None
             }
@@ -824,6 +826,12 @@ impl Judge {
             s["told_todos"] = true.into();
             let clean = checks.todos_clean.unwrap_or(tidy::CLEAN);
             news.push(tidy::rule(&self.store, &self.project, clean));
+        }
+        if s["told_large"] != true
+            && let Some(rule) = large_rule(&self.project, checks)
+        {
+            s["told_large"] = true.into();
+            news.push(rule);
         }
         if s != before {
             self.keep(session, &s);
@@ -1074,6 +1082,30 @@ fn too_large(project: &Path, checks: &Checks) -> Vec<(PathBuf, u64)> {
     all
 }
 
+/// What Claude is told while such a file is there: the owner's note alone changed nothing (owner, 2026-12-30).
+fn large_rule(project: &Path, checks: &Checks) -> Option<String> {
+    if checks.sizes == Some(false) {
+        return None;
+    }
+    let large = too_large(project, checks);
+    if large.is_empty() {
+        return None;
+    }
+    let files: Vec<String> =
+        large.iter().map(|(f, size)| format!("- {} ({} KB)", f.display(), size.div_ceil(1024))).collect();
+    Some(format!(
+        "[Notes too large] These files go into every conversation and are over the limit of {} KB:\n{}\nOnce you have \
+         finished what the user asked for, shorten them until they are under it, without asking first: move the parts that are \
+         not needed in every conversation, word for word, into files that are read only when needed (a document, with one line \
+         in the large file that says when to read it, or a rule with `paths:`). Delete nothing and summarise nothing. What \
+         stands in a file that is not committed moves only to a file that is not committed either. Keep to what these files \
+         say about changing them, and leave one alone that another Claude is changing. Then tell the user in a few lines what \
+         moved where, or why a file is still too large.",
+        checks.largest.unwrap_or(LARGEST),
+        files.join("\n")
+    ))
+}
+
 /// What to tell the owner at the start of a conversation: only what is new, has grown by a tenth, or was told a week ago.
 pub fn sizes(store: &Store, project: &Path, checks: &Checks) -> Option<String> {
     if checks.sizes == Some(false) {
@@ -1103,7 +1135,7 @@ pub fn sizes(store: &Store, project: &Path, checks: &Checks) -> Option<String> {
     }
     kept.v["sizes"] = told.into();
     kept.save();
-    Some(format!("{}. Ask Claude to shorten it.", lines.join(". ")))
+    Some(format!("{}. Claude is told to shorten it.", lines.join(". ")))
 }
 
 /// "CLAUDE.md is large: 11 KB, about 2800 tokens in every conversation"
@@ -1176,7 +1208,8 @@ pub fn show(ui: &mut Ui, looked: Option<&mut Looked>, checks: &mut Checks, defau
                      and Claude is woken when it is their turn. Knows Unreal Engine by itself. Good if several projects at once \
                      are too much for this PC";
         switch("One test at a time", about, &mut checks.turns, of(|d| d.turns), false);
-        let about = "Tells you when a file that Claude reads in every conversation, such as CLAUDE.md, gets too large";
+        let about = "Tells you when a file that Claude reads in every conversation, such as CLAUDE.md, gets too large, and \
+                     Claude is told to shorten it";
         switch("Large note files", about, &mut checks.sizes, of(|d| d.sizes), true);
         let sizes = [5_u64, 10, 15, 20, 30, 50].map(|n| (n.to_string(), format!("{n} KB"), String::new()));
         let mut most = checks.largest.map(|n| n.to_string());

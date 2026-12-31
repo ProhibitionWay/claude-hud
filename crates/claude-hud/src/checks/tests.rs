@@ -328,6 +328,21 @@ fn claude_is_told_of_tidy_todos_only_where_it_is_on() {
 }
 
 #[test]
+fn claude_is_told_to_shorten_large_notes_once_and_again_after_a_compaction() {
+    let place = Place::new();
+    place.choose(Checks { todos: Some(true), ..Default::default() });
+    write(place.project.join("CLAUDE.md"), "x".repeat(11_000)).unwrap();
+    let mut ask = place.judge();
+    let mut told = |ask_with: Value| ask(ask_with)["hookSpecificOutput"]["additionalContext"].to_string();
+    let first = told(says("hello"));
+    assert!(first.contains("[Notes too large]") && first.contains("CLAUDE.md (11 KB)"), "{first}");
+    assert!(!told(says("again")).contains("[Notes too large]"));
+    told(json!({"hook_event_name": "PreCompact"}));
+    let after = told(says("go on"));
+    assert!(after.contains("[Notes too large]") && after.contains("--todo"), "{after}");
+}
+
+#[test]
 fn one_test_at_a_time_is_off_until_it_is_chosen_and_then_projects_wait() {
     let place = Place::new();
     let other = place.project.parent().unwrap().join("other");

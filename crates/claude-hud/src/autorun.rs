@@ -300,6 +300,7 @@ Warnings:
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
+    /// Not a choice of the owner: only for a conversation that does a task of somebody else, where the app says nothing.
     Off,
     /// Compacts at the limit, finishes what it was doing and waits for the owner.
     #[default]
@@ -349,6 +350,8 @@ impl Park {
 
 impl Mode {
     pub const ALL: [Mode; 4] = [Mode::Off, Mode::Compact, Mode::Run, Mode::Pilot];
+    /// What the owner can choose.
+    pub const CHOICES: [Mode; 3] = [Mode::Compact, Mode::Run, Mode::Pilot];
 
     /// In the files with the settings: stays the same.
     pub fn key(self) -> &'static str {

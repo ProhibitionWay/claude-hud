@@ -45,6 +45,11 @@ AUTO-RUN DONE (`Chat::free_for_message`). With the modes off Claude is told none
 - The old-TODO reminder at the end of a turn is off. Chosen at the PC only, not from the phone.
 - Not seen with a real Claude: branches, the push and the resume rest on the told rules.
 
+## "Off" is no choice any more (OmicronVega69420, 2027-01-01)
+
+The owner picks one of the three AC modes (`Mode::CHOICES`). `Mode::Off` stays in the code for a conversation that does a task of somebody else
+(`Choices::for_another`): "in every mode but Off" below means there. A project that had chosen Off gets the default.
+
 ## Steps
 
 1. **Built, in `main` since v0.21.0:** the limit, AC-SingleTask, AC-AutoRun, "Get it done".

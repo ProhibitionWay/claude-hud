@@ -60,9 +60,9 @@ const HELPERS: &str = "Get it done!";
 const WARNING: f32 = 13.0;
 /// The buttons with a warning above them, of how long Claude goes on or what it costs.
 const WARNS: [(usize, &str); 4] = [
-    (MODES + 1, "Stops After Task!"),
-    (MODES + 2, "Stops If Blocked!"),
-    (MODES + 3, "Never Stops!"),
+    (MODES, "Stops After Task!"),
+    (MODES + 1, "Stops If Blocked!"),
+    (MODES + 2, "Never Stops!"),
     (STOP - 1, "Burns Tokens!"),
 ];
 /// The warnings are this much smaller than the buttons.
@@ -84,9 +84,12 @@ const SPACE: f32 = 6.0;
 /// What that line takes itself.
 const APART: f32 = 2.0;
 /// The place of "Stop" among the buttons, and of "Continue".
-const STOP: usize = MODES + autorun::Mode::ALL.len() + 1;
-/// The place of the first mode: left of them is "Cleanup".
-const MODES: usize = 1;
+const STOP: usize = MODES + autorun::Mode::CHOICES.len() + 1;
+/// The place of the first mode: left of them are "Compact" and "Cleanup".
+const MODES: usize = 2;
+/// The place of "Cleanup". "Compact" is the first.
+const CLEANUP: usize = 1;
+const COMPACT: &str = "Compact";
 
 /// From the line above the message field down to the buttons: the same in both looks, so that all beside it is too.
 fn above_buttons(rows: &[gauges::Row], short: bool) -> f32 {
@@ -96,9 +99,9 @@ fn above_buttons(rows: &[gauges::Row], short: bool) -> f32 {
 /// The buttons under the message field: of one height, and with the same room around each text and between them.
 struct Buttons {
     font: egui::FontId,
-    /// "Cleanup", the modes, "Get it done", "Stop", the timer, the microphone, "Add file", "Send".
+    /// "Compact", "Cleanup", the modes, "Get it done", "Stop", the timer, the microphone, "Add file", "Send".
     places: Vec<egui::Rect>,
-    /// Where a line is between two groups: "Cleanup", the modes, "Get it done", and what belongs to the message.
+    /// Where a line is between two groups: "Compact" and "Cleanup", the modes, "Get it done", and what belongs to the message.
     apart: Vec<egui::Pos2>,
 }
 
@@ -106,8 +109,9 @@ impl Buttons {
     /// From `at` over the whole width of `room`, in one line if there is any way. `many`: in more if not. `stop`: what
     /// is in the place of "Stop".
     fn new(ui: &Ui, at: egui::Pos2, room: f32, many: bool, stop: &str) -> Buttons {
-        let modes = autorun::Mode::ALL.iter().map(|m| m.name());
-        let names: Vec<&str> = std::iter::once(cleanup::NAME)
+        let modes = autorun::Mode::CHOICES.iter().map(|m| m.name());
+        let names: Vec<&str> = [COMPACT, cleanup::NAME]
+            .into_iter()
             .chain(modes)
             .chain([HELPERS, stop, "⏰", "🎤", "Add file", "Send"])
             .collect();
@@ -173,9 +177,10 @@ impl Buttons {
     fn fit(ui: &Ui, room: f32) -> Option<f32> {
         let new = Buttons::new(ui, egui::Pos2::ZERO, room, true, "Continue");
         let small = egui::TextStyle::Small.resolve(ui.style());
-        let text = ui.painter().layout_no_wrap(cleanup::NAME.into(), small.clone(), theme::text()).size().x;
+        let text = ui.painter().layout_no_wrap(COMPACT.into(), small.clone(), theme::text()).size().x;
         let spare = new.places[0].width() - text - 18.0;
-        let fits = new.font.size == small.size && new.places[STOP].top() == new.places[0].top();
+        // Rather a text a little smaller than buttons that spread over the whole window.
+        let fits = new.font.size >= small.size * 0.95 && new.places[STOP].top() == new.places[0].top();
         // Each of them has as much to spare. With less than ample room they take all of it, and stay beside the bars.
         fits.then(|| (room - spare.max(0.0) * new.places.len() as f32).ceil())
     }
@@ -4257,7 +4262,7 @@ impl App {
         let (was, helpers) = (now.auto.unwrap_or_default(), now.agents.unwrap_or_default());
         let (mut mode, mut agents) = (was, helpers);
         for n in MODES..STOP {
-            let Some(one) = autorun::Mode::ALL.get(n - MODES).copied() else {
+            let Some(one) = autorun::Mode::CHOICES.get(n - MODES).copied() else {
                 let about = "Warning: burns tokens. Claude starts as many helper agents as the work allows, each with its own context, \
                              so your 5-hour and weekly limits can run out much sooner";
                 let r = look.show(ui, n, HELPERS, None, helpers);
@@ -4368,7 +4373,8 @@ impl App {
             still.on_disabled_hover_text("Claude is not at work");
         }
         if look.places[0].is_positive() {
-            if look.show(ui, 0, cleanup::NAME, None, false).on_hover_text(cleanup::ABOUT).clicked() {
+            self.compact_button(ui, &look);
+            if look.show(ui, CLEANUP, cleanup::NAME, None, false).on_hover_text(cleanup::ABOUT).clicked() {
                 self.cleaning = true;
             }
             self.by_itself(ui, &look);
@@ -4379,6 +4385,19 @@ impl App {
         ui.expand_to_include_rect(all);
         ui.advance_cursor_after_rect(all);
         send
+    }
+
+    /// The compact message of the AC modes, sent by hand. It waits like any message of the owner, and one is enough.
+    fn compact_button(&mut self, ui: &mut Ui, look: &Buttons) {
+        const SEND: &str = "/compact";
+        let waits = self.timed.iter().any(|m| m.idle && m.here == Some(self.generation) && m.text == SEND);
+        let can = self.chat.begun() && !waits;
+        let r = ui.add_enabled_ui(can, |ui| look.show(ui, 0, COMPACT, None, false)).inner;
+        let r = r.on_disabled_hover_text(if waits { "It goes once Claude is idle" } else { "Nothing to compact yet" });
+        let about = "Compact this conversation now, keeping what Claude needs to go on. If Claude is at work, it waits";
+        if r.on_hover_text(about).clicked() {
+            self.owner_says(SEND.into(), Vec::new());
+        }
     }
 
     fn use_helpers(&mut self, on: bool) {

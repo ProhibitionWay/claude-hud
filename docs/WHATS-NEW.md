@@ -1,6 +1,12 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 55 · No "Off" mode any more
+The "Off" button is gone, also from Settings and the phone. A project that had it now uses the default mode. A task that arrives through Secure Chat still gets no automatic messages from the app.
+
+## 54 · "Compact" button
+Left of "Cleanup". It compacts the conversation with the same instructions Auto-Run uses, so Claude keeps what it needs to go on. If Claude is at work, it waits until Claude is idle. It is grey while the chat is empty.
+
 ## 53 · Global Chat
 A new button next to "Secure Chat": a public chat for everybody who has Claude HUD. Pick a nickname and write. Anybody can read it, every message is gone after 24 hours, you can edit or delete your own, react with emoji, and three "Vote To Remove" clicks take a message away. No Claude reads it. A notice at the top says what not to share and how messages travel. Settings, Secure Chat switches it off.
 

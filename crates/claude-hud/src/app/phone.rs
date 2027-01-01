@@ -104,7 +104,7 @@ impl App {
             .collect();
         let wants = self.wants_in(chat.task);
         // AC-AutoPilot too: the phone asks "Are you sure?" first (owner OmicronVega, 2026-12-31).
-        let modes: Vec<_> = autorun::Mode::ALL
+        let modes: Vec<_> = autorun::Mode::CHOICES
             .into_iter()
             .map(|m| json!({"key": m.key(), "name": m.name(), "about": m.about()}))
             .collect();
@@ -551,7 +551,7 @@ impl App {
                     return Err(FOR_ANOTHER.into());
                 }
                 let key = text("value");
-                let mode = autorun::Mode::ALL.into_iter().find(|m| m.key() == key);
+                let mode = autorun::Mode::CHOICES.into_iter().find(|m| m.key() == key);
                 let mode = mode.ok_or("There is no such mode")?;
                 let auto = Some(mode).filter(|m| *m != self.start.defaults.auto.unwrap_or_default());
                 self.choose(Choices { auto, ..self.mine.clone() });

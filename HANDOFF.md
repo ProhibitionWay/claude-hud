@@ -9,7 +9,7 @@ without breaking.
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` restarts the app.
 
 ## Next steps
-0. 2026-12-31: 3D start and Clawd in 3D are in `main`, on top of v0.98.0, not released. The phone switch is untested (no Flutter here).
+0. 2026-12-31: v0.99.0 (3D start, Clawd in 3D) pushed; exe in `target/publish/release`, Releases page upload open (no `gh`/`pwsh` here). Phone switch untested (no Flutter).
 1. **Phone and relay** (`docs/PHONE.md`, `docs/RELAY.md`): v0.92.0 (several secure chats) and app v0.8.1 are out (GitHub: `claude-hud-phone`; no wake lock: questions late after an hour of sleep?).. Key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup.
 2. **Making assets** (`docs/ASSETS.md`): released in v0.87.0, works on the owner's RX 9070 XT. Not tried: NVIDIA, Intel.
 3. "Gaps found" (`docs/PARITY.md`): 1, 2, 4, 6, 7 open.

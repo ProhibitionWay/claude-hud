@@ -10172,6 +10172,15 @@ fn the_todo_list_is_written_when_a_chat_starts_or_was_compacted() {
     w.state_mut().start.no_todos = false;
     w.run_steps(4);
     assert_eq!(w.state().todos_due, None);
+    // While the list is being written it waits: else it would be lost.
+    let key = w.state().todos.key.clone();
+    let busy = crate::todos::busy(&key);
+    w.state_mut().todos_due = Some(crate::todos::Why::Update);
+    w.run_steps(4);
+    assert_eq!(w.state().todos_due, Some(crate::todos::Why::Update));
+    drop(busy);
+    w.run_steps(4);
+    assert_eq!(w.state().todos_due, None);
     // Without a list one is made. A failure is said once, and only a click tries again.
     let mut w = window(Start { cwd: two, ..start() });
     wait(&mut w, |a| a.todos_note.is_some());

@@ -273,6 +273,12 @@ impl Drop for Working {
     }
 }
 
+/// As if the list were being written, until it is dropped.
+#[cfg(test)]
+pub fn busy(key: &str) -> impl Drop {
+    Working::on(key).expect("it is written already")
+}
+
 pub fn at_work(key: &str) -> bool {
     held(&WORK).contains(key)
 }

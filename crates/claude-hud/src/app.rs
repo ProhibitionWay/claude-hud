@@ -3921,9 +3921,10 @@ impl App {
                 Msg::Todos(open, ended, list)
             });
         }
-        // Not before it is known what is there.
+        // Not before it is known what is there. Nor while it is written: that one has not seen the newest files, and this one would be lost.
         if self.start.makes_todos
             && !self.todos.key.is_empty()
+            && !todos::at_work(&self.todos.key)
             && let Some(why) = self.todos_due.take()
         {
             self.write_todos(why);

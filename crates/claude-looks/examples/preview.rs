@@ -1,7 +1,7 @@
 //! Pictures of the figures in motion, without a window: `cargo run --example preview -- clawd|jarvis <folder> [first] [last]`.
 //! Each picture is one PNG, 30 in a second.
 
-use claude_looks::{clawd, hologram, jarvis::Mood, theme};
+use claude_looks::{clawd, hologram, jarvis::Mood, netrunner, theme, vector::Drawing};
 use egui::{Align2, Color32, Context, FontId, Mesh, Painter, Pos2, Rect, TextureId, Ui, epaint::Primitive, pos2, vec2};
 
 /// What a screen does with a mesh.
@@ -212,6 +212,26 @@ fn start_of_jarvis(ui: &mut Ui, t: f32, place: Rect, life: &std::cell::RefCell<h
     }
 }
 
+/// The netrunner: large in 3D and flat, and as small as in the side panel.
+fn portraits(painter: &Painter, t: f32, pixels: f32) {
+    let iris = Color32::from_rgb(110, 240, 250);
+    let one = |middle: Pos2, size: f32, flat: bool| {
+        let turn = vec2((t * 0.9).sin() * 0.8, (t * 0.6).sin() * 0.35);
+        let blink = (1.0 - ((t % 3.0) - 2.6).abs() / 0.12).max(0.0);
+        let mouth = if (4.0..5.5).contains(&t) { ((t * 11.0).sin() * (t * 4.3).sin()).abs() } else { 0.0 };
+        let view = netrunner::View { middle, size, turn, gaze: turn, open: 1.0 - blink, mouth, flat, t };
+        let mut d = Drawing::new(pixels);
+        netrunner::draw(&mut d, view, iris);
+        painter.add(d.mesh);
+    };
+    for (n, flat) in [(0, false), (1, true)] {
+        let x = 240.0 + 470.0 * n as f32;
+        one(pos2(x, 250.0), 230.0, flat);
+        one(pos2(x, 560.0), 57.0, flat);
+        painter.text(pos2(x, 640.0), Align2::CENTER_CENTER, if flat { "2D" } else { "3D" }, FontId::proportional(18.0), theme::dim());
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let number = |n: usize| args.get(n).and_then(|a| a.parse::<usize>().ok());
@@ -219,6 +239,7 @@ fn main() {
     let what = args[0].as_str();
     let (size, scale, look, last) = match what {
         "states" => ([1784, 888], 1.5, theme::Look::Terminal, 239),
+        "cyber" => ([1400, 990], 1.5, theme::Look::Night, 179),
         "clawd" => ([1280, 800], 1.25, theme::Look::Terminal, 224),
         _ => ([1280, 800], 1.25, theme::Look::Jarvis, 209),
     };
@@ -240,6 +261,7 @@ fn main() {
         let file = folder.join(format!("{n:04}.png"));
         shoot(&ctx, &mut screen, scale, t, wanted.then_some(file.as_path()), &|ui| match what {
             "states" => states(ui.painter(), t, scale),
+            "cyber" => portraits(ui.painter(), t, scale),
             "clawd" => start_of_clawd(ui, t, place),
             _ => start_of_jarvis(ui, t, place, &life),
         });

@@ -12,7 +12,7 @@ emoji. No "Claude Requests" in it, and no Claude reads, judges or logs it. Chose
 - **500 characters**, 10 messages a minute.
 - PC first, the phone later.
 
-Stage: being built.
+Stage: built and tested on OmicronVega's PC, not released. The relay on the server still has to be updated.
 
 ## What it does not protect
 - It is a public board. The key for the line is in the program, and the program is public: anybody who wants to, the one who

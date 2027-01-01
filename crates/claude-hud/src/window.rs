@@ -3249,6 +3249,7 @@ impl eframe::App for Window {
         self.global.switch(self.base.global != Some(false));
         // Not while it is typed: each letter would be another relay.
         if !self.ctx.memory(|m| m.has_focus(egui::Id::unique(GLOBAL_RELAY))) {
+            self.global.share_relay(&mut self.base.global_relay);
             self.global.use_relay(&self.base.global_relay);
         }
         self.global.tick();

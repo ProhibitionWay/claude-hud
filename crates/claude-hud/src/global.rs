@@ -21,6 +21,10 @@ use store::{Id, Me, Store, Who};
 
 const FILE: &str = "global.bin";
 const ME: &str = "global-me.bin";
+/// The relay of Settings, for all windows.
+const OWN_RELAY: &str = "global-relay.txt";
+/// So often a window looks whether another one has changed it.
+const SHARE: Duration = Duration::from_secs(2);
 /// So often it is looked what has had its day.
 const LOOK: Duration = Duration::from_secs(10);
 /// A change is written this long after it at the latest.
@@ -33,6 +37,9 @@ pub struct Global {
     ctx: eframe::egui::Context,
     folder: Option<PathBuf>,
     relay: String,
+    /// What this window and the file last agreed on, and when the file was read.
+    shared: Option<String>,
+    read: Instant,
     /// Nothing is connected or written in a run that only takes a picture.
     live: bool,
     on: bool,
@@ -96,6 +103,8 @@ impl Global {
             ctx: ctx.clone(),
             folder: folder.map(Path::to_path_buf),
             relay,
+            shared: None,
+            read: Instant::now(),
             live,
             on: false,
             me: folder.and_then(read_me),
@@ -112,6 +121,31 @@ impl Global {
             on_screen: false,
             page: page::Page::default(),
         }
+    }
+
+    /// The relay of Settings is one for all windows of this user: what is typed in one holds in all of them at once.
+    /// `own`: the setting of this window, which takes what another one has written.
+    pub fn share_relay(&mut self, own: &mut String) {
+        let Some(folder) = self.folder.as_ref().filter(|_| self.live) else { return };
+        let file = folder.join(OWN_RELAY);
+        if self.shared.as_deref().is_some_and(|was| was != own.trim()) {
+            // Changed here.
+            let _ = fs::create_dir_all(folder).and_then(|()| fs::write(file, own.trim()));
+        } else if self.shared.is_none() || self.read.elapsed() >= SHARE {
+            self.read = Instant::now();
+            match fs::read_to_string(&file) {
+                Ok(there) if there.trim() != own.trim() => there.trim().clone_into(own),
+                // The first window after an update of the app: its setting is the one.
+                Err(_) if self.shared.is_none() && !own.trim().is_empty() => {
+                    let _ = fs::create_dir_all(folder).and_then(|()| fs::write(file, own.trim()));
+                }
+                _ => {}
+            }
+        }
+        if self.shared.as_deref() != Some(own.trim()) {
+            self.shared = Some(own.trim().to_owned());
+        }
+        self.ctx.request_repaint_after(SHARE);
     }
 
     /// What stands in Settings. Another address: the line to the old one is dropped, and the next [`Global::tick`] calls.

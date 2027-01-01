@@ -21,7 +21,7 @@ asked and said there is not written to `phones.log`.
 
 ## A relay of your own
 Settings, Secure Chat, "Global Chat relay": `name` or `name:port`, empty for the built-in one. Only who has the same address
-meets. The relay is `claude-relay` (`tools/relay-build.ps1`), installed on the PC that runs it with
+meets. The address holds in all open windows at once (`global-relay.txt` in the settings folder). The relay is `claude-relay` (`tools/relay-build.ps1`), installed on the PC that runs it with
 `tools/relay-install.ps1 -ChatOnly`, which turns phones away. For others to reach it, the router forwards TCP 47831 to that PC
 and a name (DuckDNS) points at the home address. Who runs it sees each caller's internet address and can read what is said,
 and each caller can find out the address of that home.

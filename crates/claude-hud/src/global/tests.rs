@@ -82,3 +82,24 @@ fn a_relay_without_the_hall_is_said() {
     let mut ann = app(folder.path(), &address, "Ann");
     until(&mut [&mut ann], |a| a[0].trouble.is_some_and(|t| t.contains("may not know Global Chat")));
 }
+
+#[test]
+fn the_relay_of_the_settings_is_one_for_all_windows() {
+    let folder = tempfile::tempdir().unwrap();
+    let window = || Global::at(&eframe::egui::Context::default(), Some(folder.path()), true, relay());
+    let (mut one, mut two) = (window(), window());
+    let (mut first, mut second) = (String::new(), String::new());
+    one.share_relay(&mut first);
+    two.share_relay(&mut second);
+    first = "127.0.0.1".into();
+    one.share_relay(&mut first);
+    thread::sleep(SHARE);
+    two.share_relay(&mut second);
+    assert_eq!(second, "127.0.0.1");
+    // Emptied again: that holds too, also in a window that starts with an old setting.
+    second.clear();
+    two.share_relay(&mut second);
+    let mut old = "127.0.0.1".to_owned();
+    window().share_relay(&mut old);
+    assert_eq!(old, "");
+}

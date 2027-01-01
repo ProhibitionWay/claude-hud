@@ -654,6 +654,17 @@ pub fn about(store: &Store, project: &Path) -> Value {
     store.0.as_ref().map_or(Value::Null, |home| json!({"home": home, "project": project, "app": crate::fresh::app()}))
 }
 
+/// Whether a conversation is to hear `wording`: not yet, or it has changed since, by an update or a setting (owner, 2026-12-31).
+/// Marks it as heard. `old`: also for one that was told before wordings were kept.
+fn news_to(s: &mut Value, key: &str, wording: &str, old: bool) -> bool {
+    // FNV-1a: the same in every version of the app.
+    let print =
+        wording.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    let news = if s[key] == true { old } else { s[key] != print };
+    s[key] = print.into();
+    news
+}
+
 fn deny(why: &str) -> Option<Value> {
     Some(
         json!({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}}),
@@ -672,6 +683,7 @@ impl Judge {
         let checks = self.store.project(&self.project).over(&defaults).checks;
         let session = input["session_id"].as_str().unwrap_or_default();
         match input["hook_event_name"].as_str()? {
+            crate::todos::WORDS => Some(crate::todos::endings()),
             "UserPromptSubmit" => self.prompt(input["prompt"].as_str().unwrap_or_default(), session, &checks),
             claude_link::SAID => {
                 let content = &input["content"];
@@ -992,25 +1004,21 @@ impl Judge {
             s["answered"] = false.into();
         }
         let mut news = Vec::new();
-        if s["told"] != true {
-            s["told"] = true.into();
-            if self.files.has_code() {
-                if checks.cause != Some(false) {
-                    news.push(CAUSE_RULE.to_owned());
-                }
-                let docs = self.files.docs(&checks.docs);
-                if checks.design != Some(false) && !docs.is_empty() && s["skip"] != true {
-                    news.push(design_rule(&docs, session));
-                }
+        let wording = format!("{CAUSE_RULE}{}", design_rule(&[], ""));
+        if news_to(&mut s, "told", &wording, false) && self.files.has_code() {
+            if checks.cause != Some(false) {
+                news.push(CAUSE_RULE.to_owned());
+            }
+            let docs = self.files.docs(&checks.docs);
+            if checks.design != Some(false) && !docs.is_empty() && s["skip"] != true {
+                news.push(design_rule(&docs, session));
             }
         }
         // Apart from the others: conversations from before it was there hear of it too.
-        if checks.close != Some(false) && s["told_close"] != true && self.files.has_code() {
-            s["told_close"] = true.into();
+        if checks.close != Some(false) && self.files.has_code() && news_to(&mut s, "told_close", CLOSE_RULE, false) {
             news.push(CLOSE_RULE.to_owned());
         }
-        if checks.turns == Some(true) && s["told_turns"] != true && self.files.has_code() {
-            s["told_turns"] = true.into();
+        if checks.turns == Some(true) && self.files.has_code() {
             let most = self.store.live().at_once();
             let several = format!("at most {most} projects at a time run");
             let rule = if most > 1 {
@@ -1020,12 +1028,21 @@ impl Judge {
             };
             let asks = self.store.live().asks(&crate::window::plain(&self.project));
             let choose = if asks { format!("\n{}", turns::CHOOSE) } else { String::new() };
-            news.push(format!("{rule}{}{choose}", turns::command(&self.store, &self.project, "Bash", "test")));
+            let told = format!("{rule}{}{choose}", turns::command(&self.store, &self.project, "Bash", "test"));
+            if news_to(&mut s, "told_turns", &told, false) {
+                news.push(told);
+            }
         }
-        if checks.todos != Some(false) && s["told_todos"] != true && self.files.has_code() {
-            s["told_todos"] = true.into();
-            let clean = checks.todos_clean.unwrap_or(tidy::CLEAN);
-            news.push(tidy::rule(&self.store, &self.project, clean));
+        if checks.todos != Some(false) && self.files.has_code() {
+            let rule = tidy::rule(&self.store, &self.project, checks.todos_clean.unwrap_or(tidy::CLEAN));
+            let again = !s["told_todos"].is_null() && s["told_todos"] != false;
+            if news_to(&mut s, "told_todos", &rule, true) {
+                news.push(if again {
+                    format!("This replaces what you were told about TODOs before. {rule}")
+                } else {
+                    rule
+                });
+            }
         }
         if s["told_large"] != true
             && let Some(rule) = large_rule(&self.project, checks)

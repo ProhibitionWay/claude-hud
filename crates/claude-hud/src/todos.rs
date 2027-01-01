@@ -291,7 +291,7 @@ fn kept(file: &Path) -> Option<Kept> {
 }
 
 /// This folder first, then the open ones that are copies of the same repository.
-fn copies(cwd: &Path, open: &[PathBuf]) -> Vec<PathBuf> {
+pub fn copies(cwd: &Path, open: &[PathBuf]) -> Vec<PathBuf> {
     let ours = place(cwd);
     let others = open.iter().filter(|o| ours.is_some() && *o != cwd && place(o) == ours);
     std::iter::once(cwd.to_owned()).chain(others.cloned()).collect()
@@ -1059,12 +1059,26 @@ pub enum Task {
     Tidy,
 }
 
+/// What a window asks the installed app for, so that an update counts before the window has started anew.
+pub const WORDS: &str = "TodoWords";
+
+/// The parts of "Do" and "Tidy" that say what to do, as this version has them.
+pub fn endings() -> serde_json::Value {
+    serde_json::json!({"research": RESEARCH, "ask": ASK, "tidy": TIDY})
+}
+
+/// Those of the installed app if it is a newer one, else ours.
+fn said(key: &str, own: &str) -> String {
+    let newer = crate::fresh::words();
+    newer.as_ref().and_then(|w| w[key].as_str()).unwrap_or(own).to_owned()
+}
+
 impl Task {
     /// How the message ends. `ask`: what comes before the questions.
     fn told(self, ask: &str) -> String {
         match self {
-            Task::Resolve => format!("{ask}, {ASK}"),
-            Task::Tidy => TIDY.into(),
+            Task::Resolve => format!("{ask}, {}", said("ask", ASK)),
+            Task::Tidy => said("tidy", TIDY),
         }
     }
 }
@@ -1095,11 +1109,12 @@ pub fn message(task: Task, item: &Item, head: &str, cwd: &Path) -> String {
     let begins: String = item.whole.chars().take(80).collect();
     format!(
         "{start}: {}\n{}, about line {}, under \"{head}\", begins: {}\n\nRead the whole item there. If it is gone or another Claude \
-         works on it, tell me and stop. To see whether one does, {NOTES} {RESEARCH} {end}",
+         works on it, tell me and stop. To see whether one does, {NOTES} {} {end}",
         item.title,
         found_at(&item.file, cwd),
         item.line,
-        begins.trim()
+        begins.trim(),
+        said("research", RESEARCH)
     )
 }
 
@@ -1126,9 +1141,10 @@ pub fn message_group(task: Task, group: &Group, cwd: &Path) -> String {
     };
     format!(
         "{start}: {} ({} items)\n{list}\nRead each whole item there. Leave out what is gone or what another Claude works on, and \
-         tell me. To see what is taken, {NOTES}{parts} For each item: {RESEARCH} {end}",
+         tell me. To see what is taken, {NOTES}{parts} For each item: {} {end}",
         group.name,
-        group.items.len()
+        group.items.len(),
+        said("research", RESEARCH)
     )
 }
 

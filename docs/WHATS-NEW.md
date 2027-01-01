@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 35 · Updates reach open windows at once
+A change to how TODOs are handled now counts in your open Claude windows with your next message, without a restart. And two copies of a project no longer give two new TODOs the same number.
+
 ## 34 · What "Do" leaves undone becomes a new TODO
 If Claude does not finish an old TODO you clicked "Do" on, it now asks you for a category, makes a new TODO of the rest and takes the old entry out.
 

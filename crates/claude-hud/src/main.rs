@@ -168,7 +168,7 @@ fn main() -> eframe::Result {
     }
     // SAFETY: nothing else runs yet.
     unsafe { claude_link::leave_parent_session() };
-    claude_link::judge_with(checks::judge);
+    claude_link::judge_with(fresh::judge);
     let mut start = Start::default();
     // Asked now: once the file has another name, Windows may tell that one.
     let own = std::env::current_exe().ok();

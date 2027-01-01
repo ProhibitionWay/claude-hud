@@ -36,9 +36,14 @@ Asked for by OmicronVega (2026-12-30): TODOs were added without asking, never lo
 - **Nothing to look up, not kept:** `add` and `checked` refuse an item without a reference that is there (a file of the project, or `user: …`). The "Tidy" button, `next` and the rule tell Claude to remove such an item, or one it does not understand, and to say so.
 - Only told: whether Claude understands an item; the app does not see whether Claude runs `next` or asks before `add`. The side panel's list is made as before, from the files.
 
+- **Codes in copies of a project:** `add` counts past the highest number in every copy of the repository that the app has settings for, also
+  before they are merged.
+
 ## After an update
 The keeper stays the old exe as long as it holds a conversation. Its checks therefore ask the installed app (`fresh.rs`, `--judge`, one helper
-per conversation, started anew once the exe has changed), so new rules reach running conversations with their next message. Without an
+per conversation, started anew once the exe has changed), so new rules reach running conversations with their next message. The window's
+own conversations ask it the same way. A conversation hears a rule once; it hears it again once its wording has changed, by an update or a
+setting. "Do" and "Tidy" take their wording from the installed app while the window is still the older one. Without an
 answer within 20 seconds its own checks answer. A new kind of hook (`claude-link/src/judge.rs`, `EVENTS`) still needs a new conversation,
 and a keeper from before this has to end once.
 

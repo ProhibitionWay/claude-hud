@@ -464,3 +464,50 @@ fn a_task_without_an_old_todo_cleaned_sends_claude_back() {
     ask(uses("Bash", json!({"command": "ls"})));
     assert_eq!(ask(stops("Done.")), json!({}));
 }
+
+/// Owner, 2026-12-31: a change to the TODO procedures reaches open conversations at once.
+#[test]
+fn a_conversation_is_told_anew_once_the_todo_rule_has_changed() {
+    let place = Place::new();
+    place.choose(Checks { todos: Some(true), todos_clean: Some(1), ..Default::default() });
+    let mut ask = place.judge();
+    let told = |v: Value| v.to_string();
+    let first = told(ask(says("hi")));
+    assert!(first.contains("[TODOs]") && !first.contains("replaces what you were told"), "{first}");
+    assert!(!told(ask(says("again"))).contains("[TODOs]"), "once");
+    place.choose(Checks { todos: Some(true), todos_clean: Some(2), ..Default::default() });
+    let second = told(ask(says("and now?")));
+    assert!(second.contains("replaces what you were told") && second.contains("`next` 2"), "{second}");
+    // Told by a version that did not keep the words: it hears them once more, and no other rule again.
+    let file = place.store.0.as_ref().unwrap().join("checks/sessions/s1.json");
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    for key in ["told", "told_close", "told_todos"] {
+        kept[key] = true.into();
+    }
+    write(&file, kept.to_string()).unwrap();
+    let third = told(ask(says("after the update")));
+    assert!(third.contains("replaces what you were told") && !third.contains("[Cause check]"), "{third}");
+    assert!(!third.contains("[Close test programs]"), "{third}");
+    assert!(!told(ask(says("once more"))).contains("[TODOs]"));
+    let words = ask(json!({"hook_event_name": crate::todos::WORDS}));
+    assert!(words["tidy"].as_str().unwrap().contains("--todo add"), "{words}");
+}
+
+#[test]
+fn a_new_todo_counts_past_the_ones_in_other_copies_of_the_project() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("kept");
+    let store = Store(Some(home.clone()));
+    let copy = |name: &str| {
+        let at = dir.path().join(name);
+        create_dir_all(at.join(".git")).unwrap();
+        write(at.join(".git/config"), "[remote \"origin\"]\n\turl = same\n").unwrap();
+        store.keep_project(&at, &store.project(&at)).unwrap();
+        at
+    };
+    let (one, two) = (copy("one"), copy("two"));
+    let item = r#"{"area":"Sound","title":"Hum","why":"open","done_when":"heard","refs":["user: a"],"new_area":true}"#;
+    let add = |at: &std::path::Path| crate::tidy::command(home.clone(), at, &["add".to_owned()], item);
+    let (first, second) = (add(&one), add(&two));
+    assert!(first.ends_with("-1") && second.ends_with("-2"), "{first} / {second}");
+}

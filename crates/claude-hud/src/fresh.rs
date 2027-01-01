@@ -7,10 +7,10 @@ use serde_json::{Value, json};
 use std::{
     io::{self, BufRead, BufReader, Write},
     os::windows::process::CommandExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
-        OnceLock,
+        Mutex, OnceLock,
         mpsc::{Receiver, channel},
     },
     thread,
@@ -26,7 +26,31 @@ const MARK: &str = "\u{1}judge ";
 const PATIENCE: Duration = Duration::from_secs(20);
 
 pub fn installed(exe: PathBuf) {
+    let _ = START.set(stamp(&exe));
     let _ = APP.set(exe);
+}
+
+/// The exe this process was started from, and how it looked then.
+static START: OnceLock<Option<Stamp>> = OnceLock::new();
+type Stamp = (u64, SystemTime);
+
+fn stamp(exe: &Path) -> Option<Stamp> {
+    exe.metadata().ok().and_then(|m| Some((m.len(), m.modified().ok()?)))
+}
+
+/// [`crate::todos::endings`] of the installed app, once it is another one than this. Asked once for each: the list is drawn with them.
+pub fn words() -> Option<Value> {
+    static KEPT: Mutex<Option<(Stamp, Value)>> = Mutex::new(None);
+    let exe = app()?;
+    let now = stamp(exe).filter(|now| START.get() != Some(&Some(*now)))?;
+    let mut kept = KEPT.lock().ok()?;
+    if kept.as_ref().is_none_or(|k| k.0 != now) {
+        // The judge: a version without the words answers `{}`, and nothing else is started by asking.
+        let answer =
+            Helper::start(judging(exe), &json!({}), now).ok()?.ask(&json!({"hook_event_name": crate::todos::WORDS}))?;
+        *kept = Some((now, answer));
+    }
+    kept.as_ref().map(|k| k.1.clone())
 }
 
 pub fn app() -> Option<&'static PathBuf> {
@@ -50,7 +74,7 @@ struct Helper {
     child: Child,
     to: ChildStdin,
     answers: Receiver<Value>,
-    stamp: (u64, SystemTime),
+    stamp: Stamp,
 }
 
 impl Drop for Helper {
@@ -61,7 +85,7 @@ impl Drop for Helper {
 }
 
 impl Helper {
-    fn start(mut command: Command, about: &Value, stamp: (u64, SystemTime)) -> io::Result<Helper> {
+    fn start(mut command: Command, about: &Value, stamp: Stamp) -> io::Result<Helper> {
         let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let (Some(mut to), Some(from)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(io::Error::other("no pipes"));
@@ -90,12 +114,14 @@ impl Helper {
 /// The keeper's judge. `about["app"]`: the installed exe. Without it, or if the helper fails, the keeper's own checks answer.
 pub fn judge(about: &Value) -> claude_link::Judge {
     let exe = about["app"].as_str().map(PathBuf::from);
-    with(about, exe, |exe| {
-        let mut c = Command::new(exe);
-        // CREATE_NO_WINDOW
-        c.arg("--judge").current_dir(std::env::temp_dir()).creation_flags(0x0800_0000);
-        c
-    })
+    with(about, exe, judging)
+}
+
+fn judging(exe: &PathBuf) -> Command {
+    let mut c = Command::new(exe);
+    // CREATE_NO_WINDOW
+    c.arg("--judge").current_dir(std::env::temp_dir()).creation_flags(0x0800_0000);
+    c
 }
 
 fn with(about: &Value, exe: Option<PathBuf>, command: fn(&PathBuf) -> Command) -> claude_link::Judge {
@@ -105,7 +131,7 @@ fn with(about: &Value, exe: Option<PathBuf>, command: fn(&PathBuf) -> Command) -
     Box::new(move |input| {
         let Some(exe) = &exe else { return own(input) };
         // None while it is being replaced: the helper that runs goes on.
-        let now = exe.metadata().ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
+        let now = stamp(exe);
         if let Some(now) = now
             && helper.as_ref().is_none_or(|h| h.stamp != now)
         {

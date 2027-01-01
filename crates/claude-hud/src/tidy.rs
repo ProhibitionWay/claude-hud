@@ -427,7 +427,14 @@ const NO_RULES: &str = "A rule is no TODO: an entry that only says how to work, 
                         in it, does not stay. Real work behind it: ask the user to keep it as a TODO for that work; none: take it out and say so.";
 
 /// `words`: the command and its code. `input`: the JSON of `add` and `checked`.
-fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> Result<String, String> {
+fn act(
+    project: &Path,
+    copies: &[PathBuf],
+    after: u64,
+    now: &str,
+    words: &[String],
+    input: &str,
+) -> Result<String, String> {
     let docs = project.join("docs");
     let file = docs.join(FILE);
     std::fs::create_dir_all(&docs).map_err(|e| e.to_string())?;
@@ -484,6 +491,14 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
                 ));
             }
             let letters = list.letters(&area);
+            // A copy of the repository may have given numbers that are not merged over yet.
+            for copy in copies {
+                let theirs = std::fs::read_to_string(copy.join("docs").join(FILE)).unwrap_or_default();
+                for (letters, n) in List::read(&theirs).last {
+                    let mine = list.last.entry(letters).or_default();
+                    *mine = (*mine).max(n);
+                }
+            }
             let n = list.last.entry(letters.clone()).or_default();
             *n += 1;
             item.code = format!("{letters}-{n}");
@@ -540,9 +555,13 @@ fn act(project: &Path, after: u64, now: &str, words: &[String], input: &str) -> 
 
 /// `--todo <folder of the settings> <project> <command> [code]`. What to print.
 pub fn command(home: PathBuf, project: &Path, words: &[String], input: &str) -> String {
-    let store = Store(Some(home));
+    let store = Store(Some(home.clone()));
     let checks = store.project(project).checks.over(&store.defaults().unwrap_or_default().checks);
-    act(project, checks.todos_stale.unwrap_or(STALE), &today(), words, input)
+    let adds = words.first().is_some_and(|w| w == "add");
+    // One at a time on this PC: two copies must not count from the same number.
+    let _turn = adds.then(|| Lock::take(home.join(".todo-add-lock")));
+    let copies = if adds { crate::todos::copies(project, &store.folders()) } else { Vec::new() };
+    act(project, &copies, checks.todos_stale.unwrap_or(STALE), &today(), words, input)
         .unwrap_or_else(|e| format!("Not done: {e}"))
 }
 
@@ -587,7 +606,7 @@ mod tests {
 
     fn run(at: &Path, now: &str, words: &str, input: &str) -> String {
         let words: Vec<String> = words.split(' ').map(str::to_owned).collect();
-        act(at, 14, now, &words, input).unwrap_or_else(|e| e)
+        act(at, &[], 14, now, &words, input).unwrap_or_else(|e| e)
     }
 
     #[test]

@@ -10271,20 +10271,23 @@ fn a_message_waits_until_claude_is_idle() {
     let store = Store(Some(home.path().into()));
     let mut w = window(Start { cwd: dir.path().into(), store: store.clone(), ..no_claude() });
     w.run_steps(12);
-    // Without words nothing is set.
+    // The card for a time has no button for it: Enter alone sends "When idle".
     w.get_by_label("Timer").click();
     w.run_steps(4);
-    w.get_by_label("When idle").click();
-    w.run_steps(4);
-    assert!(w.state().timed.is_empty() && w.state().timing.as_ref().is_some_and(|t| t.problem.is_some() && !t.idle));
+    assert!(w.query_by_label("When idle").is_none());
+    w.state_mut().timing = None;
     w.state_mut().chat.busy = true;
     for text in ["first", "second"] {
-        w.state_mut().timing = Some(crate::timed::Choosing::default());
-        w.state_mut().input = text.into();
-        w.run_steps(3);
-        w.get_by_label("When idle").click();
+        w.state_mut().when_idle(crate::timed::Timed { text: text.into(), ..Default::default() });
         w.run_steps(4);
     }
+    // Edited, it is a message in the field like any other.
+    w.get_all_by_label("Edit").nth(1).unwrap().click();
+    w.run_steps(4);
+    assert!(w.state().timing.is_none() && w.state().input == "second", "{}", w.state().input);
+    w.state_mut().input.clear();
+    w.state_mut().when_idle(crate::timed::Timed { text: "second".into(), ..Default::default() });
+    w.run_steps(4);
     assert_eq!(w.get_all_by_label("When Claude is idle").count(), 2);
     let kept = read(&store, dir.path());
     assert!(kept.len() == 2 && kept.iter().all(|m| m.idle));

@@ -341,7 +341,11 @@ pub fn list(ui: &mut Ui, all: &[Timed], here: u64) -> Option<Click> {
                     if ui.small_button("Delete").on_hover_text(about).clicked() {
                         click = Some(Click::Delete(m.id));
                     }
-                    let about = "Back into the message field, to change the text or the time";
+                    let about = if m.idle {
+                        "Back into the message field, as a message like any other"
+                    } else {
+                        "Back into the message field, to change the text or the time"
+                    };
                     // What both owners agreed on and a locked Claude has read stays as it is.
                     if m.of.is_none() && ui.small_button("Edit").on_hover_text(about).clicked() {
                         click = Some(Click::Edit(m.id));
@@ -426,8 +430,6 @@ pub struct Choosing {
     pub problem: Option<String>,
     /// The field gets the focus on the next frame.
     pub focus: bool,
-    /// No time: once Claude is idle.
-    pub idle: bool,
 }
 
 pub enum Chosen {
@@ -457,12 +459,6 @@ pub fn choose(ui: &mut Ui, c: &mut Choosing) -> Option<Chosen> {
                     (c.time, c.problem) = (time.into(), None);
                 }
             }
-            let about = "Sends it once Claude has finished everything: nothing it works on or runs in the background, no question to you, no message \
-                         that waits, no timer of its own, for 10 seconds. If several wait, one at a time";
-            if ui.button("When idle").on_hover_text(about).clicked() {
-                c.idle = true;
-                chosen = Some(Chosen::Set);
-            }
             if ui.button(RichText::new("Set timer").color(theme::accent())).clicked() {
                 chosen = Some(Chosen::Set);
             }
@@ -477,7 +473,7 @@ pub fn choose(ui: &mut Ui, c: &mut Choosing) -> Option<Chosen> {
                 (format!("{}. The app has to be open then, with this project", told(at, now)), theme::dim())
             }
             _ if c.time.trim().is_empty() => {
-                ("The message below, at a time: 14:30, 2:30 pm, tomorrow 9:00, friday 9am, 1h 30m. Or once Claude is idle".into(), theme::dim())
+                ("The message below, at a time: 14:30, 2:30 pm, tomorrow 9:00, friday 9am, 1h 30m".into(), theme::dim())
             }
             _ => (NO_TIME.into(), theme::warn()),
         };

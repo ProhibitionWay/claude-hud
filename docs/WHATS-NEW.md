@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 55 · Editing a "When idle" message is like editing any message
+Edit puts it back into the message box without the timer card, and Enter sends it as "When idle" again (unless you switched that off). The "When idle" button is gone from the timer card.
+
 ## 54 · "Working on": newest on top
 The newest task is now at the top of the list. Dragging the list shorter no longer stalls at three lines.
 

@@ -3282,9 +3282,7 @@ impl App {
     /// What is in the message field gets its time.
     fn set_timer(&mut self, text: String) {
         let Some(timing) = &mut self.timing else { return };
-        let idle = std::mem::take(&mut timing.idle);
-        let at = if idle { Some(timed::now()) } else { timed::when(&timing.time, timed::now()) };
-        let Some(at) = at else {
+        let Some(at) = timed::when(&timing.time, timed::now()) else {
             timing.problem = Some(timed::NO_TIME.into());
             timing.focus = true;
             return;
@@ -3301,7 +3299,6 @@ impl App {
         self.timed.push(Timed {
             id: self.timed_id,
             at,
-            idle,
             text,
             pictures: std::mem::take(&mut self.pictures).into_iter().map(|p| p.data).collect(),
             to: self.opening.clone().or_else(|| self.chat.session_id.clone()),
@@ -3325,7 +3322,7 @@ impl App {
     }
 
     /// For the conversation on screen, once its Claude is idle.
-    fn when_idle(&mut self, m: Timed) {
+    pub(crate) fn when_idle(&mut self, m: Timed) {
         self.timed_id += 1;
         self.timed.push(Timed {
             id: self.timed_id,
@@ -3386,7 +3383,8 @@ impl App {
             if let Some(timed::Click::Edit(_)) = click {
                 let now = timed::now();
                 let time = if m.at > now { timed::written(m.at, now) } else { String::new() };
-                self.timing = Some(Choosing { time, ..Choosing::default() });
+                // A "When idle" message is a message like any other again: Enter sends it as one.
+                self.timing = (!m.idle).then(|| Choosing { time, ..Choosing::default() });
                 self.chat.given_back.push((m.text, m.pictures));
             }
             self.want_focus = true;
@@ -5085,7 +5083,7 @@ impl App {
                 self.want_focus = true;
             } else if let Some(timing) = &mut self.timing {
                 if empty {
-                    (timing.problem, timing.idle) = (Some("Write the message first".into()), false);
+                    timing.problem = Some("Write the message first".into());
                     self.want_focus = true;
                 } else {
                     self.set_timer(text);

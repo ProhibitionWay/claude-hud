@@ -1,7 +1,10 @@
 //! The woman of "Night City": a netrunner with long hair, drawn by code. In 3D her face is a surface with depth that is lit
 //! and turns; flat she is an illustration of the same lines. `x` to the right, `y` down, `z` to who looks; 1 is half her place.
 
-use crate::vector::{Drawing, shine};
+use crate::{
+    jarvis::Mood,
+    vector::{Drawing, shine},
+};
 use egui::{Color32, Pos2, Vec2, vec2};
 
 fn smooth(from: f32, to: f32, x: f32) -> f32 {
@@ -125,7 +128,7 @@ impl View {
 
 /// The colour of her skin at a point, with the light on it.
 fn skin_color(view: &View, x: f32, y: f32) -> Color32 {
-    let (fair, warm, shade) = (rgb(255, 224, 208), rgb(236, 178, 166), rgb(150, 90, 126));
+    let (fair, warm, shade) = (rgb(240, 206, 192), rgb(204, 148, 142), rgb(108, 66, 104));
     // Under the hair and at the sides it is darker.
     let side = (x.abs() / half_width(y).max(0.05)).min(1.0);
     let under_hair = 1.0 - smooth(-0.52, -0.36, y - 0.5 * x.abs() * x.abs());
@@ -144,7 +147,7 @@ fn skin_color(view: &View, x: f32, y: f32) -> Color32 {
     let [nx, ny, nz] = n.map(|k| k / long);
     // From above, a little from the left.
     let key = (-0.34 * nx - 0.5 * ny + 0.8 * nz).max(0.0);
-    let light = (0.24 + 0.9 * key).min(1.0);
+    let light = (0.14 + 0.94 * key).min(1.0);
     let c = shade.lerp_to_gamma(warm, smooth(0.35, 0.7, light)).lerp_to_gamma(fair, smooth(0.65, 0.97, light));
     let c = c.lerp_to_gamma(shade, 0.35 * under_hair);
     // Neon from both sides.
@@ -420,32 +423,33 @@ fn face(pen: &mut Pen) {
 /// One eye. `s`: -1 left of who looks, 1 right.
 fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
     let view = pen.view;
-    let (cx, cy) = (0.168 * s, -0.018);
+    let (cx, cy) = (0.158 * s, -0.02);
     let open = view.open.clamp(0.0, 1.12);
     const N: usize = 24;
+    const WIDE: f32 = 0.09;
     // `k` from the inner corner (-1) to the outer one (1), which is a little higher.
-    let x = |k: f32| cx + 0.108 * k * s;
-    let tilt = |k: f32| -0.017 * k;
+    let x = |k: f32| cx + WIDE * k * s;
+    let tilt = |k: f32| -0.012 * k;
     let bow = |k: f32, p: f32| (1.0 - k * k).max(0.0).powf(p);
-    let low = move |k: f32| cy + tilt(k) + 0.043 * bow(k, 0.85);
+    let low = move |k: f32| cy + tilt(k) + 0.025 * bow(k, 0.85);
     // Closed, it lies in a soft bow near the lower lid.
     let up = move |k: f32| {
-        let up = cy + tilt(k) - 0.057 * bow(k, 0.72) * (1.0 - 0.1 * k);
-        let shut = cy + tilt(k) + 0.026 * bow(k, 0.9);
+        let up = cy + tilt(k) - 0.035 * bow(k, 0.72) * (1.0 - 0.1 * k);
+        let shut = cy + tilt(k) + 0.016 * bow(k, 0.9);
         shut + (up - shut) * open
     };
     let ks: Vec<f32> = (0..=N).map(|n| n as f32 / N as f32 * 2.0 - 1.0).collect();
     let on = |f: &dyn Fn(f32) -> f32| ks.iter().map(|k| view.skin(x(*k), f(*k), 0.01)).collect::<Vec<_>>();
     // Colour above it.
-    pen.soft_spot(cx + 0.015 * s, cy - 0.06, (0.15, 0.075), clear(rgb(214, 50, 150), 0.5));
+    pen.soft_spot(cx + 0.012 * s, cy - 0.038, (0.12, 0.052), clear(rgb(150, 54, 120), 0.5));
     if open > 0.06 {
         let (a, b) = (on(&up), on(&low));
         pen.between(&a, &b, 4, |k, f| {
             let side = (k as f32 / N as f32 * 2.0 - 1.0).abs();
-            rgb(246, 238, 246).lerp_to_gamma(rgb(162, 132, 176), (1.0 - smooth(0.0, 0.5, f)).max(0.6 * side * side))
+            rgb(222, 214, 224).lerp_to_gamma(rgb(132, 100, 140), (1.0 - smooth(0.0, 0.5, f)).max(0.6 * side * side))
         });
         // The iris: upright pieces, each cut to what the lids leave.
-        let (ix, iy) = (cx + view.gaze.x * 0.034, cy + 0.004 + view.gaze.y * 0.012);
+        let (ix, iy) = (cx + view.gaze.x * 0.028, cy - 0.004 + view.gaze.y * 0.009);
         let round = |pen: &mut Pen, rx: f32, ry: f32, color: &dyn Fn(f32, f32) -> Color32| {
             const C: usize = 22;
             let mut top = Vec::new();
@@ -453,7 +457,7 @@ fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
             for n in 0..=C {
                 let px = ix + rx * -((n as f32 / C as f32) * std::f32::consts::PI).cos();
                 let h = ry * (1.0 - ((px - ix) / rx).powi(2)).max(0.0).sqrt();
-                let k = ((px - cx) / (0.108 * s)).clamp(-1.0, 1.0);
+                let k = ((px - cx) / (WIDE * s)).clamp(-1.0, 1.0);
                 let (from, to) = ((iy - h).max(up(k)), (iy + h).min(low(k)));
                 let to = to.max(from);
                 top.push((px, from));
@@ -466,39 +470,41 @@ fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
                 color((top[k].0 - ix) / rx, (y - iy) / ry)
             });
         };
-        let deep = iris_color.lerp_to_gamma(rgb(20, 16, 70), 0.78);
-        round(pen, 0.056, 0.058, &|dx, dy| {
+        let deep = iris_color.lerp_to_gamma(rgb(70, 34, 8), 0.72);
+        round(pen, 0.036, 0.037, &|dx, dy| {
             let far = (dx * dx + dy * dy).sqrt();
             let c = deep.lerp_to_gamma(iris_color, smooth(-0.35, 0.65, dy));
             let c = c.lerp_to_gamma(Color32::WHITE, 0.55 * smooth(0.35, 0.8, dy) * (1.0 - smooth(0.6, 0.85, far)));
-            c.lerp_to_gamma(rgb(16, 8, 44), smooth(0.72, 0.98, far))
+            // Fine rays from the middle.
+            let c = c.lerp_to_gamma(deep, 0.35 * (dy.atan2(dx) * 13.0).sin().max(0.0) * smooth(0.35, 0.6, far));
+            c.lerp_to_gamma(rgb(44, 22, 4), smooth(0.74, 0.98, far))
         });
-        round(pen, 0.022, 0.025, &|_, _| rgb(10, 6, 30));
+        round(pen, 0.014, 0.015, &|_, _| rgb(20, 8, 6));
         // The light in it.
-        for (dx, dy, r, a) in [(-0.019, -0.022, 0.017, 1.0), (0.021, 0.022, 0.0085, 0.85)] {
-            let k = ((ix + dx - cx) / (0.108 * s)).clamp(-1.0, 1.0);
+        for (dx, dy, r, a) in [(-0.012, -0.011, 0.009, 1.0), (0.013, 0.012, 0.0045, 0.8)] {
+            let k = ((ix + dx - cx) / (WIDE * s)).clamp(-1.0, 1.0);
             if up(k) < iy + dy - r * 0.6 {
                 let at = view.skin(ix + dx, iy + dy, 0.016);
                 pen.d.disc(at, r * view.size, clear(Color32::WHITE, a));
             }
         }
-        pen.d.glow(view.skin(ix, iy, 0.02), 0.11 * view.size, iris_color, 0.22 * open.min(1.0));
+        pen.d.glow(view.skin(ix, iy, 0.02), 0.085 * view.size, iris_color, 0.24 * open.min(1.0));
     }
     // The lashes: a full line above that ends in a wing, single ones at its end, and a fine line below.
     let dark = rgb(38, 8, 40);
-    let lid: Vec<_> = ks.iter().map(|k| (view.skin(x(*k), up(*k), 0.016), 0.008 + 0.022 * smooth(-1.0, 0.7, *k), dark)).collect();
+    let lid: Vec<_> = ks.iter().map(|k| (view.skin(x(*k), up(*k), 0.016), 0.005 + 0.012 * smooth(-1.0, 0.7, *k), dark)).collect();
     pen.ribbon(&lid);
     let (ex, ey) = (x(1.0), up(1.0));
-    let wing = spline(&[[ex - 0.012 * s, ey + 0.002], [ex + 0.022 * s, ey - 0.012], [ex + 0.048 * s, ey - 0.04]], 6);
+    let wing = spline(&[[ex - 0.01 * s, ey + 0.001], [ex + 0.014 * s, ey - 0.007], [ex + 0.03 * s, ey - 0.022]], 6);
     let last = (wing.len() - 1) as f32;
-    let wing: Vec<_> = wing.iter().enumerate().map(|(n, p)| (view.skin(p[0], p[1], 0.016), 0.024 * (1.0 - n as f32 / last), dark)).collect();
+    let wing: Vec<_> = wing.iter().enumerate().map(|(n, p)| (view.skin(p[0], p[1], 0.016), 0.013 * (1.0 - n as f32 / last), dark)).collect();
     pen.ribbon(&wing);
     for (n, k) in [0.15_f32, 0.42, 0.66, 0.86].into_iter().enumerate() {
         let (px, py) = (x(k), up(k));
-        let long = 0.022 + 0.006 * n as f32;
+        let long = 0.012 + 0.004 * n as f32;
         let lash = spline(&[[px, py], [px + long * 0.35 * s, py - long * 0.75 * open.max(0.4)], [px + long * s, py - long * open.max(0.4)]], 5);
         let last = (lash.len() - 1) as f32;
-        let lash: Vec<_> = lash.iter().enumerate().map(|(n, p)| (view.skin(p[0], p[1], 0.018), 0.009 * (1.0 - n as f32 / last), dark)).collect();
+        let lash: Vec<_> = lash.iter().enumerate().map(|(n, p)| (view.skin(p[0], p[1], 0.018), 0.005 * (1.0 - n as f32 / last), dark)).collect();
         pen.ribbon(&lash);
     }
     let under: Vec<_> = (ks.iter().enumerate())
@@ -506,13 +512,13 @@ fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
         .collect();
     pen.ribbon(&under);
     // The fold of the lid, and the brow.
-    pen.on_skin(&[[x(-0.75), cy - 0.058], [x(0.05), cy - 0.082], [x(0.85), cy - 0.071]], 0.007, clear(rgb(140, 70, 120), 0.75));
-    let brow = spline(&[[x(-1.0), cy - 0.128], [x(-0.35), cy - 0.142], [x(0.5), cy - 0.151], [x(1.22), cy - 0.122]], 10);
+    pen.on_skin(&[[x(-0.75), cy - 0.04], [x(0.05), cy - 0.058], [x(0.85), cy - 0.05]], 0.007, clear(rgb(140, 70, 120), 0.75));
+    let brow = spline(&[[x(-1.12), cy - 0.086], [x(-0.35), cy - 0.106], [x(0.55), cy - 0.118], [x(1.4), cy - 0.09]], 10);
     let last = (brow.len() - 1) as f32;
     let brow: Vec<_> = (brow.iter().enumerate())
         .map(|(n, p)| {
             let f = n as f32 / last;
-            (view.skin(p[0], p[1], 0.014), 0.023 * (1.0 - 0.8 * f) * (0.6 + 0.4 * smooth(0.0, 0.2, f)), rgb(78, 26, 80))
+            (view.skin(p[0], p[1], 0.014), 0.019 * (1.0 - 0.75 * f) * (0.6 + 0.4 * smooth(0.0, 0.2, f)), clear(rgb(74, 30, 68), 0.92))
         })
         .collect();
     pen.ribbon(&brow);
@@ -527,6 +533,12 @@ fn nose(pen: &mut Pen) {
     }
     pen.on_skin(&[[-0.034, 0.188], [-0.022, 0.2], [-0.008, 0.196]], 0.01, clear(shade, 0.85));
     pen.on_skin(&[[0.008, 0.196], [0.022, 0.2], [0.034, 0.188]], 0.01, clear(shade, 0.85));
+    // The sides of its bridge.
+    for (s, a) in [(1.0, 0.34), (-1.0, 0.16)] {
+        pen.soft_spot(s * 0.045, 0.09, (0.022, 0.11), clear(shade, a));
+    }
+    // The hollow above the lip.
+    pen.soft_spot(0.0, 0.242, (0.016, 0.03), clear(shade, 0.28));
     pen.soft_spot(-0.008, 0.155, (0.022, 0.018), clear(Color32::WHITE, 0.7));
 }
 
@@ -534,7 +546,7 @@ fn lips(pen: &mut Pen) {
     let view = pen.view;
     let open = view.mouth.clamp(0.0, 1.0) * 0.055;
     let y = 0.302;
-    const WIDE: f32 = 0.106;
+    const WIDE: f32 = 0.098;
     const N: usize = 28;
     let ks: Vec<f32> = (0..=N).map(|n| n as f32 / N as f32 * 2.0 - 1.0).collect();
     let bow = |k: f32, p: f32| (1.0 - k * k).max(0.0).powf(p);
@@ -561,7 +573,7 @@ fn lips(pen: &mut Pen) {
             .unzip();
         pen.between(&a, &b, 2, |_, _| rgb(236, 226, 238));
     }
-    let (rose, dark, gloss) = (rgb(224, 60, 122), rgb(150, 28, 92), rgb(255, 186, 212));
+    let (rose, dark, gloss) = (rgb(192, 72, 114), rgb(124, 36, 82), rgb(246, 184, 202));
     let (a, b) = (on(&top), on(&upper_low));
     pen.between(&a, &b, 5, |_, f| rose.lerp_to_gamma(dark, 0.25 + 0.55 * f));
     let (a, b) = (on(&lower_top), on(&bottom));
@@ -580,7 +592,7 @@ fn lips(pen: &mut Pen) {
     pen.d.disc(view.skin(-0.022, lower_top(-0.2) + 0.022, 0.02), 0.0085 * view.size, clear(Color32::WHITE, 0.85));
 }
 
-/// What a netrunner has under her skin and at her temple.
+/// What a netrunner has under her skin.
 fn implants(pen: &mut Pen, light: Color32) {
     let view = pen.view;
     let dim = rgb(150, 84, 128);
@@ -608,22 +620,6 @@ fn implants(pen: &mut Pen, light: Color32) {
         pen.d.disc(at, 0.012 * view.size, light);
         pen.d.glow(at, 0.045 * view.size, light, 0.4);
     }
-}
-
-/// The small unit at her temple, over her hair.
-fn temple(pen: &mut Pen, light: Color32) {
-    let view = pen.view;
-    let (v, much) = lock_point(0.385, -0.02, 0.1);
-    let at = view.see(v, much);
-    let r = view.size;
-    pen.d.glow(at, 0.13 * r, light, 0.3);
-    pen.d.disc(at, 0.056 * r, rgb(30, 18, 46));
-    pen.d.ring(at, 0.056 * r, 0.011 * r, rgb(248, 230, 50));
-    for n in 0..3 {
-        let from = view.t * 0.35 + n as f32 / 3.0;
-        pen.d.arc(at, (0.026 * r, 0.04 * r), (from, from + 0.2), |_| light);
-    }
-    pen.d.disc(at, 0.012 * r, Color32::WHITE);
 }
 
 /// Her hair in front: the parting, the locks beside her face and the fringe across her forehead.
@@ -689,14 +685,300 @@ fn hair_front(pen: &mut Pen) {
     }
 }
 
-/// All of her, `iris` the colour of her eyes and implants.
-pub fn draw(d: &mut Drawing, view: View, iris: Color32) {
+/// A see-through visor before her eyes, that shows what Claude does: `u` from side to side (-1 to 1), `v` from its top down.
+fn visor(pen: &mut Pen, mood: Mood, color: Color32) {
+    let view = pen.view;
+    let t = view.t;
+    // It lies round her head.
+    let at = |u: f32, v: f32| {
+        let x = u * 0.43;
+        let y = -0.135 + v * (0.23 - 0.05 * u * u * u * u) + 0.025 * u * u * (1.0 - v);
+        view.see([x, y, 0.53 - 0.2 * u * u], 1.0)
+    };
+    let on = if mood == Mood::Offline { 0.35 } else { 1.0 };
+    let line = |pen: &mut Pen, from: (f32, f32), to: (f32, f32), wide: f32, color: Color32| {
+        let points: Vec<_> = (0..=8)
+            .map(|n| n as f32 / 8.0)
+            .map(|f| (at(from.0 + (to.0 - from.0) * f, from.1 + (to.1 - from.1) * f), wide, color))
+            .collect();
+        pen.ribbon(&points);
+    };
+    let block = |pen: &mut Pen, (a, b): (f32, f32), (c, d): (f32, f32), color: Color32| {
+        let top: Vec<_> = (0..=6).map(|n| at(a + (b - a) * n as f32 / 6.0, c)).collect();
+        let low: Vec<_> = (0..=6).map(|n| at(a + (b - a) * n as f32 / 6.0, d)).collect();
+        pen.between(&top, &low, 1, |_, _| color);
+    };
+    // The glass: hardly there, darker to its edges.
+    let us: Vec<f32> = (0..=24).map(|n| n as f32 / 12.0 - 1.0).collect();
+    let top: Vec<_> = us.iter().map(|u| at(*u, 0.0)).collect();
+    let low: Vec<_> = us.iter().map(|u| at(*u, 1.0)).collect();
+    pen.between(&top, &low, 6, |k, f| {
+        let side = (k as f32 / 12.0 - 1.0).abs();
+        let a = 0.035 + 0.1 * side * side + 0.06 * (2.0 * f - 1.0) * (2.0 * f - 1.0);
+        clear(color, a * on)
+    });
+    for (v, wide) in [(0.0, 0.007), (1.0, 0.004)] {
+        let rim: Vec<_> = us.iter().map(|u| (at(*u, v), wide, clear(color, on))).collect();
+        pen.ribbon(&rim);
+    }
+    for s in [-1.0, 1.0] {
+        line(pen, (s, 0.0), (s, 1.0), 0.012, clear(color, on));
+    }
+    let white = color.lerp_to_gamma(Color32::WHITE, 0.6);
+    let wave = |speed: f32| 0.5 + 0.5 * (t * speed).sin();
+    match mood {
+        // Off.
+        Mood::Offline => {}
+        // Now and then a light goes over the glass.
+        Mood::Idle => {
+            let u = (t % 6.0) / 1.4 * 2.6 - 1.3;
+            if u.abs() < 0.9 {
+                line(pen, (u + 0.08, 0.05), (u - 0.08, 0.95), 0.03, clear(white, 0.35));
+            }
+        }
+        // A small ring turns at one side.
+        Mood::Background => {
+            let c = at(0.72, 0.5);
+            let from = t * 0.5;
+            pen.d.arc(c, (0.026 * view.size, 0.04 * view.size), (from, from + 0.7), |_| white);
+        }
+        // Three dots, one after the other.
+        Mood::Waiting => {
+            for n in 0..3 {
+                let up = (t * 4.0 - n as f32 * 0.9).sin().max(0.0);
+                let c = at(-0.22 + 0.22 * n as f32, 0.6 - 0.25 * up);
+                pen.d.disc(c, (0.022 + 0.01 * up) * view.size, clear(white, 0.5 + 0.5 * up));
+            }
+        }
+        // Points that find each other.
+        Mood::Thinking => {
+            let points: Vec<(f32, f32)> = (0..9_u32)
+                .map(|n| {
+                    let u = -0.84 + 0.21 * n as f32 + 0.05 * (t * (0.7 + noise(n, 1))).sin();
+                    (u, 0.5 + 0.33 * (t * (0.9 + noise(n, 2)) + n as f32 * 2.1).sin())
+                })
+                .collect();
+            for n in 0..8 {
+                let lit = (t * 2.2 - n as f32 * 0.5).sin().max(0.0);
+                line(pen, points[n], points[n + 1], 0.006, clear(white, 0.35 + 0.65 * lit));
+                if n < 7 {
+                    line(pen, points[n], points[n + 2], 0.0035, clear(color, 0.6));
+                }
+            }
+            for &(u, v) in &points {
+                pen.d.disc(at(u, v), 0.015 * view.size, white);
+            }
+        }
+        // Her voice.
+        Mood::Writing => {
+            for n in 0..27 {
+                let u = n as f32 / 15.0 - 0.867;
+                let loud = ((t * 9.0 + n as f32 * 0.8).sin() * (t * 4.1 - n as f32 * 0.35).sin()).abs();
+                let high = 0.07 + 0.38 * loud * (1.0 - u * u * 0.7);
+                line(pen, (u, 0.5 - high), (u, 0.5 + high), 0.013, white);
+            }
+        }
+        // Lines of a text go up, the one she reads is bright.
+        Mood::Reading => {
+            for n in 0..4_u32 {
+                let v = (n as f32 / 4.0 - t * 0.55).rem_euclid(1.0) * 0.86 + 0.08;
+                let row = n + ((t * 0.55 + (3 - n) as f32 / 4.0).floor() as u32) * 4;
+                let read = (v - 0.5).abs() < 0.13;
+                let c = if read { white } else { clear(color, 0.7) };
+                let mut u = -0.8;
+                for w in 0..6_u32 {
+                    let wide = 0.08 + 0.2 * noise(row, w);
+                    if u + wide > 0.82 {
+                        break;
+                    }
+                    line(pen, (u, v), (u + wide, v), 0.012, c);
+                    u += wide + 0.07;
+                }
+            }
+        }
+        // A line goes, another comes.
+        Mood::Editing => {
+            let done = (t * 0.6).fract();
+            let (red, green) = (rgb(255, 84, 104), rgb(74, 238, 160));
+            line(pen, (-0.62, 0.3), (-0.62 + 1.4 * (1.0 - done), 0.3), 0.024, red);
+            line(pen, (-0.62, 0.72), (-0.62 + 1.4 * done, 0.72), 0.024, green);
+            line(pen, (-0.82, 0.3), (-0.73, 0.3), 0.015, red);
+            line(pen, (-0.82, 0.72), (-0.73, 0.72), 0.015, green);
+            line(pen, (-0.775, 0.6), (-0.775, 0.84), 0.015, green);
+            line(pen, (-0.62 + 1.4 * done, 0.58), (-0.62 + 1.4 * done, 0.86), 0.016, Color32::WHITE);
+        }
+        // A command line: the sign, and what runs past.
+        Mood::Running => {
+            line(pen, (-0.8, 0.22), (-0.66, 0.5), 0.028, white);
+            line(pen, (-0.66, 0.5), (-0.8, 0.78), 0.028, white);
+            if (t * 2.0).fract() < 0.6 {
+                line(pen, (-0.56, 0.78), (-0.4, 0.78), 0.028, white);
+            }
+            for n in 0..14_u32 {
+                let u = (noise(n, 4) - t * (0.35 + 0.3 * noise(n, 5))).rem_euclid(1.0) * 1.1 - 0.25;
+                let v = 0.2 + 0.2 * (n % 4) as f32;
+                line(pen, (u, v), ((u + 0.05 + 0.1 * noise(n, 6)).min(0.88), v), 0.011, clear(color, 0.85));
+            }
+        }
+        // One of her sends out small ones.
+        Mood::Agents => {
+            let home = (0.0, 0.5);
+            for (n, to) in [(-0.7, 0.28), (-0.38, 0.74), (0.38, 0.28), (0.7, 0.72)].into_iter().enumerate() {
+                let go = (t * 0.8 + n as f32 * 0.23).fract();
+                line(pen, home, to, 0.005, clear(color, 0.65));
+                pen.d.disc(at(home.0 + (to.0 - home.0) * go, home.1 + (to.1 - home.1) * go), 0.012 * view.size, white);
+                pen.d.square(at(to.0, to.1), 0.032 * view.size, white);
+            }
+            pen.d.square(at(home.0, home.1), 0.048 * view.size, white);
+        }
+        // Two wheels that work.
+        Mood::Working => {
+            for (u, v, r, way) in [(-0.16, 0.5, 0.06, 0.25_f32), (0.16, 0.5, 0.045, -0.35)] {
+                let c = at(u, v);
+                let r = r * view.size;
+                pen.d.ring(c, r * 0.62, r * 0.3, white);
+                for n in 0..8 {
+                    let from = n as f32 / 8.0 + t * way;
+                    pen.d.arc(c, (r * 0.7, r * 1.12), (from, from + 0.06), |_| white);
+                }
+            }
+        }
+        // Pressed together from both sides.
+        Mood::Compacting => {
+            for s in [-1.0, 1.0] {
+                for n in 0..3 {
+                    let far = 1.0 - (t * 0.9 + n as f32 / 3.0).fract();
+                    let u = s * (0.12 + 0.7 * far);
+                    let c = clear(white, 1.0 - 0.6 * far);
+                    line(pen, (u + s * 0.1, 0.18), (u, 0.5), 0.022, c);
+                    line(pen, (u, 0.5), (u + s * 0.1, 0.82), 0.022, c);
+                }
+            }
+            block(pen, (-0.04, 0.04), (0.2, 0.8), white);
+        }
+        // The signal breaks up.
+        Mood::Retrying => {
+            let step = (t * 10.0) as u32;
+            for n in 0..16_u32 {
+                let u = noise(n, step) * 1.6 - 0.85;
+                let v = noise(n + 31, step) * 0.76 + 0.12;
+                block(pen, (u, (u + 0.04 + 0.2 * noise(n, step + 9)).min(0.9)), (v, v + 0.07), clear(color, 0.75));
+            }
+            line(pen, (-0.08, 0.2), (0.08, 0.8), 0.026, Color32::WHITE);
+            line(pen, (0.08, 0.2), (-0.08, 0.8), 0.026, Color32::WHITE);
+        }
+        // A large question that beats, and arrows to it.
+        Mood::Asking => {
+            let beat = 0.55 + 0.45 * wave(5.0);
+            let c = clear(white, beat);
+            let hook = [(-0.075, 0.3), (-0.05, 0.16), (0.02, 0.12), (0.08, 0.24), (0.06, 0.4), (0.0, 0.5), (0.0, 0.64)];
+            for pair in hook.windows(2) {
+                line(pen, pair[0], pair[1], 0.028, c);
+            }
+            pen.d.disc(at(0.0, 0.84), 0.019 * view.size, c);
+            for s in [-1.0, 1.0] {
+                let u = s * (0.34 + 0.06 * wave(5.0));
+                line(pen, (u + s * 0.16, 0.22), (u, 0.5), 0.022, c);
+                line(pen, (u, 0.5), (u + s * 0.16, 0.78), 0.022, c);
+            }
+        }
+        // What is left runs out.
+        Mood::Limit => {
+            let left = 1.0 - (t / 12.0).fract();
+            block(pen, (-0.72, 0.72), (0.34, 0.66), clear(color, 0.25));
+            block(pen, (-0.72, -0.72 + 1.44 * left), (0.34, 0.66), color);
+            for s in [-1.0, 1.0] {
+                line(pen, (s * 0.76, 0.22), (s * 0.76, 0.78), 0.018, white);
+            }
+        }
+    }
+}
+
+/// Half the width of all of her at a height, for the lines of the hologram.
+fn silhouette(y: f32) -> f32 {
+    const ALL: [[f32; 2]; 9] =
+        [[-0.79, 0.0], [-0.72, 0.28], [-0.53, 0.45], [-0.22, 0.5], [0.1, 0.52], [0.4, 0.6], [0.68, 0.65], [0.85, 0.6], [1.0, 0.64]];
+    let n = ALL.partition_point(|p| p[0] < y).clamp(1, ALL.len() - 1);
+    let (a, b) = (ALL[n - 1], ALL[n]);
+    a[1] + (b[1] - a[1]) * ((y - a[0]) / (b[0] - a[0])).clamp(0.0, 1.0)
+}
+
+/// Makes light of her: cooler, a little see-through, gone at her lower end, with the lines of a projector over her.
+fn hologram(pen: &mut Pen, first: usize, light: Color32) {
+    let view = pen.view;
+    for v in &mut pen.d.mesh.vertices[first..] {
+        let [r, g, b, a] = v.color.to_array();
+        if a == 0 {
+            continue;
+        }
+        let y = (v.pos.y - view.middle.y) / view.size;
+        let bright = (0.3 * f32::from(r) + 0.55 * f32::from(g) + 0.15 * f32::from(b)) / f32::from(a);
+        let holo = rgb(52, 16, 120).lerp_to_gamma(rgb(70, 196, 255), smooth(0.08, 0.6, bright));
+        let holo = holo.lerp_to_gamma(rgb(226, 250, 255), smooth(0.6, 1.0, bright));
+        let own = Color32::from_rgb(
+            (u32::from(r) * 255 / u32::from(a)) as u8,
+            (u32::from(g) * 255 / u32::from(a)) as u8,
+            (u32::from(b) * 255 / u32::from(a)) as u8,
+        );
+        let seen = own.lerp_to_gamma(holo, 0.26);
+        // Gone at the bottom, as from a projector below her.
+        let there = f32::from(a) / 255.0 * (1.0 - 0.8 * smooth(0.62, 1.0, y));
+        v.color = seen.gamma_multiply(0.94 * there);
+    }
+    // Lines that go up slowly.
+    let high = 0.034;
+    let from = -0.82 + (view.t * 0.03).rem_euclid(high);
+    for n in 0..54 {
+        let y = from + n as f32 * high;
+        let half = silhouette(y) * 0.96;
+        if y > 1.0 || half <= 0.02 {
+            continue;
+        }
+        let across = |dy: f32| [-half, 0.0, half].map(|x| view.middle + vec2(x, y + dy) * view.size);
+        let (a, b) = (across(0.0), across(high * 0.28));
+        pen.between(&a, &b, 1, |k, _| clear(rgb(8, 2, 20), if k == 1 { 0.17 } else { 0.0 }));
+    }
+    // A brighter one goes over her.
+    let y = 1.0 - (view.t * 0.28).fract() * 2.2;
+    if y > -0.75 {
+        let half = silhouette(y);
+        let ends = (view.middle + vec2(-half, y) * view.size, view.middle + vec2(half, y) * view.size);
+        pen.d.line_halo(ends, 0.14 * view.size, clear(light, 0.22));
+    }
+    // The light she comes from.
+    for n in 0..3_u32 {
+        let r = 0.62 - 0.14 * n as f32;
+        let edge: Vec<_> = (0..=40)
+            .map(|k| {
+                let (sin, cos) = (k as f32 / 40.0 * std::f32::consts::TAU).sin_cos();
+                let at = view.middle + vec2(cos * r, 0.945 + sin * r * 0.07) * view.size;
+                (at, 0.007, clear(light, (0.65 - 0.18 * n as f32) * (0.65 + 0.35 * sin)))
+            })
+            .collect();
+        pen.ribbon(&edge);
+    }
+    // Specks of light that rise.
+    for n in 0..26_u32 {
+        let up = (noise(n, 91) + view.t * (0.03 + 0.05 * noise(n, 92))).fract();
+        let x = (noise(n, 93) - 0.5) * 1.5;
+        let at = view.middle + vec2(x, 0.95 - 1.7 * up) * view.size;
+        pen.d.disc(at, (0.004 + 0.006 * noise(n, 94)) * view.size, shine(light, (1.0 - up) * 0.8));
+    }
+}
+
+/// All of her, `iris` the colour of her eyes and implants. `shows`: what Claude does and its colour, on her visor.
+pub fn draw(d: &mut Drawing, view: View, iris: Color32, shows: Option<(Mood, Color32)>) {
     let mut pen = Pen { d, view };
+    let first = pen.d.mesh.vertices.len();
     hair_behind(&mut pen);
     body(&mut pen);
     face(&mut pen);
     for s in [-1.0, 1.0] {
-        pen.soft_spot(0.215 * s, 0.115, (0.12, 0.075), clear(rgb(255, 84, 130), 0.3));
+        pen.soft_spot(0.215 * s, 0.115, (0.12, 0.075), clear(rgb(226, 90, 126), 0.22));
+    }
+    // Under her cheekbones.
+    for s in [-1.0, 1.0] {
+        pen.soft_spot(0.24 * s, 0.22, (0.07, 0.1), clear(rgb(120, 62, 106), 0.24));
     }
     nose(&mut pen);
     lips(&mut pen);
@@ -705,7 +987,10 @@ pub fn draw(d: &mut Drawing, view: View, iris: Color32) {
         eye(&mut pen, s, iris);
     }
     hair_front(&mut pen);
-    temple(&mut pen, iris);
+    hologram(&mut pen, first, rgb(96, 220, 255));
+    if let Some((mood, color)) = shows {
+        visor(&mut pen, mood, color);
+    }
     // Light from her eyes on the air.
     let at = view.skin(0.0, 0.0, 0.1);
     pen.d.glow(at, 0.9 * view.size, shine(rgb(150, 60, 220), 1.0), 0.05);
@@ -722,7 +1007,11 @@ mod tests {
             for (turn, mouth) in [(vec2(-1.0, -1.0), 0.0), (vec2(1.0, 1.0), 1.0), (Vec2::ZERO, 0.3)] {
                 let mut d = Drawing::new(2.0);
                 let view = View { middle: pos2(0.0, 0.0), size: 100.0, turn, gaze: turn, open: 1.0, mouth, flat, t: 3.0 };
-                draw(&mut d, view, rgb(110, 240, 250));
+                for mood in Mood::ALL {
+                    d = Drawing::new(2.0);
+                    draw(&mut d, view, rgb(248, 230, 50), Some((mood, rgb(110, 240, 250))));
+                    assert!(d.mesh.vertices.len() < 60_000, "{}", d.mesh.vertices.len());
+                }
                 assert!(d.mesh.is_valid() && d.mesh.vertices.iter().all(|v| v.pos.is_finite()));
                 assert!(d.mesh.vertices.len() < 60_000, "{}", d.mesh.vertices.len());
                 let seen = d.mesh.vertices.iter().filter(|v| v.color.a() > 8);

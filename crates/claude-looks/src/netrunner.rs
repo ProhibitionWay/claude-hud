@@ -246,6 +246,9 @@ fn lock_point(x: f32, y: f32, layer: f32) -> ([f32; 3], f32) {
     // It hangs free below her chin, and stays with her shoulders there.
     let free = smooth(0.3, 0.9, y);
     let z = if layer < 0.0 { layer } else { depth(x.clamp(-0.34, 0.34), y.clamp(-0.55, 0.3)) * 0.72 + layer };
+    // Her hair lies close: beyond her face and above her head it keeps only a part of what was laid out.
+    let x = x.signum() * (x.abs().min(0.24) + 0.68 * (x.abs() - 0.24).max(0.0));
+    let y = y.max(-0.3) + 0.82 * (y + 0.3).min(0.0);
     ([x, y, z], 1.0 - 0.72 * free)
 }
 
@@ -259,6 +262,7 @@ fn hair_color(along: f32, y: f32, own: f32) -> Color32 {
 
 /// One lock: `path` is its middle, `wide` its width at the widest. `n` gives it its own shade, sway and strands.
 fn lock(pen: &mut Pen, path: &[[f32; 2]], wide: f32, layer: f32, n: u32, strands: u32, dim: f32) {
+    let wide = wide * 0.8;
     let line = spline(path, 12);
     let last = (line.len() - 1) as f32;
     let view = pen.view;
@@ -769,7 +773,7 @@ fn hair_front(pen: &mut Pen) {
     // Loose hairs.
     for n in 0..14_u32 {
         let s = if n % 2 == 0 { -1.0 } else { 1.0 };
-        let x = 0.3 + 0.2 * noise(n, 11);
+        let x = 0.28 + 0.12 * noise(n, 11);
         let path = spline(&[[s * 0.1, -0.77], [s * x, -0.5], [s * (x - 0.03), -0.05 + 0.3 * noise(n, 12)], [s * (x + 0.09 * (noise(n, 13) - 0.3)), 0.35 + 0.55 * noise(n, 14)]], 10);
         let last = (path.len() - 1) as f32;
         let all: Vec<_> = (path.iter().enumerate())
@@ -995,7 +999,7 @@ fn visor(pen: &mut Pen, mood: Mood, color: Color32) {
 /// Half the width of all of her at a height, for the lines of the hologram.
 fn silhouette(y: f32) -> f32 {
     const ALL: [[f32; 2]; 9] =
-        [[-0.79, 0.0], [-0.72, 0.28], [-0.53, 0.45], [-0.22, 0.5], [0.1, 0.52], [0.4, 0.6], [0.68, 0.65], [0.85, 0.6], [1.0, 0.64]];
+        [[-0.705, 0.0], [-0.65, 0.23], [-0.5, 0.37], [-0.22, 0.42], [0.1, 0.44], [0.4, 0.49], [0.68, 0.54], [0.85, 0.6], [1.0, 0.64]];
     let n = ALL.partition_point(|p| p[0] < y).clamp(1, ALL.len() - 1);
     let (a, b) = (ALL[n - 1], ALL[n]);
     a[1] + (b[1] - a[1]) * ((y - a[0]) / (b[0] - a[0])).clamp(0.0, 1.0)

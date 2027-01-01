@@ -962,6 +962,7 @@ impl Chat {
         match block {
             Block::Text(text) => {
                 self.live_text.clear();
+                self.work.answer(&text);
                 self.items.push(Item::Text(text));
             }
             Block::Thinking(text) => {

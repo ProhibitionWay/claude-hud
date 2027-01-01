@@ -12364,18 +12364,23 @@ fn a_job_left_open_does_not_hold_a_message() {
 }
 
 #[test]
-fn the_list_above_the_chat_shows_what_was_asked_and_what_claude_is_at() {
+fn the_list_above_the_chat_shows_the_tasks_and_what_claude_is_at() {
     let dir = tempfile::tempdir().unwrap();
     let mut w = window(Start { cwd: dir.path().into(), work_list: true, ..no_claude() });
     w.run_steps(4);
     assert!(w.query_by_label("Working on").is_none());
     w.state_mut().chat.said("Add a panel", Vec::new(), None);
+    w.run_steps(4);
+    assert!(w.query_by_label("No tasks yet").is_some(), "no folder of the app here: nothing is asked");
     let step = json!({"type": "assistant", "message": {"role": "assistant", "content": [
         {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls", "description": "Look at the files"}}]}});
     w.state_mut().chat.apply(Event::parse(&step.to_string()));
+    w.state_mut().chat.work.answered("done: A button\nopen: A panel");
     w.run_steps(4);
-    assert!(w.query_by_label("Look at the files").is_some());
+    for shown in ["A button", "A panel", "Look at the files"] {
+        assert!(w.query_by_label(shown).is_some(), "{shown}");
+    }
     w.get_by_label("Working on").click();
     w.run_steps(30);
-    assert!(w.query_by_label("Look at the files").is_none());
+    assert!(w.query_by_label("A panel").is_none());
 }

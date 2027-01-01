@@ -1597,15 +1597,15 @@ impl App {
         }
     }
 
-    /// What was asked for in this conversation, and what Claude is at. It folds away, and stays so.
+    /// The tasks of the project in this conversation, and what Claude is at. It folds away, and stays so.
+    /// Only while it is open is Haiku asked for the list.
     fn work_list(&mut self, ui: &mut Ui) {
-        let chat = &self.chat;
-        let here = |m: &&Timed| m.idle && m.here == Some(self.generation) && m.problem.is_none();
-        let next = chat.waiting.iter().map(|w| &w.text).chain(self.timed.iter().filter(here).map(|m| &m.text));
-        let next: Vec<&str> = next.map(|t| t.lines().next().unwrap_or_default()).collect();
-        if !self.start.work_list || chat.work.asked().is_empty() && next.is_empty() {
+        if !self.start.work_list || !self.chat.work.any() {
             return;
         }
+        let project = self.name();
+        let (exe, home) = (&self.start.exe, self.start.store.0.as_deref());
+        let chat = &mut self.chat;
         let at_work = chat.busy || !chat.asks.is_empty();
         let line = |ui: &mut Ui, mark: &str, color: egui::Color32, text: &str| {
             ui.horizontal(|ui| {
@@ -1619,11 +1619,25 @@ impl App {
                 .default_open(true)
                 .show(ui, |ui| {
                     let (weak, accent) = (ui.visuals().weak_text_color(), theme::accent());
-                    let asked = chat.work.asked();
-                    for (n, text) in asked.iter().enumerate() {
-                        let now = at_work && n + 1 == asked.len();
-                        let (mark, color) = if now { ("▶", accent) } else { ("✔", weak) };
-                        line(ui, mark, color, text);
+                    let session = chat.session_id.as_deref();
+                    let asking = chat.work.update(chat.busy, exe, home, &project, session);
+                    if asking {
+                        ui.ctx().request_repaint_after(Duration::from_millis(500));
+                    }
+                    let list = chat.work.list();
+                    // The one Claude is at: the last that is not done.
+                    let now = list.iter().rposition(|t| !t.done).filter(|_| at_work);
+                    for (n, task) in list.iter().enumerate() {
+                        let (mark, color) = match (task.done, now == Some(n)) {
+                            (true, _) => ("✔", weak),
+                            (_, true) => ("▶", accent),
+                            _ => ("•", weak),
+                        };
+                        line(ui, mark, color, &task.text);
+                    }
+                    if list.is_empty() {
+                        let none = if asking { "Reading the chat…" } else { "No tasks yet" };
+                        ui.label(RichText::new(none).color(weak));
                     }
                     if at_work {
                         for step in chat.work.steps() {
@@ -1631,12 +1645,6 @@ impl App {
                                 ui.add(egui::Label::new(RichText::new(step).color(weak)).truncate());
                             });
                         }
-                    }
-                    for text in next.iter().take(3) {
-                        line(ui, "•", weak, text);
-                    }
-                    if next.len() > 3 {
-                        ui.label(RichText::new(format!("and {} more", next.len() - 3)).color(weak));
                     }
                 });
         });

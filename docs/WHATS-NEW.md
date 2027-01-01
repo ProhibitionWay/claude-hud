@@ -5,7 +5,7 @@
 After a task Claude asks about one old TODO. It was always the same one until you answered, in every project that shares the list. Now it picks one at random; old lists still come first.
 
 ## 50 · "Working on" above the chat
-A short list at the top of each chat: what you asked for, and under the current one Claude's last steps. Messages that still wait are at the end. It starts anew with the first task after Claude merged its work into main or default; without a merge it keeps the last eight. Click the title to fold it away. It costs no tokens.
+A short list at the top of each chat: the project's tasks, done or still open, and under them Claude's last steps. Haiku writes it from your messages, Claude's answers and its commits, after you send something and when Claude finishes. It only does so while the list is open: click the title to fold it away. One update used about 2,100 tokens of your plan when measured. The list starts anew with the first task after Claude merged its work into main or default; without a merge it keeps the last eight.
 
 ## 49 · Global Chat
 A new button next to "Secure Chat": a public chat for everybody who has Claude HUD. Pick a nickname and write. Anybody can read it, every message is gone after 24 hours, you can edit or delete your own, react with emoji, and three "Vote To Remove" clicks take a message away. No Claude reads it. A notice at the top says what not to share and how messages travel. Settings, Secure Chat switches it off.

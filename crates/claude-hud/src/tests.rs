@@ -1464,6 +1464,13 @@ fn jarvis_in_3d_moves_differently_in_every_state_and_can_be_flat() {
     w.get_by_label("Claude terminal").click();
     w.run_steps(12);
     assert!(w.query_by_label("Jarvis in 3D").is_none());
+    // Clawd has a switch of its own, on at first.
+    assert!(!crate::theme::flat_clawd());
+    w.get_by_label("Clawd in 3D").click();
+    w.run_steps(4);
+    assert!(crate::theme::flat_clawd() && !crate::theme::flat());
+    eframe::App::save(w.state_mut(), &mut storage);
+    assert_eq!((storage.0["clawd_3d"].as_str(), storage.0["jarvis_3d"].as_str()), ("false", "true"));
 }
 
 #[test]
@@ -2270,7 +2277,7 @@ fn ring_on_screen(w: &Harness<'static, Window>) -> egui::Rect {
 
 #[test]
 fn the_ring_of_the_start_is_round() {
-    let mut w = window(Start { intro: true, ..no_claude() });
+    let mut w = window(Start { intro: true, flat_jarvis: true, ..no_claude() });
     for (size, scale) in [((1200.0, 800.0), 1.0), ((1083.0, 553.0), 1.75), ((2000.0, 1100.0), 1.25)] {
         w.set_size(size.into());
         w.set_pixels_per_point(scale);
@@ -2285,7 +2292,7 @@ fn the_ring_of_the_start_is_round() {
 fn the_ring_of_the_start_lands_in_the_place_of_jarvis() {
     let ring = ring_on_screen;
     let through = |jarvis: bool, narrow: bool, intro: bool| {
-        let mut w = window(Start { intro, jarvis, narrow, ..no_claude() });
+        let mut w = window(Start { intro, jarvis, narrow, flat_jarvis: true, ..no_claude() });
         w.step();
         let start = ring(&w);
         let (mut seen, end) = (Vec::new(), Instant::now() + Duration::from_secs(20));
@@ -2333,27 +2340,49 @@ fn the_ring_of_the_start_lands_in_the_place_of_jarvis() {
     assert_eq!(w.state().input, "h");
 }
 
-/// Around what is drawn of Clawd: blocks in the colour of its body, and as big.
+/// Around what is drawn of Clawd: blocks in the colour of its body, and as big. In 3D all of it is one mesh.
 fn clawds(w: &Harness<'static, Window>) -> Vec<egui::Rect> {
     let body = |s: &egui::epaint::ClippedShape| match &s.shape {
         egui::Shape::Rect(r) if r.fill == crate::theme::accent() => Some(r.rect),
         _ => None,
     };
+    let solid = |s: &egui::epaint::ClippedShape| match &s.shape {
+        egui::Shape::Mesh(m) if !crate::theme::flat_clawd() && (300..3000).contains(&m.vertices.len()) => {
+            Some(m.calc_bounds())
+        }
+        _ => None,
+    };
     let shape = |r: &egui::Rect| (1.1..2.6).contains(&(r.width() / r.height())) && r.width() > 45.0;
-    w.output().shapes.iter().filter_map(body).filter(shape).collect()
+    w.output()
+        .shapes
+        .iter()
+        .filter_map(|s| if crate::theme::flat_clawd() { body(s) } else { solid(s) })
+        .filter(shape)
+        .collect()
 }
 
 #[test]
 fn clawd_walks_in_jumps_into_its_place_and_hunts_the_mouse() {
+    clawd_comes_and_hunts(true);
+}
+
+#[test]
+fn clawd_in_3d_walks_in_jumps_into_its_place_and_hunts_the_mouse() {
+    clawd_comes_and_hunts(false);
+}
+
+fn clawd_comes_and_hunts(flat_clawd: bool) {
     let look = crate::theme::Look::Terminal;
-    let mut w = window(Start { intro: true, jarvis: true, look, ..no_claude() });
+    let mut w = window(Start { intro: true, jarvis: true, look, flat_clawd, ..no_claude() });
     let (mut seen, end) = (Vec::new(), Instant::now() + Duration::from_secs(20));
     while w.query_by_label("Collapse").is_none() {
         assert!(Instant::now() < end, "the start does not end");
         w.step();
         seen.extend(clawds(&w));
     }
-    assert!(seen.is_sorted_by(|a, b| a.center().x >= b.center().x - 0.6), "from the right, never back: {seen:?}");
+    // In 3D its outline changes a little as the feet come down.
+    let back = if flat_clawd { 0.6 } else { 2.0 };
+    assert!(seen.is_sorted_by(|a, b| a.center().x >= b.center().x - back), "from the right, never back: {seen:?}");
     // The last picture is already one of the jump: on a busy computer it may have left by then.
     assert!(seen.iter().rev().take(2).any(|r| (r.center().x - 600.0).abs() < 30.0), "it stops in the middle");
     // Without a Claude it would sleep.
@@ -2374,7 +2403,7 @@ fn clawd_walks_in_jumps_into_its_place_and_hunts_the_mouse() {
     let home = clawds(&w)[0];
     assert!(place.contains_rect(home), "{home:?} in {place:?}");
     let sizes: Vec<f32> = seen.iter().map(|r| r.width()).collect();
-    assert!(sizes[0] > 2.0 * home.width() && *sizes.last().unwrap() == home.width());
+    assert!(sizes[0] > 2.0 * home.width() && (sizes.last().unwrap() - home.width()).abs() < 1.5);
 
     // The mouse comes near: it leaves its place, which itself stays where it is.
     w.hover_at(home.center() + egui::vec2(50.0, 5.0));

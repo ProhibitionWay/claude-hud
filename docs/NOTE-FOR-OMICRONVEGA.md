@@ -200,6 +200,11 @@ under their own account. Off: "Remote Control" in Settings.
 - "Worked for" kept counting while a tab or conversation was out of sight. `App::time` and `parked::time` now end it with the turn.
 - Another look now clears the measured row heights (`App::drawn`); the old ones could make the conversation jump.
 
+## 2026-12-31: 3D start and Clawd in 3D
+
+`docs/JARVIS.md`. New: `claude-looks/src/boxes.rs`, `examples/preview.rs` (dev-dependency feature `egui/default_fonts`). The phone has a "Clawd in 3D" switch that is not yet built or
+tested there (no Flutter on the owner's laptop): run `flutter test` before the next app release.
+
 ## Good to know
 
 - Not checked: long real conversations in the "Claude terminal" look, and a PC without the font Cascadia Mono.

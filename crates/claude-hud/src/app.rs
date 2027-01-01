@@ -330,6 +330,8 @@ pub struct Start {
     pub look: crate::theme::Look,
     /// Jarvis as flat shapes instead of in 3D.
     pub flat_jarvis: bool,
+    /// Clawd flat, as in the terminal, instead of in 3D.
+    pub flat_clawd: bool,
     /// The animation at the start.
     pub intro: bool,
     pub skip_intro: bool,

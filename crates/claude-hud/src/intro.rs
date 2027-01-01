@@ -1,14 +1,17 @@
-//! The start: a ring of light powers up. Short, any key or click ends it, and it can be switched off.
-//! With Jarvis in the side panel the ring then goes down into his place (`land`). In "Claude terminal" it is Clawd: `clawd.rs`,
+//! The start: Jarvis powers up (`hologram::start`), or a ring of light when he is flat. Short, any key or click ends it, and it can be switched off.
+//! With Jarvis in the side panel it then goes down into his place (`land`). In "Claude terminal" it is Clawd: `clawd.rs`,
 //! in "Night City" a face: `face.rs`.
 
 use crate::{clawd, face, jarvis, theme, vector::Drawing};
+use claude_looks::hologram;
 use eframe::egui::{self, Align2, Color32, FontId, Mesh, Pos2, Rect, Ui, vec2};
 use std::time::{Duration, Instant};
 
 pub const LENGTH: Duration = Duration::from_millis(2125);
 /// The way of the ring into the place of Jarvis.
 pub const LANDING: Duration = Duration::from_millis(900);
+/// The part of that way after which Jarvis lights up in his place.
+const THERE: f32 = 0.65;
 const NAME: &str = "CLAUDE HUD";
 
 /// The colour of a part that was switched on so long ago (a part of the whole start): white at first, then its own.
@@ -55,6 +58,18 @@ pub fn ring(t: f32, middle: Pos2, size: f32, pixels_per_point: f32) -> Drawing {
     drawing
 }
 
+/// What powers up in this look, at `t` (0 to 1, and more once it is all there). `home`: in how many seconds Jarvis lights up in
+/// his place, so that he is there as he comes.
+fn picture(t: f32, home: f32, middle: Pos2, size: f32, pixels_per_point: f32) -> Drawing {
+    if theme::night() {
+        face::start(t, middle, size, pixels_per_point)
+    } else if theme::flat() {
+        ring(t, middle, size, pixels_per_point)
+    } else {
+        hologram::start(t, home, (middle, size), pixels_per_point)
+    }
+}
+
 /// The middle of the ring in `room`, and its radius.
 fn place(room: Rect) -> (Pos2, f32) {
     let size = (room.height() * 0.36).min(room.width() * 0.42).clamp(40.0, 290.0);
@@ -78,9 +93,9 @@ fn name(ui: &Ui, (middle, size): (Pos2, f32), t: f32, strength: f32) {
 /// Its own time ends a little earlier, so that the whole ring stands for a moment.
 fn show_ring(ui: &Ui, room: Rect, t: f32, strength: f32, name_strength: f32) {
     let (middle, size) = place(room);
+    let home = (1.0 - t) * LENGTH.as_secs_f32() + THERE * LANDING.as_secs_f32();
     let t = t / 0.88;
-    let picture = if theme::night() { face::start } else { ring };
-    let mut mesh = picture(t, middle, size, ui.ctx().pixels_per_point()).mesh;
+    let mut mesh = picture(t, home, middle, size, ui.ctx().pixels_per_point()).mesh;
     for v in &mut mesh.vertices {
         v.color = v.color.gamma_multiply(strength);
     }
@@ -117,7 +132,7 @@ pub fn skipped(ui: &Ui) -> bool {
 
 /// How bright Jarvis is in his place while the ring lands there: he lights up with the last of it.
 pub fn arrived(t: f32) -> f32 {
-    ((t - 0.65) / 0.35).clamp(0.0, 1.0)
+    ((t - THERE) / (1.0 - THERE)).clamp(0.0, 1.0)
 }
 
 /// Where a point of the ring is, `t` from 0 to 1, and how far it has come, 0 to 1. `from` is its place in the ring, `to` that
@@ -141,8 +156,10 @@ pub fn on_the_way((middle, size): (Pos2, f32), place: Option<Rect>, t: f32, pixe
         face::on_the_way(&mut mesh, (middle, size), place, t);
         return mesh;
     }
-    let whole = if theme::night() { face::start } else { ring };
-    let mut mesh = whole(1.0, middle, size, pixels_per_point).mesh;
+    // All of it is there, and a ring stays as it is.
+    let (whole, home) =
+        if theme::night() || theme::flat() { (1.0, 0.0) } else { (2.0, (THERE - t) * LANDING.as_secs_f32()) };
+    let mut mesh = picture(whole, home, middle, size, pixels_per_point).mesh;
     let hole = place.map(|p| p.center());
     let far = |p: Pos2| hole.map_or(0.0, |h| h.distance(p));
     let (nearest, farthest) =
@@ -184,7 +201,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn jarvis_is_drawn_into_his_place_in_3d() {
+        let (middle, place) =
+            (egui::pos2(600.0, 370.0), Rect::from_min_size(egui::pos2(8.0, 500.0), vec2(116.0, 116.0)));
+        let seen = |t| {
+            let mut all = Rect::NOTHING;
+            let mesh = on_the_way((middle, 280.0), Some(place), t, 1.0);
+            let light = |c: Color32| c.r().max(c.g()).max(c.b());
+            mesh.vertices.iter().filter(|v| light(v.color) > 40).for_each(|v| all.extend_with(v.pos));
+            all
+        };
+        assert!((seen(0.0).center() - middle).length() < 60.0 && seen(0.0).width() > 450.0, "{:?}", seen(0.0));
+        let far: Vec<f32> = [0.0, 0.3, 0.5, 0.7, 0.9].map(|t| seen(t).center().distance(place.center())).into();
+        assert!(far.is_sorted_by(|a, b| a > b) && far[4] < far[0] / 2.0, "{far:?}");
+        assert!(!seen(1.0).is_positive(), "then only the one in the side panel is there");
+    }
+
+    #[test]
     fn the_ring_is_drawn_into_its_place() {
+        theme::set_flat(true);
         let (middle, place) =
             (egui::pos2(600.0, 370.0), Rect::from_min_size(egui::pos2(8.0, 500.0), vec2(116.0, 116.0)));
         let seen = |t| {

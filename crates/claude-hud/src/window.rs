@@ -475,6 +475,7 @@ impl Window {
     pub fn new(ctx: &egui::Context, mut base: Start, restart: Restart, last: Kept, folders: Vec<PathBuf>) -> Window {
         theme::apply(ctx, base.look);
         theme::set_flat(base.flat_jarvis);
+        theme::set_flat_clawd(base.flat_clawd);
         let (tx, rx) = channel();
         let updater = base.updater.take();
         let mut assets = assets::Assets::default();
@@ -2734,6 +2735,13 @@ impl Window {
                         theme::set_flat(!solid);
                     }
                 }
+                if self.base.look == theme::Look::Terminal {
+                    let mut solid = !self.base.flat_clawd;
+                    if ui.checkbox(&mut solid, settings::name(ui, "Clawd in 3D")).changed() {
+                        self.base.flat_clawd = !solid;
+                        theme::set_flat_clawd(!solid);
+                    }
+                }
             }
             One::Drawing => {
                 let text = "For a window that stays white, such as over remote desktop while no monitor is connected. \
@@ -3271,6 +3279,7 @@ impl eframe::App for Window {
         storage.set_string("drafts", Value::from(drafts).to_string());
         storage.set_string("look", self.base.look.written().into());
         storage.set_string("jarvis_3d", (!self.base.flat_jarvis).to_string());
+        storage.set_string("clawd_3d", (!self.base.flat_clawd).to_string());
         storage.set_string("intro", self.base.intro.to_string());
         storage.set_string("jarvis", self.pane.jarvis.to_string());
         storage.set_string("narrow", self.pane.narrow.to_string());

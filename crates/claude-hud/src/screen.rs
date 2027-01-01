@@ -80,7 +80,7 @@ const GLOBAL: [Card; 15] = [
         Group::Look,
         One::Theme,
         "THEME",
-        "look colors JARVIS J.A.R.V.I.S. Claude terminal Night City Animation at the start intro Jarvis in 3D 2D flat",
+        "look colors JARVIS J.A.R.V.I.S. Claude terminal Night City Animation at the start intro Jarvis in 3D Clawd in 3D 2D flat",
     ),
     card(
         Group::Look,

@@ -1006,8 +1006,13 @@ impl Chat {
         match text.trim() {
             t if t.starts_with("<command-name>") || t.starts_with("<command-message>") => {
                 let part = |tag: &str| between(t, tag).unwrap_or_default().trim().to_owned();
-                let command = format!("{} {}", part("command-name"), autorun::written(&part("command-args")));
-                self.items.push(Item::User { text: command.trim().to_owned(), pictures, uuid });
+                let (name, args) = (part("command-name"), part("command-args"));
+                let command = format!("{name} {}", autorun::written(&args));
+                let mut command = command.trim().to_owned();
+                if command == "/compact" && autorun::compact("").ends_with(&args) && !args.is_empty() {
+                    command = autorun::COMPACTED.to_owned();
+                }
+                self.items.push(Item::User { text: command, pictures, uuid });
             }
             t if t.starts_with("<local-command-stdout>") => {
                 let out = between(t, "local-command-stdout").unwrap_or_default();

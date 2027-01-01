@@ -4394,7 +4394,8 @@ impl App {
         let can = self.chat.begun() && !waits;
         let r = ui.add_enabled_ui(can, |ui| look.show(ui, 0, COMPACT, None, false)).inner;
         let r = r.on_disabled_hover_text(if waits { "It goes once Claude is idle" } else { "Nothing to compact yet" });
-        let about = "Compact this conversation now, keeping what Claude needs to go on. If Claude is at work, it waits";
+        let about = "Compact this conversation now. It sends /compact with the instructions the AC modes use, so the summary keeps your task, \
+                     your words, the decisions, the facts and where Claude stopped. If Claude is at work, it waits";
         if r.on_hover_text(about).clicked() {
             self.owner_says(SEND.into(), Vec::new());
         }
@@ -5683,6 +5684,7 @@ pub fn compose(chat: &mut Chat, text: String, pictures: Vec<Picture>, waits: boo
     let mut message = request::user_content(attach::content(&full, &pictures, &shells));
     // Claude echoes a message with commands in it only if it has an id from us, and a rewind needs one.
     let uuid = (waits || !shells.is_empty()).then(new_uuid);
+    let text = if text.trim_end() == "/compact" { autorun::COMPACTED.to_owned() } else { text };
     if let Some(id) = &uuid {
         message["uuid"] = json!(id);
     }

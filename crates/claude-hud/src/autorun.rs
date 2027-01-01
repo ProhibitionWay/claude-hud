@@ -1814,9 +1814,14 @@ fn run_rules() -> String {
     format!("{RUN}\n- {}", ends())
 }
 
+/// What the chat shows for a `/compact` without words of the owner: it does not go alone.
+pub const COMPACTED: &str = "/compact (with the AC instructions)";
+
 /// `/compact` with what the owner wrote behind it, and what makes a good summary.
 pub fn compact(own: &str) -> String {
+    // The words the chat showed, sent once more, are none of the owner's.
     let own = own.trim();
+    let own = if COMPACTED.ends_with(own) && own.starts_with('(') { "" } else { own };
     if own.is_empty() {
         return format!("/compact {SUMMARY} {POINTS}");
     }

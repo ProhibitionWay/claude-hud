@@ -2128,6 +2128,15 @@ fn compact_gives_claude_the_compact_message_of_the_modes() {
     let sent = crate::app::compose(&mut chat, "/compact".into(), Vec::new(), false).to_string();
     let modes = serde_json::to_string(&crate::autorun::compact("")).unwrap();
     assert!(sent.contains(modes.trim_matches('"')), "{sent}");
+    // The chat says that more went than the command, also when it is read from its file again.
+    let shown = crate::autorun::COMPACTED;
+    assert!(matches!(chat.items.last(), Some(Item::User { text, .. }) if text == shown));
+    assert_eq!(crate::autorun::compact(shown.strip_prefix("/compact").unwrap()), crate::autorun::compact(""));
+    let args = &crate::autorun::compact("")["/compact ".len()..];
+    let said = format!("<command-name>/compact</command-name>\n<command-args>{args}</command-args>");
+    let mut read = Chat::default();
+    read.apply(Event::parse(&json!({"type":"user","message":{"role":"user","content":said}}).to_string()));
+    assert!(matches!(read.items.last(), Some(Item::User { text, .. }) if text == shown), "{:?}", read.items.len());
 }
 
 #[test]

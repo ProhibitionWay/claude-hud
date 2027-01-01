@@ -55,13 +55,13 @@ const OUTLINE: [[f32; 2]; 12] = [
     [-0.08, 0.365],
     [0.07, 0.345],
     [0.2, 0.3],
-    [0.31, 0.235],
-    [0.4, 0.162],
-    [0.458, 0.108],
-    [0.49, 0.06],
-    [0.502, 0.0],
+    [0.29, 0.236],
+    [0.36, 0.174],
+    [0.405, 0.116],
+    [0.431, 0.064],
+    [0.442, 0.0],
 ];
-const CHIN: f32 = 0.502;
+const CHIN: f32 = 0.442;
 const CROWN: f32 = -0.64;
 
 fn half_width(y: f32) -> f32 {
@@ -78,7 +78,7 @@ fn nose_relief(x: f32, y: f32) -> f32 {
     let wide = 0.032 + 0.016 * smooth(0.0, 0.16, y);
     0.042 * along * (-(x / wide).powi(2)).exp()
         + 0.03 * bump(0.0, 0.165, 0.036, 0.032)
-        + 0.012 * (bump(0.035, 0.182, 0.02, 0.022) + bump(-0.035, 0.182, 0.02, 0.022))
+        + 0.013 * (bump(0.045, 0.182, 0.024, 0.023) + bump(-0.045, 0.182, 0.024, 0.023))
 }
 
 /// How far the skin comes to the front.
@@ -89,7 +89,7 @@ fn depth(x: f32, y: f32) -> f32 {
     let eyes = bump(0.17, -0.02, 0.095, 0.065) + bump(-0.17, -0.02, 0.095, 0.065);
     let cheeks = bump(0.23, 0.1, 0.11, 0.1) + bump(-0.23, 0.1, 0.11, 0.1);
     let lips = bump(0.0, 0.305, 0.09, 0.04);
-    0.4 * round + nose - 0.045 * eyes + 0.022 * cheeks + 0.032 * lips + 0.028 * bump(0.0, 0.45, 0.09, 0.06)
+    0.4 * round + nose - 0.045 * eyes + 0.022 * cheeks + 0.032 * lips + 0.026 * bump(0.0, 0.395, 0.085, 0.045)
         + 0.012 * bump(0.0, -0.13, 0.25, 0.05)
 }
 
@@ -390,29 +390,29 @@ fn body(pen: &mut Pen) {
         let see = |s: f32| right.iter().map(|p| view.see([s * p[0], p[1], z], much)).collect::<Vec<_>>();
         (see(-1.0), see(1.0), right)
     };
-    let (a, b, neck) = lines(&[[0.125, 0.24], [0.105, 0.44], [0.115, 0.6], [0.17, 0.74], [0.2, 0.86]], 0.06, 0.45);
+    let (a, b, neck) = lines(&[[0.125, 0.24], [0.105, 0.4], [0.115, 0.56], [0.17, 0.74], [0.2, 0.86]], 0.06, 0.45);
     pen.between(&a, &b, 10, |k, f| {
         let y = neck[k][1];
         let edge = (2.0 * f - 1.0).abs().powi(2);
         let (fair, shade) = (rgb(218, 170, 150), rgb(96, 54, 76));
         // The shadow of her chin lies on it.
-        let c = fair.lerp_to_gamma(shade, (1.0 - smooth(0.46, 0.66, y - 0.06 * edge)).max(0.7 * edge));
+        let c = fair.lerp_to_gamma(shade, (1.0 - smooth(0.4, 0.6, y - 0.06 * edge)).max(0.7 * edge));
         c.lerp_to_gamma(rgb(255, 60, 180), 0.5 * edge * f32::from(f > 0.5))
     });
     // Shoulders.
-    let (a, b, all) = lines(&[[0.14, 0.66], [0.24, 0.74], [0.45, 0.8], [0.6, 0.9], [0.66, 0.995]], 0.02, 0.15);
+    let (a, b, all) = lines(&[[0.14, 0.615], [0.24, 0.7], [0.45, 0.78], [0.6, 0.9], [0.66, 0.995]], 0.02, 0.15);
     let low: Vec<Pos2> = all.iter().map(|p| view.see([-p[0], 0.995, 0.02], 0.15)).collect();
     let low_r: Vec<Pos2> = all.iter().map(|p| view.see([p[0], 0.995, 0.02], 0.15)).collect();
     let jacket = |k: usize, f: f32| rgb(52, 34, 74).lerp_to_gamma(rgb(14, 8, 24), f + 0.3 * k as f32 / all.len() as f32);
     pen.between(&a, &low, 6, jacket);
     pen.between(&b, &low_r, 6, jacket);
-    let middle: Vec<Pos2> = [0.66, 0.995].iter().flat_map(|y| [view.see([-0.14, *y, 0.03], 0.15), view.see([0.14, *y, 0.03], 0.15)]).collect();
+    let middle: Vec<Pos2> = [0.615, 0.995].iter().flat_map(|y| [view.see([-0.14, *y, 0.03], 0.15), view.see([0.14, *y, 0.03], 0.15)]).collect();
     pen.between(&middle[0..2], &middle[2..4], 6, |_, f| rgb(46, 28, 66).lerp_to_gamma(rgb(14, 8, 24), f));
     for s in [-1.0_f32, 1.0] {
         let p = |x: f32, y: f32, z: f32| view.see([s * x, y, z], 0.3);
         // The collar stands up beside her neck, open in front.
-        let outer = spline(&[[0.135, 0.54], [0.2, 0.63], [0.235, 0.76], [0.17, 0.93]], 8);
-        let inner = spline(&[[0.1, 0.64], [0.092, 0.72], [0.066, 0.82], [0.02, 0.9]], 8);
+        let outer = spline(&[[0.135, 0.49], [0.2, 0.585], [0.235, 0.74], [0.17, 0.93]], 8);
+        let inner = spline(&[[0.1, 0.59], [0.092, 0.68], [0.066, 0.8], [0.02, 0.9]], 8);
         let a: Vec<_> = outer.iter().map(|q| p(q[0], q[1], 0.1)).collect();
         let b: Vec<_> = inner.iter().map(|q| p(q[0], q[1], 0.17)).collect();
         pen.between(&a, &b, 5, |k, f| {
@@ -474,7 +474,7 @@ fn painted(pen: &mut Pen) {
         pen.soft_spot(0.075 * s, -0.035, (0.045, 0.06), clear(shade, 0.34));
         pen.soft_spot(0.17 * s, -0.062, (0.12, 0.035), clear(shade, 0.3));
         pen.soft_spot(0.29 * s, -0.17, (0.08, 0.17), clear(shade, 0.22));
-        pen.soft_spot(0.24 * s, 0.31, (0.065, 0.09), clear(shade, 0.22));
+        pen.soft_spot(0.22 * s, 0.28, (0.065, 0.085), clear(shade, 0.22));
         // Light on her cheekbones.
         pen.soft_spot(0.2 * s, 0.065, (0.085, 0.045), clear(rgb(255, 238, 230), 0.34));
     }
@@ -483,7 +483,7 @@ fn painted(pen: &mut Pen) {
         pen.soft_spot(x, y, (0.12, 0.07), clear(shade, 0.26));
     }
     pen.soft_spot(0.0, -0.17, (0.1, 0.075), clear(rgb(255, 238, 230), 0.22));
-    pen.soft_spot(0.0, 0.44, (0.06, 0.032), clear(rgb(255, 232, 224), 0.3));
+    pen.soft_spot(0.0, 0.395, (0.055, 0.024), clear(rgb(255, 232, 224), 0.3));
 }
 
 /// One eye. `s`: -1 left of who looks, 1 right.
@@ -622,15 +622,15 @@ fn nose(pen: &mut Pen) {
     pen.soft_spot(0.0, 0.175, (0.033, 0.028), clear(rgb(232, 150, 140), 0.22));
     pen.soft_spot(-0.007, 0.16, (0.019, 0.017), clear(light, 0.62));
     // The shadow it throws.
-    pen.soft_spot(0.006, 0.217, (0.042, 0.017), clear(shade, 0.3));
+    pen.soft_spot(0.006, 0.218, (0.054, 0.018), clear(shade, 0.3));
     for (s, a) in [(1.0_f32, 0.5), (-1.0, 0.36)] {
         // The wing, curving round to the nostril, with its own small light.
-        pen.on_skin(&[[s * 0.036, 0.163], [s * 0.048, 0.174], [s * 0.052, 0.188], [s * 0.044, 0.2], [s * 0.031, 0.199]], 0.0062, clear(shade, a * more));
-        pen.soft_spot(s * 0.036, 0.179, (0.012, 0.012), clear(light, 0.24));
-        pen.on_skin(&[[s * 0.008, 0.202], [s * 0.018, 0.1955], [s * 0.031, 0.1985]], 0.0085, clear(deep, 0.88));
+        pen.on_skin(&[[s * 0.044, 0.162], [s * 0.059, 0.173], [s * 0.065, 0.189], [s * 0.056, 0.202], [s * 0.04, 0.201]], 0.0062, clear(shade, a * more));
+        pen.soft_spot(s * 0.046, 0.18, (0.015, 0.014), clear(light, 0.24));
+        pen.on_skin(&[[s * 0.01, 0.204], [s * 0.023, 0.196], [s * 0.04, 0.2]], 0.0095, clear(deep, 0.88));
     }
     // Between the nostrils, and the hollow above the lip.
-    pen.on_skin(&[[-0.013, 0.203], [0.0, 0.209], [0.013, 0.203]], 0.0045, clear(shade, 0.55 * more));
+    pen.on_skin(&[[-0.016, 0.205], [0.0, 0.212], [0.016, 0.205]], 0.0045, clear(shade, 0.55 * more));
     pen.soft_spot(0.0, 0.242, (0.013, 0.028), clear(shade, 0.26));
     for s in [-1.0, 1.0] {
         pen.soft_spot(s * 0.02, 0.244, (0.007, 0.026), clear(light, 0.2));
@@ -693,7 +693,7 @@ fn implants(pen: &mut Pen, light: Color32) {
     let dim = rgb(150, 84, 128);
     let seams: [&[[f32; 2]]; 3] = [
         &[[0.31, -0.11], [0.285, 0.03], [0.215, 0.115], [0.135, 0.13]],
-        &[[0.285, 0.03], [0.29, 0.13], [0.23, 0.26], [0.13, 0.39]],
+        &[[0.285, 0.03], [0.29, 0.13], [0.235, 0.23], [0.145, 0.34]],
         &[[-0.33, 0.02], [-0.29, 0.16], [-0.2, 0.29]],
     ];
     for (n, seam) in seams.into_iter().enumerate() {
@@ -710,7 +710,7 @@ fn implants(pen: &mut Pen, light: Color32) {
             .collect();
         pen.ribbon(&all);
     }
-    for (x, y) in [(0.135, 0.13), (0.13, 0.39), (-0.2, 0.29)] {
+    for (x, y) in [(0.135, 0.13), (0.145, 0.34), (-0.2, 0.29)] {
         let at = view.skin(x, y, 0.016);
         pen.d.disc(at, 0.007 * view.size, light);
         pen.d.glow(at, 0.028 * view.size, light, 0.3);

@@ -11186,6 +11186,11 @@ fn global_chat_asks_for_a_name_and_then_takes_messages() {
         click(&mut w, "React");
         click(&mut w, "😂");
         w.get_by_label("😂 1");
+        // Another one, as Windows' emoji panel writes it: into the menu that stays open, with no Enter.
+        click(&mut w, "React");
+        w.event(egui::Event::Ime(egui::ImeEvent::Commit("🎉".into())));
+        w.run_steps(4);
+        w.get_by_label("🎉 1");
         click(&mut w, "Delete");
         click(&mut w, "Really delete");
         assert!(w.query_by_label("changed").is_none());
@@ -12353,4 +12358,21 @@ fn a_job_left_open_does_not_hold_a_message() {
         runs(&mut chat, &["server"]);
         assert!(chat.free_for_message(), "{end}: kept");
     }
+}
+
+#[test]
+fn the_list_above_the_chat_shows_what_was_asked_and_what_claude_is_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { cwd: dir.path().into(), work_list: true, ..no_claude() });
+    w.run_steps(4);
+    assert!(w.query_by_label("Working on").is_none());
+    w.state_mut().chat.said("Add a panel", Vec::new(), None);
+    let step = json!({"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls", "description": "Look at the files"}}]}});
+    w.state_mut().chat.apply(Event::parse(&step.to_string()));
+    w.run_steps(4);
+    assert!(w.query_by_label("Look at the files").is_some());
+    w.get_by_label("Working on").click();
+    w.run_steps(30);
+    assert!(w.query_by_label("Look at the files").is_none());
 }

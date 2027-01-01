@@ -7,7 +7,9 @@ use super::{
 use crate::{theme, view};
 use claude_link::clock;
 use eframe::egui::{
-    self, Color32, FontFamily, Frame, Key, Label, Margin, Panel, RichText, ScrollArea, Stroke, TextEdit, Ui,
+    self, Color32, FontFamily, Frame, Key, Label, Margin, Panel, PopupCloseBehavior, RichText, ScrollArea, Stroke,
+    TextEdit, Ui,
+    containers::menu::{MenuButton, MenuConfig},
 };
 
 /// Offered for a click. Any other one can be typed.
@@ -172,7 +174,9 @@ impl Global {
                                 clicked = Some(Click::React(id, emoji.to_owned()));
                             }
                         }
-                        ui.menu_button("React", |ui| {
+                        // egui closes a menu at any click, also one into the field.
+                        let stays = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+                        MenuButton::new("React").config(stays).ui(ui, |ui| {
                             ui.horizontal(|ui| {
                                 for emoji in QUICK {
                                     if ui.button(written(emoji)).clicked() {
@@ -181,10 +185,15 @@ impl Global {
                                     }
                                 }
                             });
-                            ui.label(small("Or another one (Win + .), then Enter:"));
+                            ui.label(small("Or another one: press Win + . and pick it"));
                             let field = TextEdit::singleline(&mut self.page.emoji).desired_width(120.0);
                             let r = ui.add(field.font(egui::FontId::new(14.0, FontFamily::Name(theme::CHAT.into()))));
-                            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                            // The menu has just opened: Windows' panel writes where the cursor is.
+                            if ui.is_sizing_pass() {
+                                self.page.emoji.clear();
+                                r.request_focus();
+                            }
+                            if r.changed() {
                                 let emoji = self.page.emoji.trim().to_owned();
                                 if store::is_emoji(&emoji) {
                                     clicked = Some(Click::React(id, emoji));

@@ -1059,7 +1059,7 @@ impl Auto {
     }
 
     /// The AutoPilot of its project.
-    fn pilots(&self) -> bool {
+    pub fn pilots(&self) -> bool {
         self.mode == Mode::Pilot && !self.pilot_taken
     }
 

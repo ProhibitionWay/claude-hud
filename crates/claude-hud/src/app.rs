@@ -320,6 +320,8 @@ pub struct Start {
     /// The panel with the pictures is open.
     pub assets: bool,
     /// Context, limits and pace are one line.
+    /// The list "Working on" above the conversation. Off in tests that look for a message by its words.
+    pub work_list: bool,
     pub short: bool,
     /// "Secure Chat" is at the top, and whether it is open. `None`: it is not there.
     pub secure: Option<bool>,
@@ -456,6 +458,7 @@ impl Start {
             spelling: self.spelling,
             no_spell_hold: self.no_spell_hold,
             makes_todos: self.makes_todos,
+            work_list: self.work_list,
             keep: self.keep,
             defaults: self.defaults.clone(),
             store: self.store.clone(),
@@ -1592,6 +1595,51 @@ impl App {
             }
             None => {}
         }
+    }
+
+    /// What was asked for in this conversation, and what Claude is at. It folds away, and stays so.
+    fn work_list(&mut self, ui: &mut Ui) {
+        let chat = &self.chat;
+        let here = |m: &&Timed| m.idle && m.here == Some(self.generation) && m.problem.is_none();
+        let next = chat.waiting.iter().map(|w| &w.text).chain(self.timed.iter().filter(here).map(|m| &m.text));
+        let next: Vec<&str> = next.map(|t| t.lines().next().unwrap_or_default()).collect();
+        if !self.start.work_list || chat.work.asked().is_empty() && next.is_empty() {
+            return;
+        }
+        let at_work = chat.busy || !chat.asks.is_empty();
+        let line = |ui: &mut Ui, mark: &str, color: egui::Color32, text: &str| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(mark).color(color));
+                ui.add(egui::Label::new(text).truncate());
+            });
+        };
+        Panel::top("working").resizable(false).show(ui, |ui| {
+            egui::CollapsingHeader::new(RichText::new("Working on").color(theme::accent()))
+                .id_salt("working on")
+                .default_open(true)
+                .show(ui, |ui| {
+                    let (weak, accent) = (ui.visuals().weak_text_color(), theme::accent());
+                    let asked = chat.work.asked();
+                    for (n, text) in asked.iter().enumerate() {
+                        let now = at_work && n + 1 == asked.len();
+                        let (mark, color) = if now { ("▶", accent) } else { ("✔", weak) };
+                        line(ui, mark, color, text);
+                    }
+                    if at_work {
+                        for step in chat.work.steps() {
+                            ui.indent("step", |ui| {
+                                ui.add(egui::Label::new(RichText::new(step).color(weak)).truncate());
+                            });
+                        }
+                    }
+                    for text in next.iter().take(3) {
+                        line(ui, "•", weak, text);
+                    }
+                    if next.len() > 3 {
+                        ui.label(RichText::new(format!("and {} more", next.len() - 3)).color(weak));
+                    }
+                });
+        });
     }
 
     /// The conversations that were found, in the place of the one on screen.
@@ -5423,6 +5471,7 @@ impl App {
             // Both before the message field, where Escape stops Claude.
             self.watch(ui);
             self.search_bar(ui);
+            self.work_list(ui);
             let shown = Panel::bottom("bottom").show_separator_line(false).show(ui, |ui| self.below(ui));
             let area = shown.response.rect;
             let (top, bottom) = shown.inner.map_or((Foot::default().top, Foot::default().bottom), |card| {

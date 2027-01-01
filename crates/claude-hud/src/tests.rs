@@ -2059,13 +2059,13 @@ fn the_modes_are_left_of_the_microphone() {
     w.set_size(egui::vec2(1900.0, 900.0));
     w.run_steps(12);
     let radio = |w: &Harness<'static, Window>, name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
-    let all = ["AC-SingleTask", "AC-AutoRun", "AC-AutoPilot"].map(|n| radio(&w, n));
+    let all = ["AC-SingleTask", "AC-AutoTODOs", "AC-AutoPilot"].map(|n| radio(&w, n));
     let done = w.get_by_role_and_label(egui::Role::Button, "Get it done!").rect();
     let speak = w.get_by_label("Speak").rect();
     assert!(all.windows(2).all(|r| r[0].right() < r[1].left()) && all[2].right() < done.left(), "{all:?} {done}");
     assert!(all.iter().all(|r| (r.center().y - speak.center().y).abs() < 1.0), "on one line: {all:?} {speak}");
     assert!(done.right() < speak.left());
-    w.get_by_role_and_label(egui::Role::RadioButton, "AC-AutoRun").click();
+    w.get_by_role_and_label(egui::Role::RadioButton, "AC-AutoTODOs").click();
     w.run_steps(3);
     for answer in ["Cancel", "Yes, turn it on"] {
         w.get_by_role_and_label(egui::Role::Button, "Get it done!").click();
@@ -5089,7 +5089,7 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     w.run_steps(12);
     w.key_press(egui::Key::Escape);
     w.run_steps(12);
-    w.get_by_role_and_label(egui::Role::RadioButton, "AC-AutoRun").click();
+    w.get_by_role_and_label(egui::Role::RadioButton, "AC-AutoTODOs").click();
     w.run_steps(12);
     w.get_by_role_and_label(egui::Role::Button, "Get it done!").click();
     w.run_steps(12);
@@ -5189,7 +5189,7 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
             if let Some(done) = shown {
                 let radio = |name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
                 let clean = w.get_by_label("Cleanup").rect();
-                let options = [clean, radio("AC-SingleTask"), radio("AC-AutoRun"), done];
+                let options = [clean, radio("AC-SingleTask"), radio("AC-AutoTODOs"), done];
                 assert!(
                     options.iter().all(|r| r.max.x <= width && r.max.y <= height),
                     "{options:?} cut off at {width}"
@@ -10213,7 +10213,7 @@ fn holding_questions_after_a_reset_is_chosen_for_each_mode_in_the_settings() {
     w.get_by_label("Settings").click();
     w.run_steps(12);
     group(&mut w, "Working by itself");
-    for (label, n) in [("Hold questions, Restart", 0), ("Hold questions, AutoRun", 1)] {
+    for (label, n) in [("Hold questions, Restart", 0), ("Hold questions, AutoTODOs", 1)] {
         let role = egui::accesskit::Role::ComboBox;
         w.get_by_role_and_label(role, label).scroll_to_me();
         w.run_steps(12);

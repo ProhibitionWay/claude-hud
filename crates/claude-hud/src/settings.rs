@@ -1014,7 +1014,7 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
             }
             let until = [
                 ("Restart", Mode::Compact, "until its current task is finished", &mut choices.hold_compact),
-                ("AutoRun", Mode::Run, "until all the work is done or nothing goes on without you", &mut choices.hold_run),
+                ("AutoTODOs", Mode::Run, "until all the work is done or nothing goes on without you", &mut choices.hold_run),
             ];
             for (short, mode, until, chosen) in until {
                 let about = format!(
@@ -1026,7 +1026,7 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
                 pick(ui, &format!("Hold questions, {short}"), &about, &mut hold, &both, on_off(true));
                 *chosen = hold.and_then(|on| on.parse().ok());
             }
-            let about = "Questions wait in the list above the message field. In AC-AutoRun Claude takes other open work \
+            let about = "Questions wait in the list above the message field. In AC-AutoTODOs Claude takes other open work \
                          meanwhile, also when it had already stopped. Uses more of your plan. Off: they come at once, also to your phone";
             let more = |p: Park| match p {
                 Park::Off => "",
@@ -1035,7 +1035,7 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
                      the project's window again"
                 }
                 Park::Always => {
-                    "In AC-AutoRun also while you are there: a question waits until you click \"Ask me now\". \
+                    "In AC-AutoTODOs also while you are there: a question waits until you click \"Ask me now\". \
                      In the other modes as \"While away\""
                 }
             };

@@ -259,8 +259,8 @@ How does it work:
 - When it is finished, failed, or needs user input: it stops working.
 
 Note:
-- You can get multiple tasks completed by queueing up messages, or using AC-AutoRun";
-const ABOUT_RUN: &str = "Auto-Compact AutoRun
+- You can get multiple tasks completed by queueing up messages, or using AC-AutoTODOs";
+const ABOUT_RUN: &str = "Auto-Compact AutoTODOs
 Works on a large list of tasks without stopping!
 EXCEPTIONS:
 - A task will be put on hold if a question (no matter how small/big) needs answering.
@@ -292,7 +292,7 @@ How does it work:
 
 Notes:
 - This mode DOES NOT consume extra tokens!
-- This mode works exactly like AC-AutoRun, except it was designed to keep working on new tasks.
+- This mode works exactly like AC-AutoTODOs, except it was designed to keep working on new tasks.
 
 Warnings:
 - Depending on your project, this may work through your 5-hour limit and weekly limit of tokens automatically.
@@ -377,7 +377,7 @@ impl Mode {
         match self {
             Mode::Off => "Off",
             Mode::Compact => "AC-SingleTask",
-            Mode::Run => "AC-AutoRun",
+            Mode::Run => "AC-AutoTODOs",
             Mode::Pilot => "AC-AutoPilot",
         }
     }

@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 57 · "AC-AutoRun" is now "AC-AutoTODOs"
+Only the name changed, on the button, in Settings, on the phone and in the texts that explain the modes.
+
 ## 56 · Hold Space to talk (with whisper.cpp)
 If whisper.cpp is set up on this PC, the microphone button is a switch that stays green. While it is on, hold Space to speak and let go: the words are written at your cursor, and nothing is sent by itself. A short tap still types a space. Esc throws a recording away. Your voice stays on the PC. Without whisper.cpp the button works as before.
 

@@ -50,6 +50,9 @@ AUTO-RUN DONE (`Chat::free_for_message`). With the modes off Claude is told none
 The owner picks one of the three AC modes (`Mode::CHOICES`). `Mode::Off` stays in the code for a conversation that does a task of somebody else
 (`Choices::for_another`): "in every mode but Off" below means there. A project that had chosen Off gets the default.
 
+## "AC-AutoRun" is called "AC-AutoTODOs" (OmicronVega69420, 2027-01-01)
+The name on screen only: the mode is still `Mode::Run` with the key `run`, and older parts below use the old name.
+
 ## Steps
 
 1. **Built, in `main` since v0.21.0:** the limit, AC-SingleTask, AC-AutoRun, "Get it done".

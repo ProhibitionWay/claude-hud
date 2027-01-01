@@ -6,6 +6,7 @@ pub mod face;
 pub mod hologram;
 pub mod icon;
 pub mod jarvis;
+pub mod netrunner;
 pub mod season;
 pub mod solid;
 pub mod theme;

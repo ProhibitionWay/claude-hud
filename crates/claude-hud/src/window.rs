@@ -484,6 +484,7 @@ impl Window {
         theme::apply(ctx, base.look);
         theme::set_flat(base.flat_jarvis);
         theme::set_flat_clawd(base.flat_clawd);
+        theme::set_flat_cyber(base.flat_cyber);
         let (tx, rx) = channel();
         let updater = base.updater.take();
         let mut assets = assets::Assets::default();
@@ -2768,6 +2769,13 @@ impl Window {
                         theme::set_flat_clawd(!solid);
                     }
                 }
+                if self.base.look == theme::Look::Night {
+                    let mut solid = !self.base.flat_cyber;
+                    if ui.checkbox(&mut solid, settings::name(ui, "Cyber in 3D")).changed() {
+                        self.base.flat_cyber = !solid;
+                        theme::set_flat_cyber(!solid);
+                    }
+                }
             }
             One::Drawing => {
                 let text = "For a window that stays white, such as over remote desktop while no monitor is connected. \
@@ -3336,6 +3344,7 @@ impl eframe::App for Window {
         storage.set_string("look", self.base.look.written().into());
         storage.set_string("jarvis_3d", (!self.base.flat_jarvis).to_string());
         storage.set_string("clawd_3d", (!self.base.flat_clawd).to_string());
+        storage.set_string("cyber_3d", (!self.base.flat_cyber).to_string());
         storage.set_string("intro", self.base.intro.to_string());
         storage.set_string("jarvis", self.pane.jarvis.to_string());
         storage.set_string("narrow", self.pane.narrow.to_string());

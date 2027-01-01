@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "claude-hud"
-version = "0.101.0"
+version = "0.102.0"
 dependencies = [
  "alacritty_terminal",
  "base64",
@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "claude-line"
-version = "0.101.0"
+version = "0.102.0"
 dependencies = [
  "getrandom 0.4.4",
  "serde_json",
@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "claude-link"
-version = "0.101.0"
+version = "0.102.0"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -742,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "claude-looks"
-version = "0.101.0"
+version = "0.102.0"
 dependencies = [
  "egui",
  "png",
@@ -751,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "claude-media"
-version = "0.101.0"
+version = "0.102.0"
 dependencies = [
  "base64",
  "claude-link",
@@ -763,7 +763,7 @@ dependencies = [
 
 [[package]]
 name = "claude-phone"
-version = "0.101.0"
+version = "0.102.0"
 dependencies = [
  "claude-line",
  "claude-looks",
@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "claude-relay"
-version = "0.101.0"
+version = "0.102.0"
 dependencies = [
  "claude-line",
  "serde_json",

@@ -1,7 +1,7 @@
 //! Pictures of the figures in motion, without a window: `cargo run --example preview -- clawd|jarvis <folder> [first] [last]`.
 //! Each picture is one PNG, 30 in a second.
 
-use claude_looks::{clawd, hologram, jarvis::Mood, netrunner, theme, vector::Drawing};
+use claude_looks::{clawd, face, hologram, jarvis::Mood, netrunner, theme, vector::Drawing};
 use egui::{Align2, Color32, Context, FontId, Mesh, Painter, Pos2, Rect, TextureId, Ui, epaint::Primitive, pos2, vec2};
 
 /// What a screen does with a mesh.
@@ -213,26 +213,34 @@ fn start_of_jarvis(ui: &mut Ui, t: f32, place: Rect, life: &std::cell::RefCell<h
 }
 
 /// Never near the gold of her eyes: cyan, and magenta or red for a warning.
-fn visor_color(mood: Mood) -> Color32 {
-    match mood {
-        Mood::Asking | Mood::Limit => Color32::from_rgb(255, 70, 200),
-        Mood::Retrying | Mood::Offline => mood.color(),
-        _ => theme::eye(),
-    }
-}
-
 /// Her visor in every state.
 fn visors(painter: &Painter, t: f32, pixels: f32) {
     for (n, mood) in Mood::ALL.into_iter().enumerate() {
         let corner = pos2(8.0 + 236.0 * (n % 5) as f32, 8.0 + 262.0 * (n / 5) as f32);
         painter.rect_filled(Rect::from_min_size(corner, vec2(230.0, 256.0)), 4.0, theme::deep());
-        painter.text(corner + vec2(115.0, 244.0), Align2::CENTER_CENTER, mood.name(), FontId::proportional(13.0), theme::dim());
+        painter.text(
+            corner + vec2(115.0, 244.0),
+            Align2::CENTER_CENTER,
+            mood.name(),
+            FontId::proportional(13.0),
+            theme::dim(),
+        );
         let turn = vec2((t * 0.9 + n as f32).sin() * 0.45, if mood == Mood::Thinking { -0.6 } else { 0.1 });
         let open = if mood == Mood::Offline { 0.0 } else { 1.0 };
         let mouth = if mood == Mood::Writing { ((t * 11.0).sin() * (t * 4.3).sin()).abs() } else { 0.0 };
-        let view = netrunner::View { middle: corner + vec2(115.0, 114.0), size: 112.0, turn, gaze: turn, open, mouth, flat: false, t };
+        let view = netrunner::View {
+            middle: corner + vec2(115.0, 114.0),
+            size: 112.0,
+            turn,
+            gaze: turn,
+            open,
+            mouth,
+            flat: false,
+            t,
+            visor_t: t,
+        };
         let mut d = Drawing::new(pixels);
-        netrunner::draw(&mut d, view, Color32::from_rgb(255, 204, 20), Some((mood, visor_color(mood))));
+        netrunner::draw(&mut d, view, Color32::from_rgb(255, 204, 20), Some((mood, face::visor_color(mood))));
         painter.add(d.mesh);
     }
 }
@@ -244,17 +252,23 @@ fn portraits(painter: &Painter, t: f32, pixels: f32) {
         let turn = vec2((t * 0.9).sin() * 0.8, (t * 0.6).sin() * 0.35);
         let blink = (1.0 - ((t % 3.0) - 2.6).abs() / 0.12).max(0.0);
         let mouth = if (4.0..5.5).contains(&t) { ((t * 11.0).sin() * (t * 4.3).sin()).abs() } else { 0.0 };
-        let view = netrunner::View { middle, size, turn, gaze: turn, open: 1.0 - blink, mouth, flat, t };
+        let view = netrunner::View { middle, size, turn, gaze: turn, open: 1.0 - blink, mouth, flat, t, visor_t: t };
         let mut d = Drawing::new(pixels);
         let shows = [Mood::Idle, Mood::Reading, Mood::Writing, Mood::Running, Mood::Asking][((t / 1.2) as usize) % 5];
-        netrunner::draw(&mut d, view, iris, Some((shows, visor_color(shows))));
+        netrunner::draw(&mut d, view, iris, Some((shows, face::visor_color(shows))));
         painter.add(d.mesh);
     };
     for (n, flat) in [(0, false), (1, true)] {
         let x = 240.0 + 470.0 * n as f32;
         one(pos2(x, 250.0), 230.0, flat);
         one(pos2(x, 560.0), 57.0, flat);
-        painter.text(pos2(x, 640.0), Align2::CENTER_CENTER, if flat { "2D" } else { "3D" }, FontId::proportional(18.0), theme::dim());
+        painter.text(
+            pos2(x, 640.0),
+            Align2::CENTER_CENTER,
+            if flat { "2D" } else { "3D" },
+            FontId::proportional(18.0),
+            theme::dim(),
+        );
     }
 }
 

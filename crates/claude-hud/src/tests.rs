@@ -1476,7 +1476,26 @@ fn jarvis_in_3d_moves_differently_in_every_state_and_can_be_flat() {
 #[test]
 fn the_face_moves_differently_in_every_state() {
     crate::theme::wear(&egui::Context::default(), crate::theme::Look::Night);
-    moves_differently(crate::face::draw);
+    for flat in [false, true] {
+        crate::theme::set_flat_cyber(flat);
+        moves_differently(crate::face::draw);
+    }
+}
+
+#[test]
+fn cyber_has_a_switch_for_3d_of_her_own() {
+    let mut w = window(Start { look: crate::theme::Look::Night, ..no_claude() });
+    assert!(!crate::theme::flat_cyber(), "in 3D at first");
+    w.set_size(egui::vec2(1200.0, 1600.0));
+    w.get_by_label("Settings").click();
+    w.run_steps(12);
+    assert!(w.query_by_label("Clawd in 3D").is_none());
+    w.get_by_label("Cyber in 3D").click();
+    w.run_steps(4);
+    assert!(crate::theme::flat_cyber() && !crate::theme::flat());
+    let mut storage = Saved::default();
+    eframe::App::save(w.state_mut(), &mut storage);
+    assert_eq!((storage.0["cyber_3d"].as_str(), storage.0["jarvis_3d"].as_str()), ("false", "true"));
 }
 
 fn moves_differently(draw: fn(Mood, f32, egui::Rect, f32) -> crate::vector::Drawing) {

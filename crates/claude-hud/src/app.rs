@@ -332,6 +332,8 @@ pub struct Start {
     pub flat_jarvis: bool,
     /// Clawd flat, as in the terminal, instead of in 3D.
     pub flat_clawd: bool,
+    /// The woman of "Night City" flat instead of in 3D.
+    pub flat_cyber: bool,
     /// The animation at the start.
     pub intro: bool,
     pub skip_intro: bool,

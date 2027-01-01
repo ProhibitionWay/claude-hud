@@ -106,7 +106,13 @@ pub unsafe extern "C" fn phone_figure(
     theme::set_flat(look == "flat");
     // And "blocks" is Clawd as in the terminal.
     theme::set_flat_clawd(look == "blocks");
-    let look = if look == "blocks" { theme::Look::Terminal } else { theme::Look::read(look) };
+    // And "night-flat" is the woman of "Night City" as an illustration.
+    theme::set_flat_cyber(look == "night-flat");
+    let look = match look {
+        "blocks" => theme::Look::Terminal,
+        "night-flat" => theme::Look::Night,
+        look => theme::Look::read(look),
+    };
     let (mesh, signs) = figure(unsafe { life.as_mut() }, look, mood, t, size, pixels.max(0.5));
     Box::into_raw(written(&mesh, &signs).into_boxed_slice()).cast()
 }
@@ -128,7 +134,7 @@ mod tests {
     #[test]
     fn a_picture_can_be_read_again() {
         let life = phone_life();
-        for look in [c"jarvis", c"flat", c"terminal", c"blocks", c"night"] {
+        for look in [c"jarvis", c"flat", c"terminal", c"blocks", c"night", c"night-flat"] {
             let raw = unsafe { phone_figure(life, look.as_ptr(), c"Asking".as_ptr(), 1.0, 116.0, 3.0) };
             let all = unsafe { std::slice::from_raw_parts(raw, *raw as usize) };
             let mut at = 1;

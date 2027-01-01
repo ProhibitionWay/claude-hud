@@ -159,7 +159,7 @@ impl Window {
 
     fn phone_asks(&mut self, id: u64, v: &Value) {
         let (what, key) = (v["do"].as_str().unwrap_or_default().to_owned(), v["key"].as_u64());
-        let quiet = ["see", "projects", "files", "assets", "more", "diff", "search", "earlier", "settings", "global"];
+        let quiet = ["see", "projects", "files", "assets", "more", "diff", "search", "earlier", "settings", "global", "work"];
         if !quiet.contains(&what.as_str()) {
             // No log has what is said in Global Chat.
             let said = v["text"].as_str().or(v["value"].as_str()).filter(|_| !what.starts_with("global_"));

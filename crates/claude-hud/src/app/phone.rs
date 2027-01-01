@@ -207,6 +207,9 @@ impl App {
             "agents": wants.agents.unwrap_or_default(),
             // An app that knows the page shows its button only where the PC has it.
             "settings": true,
+            // "Working on" and "Compact", as above and below the chat here.
+            "work_list": self.start.work_list && !self.start.no_list && chat.work.any(),
+            "can_compact": self.can_compact(),
             "idle_send": !self.start.no_idle_send,
             "goes_on": goes_on,
         });
@@ -669,9 +672,33 @@ impl App {
                 (self.input, self.pictures) = draft;
             }
             "earlier" => self.load_earlier(self.start.keep.text.max(1)),
+            "work" => return Ok(self.phone_work()),
+            "compact" => {
+                if !self.can_compact() {
+                    return Err("Nothing to compact, or it is waiting already".into());
+                }
+                let draft = (std::mem::take(&mut self.input), std::mem::take(&mut self.pictures));
+                self.owner_says(COMPACT_COMMAND.into(), Vec::new());
+                (self.input, self.pictures) = draft;
+            }
             _ => return Err("This version of Claude HUD on the PC does not know that. Update it there".into()),
         }
         Ok(Value::Null)
+    }
+
+    /// The list "Working on". A phone asks while it shows it, and only then is Haiku asked.
+    fn phone_work(&mut self) -> Value {
+        let project = self.name();
+        let (exe, home) = (&self.start.exe, self.start.store.0.as_deref());
+        let chat = &mut self.chat;
+        let at_work = chat.busy || !chat.asks.is_empty();
+        let session = chat.session_id.as_deref();
+        let asking = chat.work.update(chat.busy, exe, home, &project, session);
+        let list = chat.work.list();
+        let now = list.iter().rposition(|t| !t.done).filter(|_| at_work);
+        let tasks: Vec<Value> = list.iter().map(|t| json!({"text": t.text, "done": t.done})).collect();
+        let steps: &[String] = if at_work { chat.work.steps() } else { &[] };
+        json!({"tasks": tasks, "now": now, "steps": steps, "asking": asking})
     }
 
     /// A new conversation with this, as from a new tab.

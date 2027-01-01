@@ -12,6 +12,7 @@ import 'pages.dart';
 import 'parts.dart';
 import 'pc.dart';
 import 'update.dart';
+import 'working.dart';
 
 class Side extends StatelessWidget {
   const Side(this.pc, {super.key, required this.leave, required this.commands});
@@ -134,6 +135,8 @@ class Side extends StatelessWidget {
           },
         ),
       ],
+      // Not on an older PC, and not where the list is hidden there.
+      if (t['work_list'] == true) SliverToBoxAdapter(child: Working(pc)),
       if (t['todos'] != null) SliverToBoxAdapter(child: Todos(pc, leave: leave)),
       SliverToBoxAdapter(
         child: _head(s, 'CHATS', !pc.chatsShut.value, () => pc.shutChats(!pc.chatsShut.value), color: s.accent),

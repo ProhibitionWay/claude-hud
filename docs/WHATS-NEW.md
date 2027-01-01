@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 67 · "Working on" and "Compact" on the phone
+The phone app has the "Working on" list in its side panel, folded at first: Haiku is asked only while it is open. It also has the "Compact" button, left of "Cleanup".
+
 ## 66 · Global Chat on the phone
 The side panel of the phone app has a "Global Chat" button. It shows and uses the Global Chat of your PC: the same nickname and messages, and you can write, edit, delete, react and vote from the phone. The button is not there while Global Chat is switched off on the PC.
 

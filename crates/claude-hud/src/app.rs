@@ -103,6 +103,7 @@ const MODES: usize = 2;
 /// The place of "Cleanup". "Compact" is the first.
 const CLEANUP: usize = 1;
 const COMPACT: &str = "Compact";
+const COMPACT_COMMAND: &str = "/compact";
 
 /// From the line above the message field down to the buttons: the same in both looks, so that all beside it is too.
 fn above_buttons(rows: &[gauges::Row], short: bool) -> f32 {
@@ -4442,16 +4443,23 @@ impl App {
     }
 
     /// The compact message of the AC modes, sent by hand. It waits like any message of the owner, and one is enough.
+    /// One "Compact" of this conversation waits for Claude to be idle.
+    fn compact_waits(&self) -> bool {
+        self.timed.iter().any(|m| m.idle && m.here == Some(self.generation) && m.text == COMPACT_COMMAND)
+    }
+
+    fn can_compact(&self) -> bool {
+        self.chat.begun() && !self.compact_waits()
+    }
+
     fn compact_button(&mut self, ui: &mut Ui, look: &Buttons) {
-        const SEND: &str = "/compact";
-        let waits = self.timed.iter().any(|m| m.idle && m.here == Some(self.generation) && m.text == SEND);
-        let can = self.chat.begun() && !waits;
+        let (waits, can) = (self.compact_waits(), self.can_compact());
         let r = ui.add_enabled_ui(can, |ui| look.show(ui, 0, COMPACT, None, false)).inner;
         let r = r.on_disabled_hover_text(if waits { "It goes once Claude is idle" } else { "Nothing to compact yet" });
         let about = "Compact this conversation now. It sends /compact with the instructions the AC modes use, so the summary keeps your task, \
                      your words, the decisions, the facts and where Claude stopped. If Claude is at work, it waits";
         if r.on_hover_text(about).clicked() {
-            self.owner_says(SEND.into(), Vec::new());
+            self.owner_says(COMPACT_COMMAND.into(), Vec::new());
         }
     }
 

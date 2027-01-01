@@ -12520,6 +12520,22 @@ fn whats_new_stands_in_the_side_panel_until_it_is_dismissed() {
     assert!(crate::whatsnew::seen(&w.state().start.store) > 0);
 }
 
+#[test]
+fn a_phone_has_working_on_and_compact() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { cwd: dir.path().into(), work_list: true, ..no_claude() });
+    w.run_steps(4);
+    let app = w.state_mut();
+    let state = app.phone_state();
+    assert_eq!((&state["work_list"], &state["can_compact"]), (&json!(false), &json!(false)));
+    assert!(app.phone_do("compact", &json!({})).is_err());
+    app.chat.work.task("Add a panel");
+    app.chat.work.answered("open: A panel");
+    assert_eq!(app.phone_state()["work_list"], true);
+    let list = app.phone_do("work", &json!({})).unwrap();
+    assert_eq!((&list["tasks"], &list["now"]), (&json!([{"text": "A panel", "done": false}]), &json!(null)));
+}
+
 /// A phone has the tabs of a project's chats too, makes and closes them, and may pick AC-AutoPilot.
 #[test]
 fn a_phone_has_the_chat_tabs_and_autopilot() {

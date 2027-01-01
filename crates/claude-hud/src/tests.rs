@@ -2111,6 +2111,53 @@ fn cleanup_asks_first_and_then_gives_claude_the_whole_task() {
     assert_eq!(crate::autorun::note(&crate::cleanup::task()), Some("The user clicked Cleanup."));
 }
 
+/// Space down or up, as the keyboard sends it.
+fn space(w: &mut Harness<'static, Window>, down: bool) {
+    if down {
+        w.key_down(egui::Key::Space);
+        w.event(egui::Event::Text(" ".into()));
+    } else {
+        w.key_up(egui::Key::Space);
+    }
+    w.run_steps(3);
+}
+
+#[test]
+fn with_the_switch_on_space_is_held_to_talk() {
+    let whisper = Some(claude_media::Whisper::pretend("hello there"));
+    let mut w = window(Start { whisper, ..no_claude() });
+    w.run_steps(12);
+    // Off: Space is only a space.
+    space(&mut w, true);
+    space(&mut w, false);
+    w.get_by_label("Speak").click();
+    w.run_steps(3);
+    assert!(w.state().talk);
+    w.state_mut().input = "abc".into();
+    w.run_steps(3);
+    w.key_press(egui::Key::End);
+    w.run_steps(3);
+    space(&mut w, true);
+    std::thread::sleep(Duration::from_millis(350));
+    w.run_steps(3);
+    assert_eq!(w.state().input, "abc", "what the key typed is gone");
+    w.get_by_label_contains("Recording");
+    space(&mut w, false);
+    // The words come from another thread.
+    for _ in 0..200 {
+        std::thread::sleep(Duration::from_millis(10));
+        w.run_steps(1);
+    }
+    assert_eq!(w.state().input, "abc hello there");
+    // A short tap stays a space.
+    space(&mut w, true);
+    space(&mut w, false);
+    assert_eq!(w.state().input.matches(' ').count(), 3, "{:?}", w.state().input);
+    w.get_by_label("Speak").click();
+    w.run_steps(3);
+    assert!(!w.state().talk);
+}
+
 #[test]
 fn compact_gives_claude_the_compact_message_of_the_modes() {
     let mut w = window(no_claude());

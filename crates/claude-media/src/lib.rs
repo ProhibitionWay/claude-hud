@@ -12,6 +12,7 @@ mod sound;
 pub mod spell;
 mod video;
 mod voice;
+mod whisper;
 
 pub use attach::{
     Attachment, attach_file, attach_pixels, preview, preview_bytes, preview_file, size, size_of_file, thumbnail,
@@ -25,6 +26,7 @@ pub use server::serve;
 pub use sound::{Playing, Sound, is_sound, set_volume, signal, volume};
 pub use video::Video;
 pub use voice::{Heard, Problem, Voice};
+pub use whisper::{Take, Whisper};
 
 use image::{DynamicImage, ImageDecoder, ImageReader};
 use std::path::Path;

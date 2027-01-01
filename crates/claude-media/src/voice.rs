@@ -28,6 +28,8 @@ pub enum Problem {
     SpeechOff,
     Microphone,
     Other(String),
+    /// whisper.cpp, or the recording for it.
+    Whisper(String),
 }
 
 impl Problem {
@@ -36,6 +38,7 @@ impl Problem {
             Problem::SpeechOff => "Windows needs \"Online speech recognition\" turned on to write what you say.".into(),
             Problem::Microphone => "Windows does not let the app use a microphone, or there is none.".into(),
             Problem::Other(e) => format!("Windows could not listen: {e}"),
+            Problem::Whisper(e) => format!("whisper.cpp could not write it down: {e}"),
         }
     }
 
@@ -44,7 +47,7 @@ impl Problem {
         match self {
             Problem::SpeechOff => Some("ms-settings:privacy-speech"),
             Problem::Microphone => Some("ms-settings:privacy-microphone"),
-            Problem::Other(_) => None,
+            Problem::Other(_) | Problem::Whisper(_) => None,
         }
     }
 

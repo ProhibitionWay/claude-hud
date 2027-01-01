@@ -38,7 +38,7 @@ use claude_link::{
     Event, Host, Kept, KeptConsole, Options, Session, State, Updater, dotted, is_remote, keep::Keep, parse_version,
     request,
 };
-use claude_media::{Attachment, Heard, Problem, Voice};
+use claude_media::{Attachment, Heard, Problem, Take, Voice, Whisper};
 use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, Panel, RichText, ScrollArea, Ui};
 use serde_json::{Value, json};
 use std::{
@@ -71,6 +71,19 @@ const SMALLER: f32 = 0.85;
 const GAP: f32 = 16.0;
 /// The least width of the field beside them.
 const FIELD: f32 = 290.0;
+
+/// Space held this long is to talk; shorter, it types a space.
+const HOLD: Duration = Duration::from_millis(300);
+
+/// Space is down, with hold-to-talk on.
+struct Space {
+    since: Instant,
+    /// The message field from before the key typed into it.
+    input: String,
+    cursor: Option<usize>,
+    /// The recording, once it was held long enough.
+    take: Option<Take>,
+}
 
 /// How wide the card with the bars is beside the message field, in this width. It gets wider only when the field has enough.
 fn card(all: f32) -> f32 {
@@ -378,6 +391,10 @@ pub struct Start {
     pub no_news: bool,
     /// The list "Working on" is hidden.
     pub no_list: bool,
+    /// whisper.cpp on this PC. With it the microphone is a switch, and Space is held to talk.
+    pub whisper: Option<Whisper>,
+    /// That switch is on.
+    pub talk: bool,
     /// The message field marks misspelled words. Off until switched on.
     pub spelling: bool,
     /// A message with misspelled words goes at once.
@@ -463,6 +480,8 @@ impl Start {
             no_todos: self.no_todos,
             no_news: self.no_news,
             no_list: self.no_list,
+            whisper: self.whisper.clone(),
+            talk: self.talk,
             spelling: self.spelling,
             no_spell_hold: self.no_spell_hold,
             makes_todos: self.makes_todos,
@@ -703,6 +722,11 @@ pub struct App {
     pub assets: bool,
     /// Context, limits and pace are one line. As with Jarvis, each window has its own choice.
     pub short: bool,
+    /// Hold-to-talk is on. Each window has its own choice.
+    pub talk: bool,
+    space: Option<Space>,
+    /// whisper.cpp writes down what was just said.
+    writing: bool,
     draft_options: options::Draft,
     /// To be opened as a project, by the window.
     pub wants_folder: Option<PathBuf>,
@@ -970,6 +994,9 @@ impl App {
             narrow: false,
             assets: false,
             short: false,
+            talk: false,
+            space: None,
+            writing: false,
             first: None,
             draft_options: options::Draft::default(),
             wants_folder: None,
@@ -4329,17 +4356,31 @@ impl App {
             });
         }
         let (name, about, color) = match self.voice {
+            None if self.start.whisper.is_some() && self.talk => {
+                let about = "Hold-to-talk is on: hold Space to speak, let go to stop. Click to switch it off";
+                ("Speak", about, theme::good())
+            }
+            None if self.start.whisper.is_some() => {
+                let about =
+                    "Hold-to-talk: switch it on, then hold Space and speak. whisper.cpp writes it down on this PC";
+                ("Speak", about, theme::dim())
+            }
             Some(_) => ("Stop listening", "Stop listening (Esc)", theme::bad()),
             None => {
                 let about = "Speak your message. Windows writes it down with Microsoft's speech service";
                 ("Speak", about, theme::dim())
             }
         };
-        let r = look.show(ui, STOP + 2, "🎤", Some(color), false);
+        let switched = self.start.whisper.is_some() && self.talk;
+        let r = look.show(ui, STOP + 2, "🎤", Some(color), switched);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
         if r.on_hover_text(about).clicked() {
             match &self.voice {
                 Some(v) => v.stop(),
+                None if self.start.whisper.is_some() => {
+                    self.talk = !self.talk;
+                    self.want_focus = true;
+                }
                 None => self.listen(),
             }
         }
@@ -4460,7 +4501,7 @@ impl App {
     }
 
     fn state_plain(&self, ui: &mut Ui) {
-        if self.voice.is_some() {
+        if self.voice.is_some() || self.talking().is_some() {
             return self.hears(ui);
         }
         ui.horizontal(|ui| {
@@ -4491,13 +4532,14 @@ impl App {
 
     /// What was understood so far, in place of the state.
     fn hears(&self, ui: &mut Ui) {
-        let text = if self.guess.is_empty() { "Listening…" } else { &self.guess };
+        let heard = if self.guess.is_empty() { "Listening…" } else { &self.guess };
+        let text = self.talking().unwrap_or(heard);
         ui.add(egui::Label::new(RichText::new(text).color(theme::dim())).truncate());
     }
 
     /// Only to read: the settings are on their own page.
     fn state(&self, ui: &mut Ui) {
-        if self.voice.is_some() {
+        if self.voice.is_some() || self.talking().is_some() {
             return self.hears(ui);
         }
         ui.horizontal(|ui| {
@@ -4799,10 +4841,88 @@ impl App {
             }
             Heard::Ended(problem) => {
                 self.voice = None;
+                self.writing = false;
                 self.guess.clear();
                 self.voice_problem = problem;
             }
         }
+    }
+
+    /// With the switch on: Space held records, let go writes it down. A short tap stays a space, and so does a space
+    /// between words that are typed fast. `field`: of the message.
+    fn talk_keys(&mut self, ui: &mut Ui, field: egui::Id, cursor: Option<usize>) {
+        let Some(whisper) = self.start.whisper.clone().filter(|_| self.talk) else {
+            self.space = None;
+            return;
+        };
+        let (pressed, other, down, free) = ui.input(|i| {
+            let (mut pressed, mut other) = (false, false);
+            for e in &i.events {
+                match e {
+                    egui::Event::Key { key: Key::Space, pressed: true, repeat: false, modifiers, .. } => {
+                        pressed |= modifiers.is_none();
+                    }
+                    egui::Event::Key { key, pressed: true, .. } => other |= *key != Key::Space,
+                    egui::Event::Text(t) => other |= t != " ",
+                    egui::Event::Paste(_) => other = true,
+                    _ => {}
+                }
+            }
+            (pressed, other, i.keys_down.contains(&Key::Space), i.focused)
+        });
+        let Some(space) = &mut self.space else {
+            // Not while another field or a button has the keyboard.
+            let here = ui.memory(|m| m.focused().is_none_or(|f| f == field));
+            if pressed && here && !other && !self.writing && self.voice.is_none() {
+                self.space = Some(Space { since: Instant::now(), input: self.input.clone(), cursor, take: None });
+                ui.ctx().request_repaint_after(HOLD);
+            }
+            return;
+        };
+        let recording = space.take.is_some();
+        if recording && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.space = None;
+        } else if !down || !free {
+            if let Some(take) = self.space.take().and_then(|s| s.take) {
+                take.finish();
+                self.writing = true;
+            }
+        } else if !recording && other {
+            self.space = None;
+        } else if !recording && space.since.elapsed() >= HOLD {
+            // What the key typed until now goes again.
+            self.input.clone_from(&space.input);
+            self.cursor_to = space.cursor;
+            self.voice_problem = None;
+            self.voice_id += 1;
+            let (tx, ctx, id) = (self.tx.clone(), self.ctx.clone(), self.voice_id);
+            space.take = Some(whisper.record(move |heard| {
+                let _ = tx.send(Msg::Heard(id, heard));
+                ctx.request_repaint();
+            }));
+        } else if let Some(take) = &space.take {
+            take.go_on();
+            ui.ctx().request_repaint_after(HOLD);
+        } else {
+            ui.ctx().request_repaint_after(HOLD.saturating_sub(space.since.elapsed()));
+        }
+        // While it records, the key types nothing.
+        if recording || self.space.as_ref().is_some_and(|s| s.take.is_some()) {
+            ui.input_mut(|i| {
+                i.events.retain(|e| {
+                    !matches!(e, egui::Event::Key { key: Key::Space, .. })
+                        && !matches!(e, egui::Event::Text(t) if t == " ")
+                });
+            });
+        }
+    }
+
+    /// What stands in place of the state while somebody talks.
+    fn talking(&self) -> Option<&str> {
+        if self.space.as_ref().is_some_and(|s| s.take.is_some()) {
+            return Some("Recording… let go of Space to stop, Esc throws it away");
+        }
+        self.writing.then_some("Writing it down…")
     }
 
     /// Puts it where the cursor is.
@@ -4835,6 +4955,7 @@ impl App {
         let field = egui::Id::unique(("message", self.key));
         let focused = ui.memory(|m| m.has_focus(field));
         let cursor = egui::TextEdit::load_state(ui.ctx(), field).and_then(|s| s.cursor.char_range());
+        self.talk_keys(ui, field, cursor.map(|c| c.primary.index.into()));
         let mut menu = self.menu(cursor.map(|c| c.primary.index.into()));
         self.menu_off &= !menu.is_empty();
         // Escape has already taken the focus from the field.

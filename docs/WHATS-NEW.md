@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 52 · Enter on an empty box sends the next "When idle" message
+If a message waits for Claude to be idle, press Enter in the empty message box and it goes at once, also while Claude is at work. Each further Enter sends the next one.
+
 ## 51 · The old TODO to look at is picked by chance
 After a task Claude asks about one old TODO. It was always the same one until you answered, in every project that shares the list. Now it picks one at random; old lists still come first.
 

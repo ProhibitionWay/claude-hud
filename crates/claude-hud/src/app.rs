@@ -3111,6 +3111,42 @@ impl App {
         }
         let pictures = pictures.into_iter().map(|p| p.data).collect();
         self.when_idle(Timed { text, pictures, ..Timed::default() });
+        self.queued = Some(Instant::now());
+    }
+
+    /// The first message of this conversation that waits for Claude to be idle.
+    fn next_idle(&self) -> Option<&Timed> {
+        self.timed.iter().find(|m| m.idle && m.here == Some(self.generation) && m.problem.is_none())
+    }
+
+    /// Enter on the empty field: that message goes now, also in the middle of Claude's work.
+    fn send_next_now(&mut self) {
+        let Some(m) = self.next_idle().cloned() else { return };
+        if self.send_one(&m) {
+            self.keep_timed();
+            if !self.chat.waiting.is_empty() {
+                self.session.as_ref().map(Session::send_now);
+            }
+        }
+    }
+
+    /// Sends a message that waits, and takes it off the list if it went. Gives whether it did.
+    fn send_one(&mut self, m: &Timed) -> bool {
+        match self.send_timed(m) {
+            Ok(false) => false,
+            Ok(true) => {
+                // The next one waits until this one is done.
+                self.at_rest.retain(|at, _| Some(at.0) != m.here);
+                self.moved.extend(m.of.map(|of| (of, true)));
+                self.timed.retain(|t| t.id != m.id);
+                true
+            }
+            Err(why) => {
+                self.alert = true;
+                self.timed.iter_mut().filter(|t| t.id == m.id).for_each(|t| t.problem = Some(why.clone()));
+                false
+            }
+        }
     }
 
     /// Claude is at work or has a question open, or something waits for it already: that stays first.
@@ -3355,20 +3391,7 @@ impl App {
                     if m.idle && !self.rests_for(&m) {
                         continue;
                     }
-                    match self.send_timed(&m) {
-                        Ok(false) => {}
-                        Ok(true) => {
-                            // The next one waits until this one is done.
-                            self.at_rest.retain(|at, _| Some(at.0) != m.here);
-                            self.moved.extend(m.of.map(|of| (of, true)));
-                            self.timed.retain(|t| t.id != m.id);
-                            changed = true;
-                        }
-                        Err(why) => {
-                            self.alert = true;
-                            self.timed.iter_mut().filter(|t| t.id == m.id).for_each(|t| t.problem = Some(why.clone()));
-                        }
-                    }
+                    changed |= self.send_one(&m);
                 }
             }
         }
@@ -4893,6 +4916,9 @@ impl App {
             None if !self.chat.waiting.is_empty() && self.chat.asks.is_empty() => {
                 "Enter sends the waiting message now, Up edits it".into()
             }
+            None if self.next_idle().is_some() && self.chat.asks.is_empty() => {
+                "Add something, or press Enter to send the next waiting message now".into()
+            }
             None if self.chat.busy && !self.start.no_idle_send => "Add something. Claude gets it when idle".into(),
             None if self.chat.busy => "Add something. Claude reads it after the current step".into(),
             None => {
@@ -5025,12 +5051,12 @@ impl App {
                 self.spell.let_go();
                 let pictures = std::mem::take(&mut self.pictures);
                 self.owner_says(text, pictures);
-            } else if !self.chat.waiting.is_empty()
-                && self.chat.asks.is_empty()
-                && pressed
-                && self.queued.is_none_or(|at| at.elapsed() > TWICE)
-            {
-                self.session.as_ref().map(Session::send_now);
+            } else if self.chat.asks.is_empty() && pressed && self.queued.is_none_or(|at| at.elapsed() > TWICE) {
+                if self.chat.waiting.is_empty() {
+                    self.send_next_now();
+                } else {
+                    self.session.as_ref().map(Session::send_now);
+                }
             }
         }
         ui.add_space(4.0);

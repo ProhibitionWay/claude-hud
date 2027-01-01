@@ -5470,6 +5470,36 @@ fn what_is_written_while_claude_works_waits_until_it_is_idle() {
     }
 }
 
+/// The owner, 2026-12-31: Enter in the empty field sends the next "When idle" message at once.
+#[test]
+fn enter_in_the_empty_field_sends_the_next_when_idle_message_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: answering(dir.path()), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(12);
+    let interrupts = || std::fs::read_to_string(dir.path().join("interrupts")).unwrap_or_default().lines().count();
+    w.state_mut().say("slowly".into());
+    for text in ["first", "second"] {
+        w.state_mut().input = text.into();
+        w.run_steps(3);
+        w.key_press(egui::Key::Enter);
+        w.run_steps(3);
+    }
+    // A second Enter right behind the first is a slip.
+    w.key_press(egui::Key::Enter);
+    w.run_steps(3);
+    assert_eq!(w.state().waits_for_time(), 2);
+    std::thread::sleep(Duration::from_millis(700));
+    w.key_press(egui::Key::Enter);
+    w.run_steps(3);
+    assert_eq!(w.state().waits_for_time(), 1, "the first has gone, the second still waits");
+    let from = std::time::Instant::now();
+    while interrupts() == 0 && from.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(interrupts(), 1);
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
 #[test]
 fn a_held_or_doubled_enter_does_not_hurry_what_it_just_queued() {
     let dir = tempfile::tempdir().unwrap();

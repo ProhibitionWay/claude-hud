@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 61 · Removed TODOs no longer stay in the list
+An old TODO could stay in the side panel after its row was gone from the file, and "Tidy" could not remove it. Such items now leave the list by themselves.
+
 ## 60 · "Qidy": Quick Tidy
 A new button left of "Tidy" in the TODO list, at single items and at groups. It does what "Tidy" does, but Claude asks you nothing: where it would ask (keep or drop, which category), it takes its own recommendation and tells you afterwards what it chose. The phone app gets the button with its next release.
 

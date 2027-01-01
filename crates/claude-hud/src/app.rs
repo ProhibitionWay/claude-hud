@@ -58,8 +58,15 @@ const LOW: f32 = 420.0;
 const HELPERS: &str = "Get it done!";
 /// The room above a line of buttons for what warns about one of them.
 const WARNING: f32 = 13.0;
-/// The buttons that use up the plan fast, and what stands above each.
-const WARNS: [(usize, &str); 2] = [(MODES + 3, "Never Stops!"), (STOP - 1, "Burns Tokens!")];
+/// The buttons with a warning above them, of how long Claude goes on or what it costs.
+const WARNS: [(usize, &str); 4] = [
+    (MODES + 1, "Stops After Task!"),
+    (MODES + 2, "Stops If Blocked!"),
+    (MODES + 3, "Never Stops!"),
+    (STOP - 1, "Burns Tokens!"),
+];
+/// The warnings are this much smaller than the buttons.
+const SMALLER: f32 = 0.85;
 /// Between the bars and the message field beside them.
 const GAP: f32 = 16.0;
 /// The least width of the field beside them.
@@ -83,7 +90,7 @@ const MODES: usize = 1;
 
 /// From the line above the message field down to the buttons: the same in both looks, so that all beside it is too.
 fn above_buttons(rows: &[gauges::Row], short: bool) -> f32 {
-    if short { 86.0 + WARNING } else { gauges::height(rows) + 2.0 * SPACE }
+    WARNING + if short { 86.0 } else { gauges::height(rows) + 2.0 * SPACE }
 }
 
 /// The buttons under the message field: of one height, and with the same room around each text and between them.
@@ -108,7 +115,13 @@ impl Buttons {
         let sized = |scale: f32| {
             let font = egui::FontId::new(small.size * scale, small.family.clone());
             let wide = |t: &str| ui.painter().layout_no_wrap(t.into(), font.clone(), theme::text()).size().x;
-            (names.iter().map(|t| wide(t)).collect::<Vec<f32>>(), font.clone())
+            let mut all: Vec<f32> = names.iter().map(|t| wide(t)).collect();
+            // A button is nearly as wide as what stands above it, so that two warnings never run into each other: what
+            // stands out is at most the least room inside the button, and the room between two buttons stays between them.
+            for (n, warning) in WARNS {
+                all[n] = all[n].max(wide(warning) * SMALLER - 2.0 * LEAST);
+            }
+            (all, font.clone())
         };
         // Left of it is a line.
         let first = |n: usize| [MODES, STOP - 1, STOP].contains(&n);
@@ -4006,15 +4019,12 @@ impl App {
             });
             return None;
         }
-        // The card is as high as the field and the room below it for the warnings above the buttons.
+        // The card is as high as the field. Below both is the room for the warnings above the buttons, over the whole width.
         let tall = gauges::height(&rows);
-        let shown = ui
-            .scope_builder(egui::UiBuilder::new().max_rect(field), |ui| {
-                self.bottom(ui, tall - WARNING, all.min.x, None)
-            })
-            .inner;
+        let shown =
+            ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| self.bottom(ui, tall, all.min.x, None)).inner;
         let width = field.min.x - all.min.x - GAP;
-        let corner = egui::pos2(field.min.x - GAP - width, shown.max.y + WARNING - tall);
+        let corner = egui::pos2(field.min.x - GAP - width, shown.max.y - tall);
         let place = egui::Rect::from_min_size(corner, egui::vec2(width, tall));
         ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| gauges::show(ui, &rows));
         self.shorten(ui, place.left(), place.top() + 7.0);
@@ -4048,8 +4058,10 @@ impl App {
         let tall = if theme::terminal() { 0.0 } else { 48.0 };
         self.bottom(ui, tall, all.min.x, Some(rows));
         self.state_line(ui, all.min.x + plain::indent(ui));
-        let low = self.buttons_at - SPACE;
-        let tall = above_buttons(rows, self.short) - 2.0 * SPACE;
+        // With the bars, it ends where the card does in the other look: above the room for the warnings.
+        let under = if self.short { 0.0 } else { WARNING };
+        let low = self.buttons_at - SPACE - under;
+        let tall = above_buttons(rows, self.short) - 2.0 * SPACE - under;
         let place = egui::Rect::from_x_y_ranges(all.x_range(), low - tall..=low);
         (all.width() >= gauges::WIDTH + GAP + FIELD).then_some(place)
     }
@@ -4136,7 +4148,7 @@ impl App {
             let place = look.places[n];
             if place.is_positive() {
                 let above = egui::Rect::from_min_max(place.left_top() - egui::vec2(0.0, WARNING), place.right_top());
-                let text = RichText::new(warning).size(look.font.size * 0.85).color(theme::warn());
+                let text = RichText::new(warning).size(look.font.size * SMALLER).color(theme::warn());
                 ui.new_child(egui::UiBuilder::new().id_salt(("warning", n)).max_rect(above))
                     .put(above, egui::Label::new(text).extend());
             }

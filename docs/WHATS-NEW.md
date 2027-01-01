@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 38 · When each mode stops, above its button
+"Stops After Task!" now stands above "AC-Restart" and "Stops If Blocked!" above "AC-AutoRun". The phone shows them too with app 0.9.5.
+
 ## 37 · "Update" of the TODO list copes with large changes
 After a lot of work in the notes it could stop with "Claude did not answer". The list is now rebuilt in parts then.
 

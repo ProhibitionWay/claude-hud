@@ -5281,6 +5281,21 @@ fn big_real_projects_have_no_temp_folders() {
 }
 
 #[test]
+fn autotodos_works_through_the_todos_and_an_open_chat_hears_it() {
+    let mut a = Auto::at(Mode::Run, 500_000);
+    a.pilot_todo = "hud --todo".into();
+    let news = a.news().unwrap();
+    assert!(news.contains("`hud --todo list`") && news.contains("`hud --todo checked CODE`"), "{news}");
+    assert!(!news.contains("{todo}") && a.news().is_none(), "{news}");
+    // Kept from before the TODOs were named: told once more.
+    let mut old = a.written();
+    old.as_object_mut().unwrap().remove("told_work");
+    let mut back = Auto::read(&old);
+    assert!(back.news().unwrap().contains("`hud --todo list`"));
+    assert!(back.news().is_none());
+}
+
+#[test]
 fn after_going_back_claude_is_told_again() {
     let mut a = Auto::at(Mode::Run, 500_000);
     a.wanted = 200_000;

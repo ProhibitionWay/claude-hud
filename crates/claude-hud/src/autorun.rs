@@ -113,8 +113,13 @@ const THEN_WAIT: &str = "Then: if you were in the middle of something the user a
 const THEN_RUN: &str = "Then go on with the next step.";
 
 const RUN: &str = "Auto-Run is ON: the user may be away, so keep working without waiting for them.
-- What to work on: what the user asked for here, then the project's handoff notes (HANDOFF.md, NextSession.md or what the project \
-names). If there is neither, ask the user what to do.
+- What to work on, in this order: what the user asked for here, then the project's handoff notes (HANDOFF.md, NextSession.md or what \
+the project names), then the project's TODO list (`{todo} list`), one TODO after the other: every one that does not wait for somebody \
+and is not in the category \"AC-AutoPilot Questions\", the stale ones too (check first that such a one still holds). `{todo} show CODE` \
+says all about one; `{todo} done CODE` once it is finished and proven. If other Claudes work on this project, take nothing that one of \
+them works on. Don't run `{todo} next` while this is on: you go through them anyway.
+- A TODO that can't go on without the user: ask as the rules about questions say, give it whom it waits for with `{todo} checked CODE` \
+(\"waiting\": \"the user\"), so that it is not taken again, and take the next one.
 - The project's own rules hold: tests, commits, what needs approval. Commit each finished step. Push only as the project's rules say.
 - Ask for help when something major blocks the work. Decide smaller things yourself and say what \
 you chose. Never do anything destructive or outside what was asked without a yes.
@@ -261,14 +266,14 @@ How does it work:
 Note:
 - You can get multiple tasks completed by queueing up messages, or using AC-AutoTODOs";
 const ABOUT_RUN: &str = "Auto-Compact AutoTODOs
-Works on a large list of tasks without stopping!
+Works on Fresh/Expired TODOs without stopping!
 EXCEPTIONS:
 - A task will be put on hold if a question (no matter how small/big) needs answering.
 - A task fails more than twice in a row in the same way.
 
 How does it work:
-- Claude starts a task(s) you requested.
-- Keeps working on them individually.
+- Claude starts the task(s) you requested.
+- Then it takes your Fresh/Expired TODOs, one by one.
 - When they are all finished, failed, or need user input: it stops working.
 
 Warning:
@@ -499,6 +504,8 @@ pub struct Auto {
     /// What Claude knows of the mode and the box.
     told_compacts: bool,
     told_run: bool,
+    /// Told the rules that name the TODO list.
+    told_work: bool,
     told_agents: bool,
     told_requests: bool,
     told_ask: bool,
@@ -602,6 +609,7 @@ impl Default for Auto {
             looking: false,
             told_compacts: false,
             told_run: false,
+            told_work: false,
             told_agents: false,
             told_requests: false,
             told_ask: false,
@@ -666,6 +674,7 @@ impl Auto {
             "looking": self.looking,
             "told_compacts": self.told_compacts,
             "told_run": self.told_run,
+            "told_work": self.told_work,
             "told_agents": self.told_agents, "told_requests": self.told_requests,
             "told_ask": self.told_ask,
             "later": self.later,
@@ -734,6 +743,7 @@ impl Auto {
             looking: on("looking"),
             told_compacts: on("told_compacts"),
             told_run: on("told_run"),
+            told_work: on("told_work"),
             told_agents: on("told_agents"),
             // Said again to the window each time it looks.
             requests: on("told_requests"),
@@ -1285,8 +1295,11 @@ impl Auto {
             self.told_compacts = compacts;
             news.push(if compacts { COMPACTS } else { COMPACTS_OFF }.to_owned());
         }
-        if std::mem::replace(&mut self.told_run, run) != run {
-            news.push(if run { run_rules() } else { RUN_OFF.to_owned() });
+        // A conversation that was told the rules without the TODOs hears them again.
+        let old = run && !self.told_work;
+        self.told_work = run;
+        if std::mem::replace(&mut self.told_run, run) != run || old {
+            news.push(if run { run_rules(&self.pilot_todo) } else { RUN_OFF.to_owned() });
         }
         // Not with the first message either. A reply that asks in its text is sent back anyway.
         let ask = self.mode != Mode::Off;
@@ -1810,8 +1823,8 @@ pub fn form(saved: &str) -> Value {
     json!({"question": if options.is_empty() { saved } else { head(saved) }, "options": options, "multiSelect": many})
 }
 
-fn run_rules() -> String {
-    format!("{RUN}\n- {}", ends())
+fn run_rules(todo: &str) -> String {
+    format!("{RUN}\n- {}", ends()).replace("{todo}", todo)
 }
 
 /// What the chat shows for a `/compact` without words of the owner: it does not go alone.

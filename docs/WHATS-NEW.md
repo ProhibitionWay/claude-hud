@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 59 · AC-AutoTODOs works through your TODOs
+After what you asked for, it now takes your TODOs one by one, the expired ones too. One that needs an answer from you is marked as waiting and the next one is taken. It stops when none is left that can go on without you, so it uses more of your plan than before.
+
 ## 58 · "Run Play-Tests as Resource Heavy"
 A new switch in Settings, Live Queue, off at first. With it, a game opened for you to try runs alone: it waits until no other project is testing or building, and none starts beside it.
 

@@ -97,7 +97,7 @@ impl App {
             row(
                 "check",
                 "Check background jobs",
-                "When nothing was heard for so long, Claude looks whether something hangs. Not in the auto mode \"Off\"",
+                "When nothing was heard for so long, Claude looks whether something hangs",
                 word(mine.check),
                 times.collect(),
             ),

@@ -158,7 +158,7 @@ const GLOBAL: [Card; 15] = [
         Group::Queue,
         One::Queue,
         "LIVE QUEUE",
-        "Show Live Queue Show when empty Times Queue order place in line longest wait least hardware time Tests at the same time Play-Tests go first Normal builds take a turn Packaged builds take a turn Packaged builds are Resource Heavy Work while waiting \
+        "Show Live Queue Show when empty Times Queue order place in line longest wait least hardware time Tests at the same time Play-Tests go first Run Play-Tests as Resource Heavy Normal builds take a turn Packaged builds take a turn Packaged builds are Resource Heavy Work while waiting \
          Longest turn Longest test Close a Play-Test without you away Priority Resource Heavy taking turns",
     ),
 ];
@@ -198,7 +198,7 @@ const OWN: [Card; 1] = [card(
 )];
 
 /// These have a line of their own only in the defaults: in a project they are at the message field.
-const ONLY_DEFAULTS: &str = "Auto mode Stop before weekly limit usage percent week pause reset Get it done! helper agents Hold questions, Restart Hold questions, AutoRun Park questions";
+const ONLY_DEFAULTS: &str = "Auto mode Stop before weekly limit usage percent week pause reset Get it done! helper agents Hold questions, Restart Hold questions, AutoTODOs Park questions";
 
 /// All parts of one side of the screen.
 fn cards(project: bool) -> impl Iterator<Item = &'static Card> {

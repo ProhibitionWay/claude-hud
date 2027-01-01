@@ -293,7 +293,8 @@ fn more(queue: &Queue, r: &Row, now: u64, at_work: bool) -> String {
     } else if queue.live.asks(&r.project) {
         lines.push("Its Claude chose: others may test beside this one".into());
     } else if !r.guess && r.kind.is_some_and(|k| queue.live.alone(k)) {
-        lines.push("Resource Heavy: a packaged build runs alone".into());
+        let what = if r.kind == Some(crate::turns::Kind::Play) { "Play-Test" } else { "packaged build" };
+        lines.push(format!("Resource Heavy: a {what} runs alone"));
     }
     if r.guess {
         lines.push(match r.kind {

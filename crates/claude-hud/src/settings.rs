@@ -136,7 +136,8 @@ impl Choices {
             mode: text("mode"),
             detail,
             limit: v["context_limit"].as_u64().map(|n| n.clamp(*autorun::LIMITS.start(), *autorun::LIMITS.end())),
-            auto: v["auto_mode"].as_str().and_then(Mode::read),
+            // "Off" was a choice until it was taken away: a project that had it gets the default.
+            auto: v["auto_mode"].as_str().and_then(Mode::read).filter(|m| *m != Mode::Off),
             agents: v["get_it_done"].as_bool(),
             hold_compact: v["hold_after_reset"].as_bool(),
             hold_run: v["hold_after_reset_autorun"].as_bool(),
@@ -967,7 +968,7 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
     let now = defaults.map_or_else(|| choices.clone(), |d| choices.over(d));
     let open = |value| open(defaults, value);
     egui::Grid::new("by itself").num_columns(2).min_col_width(115.0).spacing([24.0, 8.0]).show(ui, |ui| {
-        let modes: Vec<_> = Mode::ALL.iter().map(|m| (m.key().into(), m.name().into(), m.about().into())).collect();
+        let modes: Vec<_> = Mode::CHOICES.iter().map(|m| (m.key().into(), m.name().into(), m.about().into())).collect();
         if defaults.is_none() {
             let mut auto = choices.auto.map(|m| m.key().to_owned());
             pick(ui, "Auto mode", now.auto.unwrap_or_default().about(), &mut auto, &modes, Mode::default().name());
@@ -984,7 +985,7 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
         pick(ui, "Context limit", about, &mut limit, &limits, &none);
         choices.limit = limit.and_then(|n| n.parse().ok());
         let about = "When something runs in the background and nothing was heard for so long, Claude looks once whether it hangs. \
-                     Finds it all well, it waits longer before the next look. Not in the auto mode \"Off\"";
+                     Finds it all well, it waits longer before the next look";
         let name = |n: u64| if n == 0 { on_off(false).to_owned() } else { format!("after {n} min") };
         let times = [0, 10, 15, 20, 30, 60].map(|n| (n.to_string(), name(n), String::new()));
         let preset = name(defaults.and_then(|d| d.check).unwrap_or(autorun::CHECK));
@@ -995,7 +996,7 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
         if defaults.is_none() {
             let about = "So that no work breaks off in the middle: at this much of the weekly limit each Claude finishes its step, saves its \
                          work and waits. You can still write to it. After the weekly reset it goes on by itself, while the app is open. \
-                         Counts for all projects. Not in the auto mode \"Off\"";
+                         Counts for all projects";
             let name = |n: u64| if n == 0 { on_off(false).to_owned() } else { format!("at {n}%") };
             let steps = [0, 80, 90, 95, 97, 99].map(|n| (n.to_string(), name(n), String::new()));
             let mut week = choices.week.map(|n| n.to_string());
@@ -1013,7 +1014,7 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
             }
             let until = [
                 ("Restart", Mode::Compact, "until its current task is finished", &mut choices.hold_compact),
-                ("AutoRun", Mode::Run, "until all the work is done or nothing goes on without you", &mut choices.hold_run),
+                ("AutoTODOs", Mode::Run, "until all the work is done or nothing goes on without you", &mut choices.hold_run),
             ];
             for (short, mode, until, chosen) in until {
                 let about = format!(
@@ -1025,7 +1026,7 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
                 pick(ui, &format!("Hold questions, {short}"), &about, &mut hold, &both, on_off(true));
                 *chosen = hold.and_then(|on| on.parse().ok());
             }
-            let about = "Questions wait in the list above the message field. In AC-AutoRun Claude takes other open work \
+            let about = "Questions wait in the list above the message field. In AC-AutoTODOs Claude takes other open work \
                          meanwhile, also when it had already stopped. Uses more of your plan. Off: they come at once, also to your phone";
             let more = |p: Park| match p {
                 Park::Off => "",
@@ -1034,7 +1035,7 @@ fn alone(ui: &mut Ui, page: &mut Page, choices: &mut Choices, defaults: Option<&
                      the project's window again"
                 }
                 Park::Always => {
-                    "In AC-AutoRun also while you are there: a question waits until you click \"Ask me now\". \
+                    "In AC-AutoTODOs also while you are there: a question waits until you click \"Ask me now\". \
                      In the other modes as \"While away\""
                 }
             };

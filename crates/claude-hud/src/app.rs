@@ -38,7 +38,7 @@ use claude_link::{
     Event, Host, Kept, KeptConsole, Options, Session, State, Updater, dotted, is_remote, keep::Keep, parse_version,
     request,
 };
-use claude_media::{Attachment, Heard, Problem, Voice};
+use claude_media::{Attachment, Heard, Problem, Take, Voice, Whisper};
 use eframe::egui::{self, Align, Key, KeyboardShortcut, Layout, Modifiers, Panel, RichText, ScrollArea, Ui};
 use serde_json::{Value, json};
 use std::{
@@ -60,9 +60,9 @@ const HELPERS: &str = "Get it done!";
 const WARNING: f32 = 13.0;
 /// The buttons with a warning above them, of how long Claude goes on or what it costs.
 const WARNS: [(usize, &str); 4] = [
-    (MODES + 1, "Stops After Task!"),
-    (MODES + 2, "Stops If Blocked!"),
-    (MODES + 3, "Never Stops!"),
+    (MODES, "Stops After Task!"),
+    (MODES + 1, "Stops When Done!"),
+    (MODES + 2, "Never Stops!"),
     (STOP - 1, "Burns Tokens!"),
 ];
 /// The warnings are this much smaller than the buttons.
@@ -71,6 +71,19 @@ const SMALLER: f32 = 0.85;
 const GAP: f32 = 16.0;
 /// The least width of the field beside them.
 const FIELD: f32 = 290.0;
+
+/// Space held this long is to talk; shorter, it types a space.
+const HOLD: Duration = Duration::from_millis(300);
+
+/// Space is down, with hold-to-talk on.
+struct Space {
+    since: Instant,
+    /// The message field from before the key typed into it.
+    input: String,
+    cursor: Option<usize>,
+    /// The recording, once it was held long enough.
+    take: Option<Take>,
+}
 
 /// How wide the card with the bars is beside the message field, in this width. It gets wider only when the field has enough.
 fn card(all: f32) -> f32 {
@@ -84,9 +97,12 @@ const SPACE: f32 = 6.0;
 /// What that line takes itself.
 const APART: f32 = 2.0;
 /// The place of "Stop" among the buttons, and of "Continue".
-const STOP: usize = MODES + autorun::Mode::ALL.len() + 1;
-/// The place of the first mode: left of them is "Cleanup".
-const MODES: usize = 1;
+const STOP: usize = MODES + autorun::Mode::CHOICES.len() + 1;
+/// The place of the first mode: left of them are "Compact" and "Cleanup".
+const MODES: usize = 2;
+/// The place of "Cleanup". "Compact" is the first.
+const CLEANUP: usize = 1;
+const COMPACT: &str = "Compact";
 
 /// From the line above the message field down to the buttons: the same in both looks, so that all beside it is too.
 fn above_buttons(rows: &[gauges::Row], short: bool) -> f32 {
@@ -96,9 +112,9 @@ fn above_buttons(rows: &[gauges::Row], short: bool) -> f32 {
 /// The buttons under the message field: of one height, and with the same room around each text and between them.
 struct Buttons {
     font: egui::FontId,
-    /// "Cleanup", the modes, "Get it done", "Stop", the timer, the microphone, "Add file", "Send".
+    /// "Compact", "Cleanup", the modes, "Get it done", "Stop", the timer, the microphone, "Add file", "Send".
     places: Vec<egui::Rect>,
-    /// Where a line is between two groups: "Cleanup", the modes, "Get it done", and what belongs to the message.
+    /// Where a line is between two groups: "Compact" and "Cleanup", the modes, "Get it done", and what belongs to the message.
     apart: Vec<egui::Pos2>,
 }
 
@@ -106,8 +122,9 @@ impl Buttons {
     /// From `at` over the whole width of `room`, in one line if there is any way. `many`: in more if not. `stop`: what
     /// is in the place of "Stop".
     fn new(ui: &Ui, at: egui::Pos2, room: f32, many: bool, stop: &str) -> Buttons {
-        let modes = autorun::Mode::ALL.iter().map(|m| m.name());
-        let names: Vec<&str> = std::iter::once(cleanup::NAME)
+        let modes = autorun::Mode::CHOICES.iter().map(|m| m.name());
+        let names: Vec<&str> = [COMPACT, cleanup::NAME]
+            .into_iter()
             .chain(modes)
             .chain([HELPERS, stop, "⏰", "🎤", "Add file", "Send"])
             .collect();
@@ -173,9 +190,10 @@ impl Buttons {
     fn fit(ui: &Ui, room: f32) -> Option<f32> {
         let new = Buttons::new(ui, egui::Pos2::ZERO, room, true, "Continue");
         let small = egui::TextStyle::Small.resolve(ui.style());
-        let text = ui.painter().layout_no_wrap(cleanup::NAME.into(), small.clone(), theme::text()).size().x;
+        let text = ui.painter().layout_no_wrap(COMPACT.into(), small.clone(), theme::text()).size().x;
         let spare = new.places[0].width() - text - 18.0;
-        let fits = new.font.size == small.size && new.places[STOP].top() == new.places[0].top();
+        // Rather a text a little smaller than buttons that spread over the whole window.
+        let fits = new.font.size >= small.size * 0.95 && new.places[STOP].top() == new.places[0].top();
         // Each of them has as much to spare. With less than ample room they take all of it, and stay beside the bars.
         fits.then(|| (room - spare.max(0.0) * new.places.len() as f32).ceil())
     }
@@ -371,6 +389,10 @@ pub struct Start {
     pub no_news: bool,
     /// The list "Working on" is hidden.
     pub no_list: bool,
+    /// whisper.cpp on this PC. With it the microphone is a switch, and Space is held to talk.
+    pub whisper: Option<Whisper>,
+    /// That switch is on.
+    pub talk: bool,
     /// The message field marks misspelled words. Off until switched on.
     pub spelling: bool,
     /// A message with misspelled words goes at once.
@@ -456,6 +478,8 @@ impl Start {
             no_todos: self.no_todos,
             no_news: self.no_news,
             no_list: self.no_list,
+            whisper: self.whisper.clone(),
+            talk: self.talk,
             spelling: self.spelling,
             no_spell_hold: self.no_spell_hold,
             makes_todos: self.makes_todos,
@@ -696,6 +720,11 @@ pub struct App {
     pub assets: bool,
     /// Context, limits and pace are one line. As with Jarvis, each window has its own choice.
     pub short: bool,
+    /// Hold-to-talk is on. Each window has its own choice.
+    pub talk: bool,
+    space: Option<Space>,
+    /// whisper.cpp writes down what was just said.
+    writing: bool,
     draft_options: options::Draft,
     /// To be opened as a project, by the window.
     pub wants_folder: Option<PathBuf>,
@@ -963,6 +992,9 @@ impl App {
             narrow: false,
             assets: false,
             short: false,
+            talk: false,
+            space: None,
+            writing: false,
             first: None,
             draft_options: options::Draft::default(),
             wants_folder: None,
@@ -4255,7 +4287,7 @@ impl App {
         let (was, helpers) = (now.auto.unwrap_or_default(), now.agents.unwrap_or_default());
         let (mut mode, mut agents) = (was, helpers);
         for n in MODES..STOP {
-            let Some(one) = autorun::Mode::ALL.get(n - MODES).copied() else {
+            let Some(one) = autorun::Mode::CHOICES.get(n - MODES).copied() else {
                 let about = "Warning: burns tokens. Claude starts as many helper agents as the work allows, each with its own context, \
                              so your 5-hour and weekly limits can run out much sooner";
                 let r = look.show(ui, n, HELPERS, None, helpers);
@@ -4322,17 +4354,31 @@ impl App {
             });
         }
         let (name, about, color) = match self.voice {
+            None if self.start.whisper.is_some() && self.talk => {
+                let about = "Hold-to-talk is on: hold Space to speak, let go to stop. Click to switch it off";
+                ("Speak", about, theme::good())
+            }
+            None if self.start.whisper.is_some() => {
+                let about =
+                    "Hold-to-talk: switch it on, then hold Space and speak. whisper.cpp writes it down on this PC";
+                ("Speak", about, theme::dim())
+            }
             Some(_) => ("Stop listening", "Stop listening (Esc)", theme::bad()),
             None => {
                 let about = "Speak your message. Windows writes it down with Microsoft's speech service";
                 ("Speak", about, theme::dim())
             }
         };
-        let r = look.show(ui, STOP + 2, "🎤", Some(color), false);
+        let switched = self.start.whisper.is_some() && self.talk;
+        let r = look.show(ui, STOP + 2, "🎤", Some(color), switched);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
         if r.on_hover_text(about).clicked() {
             match &self.voice {
                 Some(v) => v.stop(),
+                None if self.start.whisper.is_some() => {
+                    self.talk = !self.talk;
+                    self.want_focus = true;
+                }
                 None => self.listen(),
             }
         }
@@ -4366,7 +4412,8 @@ impl App {
             still.on_disabled_hover_text("Claude is not at work");
         }
         if look.places[0].is_positive() {
-            if look.show(ui, 0, cleanup::NAME, None, false).on_hover_text(cleanup::ABOUT).clicked() {
+            self.compact_button(ui, &look);
+            if look.show(ui, CLEANUP, cleanup::NAME, None, false).on_hover_text(cleanup::ABOUT).clicked() {
                 self.cleaning = true;
             }
             self.by_itself(ui, &look);
@@ -4377,6 +4424,20 @@ impl App {
         ui.expand_to_include_rect(all);
         ui.advance_cursor_after_rect(all);
         send
+    }
+
+    /// The compact message of the AC modes, sent by hand. It waits like any message of the owner, and one is enough.
+    fn compact_button(&mut self, ui: &mut Ui, look: &Buttons) {
+        const SEND: &str = "/compact";
+        let waits = self.timed.iter().any(|m| m.idle && m.here == Some(self.generation) && m.text == SEND);
+        let can = self.chat.begun() && !waits;
+        let r = ui.add_enabled_ui(can, |ui| look.show(ui, 0, COMPACT, None, false)).inner;
+        let r = r.on_disabled_hover_text(if waits { "It goes once Claude is idle" } else { "Nothing to compact yet" });
+        let about = "Compact this conversation now. It sends /compact with the instructions the AC modes use, so the summary keeps your task, \
+                     your words, the decisions, the facts and where Claude stopped. If Claude is at work, it waits";
+        if r.on_hover_text(about).clicked() {
+            self.owner_says(SEND.into(), Vec::new());
+        }
     }
 
     fn use_helpers(&mut self, on: bool) {
@@ -4438,7 +4499,7 @@ impl App {
     }
 
     fn state_plain(&self, ui: &mut Ui) {
-        if self.voice.is_some() {
+        if self.voice.is_some() || self.talking().is_some() {
             return self.hears(ui);
         }
         ui.horizontal(|ui| {
@@ -4469,13 +4530,14 @@ impl App {
 
     /// What was understood so far, in place of the state.
     fn hears(&self, ui: &mut Ui) {
-        let text = if self.guess.is_empty() { "Listening…" } else { &self.guess };
+        let heard = if self.guess.is_empty() { "Listening…" } else { &self.guess };
+        let text = self.talking().unwrap_or(heard);
         ui.add(egui::Label::new(RichText::new(text).color(theme::dim())).truncate());
     }
 
     /// Only to read: the settings are on their own page.
     fn state(&self, ui: &mut Ui) {
-        if self.voice.is_some() {
+        if self.voice.is_some() || self.talking().is_some() {
             return self.hears(ui);
         }
         ui.horizontal(|ui| {
@@ -4777,10 +4839,88 @@ impl App {
             }
             Heard::Ended(problem) => {
                 self.voice = None;
+                self.writing = false;
                 self.guess.clear();
                 self.voice_problem = problem;
             }
         }
+    }
+
+    /// With the switch on: Space held records, let go writes it down. A short tap stays a space, and so does a space
+    /// between words that are typed fast. `field`: of the message.
+    fn talk_keys(&mut self, ui: &mut Ui, field: egui::Id, cursor: Option<usize>) {
+        let Some(whisper) = self.start.whisper.clone().filter(|_| self.talk) else {
+            self.space = None;
+            return;
+        };
+        let (pressed, other, down, free) = ui.input(|i| {
+            let (mut pressed, mut other) = (false, false);
+            for e in &i.events {
+                match e {
+                    egui::Event::Key { key: Key::Space, pressed: true, repeat: false, modifiers, .. } => {
+                        pressed |= modifiers.is_none();
+                    }
+                    egui::Event::Key { key, pressed: true, .. } => other |= *key != Key::Space,
+                    egui::Event::Text(t) => other |= t != " ",
+                    egui::Event::Paste(_) => other = true,
+                    _ => {}
+                }
+            }
+            (pressed, other, i.keys_down.contains(&Key::Space), i.focused)
+        });
+        let Some(space) = &mut self.space else {
+            // Not while another field or a button has the keyboard.
+            let here = ui.memory(|m| m.focused().is_none_or(|f| f == field));
+            if pressed && here && !other && !self.writing && self.voice.is_none() {
+                self.space = Some(Space { since: Instant::now(), input: self.input.clone(), cursor, take: None });
+                ui.ctx().request_repaint_after(HOLD);
+            }
+            return;
+        };
+        let recording = space.take.is_some();
+        if recording && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            self.space = None;
+        } else if !down || !free {
+            if let Some(take) = self.space.take().and_then(|s| s.take) {
+                take.finish();
+                self.writing = true;
+            }
+        } else if !recording && other {
+            self.space = None;
+        } else if !recording && space.since.elapsed() >= HOLD {
+            // What the key typed until now goes again.
+            self.input.clone_from(&space.input);
+            self.cursor_to = space.cursor;
+            self.voice_problem = None;
+            self.voice_id += 1;
+            let (tx, ctx, id) = (self.tx.clone(), self.ctx.clone(), self.voice_id);
+            space.take = Some(whisper.record(move |heard| {
+                let _ = tx.send(Msg::Heard(id, heard));
+                ctx.request_repaint();
+            }));
+        } else if let Some(take) = &space.take {
+            take.go_on();
+            ui.ctx().request_repaint_after(HOLD);
+        } else {
+            ui.ctx().request_repaint_after(HOLD.saturating_sub(space.since.elapsed()));
+        }
+        // While it records, the key types nothing.
+        if recording || self.space.as_ref().is_some_and(|s| s.take.is_some()) {
+            ui.input_mut(|i| {
+                i.events.retain(|e| {
+                    !matches!(e, egui::Event::Key { key: Key::Space, .. })
+                        && !matches!(e, egui::Event::Text(t) if t == " ")
+                });
+            });
+        }
+    }
+
+    /// What stands in place of the state while somebody talks.
+    fn talking(&self) -> Option<&str> {
+        if self.space.as_ref().is_some_and(|s| s.take.is_some()) {
+            return Some("Recording… let go of Space to stop, Esc throws it away");
+        }
+        self.writing.then_some("Writing it down…")
     }
 
     /// Puts it where the cursor is.
@@ -4813,6 +4953,7 @@ impl App {
         let field = egui::Id::unique(("message", self.key));
         let focused = ui.memory(|m| m.has_focus(field));
         let cursor = egui::TextEdit::load_state(ui.ctx(), field).and_then(|s| s.cursor.char_range());
+        self.talk_keys(ui, field, cursor.map(|c| c.primary.index.into()));
         let mut menu = self.menu(cursor.map(|c| c.primary.index.into()));
         self.menu_off &= !menu.is_empty();
         // Escape has already taken the focus from the field.
@@ -5459,12 +5600,16 @@ impl App {
 }
 
 impl App {
-    /// One AutoPilot per folder: the chat that was told first keeps it.
+    /// The TODO command for the chats that work by themselves, and one AutoPilot per folder: the chat that was told first keeps it.
     fn one_pilot(&mut self) {
-        if self.chat.auto.mode != autorun::Mode::Pilot {
+        if !self.chat.auto.mode.runs() {
             return;
         }
         let called = crate::tidy::called(&self.start.store, &self.start.cwd);
+        if self.chat.auto.mode != autorun::Mode::Pilot {
+            self.chat.auto.pilot_todo = called;
+            return;
+        }
         let chats = std::iter::once(&mut self.chat).chain(self.parked.iter_mut().map(|p| &mut p.chat));
         let mut chats: Vec<_> = chats.filter(|c| c.task.is_none()).collect();
         let holder = chats.iter().position(|c| !c.ended && c.auto.is_pilot());
@@ -5662,6 +5807,7 @@ pub fn compose(chat: &mut Chat, text: String, pictures: Vec<Picture>, waits: boo
     let mut message = request::user_content(attach::content(&full, &pictures, &shells));
     // Claude echoes a message with commands in it only if it has an id from us, and a rewind needs one.
     let uuid = (waits || !shells.is_empty()).then(new_uuid);
+    let text = if text.trim_end() == "/compact" { autorun::COMPACTED.to_owned() } else { text };
     if let Some(id) = &uuid {
         message["uuid"] = json!(id);
     }

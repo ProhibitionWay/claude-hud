@@ -1109,6 +1109,7 @@ fn ask(state: &mut Value, project: &str, what: (&str, Kind), now: u64, mut busy:
     }
     let others: Vec<_> = busy.iter().filter(|b| b.0 != project).collect();
     let alone = match () {
+        () if live.alone(kind) && kind == Kind::Play => "; a Play-Test runs alone, the user wants that",
         () if live.alone(kind) => "; a packaged build runs alone, the user wants that",
         () if live.heavy.contains(project) => "; this project tests alone, the user wants that",
         () => "",

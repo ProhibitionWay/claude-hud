@@ -1714,8 +1714,8 @@ fn the_bars_shorten_to_one_line_and_back() {
             line.push(
                 w.get_by_label_contains(if look == Look::Terminal { "auto mode on" } else { "permissions" }).rect(),
             );
-            let radio =
-                crate::autorun::Mode::ALL.map(|m| w.get_by_role_and_label(egui::Role::RadioButton, m.name()).rect());
+            let radio = crate::autorun::Mode::CHOICES
+                .map(|m| w.get_by_role_and_label(egui::Role::RadioButton, m.name()).rect());
             let right = ["Send", "Add file", "Get it done!"].map(|n| w.get_by_label(n).rect());
             assert!(line.iter().all(|l| l.max.x <= width && l.max.y <= height), "{at}: cut off, {line:?}");
             for r in radio.iter().chain(&right) {
@@ -2059,13 +2059,13 @@ fn the_modes_are_left_of_the_microphone() {
     w.set_size(egui::vec2(1900.0, 900.0));
     w.run_steps(12);
     let radio = |w: &Harness<'static, Window>, name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
-    let all = ["Off", "AC-SingleTask", "AC-AutoRun", "AC-AutoPilot"].map(|n| radio(&w, n));
+    let all = ["AC-SingleTask", "AC-AutoTODOs", "AC-AutoPilot"].map(|n| radio(&w, n));
     let done = w.get_by_role_and_label(egui::Role::Button, "Get it done!").rect();
     let speak = w.get_by_label("Speak").rect();
-    assert!(all.windows(2).all(|r| r[0].right() < r[1].left()) && all[3].right() < done.left(), "{all:?} {done}");
+    assert!(all.windows(2).all(|r| r[0].right() < r[1].left()) && all[2].right() < done.left(), "{all:?} {done}");
     assert!(all.iter().all(|r| (r.center().y - speak.center().y).abs() < 1.0), "on one line: {all:?} {speak}");
     assert!(done.right() < speak.left());
-    w.get_by_role_and_label(egui::Role::RadioButton, "AC-AutoRun").click();
+    w.get_by_role_and_label(egui::Role::RadioButton, "AC-AutoTODOs").click();
     w.run_steps(3);
     for answer in ["Cancel", "Yes, turn it on"] {
         w.get_by_role_and_label(egui::Role::Button, "Get it done!").click();
@@ -2111,6 +2111,81 @@ fn cleanup_asks_first_and_then_gives_claude_the_whole_task() {
     assert_eq!(crate::autorun::note(&crate::cleanup::task()), Some("The user clicked Cleanup."));
 }
 
+/// Space down or up, as the keyboard sends it.
+fn space(w: &mut Harness<'static, Window>, down: bool) {
+    if down {
+        w.key_down(egui::Key::Space);
+        w.event(egui::Event::Text(" ".into()));
+    } else {
+        w.key_up(egui::Key::Space);
+    }
+    w.run_steps(3);
+}
+
+#[test]
+fn with_the_switch_on_space_is_held_to_talk() {
+    let whisper = Some(claude_media::Whisper::pretend("hello there"));
+    let mut w = window(Start { whisper, ..no_claude() });
+    w.run_steps(12);
+    // Off: Space is only a space.
+    space(&mut w, true);
+    space(&mut w, false);
+    w.get_by_label("Speak").click();
+    w.run_steps(3);
+    assert!(w.state().talk);
+    w.state_mut().input = "abc".into();
+    w.run_steps(3);
+    w.key_press(egui::Key::End);
+    w.run_steps(3);
+    space(&mut w, true);
+    std::thread::sleep(Duration::from_millis(350));
+    w.run_steps(3);
+    assert_eq!(w.state().input, "abc", "what the key typed is gone");
+    w.get_by_label_contains("Recording");
+    space(&mut w, false);
+    // The words come from another thread.
+    for _ in 0..200 {
+        std::thread::sleep(Duration::from_millis(10));
+        w.run_steps(1);
+    }
+    assert_eq!(w.state().input, "abc hello there");
+    // A short tap stays a space.
+    space(&mut w, true);
+    space(&mut w, false);
+    assert_eq!(w.state().input.matches(' ').count(), 3, "{:?}", w.state().input);
+    w.get_by_label("Speak").click();
+    w.run_steps(3);
+    assert!(!w.state().talk);
+}
+
+#[test]
+fn compact_gives_claude_the_compact_message_of_the_modes() {
+    let mut w = window(no_claude());
+    w.run_steps(12);
+    w.get_by_label("Compact").click();
+    w.run_steps(3);
+    assert!(w.state().input.is_empty(), "nothing to compact in an empty chat");
+    w.state_mut().chat.items.push(Item::User { text: "Hello".into(), pictures: Vec::new(), uuid: None });
+    w.run_steps(3);
+    w.get_by_label("Compact").click();
+    w.run_steps(3);
+    // Without a Claude the words go into the field.
+    assert_eq!(w.state().input, "/compact");
+    let mut chat = Chat::default();
+    let sent = crate::app::compose(&mut chat, "/compact".into(), Vec::new(), false).to_string();
+    let modes = serde_json::to_string(&crate::autorun::compact("")).unwrap();
+    assert!(sent.contains(modes.trim_matches('"')), "{sent}");
+    // The chat says that more went than the command, also when it is read from its file again.
+    let shown = crate::autorun::COMPACTED;
+    assert!(matches!(chat.items.last(), Some(Item::User { text, .. }) if text == shown));
+    assert_eq!(crate::autorun::compact(shown.strip_prefix("/compact").unwrap()), crate::autorun::compact(""));
+    let args = &crate::autorun::compact("")["/compact ".len()..];
+    let said = format!("<command-name>/compact</command-name>\n<command-args>{args}</command-args>");
+    let mut read = Chat::default();
+    read.apply(Event::parse(&json!({"type":"user","message":{"role":"user","content":said}}).to_string()));
+    assert!(matches!(read.items.last(), Some(Item::User { text, .. }) if text == shown), "{:?}", read.items.len());
+}
+
 #[test]
 fn the_buttons_are_in_one_line_and_of_one_height() {
     use crate::theme::Look;
@@ -2126,7 +2201,7 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
                     w.set_size(egui::vec2(width, height));
                     w.run_steps(12);
                     let at = format!("{look:?} {width} short {short} busy {busy}");
-                    let mut all: Vec<_> = crate::autorun::Mode::ALL
+                    let mut all: Vec<_> = crate::autorun::Mode::CHOICES
                         .map(|m| w.get_by_role_and_label(egui::Role::RadioButton, m.name()).rect())
                         .into();
                     all.extend(
@@ -2134,23 +2209,24 @@ fn the_buttons_are_in_one_line_and_of_one_height() {
                     );
                     assert!(!busy || before == all, "{at}: nothing jumps");
                     before.clone_from(&all);
-                    all.insert(5, w.get_by_label("Stop").rect());
+                    all.insert(4, w.get_by_label("Stop").rect());
                     all.insert(0, w.get_by_label("Cleanup").rect());
+                    all.insert(0, w.get_by_label("Compact").rect());
                     assert!(all.iter().all(|r| (r.height() - 24.0).abs() < 0.6), "{at}: one height, {all:?}");
                     assert!(all.iter().all(|r| r.min.x >= 0.0 && r.max.x <= width && r.max.y <= height), "{at}");
                     if width > 1000.0 {
                         assert!(all.iter().all(|r| (r.min.y - all[0].min.y).abs() < 0.6), "{at}: one line, {all:?}");
                         assert!(all.windows(2).all(|r| r[0].right() < r[1].left()), "{at}: {all:?}");
-                        // Lines between the groups: "Cleanup", the modes, "Get it done!", and what belongs to the message.
+                        // Lines between the groups: "Compact" and "Cleanup", the modes, "Get it done!", and what belongs to the message.
                         let mut lines: Vec<f32> = w.get_all_by_label("|").map(|n| n.rect().center().x).collect();
                         lines.sort_by(f32::total_cmp);
                         assert_eq!(lines.len(), 3, "{at}");
-                        for (n, line) in [0, 4, 5].into_iter().zip(&lines) {
+                        for (n, line) in [1, 4, 5].into_iter().zip(&lines) {
                             assert!((all[n].right()..all[n + 1].left()).contains(line), "{at}: {lines:?} {all:?}");
                         }
                         // Even: the same between all, also to the lines.
                         for (n, r) in all.windows(2).enumerate() {
-                            let gap = r[1].left() - r[0].right() - if [0, 4, 5].contains(&n) { 8.0 } else { 0.0 };
+                            let gap = r[1].left() - r[0].right() - if [1, 4, 5].contains(&n) { 8.0 } else { 0.0 };
                             assert!((gap - 6.0).abs() < 1.2, "{at}: {gap} after {n}, {all:?}");
                         }
                     }
@@ -4982,7 +5058,7 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     let (dir, [one, two]) = folders(["one", "two"]);
     let store = Store(Some(dir.path().join("kept")));
     let limit = |n| Choices { limit: Some(n), ..Choices::default() };
-    let other = Choices { auto: Some(Mode::Off), agents: Some(true), ..limit(200_000) };
+    let other = Choices { auto: Some(Mode::Pilot), agents: Some(true), ..limit(200_000) };
     store.keep_defaults(&limit(300_000)).unwrap();
     store.keep_project(&two, &other).unwrap();
     assert_eq!((store.defaults(), store.project(&two)), (Some(limit(300_000)), other.clone()));
@@ -5013,7 +5089,7 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     w.run_steps(12);
     w.key_press(egui::Key::Escape);
     w.run_steps(12);
-    w.get_by_role_and_label(egui::Role::RadioButton, "AC-AutoRun").click();
+    w.get_by_role_and_label(egui::Role::RadioButton, "AC-AutoTODOs").click();
     w.run_steps(12);
     w.get_by_role_and_label(egui::Role::Button, "Get it done!").click();
     w.run_steps(12);
@@ -5026,7 +5102,7 @@ fn working_by_itself_is_set_for_the_project_or_in_the_defaults() {
     assert_eq!(now(&w), (Mode::Compact, 300_000, false));
     w.state_mut().open_folder(two.clone());
     w.run_steps(12);
-    assert_eq!(now(&w), (Mode::Off, 200_000, true), "the other project has its own");
+    assert_eq!(now(&w), (Mode::Pilot, 200_000, true), "the other project has its own");
     // Tall enough for all of the settings.
     w.set_size(egui::vec2(1200.0, 1600.0));
     w.run_steps(3);
@@ -5113,7 +5189,7 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
             if let Some(done) = shown {
                 let radio = |name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
                 let clean = w.get_by_label("Cleanup").rect();
-                let options = [clean, radio("Off"), radio("AC-SingleTask"), radio("AC-AutoRun"), done];
+                let options = [clean, radio("AC-SingleTask"), radio("AC-AutoTODOs"), done];
                 assert!(
                     options.iter().all(|r| r.max.x <= width && r.max.y <= height),
                     "{options:?} cut off at {width}"
@@ -5157,7 +5233,7 @@ fn nothing_is_covered_in_the_look_of_a_terminal() {
             let context = w.get_by_label_contains("Context ").rect();
             let radio = |name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
             let done = w.get_by_role_and_label(egui::Role::Button, "Get it done!").rect();
-            let modes = crate::autorun::Mode::ALL.map(|m| radio(m.name()));
+            let modes = crate::autorun::Mode::CHOICES.map(|m| radio(m.name()));
             let right: Vec<_> = modes.into_iter().chain([w.get_by_label("Send").rect(), done]).collect();
             assert!(right.iter().chain([&mode]).all(|r| r.max.x <= width && r.max.y <= height), "cut off at {width}");
             assert!(right.iter().all(|r| !r.intersects(mode) && !r.intersects(context)), "covered at {width} {narrow}");
@@ -5202,6 +5278,21 @@ fn big_real_projects_have_no_temp_folders() {
     println!("{all:#?}");
     let temp = std::env::temp_dir().canonicalize().unwrap();
     assert!(all.iter().all(|p| !p.to_string_lossy().contains(".tmp") && !p.canonicalize().unwrap().starts_with(&temp)));
+}
+
+#[test]
+fn autotodos_works_through_the_todos_and_an_open_chat_hears_it() {
+    let mut a = Auto::at(Mode::Run, 500_000);
+    a.pilot_todo = "hud --todo".into();
+    let news = a.news().unwrap();
+    assert!(news.contains("`hud --todo list`") && news.contains("`hud --todo checked CODE`"), "{news}");
+    assert!(!news.contains("{todo}") && a.news().is_none(), "{news}");
+    // Kept from before the TODOs were named: told once more.
+    let mut old = a.written();
+    old.as_object_mut().unwrap().remove("told_work");
+    let mut back = Auto::read(&old);
+    assert!(back.news().unwrap().contains("`hud --todo list`"));
+    assert!(back.news().is_none());
 }
 
 #[test]
@@ -9914,6 +10005,8 @@ fn the_todo_buttons_fit_in_each_look() {
         assert!(right[0] == right[1] && right[0] < w.state().shown_at.left(), "{right:?}");
         let gap = w.get_by_label("Do: Lamps").rect().left() - w.get_by_label("Tidy: Lamps").rect().right();
         assert!((0.0..8.0).contains(&gap), "side by side: {gap}");
+        let gap = w.get_by_label("Tidy: Lamps").rect().left() - w.get_by_label("Qidy: Lamps").rect().right();
+        assert!((0.0..8.0).contains(&gap), "Qidy left of Tidy: {gap}");
         // The whole group in one message: then none of its items can be queued a second time.
         let all = w.get_by_label("Do Group: Bugs");
         assert!((all.rect().right() - right[0]).abs() < 2.0, "{:?} {right:?}", all.rect());
@@ -9944,7 +10037,8 @@ fn the_todo_buttons_fit_in_each_look() {
         for label in ["Group queued: Bugs", "Queued: Lamps", "Queued: Rain"] {
             assert!(w.query_by_label(label).is_some(), "{label}");
         }
-        assert!(w.query_by_label_contains("Tidy").is_none(), "one of the two at a time");
+        let any = w.query_by_label_contains("Tidy").or_else(|| w.query_by_label_contains("Qidy"));
+        assert!(any.is_none(), "one of the three at a time");
         // Taken back, the list can be tidied: no questions and no work.
         w.state_mut().timed.clear();
         w.run_steps(4);
@@ -9993,6 +10087,8 @@ fn the_todo_list_stands_under_the_name_and_can_be_switched_off() {
     w.run_steps(4);
     w.get_by_label("Queued: Repair the lamps").click();
     w.get_by_label("Later  ·  1").click();
+    w.run_steps(12);
+    w.get_by_label("Do: Write the store page").scroll_to_me();
     w.run_steps(12);
     w.get_by_label("Do: Write the store page").click();
     w.run_steps(4);
@@ -10137,7 +10233,7 @@ fn holding_questions_after_a_reset_is_chosen_for_each_mode_in_the_settings() {
     w.get_by_label("Settings").click();
     w.run_steps(12);
     group(&mut w, "Working by itself");
-    for (label, n) in [("Hold questions, Restart", 0), ("Hold questions, AutoRun", 1)] {
+    for (label, n) in [("Hold questions, Restart", 0), ("Hold questions, AutoTODOs", 1)] {
         let role = egui::accesskit::Role::ComboBox;
         w.get_by_role_and_label(role, label).scroll_to_me();
         w.run_steps(12);
@@ -10919,8 +11015,8 @@ fn the_todo_buttons_cover_nothing_in_the_smallest_panel() {
         assert!(edge < 180.0, "{look:?} it can be made small: {edge}");
         let title = w.get_by_label_contains("… · 2").rect();
         let button = |label: &str| w.get_by_label(label).rect();
-        let group = [button("Tidy Group: Interface and long texts"), button("Do Group: Interface and long texts")];
-        let item = [button("Tidy: Lamps"), button("Do: Lamps")];
+        let group = ["Qidy", "Tidy", "Do"].map(|b| button(&format!("{b} Group: Interface and long texts")));
+        let item = ["Qidy", "Tidy", "Do"].map(|b| button(&format!("{b}: Lamps")));
         let words = w.get_by_label("Lamps").rect();
         // The title has an empty edge around it.
         assert!(
@@ -10928,7 +11024,8 @@ fn the_todo_buttons_cover_nothing_in_the_smallest_panel() {
             "{look:?} {title:?} {group:?}"
         );
         assert!(item.iter().all(|b| !b.intersects(words) && b.right() < edge), "{look:?} {words:?} {item:?}");
-        assert!(!group[0].intersects(group[1]) && !item[0].intersects(item[1]), "{look:?} {group:?} {item:?}");
+        let apart = |b: &[egui::Rect; 3]| !b[0].intersects(b[1]) && !b[1].intersects(b[2]) && !b[0].intersects(b[2]);
+        assert!(apart(&group) && apart(&item), "{look:?} {group:?} {item:?}");
     }
 }
 

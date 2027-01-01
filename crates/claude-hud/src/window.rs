@@ -301,6 +301,8 @@ pub struct Pane {
     pub assets: bool,
     /// Context, limits and pace are one line in this window.
     pub short: bool,
+    /// Hold-to-talk is on.
+    pub talk: bool,
     /// "Secure Chat" is on screen in place of the project.
     pub secure: bool,
     /// The owner is asked whether to close this one although it is at work.
@@ -342,6 +344,7 @@ impl Pane {
             narrow: false,
             assets: false,
             short: false,
+            talk: false,
             secure: false,
             asked: None,
             asked_chat: None,
@@ -517,6 +520,7 @@ impl Window {
                 narrow: base.narrow,
                 assets: base.assets,
                 short: base.short,
+                talk: base.talk,
                 ..Pane::new(ViewportId::ROOT)
             },
             others: Vec::new(),
@@ -1540,6 +1544,7 @@ impl Window {
         pane.narrow = self.pane.narrow;
         pane.assets = self.pane.assets;
         pane.short = self.pane.short;
+        pane.talk = self.pane.talk;
         pane.open.push(p);
         self.others.push(pane);
         self.within(self.others.len() - 1, |w| w.go(key));
@@ -3037,7 +3042,7 @@ impl Window {
             return self.secure.ui(ui, &self.base.exe, &places);
         }
         let (jarvis, narrow, short) = (self.pane.jarvis, self.pane.narrow, self.pane.short);
-        let assets = self.pane.assets;
+        let (assets, talk) = (self.pane.assets, self.pane.talk);
         // Only the main window has a start.
         let landing = self.coming_down().filter(|_| self.pane.id == ViewportId::ROOT);
         let open = self.panes().flat_map(|p| &p.open).map(|p| p.cwd.clone()).collect();
@@ -3048,13 +3053,16 @@ impl Window {
             app.narrow = narrow;
             app.assets = assets;
             app.short = short;
+            app.talk = talk;
             app.ui(ui);
+            let talk = app.talk;
             let (short, assets) = (app.short, app.assets);
             let (jarvis, narrow, folder) = (app.jarvis_on, app.narrow, app.wants_folder.take());
             let rules = std::mem::take(&mut app.wants_rules);
             let hit = app.wants_hit.take();
             self.pane.jarvis = jarvis;
             self.pane.narrow = narrow;
+            self.pane.talk = talk;
             self.pane.assets = assets;
             self.pane.short = short;
             self.sync();
@@ -3313,6 +3321,7 @@ impl eframe::App for Window {
         storage.set_string("narrow", self.pane.narrow.to_string());
         storage.set_string("assets", self.pane.assets.to_string());
         storage.set_string("short", self.pane.short.to_string());
+        storage.set_string("talk", self.pane.talk.to_string());
         storage.set_string("chat_list", self.shared.chat_list.to_string());
         storage.set_string("commands", self.shared.commands.to_string());
         storage.set_string("terminal_commands", self.base.terminal_commands.join(" "));

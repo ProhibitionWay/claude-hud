@@ -99,6 +99,8 @@ Asked for by OmicronVega (2026-12-25): five projects tested and built at once, w
   *Claude chooses* (`Live::chooses`, asked for by OmicronVega) instead of On or Off: its Claude says `heavy` or `light` for each test, as the last word of the command that waits. A start without it is
   held back and not queued until it is said; while the project is at work, or was told to start, what it said holds, also for a further start. A `heavy` one waits for an empty PC, also beside a light test of its own.
   With one test at a time nothing is asked. A conversation whose keeper is older than this is not asked and runs as not heavy.
+- **Run Play-Tests as Resource Heavy** (LIVE QUEUE, off at first; `Live::heavy_play`, asked for by OmicronVega): a Play-Test runs alone, as a packaged
+  build does (`Live::alone`). The other tests of the same project are not Resource Heavy by it.
 - **Longest test** (LIVE QUEUE, no limit at first; minutes, the same for all projects): Claude is told of it with a test it starts,
   every two hours at most, and when it has to wait. A test that usually takes longer is held back once, with the request to split it; the same
   command goes through after that. Nothing that runs is cut off. Not for Play-Tests and builds.

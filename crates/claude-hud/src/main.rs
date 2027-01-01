@@ -325,6 +325,9 @@ fn main() -> eframe::Result {
             start.narrow |= text("narrow") == "true";
             start.assets |= text("assets") == "true";
             start.short |= text("short") == "true";
+            start.talk |= text("talk") == "true";
+            let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
+            start.whisper = home.and_then(|h| claude_media::Whisper::find(&h.join("Tools").join("whisper")));
             if start.secure.is_none() && text("secure_chat") == "true" {
                 // As it was left, also after a restart.
                 start.secure = Some(text("secure_open") == "true");

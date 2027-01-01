@@ -4460,7 +4460,7 @@ fn auto_run_goes_on_until_it_is_done_stopped_or_idle() {
     let mut chat = auto(Mode::Run);
     assert_eq!(reply(&mut chat, 1000, false, "hi"), None, "it starts with the owner's next message");
     let rules = chat.auto.news().unwrap();
-    assert!(rules.contains("the same test fails twice") && rules.contains("AUTO-RUN DONE"));
+    assert!(rules.contains("fails more than twice") && rules.contains("AUTO-RUN DONE"));
     assert_eq!(chat.auto.news(), None, "told once");
     assert!(reply(&mut chat, 1000, true, "step 1").unwrap().contains("Go on with the next step"));
     for end in ["All good.\nAUTO-RUN DONE", "It needs the key.\n**AUTO-RUN WAITING**\n"] {
@@ -4480,7 +4480,7 @@ fn auto_run_goes_on_until_it_is_done_stopped_or_idle() {
     assert_eq!(reply(&mut chat, 1000, false, "ok"), None);
     // After a compaction the rules are told again; switched off, that is told even if a compaction came between.
     chat.auto.spoken();
-    assert!(compacted(&mut chat, "manual", 500).unwrap().contains("the same test fails twice"));
+    assert!(compacted(&mut chat, "manual", 500).unwrap().contains("fails more than twice"));
     chat.auto.mode = Mode::Compact;
     assert!(compacted(&mut chat, "manual", 500).unwrap().contains("Auto-Run is OFF"));
 }
@@ -12276,4 +12276,25 @@ fn a_phone_has_the_chat_tabs_and_autopilot() {
     let state = w.state_mut().phone_state();
     assert_eq!(state["auto"], "pilot");
     assert!(state["autos"].as_array().unwrap().iter().any(|m| m["key"] == "pilot"));
+}
+
+/// The owner, 2026-12-31: a job that is meant to stay open no longer holds a "When idle" message, one Claude waits for does.
+#[test]
+fn a_job_left_open_does_not_hold_a_message() {
+    for end in ["The server stays.\nSTAYS OPEN", "STAYS OPEN\nAUTO-RUN WAITING: you", "All done.\nAUTO-RUN DONE"] {
+        let mut chat = auto(Mode::Run);
+        runs(&mut chat, &["server"]);
+        reply(&mut chat, 1000, false, "A test runs.");
+        chat.busy = false;
+        assert!(!chat.free_for_message(), "Claude waits for it");
+        reply(&mut chat, 1000, false, end);
+        chat.busy = false;
+        assert!(chat.free_for_message() && !chat.stopped(), "{end}");
+        // One that is new is waited for again.
+        runs(&mut chat, &["server", "build"]);
+        assert!(!chat.free_for_message(), "{end}");
+        chat.auto = Auto::read(&chat.auto.written());
+        runs(&mut chat, &["server"]);
+        assert!(chat.free_for_message(), "{end}: kept");
+    }
 }

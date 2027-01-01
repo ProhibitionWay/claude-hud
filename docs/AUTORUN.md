@@ -23,12 +23,19 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 What is answered on the "Ask me now" card becomes a "When idle" message (`App::answer_later`, it starts with `ANSWERS`), the
 first of those that wait (owner, 2026-12-31); more answers go into the one that still waits. So a chat that keeps working by itself gets them when it stops, not in between.
 
+## All three modes (OmicronVega69420, 2026-12-31)
+
+`MODE_RULES` in `autorun.rs`: a step that failed more than twice in the same way is put on hold and asked about; a reply that leaves
+only jobs it does not wait for ends with STAYS OPEN. "When idle" messages do not wait for those, nor for what still runs after
+AUTO-RUN DONE (`Chat::free_for_message`). With the modes off Claude is told none of this.
+
 ## AC-AutoPilot (OmicronVega69420, 2026-12-31)
 
 `Mode::Pilot`, AC-AutoRun with rules of its own (`PILOT` in `autorun.rs`). Claude does the version control, not the app.
 
 - Tasks: the chat's, the handoff notes', then the TODO list. It ends only when all are done or wait for the owner.
-- Each task has its own branch (hg: a bookmark), started from the main line; finished and checked, Claude merges it itself.
+- Each task has its own branch (hg: a bookmark), started from the base: the branch that was checked out when it began. Finished and
+  checked, Claude merges it into the base itself; no other branch is touched (owner, 2026-12-31).
 - No question is shown: it becomes a TODO under "AC-AutoPilot Questions", added without asking. A task that can't go on is
   committed and pushed on its branch with the TODO's code, and Claude goes back to where it started. Answered in the chat, it resumes.
 - Its TODO names the branch (`"branch"`), and the list writes under it how to finish there. "Do" at a TODO lets Claude

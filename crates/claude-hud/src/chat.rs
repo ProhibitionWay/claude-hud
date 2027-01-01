@@ -390,7 +390,7 @@ impl Chat {
         Some(Do::Send(text))
     }
 
-    /// Nothing goes on, as [`Chat::at_rest`], but a server that stays open and the wait for a turn do not count.
+    /// Nothing goes on, as [`Chat::free_for_message`], but a server that stays open and the wait for a turn do not count.
     pub fn free_to_ask(&self) -> bool {
         let timer = self.timers.to_come(crate::timed::now());
         let works = self.busy || self.auto.waits().is_some() || !self.auto.nothing_works(&self.tasks);
@@ -450,10 +450,19 @@ impl Chat {
         !self.busy && self.auto.waits().is_none() && self.tasks.is_empty()
     }
 
-    /// Nothing goes on, and nothing is about to: no open question, no message that waits, no timer of Claude's own.
+    /// Nothing at all goes on or waits.
+    #[cfg(test)]
     pub fn at_rest(&self) -> bool {
         let timer = self.timers.to_come(crate::timed::now());
         self.stopped() && self.asks.is_empty() && self.waiting.is_empty() && !timer
+    }
+
+    /// Whether a message the user left for when Claude is idle can go: nothing goes on and nothing is about to, no open question, no
+    /// message that waits, no timer of Claude's own. What is meant to stay open does not hold it.
+    pub fn free_for_message(&self) -> bool {
+        let timer = self.timers.to_come(crate::timed::now());
+        let works = self.busy || self.auto.waits().is_some() || self.tasks.iter().any(|t| self.auto.waited_for(t));
+        !works && self.asks.is_empty() && self.waiting.is_empty() && !timer
     }
 
     /// Something was said here or still runs, so Claude is not ended with the window. After long work by itself nothing the

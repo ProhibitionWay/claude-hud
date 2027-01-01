@@ -3323,7 +3323,7 @@ impl App {
         let rests = |(at, secure): &(u64, bool)| {
             let here = std::iter::once((self.generation, &self.chat));
             let mut open = here.chain(self.parked.iter().map(|p| (p.generation, &p.chat)));
-            open.any(|o| o.0 == *at && (o.1.at_rest() || *secure && o.1.free_to_ask()))
+            open.any(|o| o.0 == *at && (o.1.free_for_message() || *secure && o.1.free_to_ask()))
         };
         let rests: Vec<_> = wanted.filter(rests).collect();
         self.at_rest.retain(|g, _| rests.contains(g));

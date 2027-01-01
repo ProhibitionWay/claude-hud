@@ -27,7 +27,7 @@ pub struct Timed {
     pub id: u64,
     /// Seconds since 1970. For one that waits until Claude is idle: when it was written.
     pub at: u64,
-    /// Sent once nothing goes on in its conversation (`Chat::at_rest`), whenever that is.
+    /// Sent once nothing goes on in its conversation (`Chat::free_for_message`), whenever that is.
     pub idle: bool,
     pub text: String,
     /// Base64.

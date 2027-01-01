@@ -116,9 +116,15 @@ const RUN: &str = "Auto-Run is ON: the user may be away, so keep working without
 - What to work on: what the user asked for here, then the project's handoff notes (HANDOFF.md, NextSession.md or what the project \
 names). If there is neither, ask the user what to do.
 - The project's own rules hold: tests, commits, what needs approval. Commit each finished step. Push only as the project's rules say.
-- Ask for help when the same test fails twice, or when something major blocks the work. Decide smaller things yourself and say what \
+- Ask for help when something major blocks the work. Decide smaller things yourself and say what \
 you chose. Never do anything destructive or outside what was asked without a yes.
 - When you have to ask: send a phone notification first if you have a tool for it (PushNotification).";
+/// For all three modes (owner, 2026-12-31).
+const MODE_RULES: &str = "If the same step of a task fails more than twice in a row in the same way, do not try it again: put that \
+task on hold, say what failed and ask the user (in AC-AutoPilot: as its rules about questions say). This replaces any earlier rule about \
+failing tests. Other tasks that don't depend on it go on.
+When all that still runs in the background is something you don't wait for (a server, a program the user tests in), end your reply with \
+the line STAYS OPEN: what the user left for when you are idle then reaches you.";
 const RUN_OFF: &str = "Auto-Run is OFF: finish the current step, then wait for the user.";
 const GO_ON: &str = "Auto-Run is on. Go on with the next step.";
 const GO_ON_TASKS: &str = "Auto-Run is on and something still runs in the background. If there is other work that does not depend on \
@@ -170,9 +176,11 @@ const PILOT: &str = "AC-AutoPilot is ON, on top of Auto-Run: keep working until 
 user. Where this differs from the rules about questions, TODOs and Auto-Run, this counts.
 - Tasks, in this order: what the user asked for here, then the project's handoff notes, then the project's TODO list (`{todo} list`; \
 not the category \"AC-AutoPilot Questions\", nor what waits for somebody).
-- Branches: give each task its own new branch, started from the main line (in git a branch, in Mercurial a bookmark, never a named \
-branch), and commit on it. Once the task is finished and its checks pass, merge it into the main line yourself and push as the \
-project's rules say. No version control: say so once and go on without branches.
+- Branches: before the first task, note which branch you are on (in Mercurial which bookmark; none: the main line). That is the base: \
+say its name and write it into the handoff notes. Give each task its own new branch, started from the base (in git a branch, in \
+Mercurial a bookmark, never a named branch), and commit on it. Once the task is finished and its checks pass, merge it into the base \
+yourself, stay on the base and push as the project's rules say. Never merge into another branch, also not the main line, unless it \
+is the base. No version control: say so once and go on without branches.
 - Questions: ask none with AskUserQuestion and write no ASK LATER lines. Add each as a TODO, which needs no yes first: \
 `{todo} add` with area \"AC-AutoPilot Questions\" (\"new_area\": true), type \"ask\", waiting \"the user\", and refs. No answer \
 is not a yes: never assume one. Except after the user clicked \"Do\" at a TODO (their message starts \"Resolve the TODO\"): they \
@@ -481,6 +489,8 @@ pub struct Auto {
     looked_at: Vec<String>,
     /// Tasks that are meant to go on, such as a server.
     stays: Vec<String>,
+    /// Still running when Claude said it was done: no message has to wait for these.
+    left_open: Vec<String>,
     /// This turn is such a look.
     looking: bool,
     /// What Claude knows of the mode and the box.
@@ -489,6 +499,7 @@ pub struct Auto {
     told_agents: bool,
     told_requests: bool,
     told_ask: bool,
+    told_rules: bool,
     /// The TODO command of this project, for AC-AutoPilot.
     pub pilot_todo: String,
     /// Another chat of this project is the AutoPilot.
@@ -584,12 +595,14 @@ impl Default for Auto {
             looks: 0,
             looked_at: Vec::new(),
             stays: Vec::new(),
+            left_open: Vec::new(),
             looking: false,
             told_compacts: false,
             told_run: false,
             told_agents: false,
             told_requests: false,
             told_ask: false,
+            told_rules: false,
             pilot_todo: String::new(),
             pilot_taken: false,
             told_pilot: false,
@@ -645,6 +658,8 @@ impl Auto {
             "looks": self.looks,
             "looked_at": self.looked_at,
             "stays": self.stays,
+            "left_open": self.left_open,
+            "told_rules": self.told_rules,
             "looking": self.looking,
             "told_compacts": self.told_compacts,
             "told_run": self.told_run,
@@ -673,7 +688,7 @@ impl Auto {
         });
         // One `json!` can't hold more.
         let away = json!({"park": self.park.written(), "pilot_todo": self.pilot_todo, "pilot_taken": self.pilot_taken,
-            "told_pilot": self.told_pilot, "told_second": self.told_second, "short_rounds": self.short_rounds, "kept_back": self.kept_back, "sent_on": self.sent_on, "meanwhile": self.meanwhile, "rests": self.rests,
+            "told_pilot_2": self.told_pilot, "told_second": self.told_second, "short_rounds": self.short_rounds, "kept_back": self.kept_back, "sent_on": self.sent_on, "meanwhile": self.meanwhile, "rests": self.rests,
             "asking": self.asking, "when_idle": self.when_idle, "tries": self.tries,
             "stop": self.stop, "week_known": self.week_known, "week_told": self.week_told, "week_asked": self.week_asked,
             "week_left": self.week_left, "week_at": self.week_at, "week_noted": self.week_noted});
@@ -711,6 +726,8 @@ impl Auto {
             looks: v["looks"].as_u64().unwrap_or_default(),
             looked_at: texts("looked_at"),
             stays: texts("stays"),
+            left_open: texts("left_open"),
+            told_rules: on("told_rules"),
             looking: on("looking"),
             told_compacts: on("told_compacts"),
             told_run: on("told_run"),
@@ -721,7 +738,7 @@ impl Auto {
             told_ask: on("told_ask"),
             pilot_todo: v["pilot_todo"].as_str().unwrap_or_default().to_owned(),
             pilot_taken: on("pilot_taken"),
-            told_pilot: on("told_pilot"),
+            told_pilot: on("told_pilot_2"),
             told_second: on("told_second"),
             later: v["later"].as_array().into_iter().flatten().filter_map(|q| q.as_str().map(str::to_owned)).collect(),
             present: on("present"),
@@ -917,6 +934,7 @@ impl Auto {
                 self.told_agents &= !self.agents;
                 self.told_requests &= !self.requests;
                 self.told_ask &= self.mode == Mode::Off;
+                self.told_rules = false;
                 self.week_told = None;
             }
             Event::RateLimit(v) => {
@@ -972,6 +990,11 @@ impl Auto {
             return None;
         }
         Some(REST.saturating_sub(self.idle_since.get_or_insert_with(Instant::now).elapsed()))
+    }
+
+    /// Whether a message that waits for an idle Claude has to wait for this one: not for what is meant to stay open.
+    pub fn waited_for(&self, task: &Task) -> bool {
+        !self.stays.contains(&task.id) && !self.left_open.contains(&task.id)
     }
 
     /// A server that stays open is nothing to wait for, and while only the turn in the queue is waited for, nothing is done.
@@ -1173,11 +1196,16 @@ impl Auto {
     }
 
     /// The turn is over and nothing follows by itself: when to look after the tasks.
-    fn plan_look(&mut self, text: &str, tasks: &[Task], looked: bool, waits: bool) {
+    fn plan_look(&mut self, text: &str, tasks: &[Task], waits: bool) {
         let ids: Vec<String> = tasks.iter().map(|t| t.id.clone()).collect();
-        if looked && text.trim_end().lines().last().is_some_and(|l| l.contains(STAYS)) {
+        // Also without a look: Claude says so when it leaves something running.
+        if text.trim_end().lines().rev().take(2).any(|l| l.contains(STAYS)) {
             self.stays.clone_from(&ids);
         }
+        self.left_open = match text.trim_end().lines().last() {
+            Some(last) if last.contains(DONE) => ids.clone(),
+            _ => Vec::new(),
+        };
         if ids != self.looked_at {
             self.looks = 0;
         }
@@ -1262,6 +1290,14 @@ impl Auto {
         if ask != self.told_ask && (run || !ask || (self.fresh || self.tokens.is_some()) && !self.warned) {
             self.told_ask = ask;
             news.push(if ask { ASK } else { ASK_OFF }.to_owned());
+        }
+        // With the same timing as the rule above.
+        let rules = self.mode != Mode::Off;
+        if rules != self.told_rules && (run || !rules || (self.fresh || self.tokens.is_some()) && !self.warned) {
+            self.told_rules = rules;
+            if rules {
+                news.push(MODE_RULES.to_owned());
+            }
         }
         // Behind the rules it changes.
         let pilot = self.pilots();
@@ -1386,7 +1422,7 @@ impl Auto {
                 let plan_used_up = plan_used_up || self.full.is_some();
                 let step = self.ended(text, tasks, plan_used_up, looked);
                 self.asks = false;
-                self.plan_look(text, tasks, looked, step.is_none() && !plan_used_up);
+                self.plan_look(text, tasks, step.is_none() && !plan_used_up);
                 step
             }
         }

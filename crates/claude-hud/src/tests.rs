@@ -11315,6 +11315,26 @@ fn secure_chat_is_a_tab_at_the_top_that_the_owner_switches_on() {
 }
 
 #[test]
+fn global_chat_calls_the_relay_of_the_settings() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let own = listener.local_addr().unwrap().to_string();
+    let mut w = window(Start { global_relay: format!(" {own} "), ..no_claude() });
+    w.run_steps(12);
+    assert!(w.state_mut().global.join("Vega"));
+    w.run_steps(4);
+    listener.set_nonblocking(true).unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while listener.accept().is_err() {
+        assert!(Instant::now() < end, "it did not call");
+        w.run_steps(2);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut saved = Saved::default();
+    eframe::App::save(w.state_mut(), &mut saved);
+    assert_eq!(saved.0["global_relay"], own);
+}
+
+#[test]
 fn global_chat_asks_for_a_name_and_then_takes_messages() {
     for look in crate::theme::Look::ALL.map(|l| l.0) {
         let mut w = window(Start { look, ..no_claude() });

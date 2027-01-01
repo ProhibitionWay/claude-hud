@@ -60,6 +60,15 @@ fn relay() -> String {
     other.unwrap_or_else(|| crate::phone::RELAY.to_owned())
 }
 
+/// The relay to call for what stands in Settings: empty for the one of the app, and without a port for the usual one.
+fn address(own: &str) -> String {
+    match own.trim() {
+        "" => relay(),
+        name if name.contains(':') => name.to_owned(),
+        name => format!("{name}:47831"),
+    }
+}
+
 fn read_me(folder: &Path) -> Option<Me> {
     let all = secret::show(&fs::read(folder.join(ME)).ok()?)?;
     let (seed, name) = all.split_first_chunk::<32>()?;
@@ -101,6 +110,18 @@ impl Global {
             unseen: false,
             on_screen: false,
             page: page::Page::default(),
+        }
+    }
+
+    /// What stands in Settings. Another address: the line to the old one is dropped, and the next [`Global::tick`] calls.
+    pub fn use_relay(&mut self, own: &str) {
+        let to = address(own);
+        if to != self.relay {
+            self.relay = to;
+            self.news = None;
+            self.line = None;
+            self.others = 0;
+            self.trouble = None;
         }
     }
 

@@ -1,7 +1,8 @@
 # Installs or updates the relay (docs/RELAY.md) on a server. Runs there, as administrator, next to claude-relay.exe:
 #   powershell -ExecutionPolicy Bypass -File relay-install.ps1             (-Uninstall takes all of it away again)
+# -ChatOnly: only Global Chat, no phones (docs/GLOBAL-CHAT.md, "A relay of your own").
 # It touches nothing but its own folder, its own task and its own firewall rule. For Windows PowerShell 5.1 too.
-param([int]$Port = 47831, [int]$RateKB = 3000, [switch]$Uninstall)
+param([int]$Port = 47831, [int]$RateKB = 3000, [switch]$ChatOnly, [switch]$Uninstall)
 $ErrorActionPreference = 'Stop'
 $name = 'ClaudeRelay'
 $rule = 'Claude relay'
@@ -36,12 +37,12 @@ icacls $data /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(C
 if ($LASTEXITCODE) { throw 'The rights of the log folder could not be set.' }
 
 $log = Join-Path $data 'relay.log'
-$action = New-ScheduledTaskAction -Execute $exe -Argument "--listen 0.0.0.0:$Port --rate $RateKB --log `"$log`"" -WorkingDirectory $data
+$action = New-ScheduledTaskAction -Execute $exe -Argument "--listen 0.0.0.0:$Port --rate $RateKB --log `"$log`"$(if ($ChatOnly) { ' --chat-only' })" -WorkingDirectory $data
 $who = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\LOCAL SERVICE' -LogonType ServiceAccount -RunLevel Limited
 $how = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
   -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
 Register-ScheduledTask -TaskName $name -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -Principal $who -Settings $how `
-  -Description 'Joins phones with Claude HUD on their PC. It cannot read what they say.' | Out-Null
+  -Description $(if ($ChatOnly) { 'Passes on Global Chat of Claude HUD. No phones.' } else { 'Joins phones with Claude HUD on their PC. It cannot read what they say.' }) | Out-Null
 New-NetFirewallRule -DisplayName $rule -Direction Inbound -Protocol TCP -LocalPort $Port -Program $exe -Action Allow -Profile Any | Out-Null
 Start-ScheduledTask -TaskName $name
 

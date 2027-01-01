@@ -43,6 +43,8 @@ pub struct Limits {
     /// Bytes in a second that one in the hall may say, and that the hall passes on in all.
     pub say_rate: u64,
     pub hall_rate: u64,
+    /// Only the hall: no PC and no phone is joined.
+    pub chat_only: bool,
 }
 
 impl Default for Limits {
@@ -58,6 +60,7 @@ impl Default for Limits {
             silence: Duration::from_secs(90),
             hall: 500,
             hall_address: 6,
+            chat_only: false,
             say_rate: 64_000,
             hall_rate: 1_000_000,
         }
@@ -270,6 +273,7 @@ impl Relay {
 
     fn meet(self: &Arc<Self>, call: Counted) {
         match receive(&call.stream) {
+            Some((Caller::Host | Caller::Guest, _)) if self.limits.chat_only => {}
             Some((Caller::Host, room)) => self.host(call, room),
             Some((Caller::Guest, room)) => self.guest(Guest { from: call, until: Instant::now() + PATIENCE }, room),
             Some((Caller::Chat, _)) => self.chat(call),

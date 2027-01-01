@@ -345,6 +345,8 @@ pub struct Start {
     pub secure: Option<bool>,
     /// "Global Chat": `Some(false)` its button is switched off, `Some(true)` it was on screen.
     pub global: Option<bool>,
+    /// The relay of "Global Chat", as it stands in Settings. Empty: the one of the app.
+    pub global_relay: String,
     /// What the owner never sends there.
     pub never_send: String,
     /// Which chat of Secure Chat was on screen.

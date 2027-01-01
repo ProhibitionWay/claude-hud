@@ -325,6 +325,9 @@ pub struct Pane {
     row: (f32, f32),
 }
 
+/// The field for the relay of "Global Chat".
+const GLOBAL_RELAY: &str = "global-relay";
+
 impl Pane {
     fn new(id: ViewportId) -> Pane {
         Pane {
@@ -2922,6 +2925,15 @@ impl Window {
                     self.base.global = (!global).then_some(false);
                     self.pane.global &= global;
                 }
+                let label = ui.label("Global Chat relay").on_hover_text(
+                    "The address of the relay that passes the messages on, like name.duckdns.org or name.duckdns.org:47831. \
+                     Empty: the one built into Claude HUD. Everybody who is to read each other needs the same one",
+                );
+                let field = egui::TextEdit::singleline(&mut self.base.global_relay)
+                    .id(egui::Id::unique(GLOBAL_RELAY))
+                    .hint_text("the built-in one")
+                    .desired_width(320.0);
+                ui.add(field).labelled_by(label.id);
             }
             One::Phone => self.phones.settings(ui),
             One::Assets => self.assets.show(ui, &mut self.base.make_assets, &mut self.base.assets_folder),
@@ -3235,6 +3247,10 @@ impl eframe::App for Window {
         }
         self.secure.tick();
         self.global.switch(self.base.global != Some(false));
+        // Not while it is typed: each letter would be another relay.
+        if !self.ctx.memory(|m| m.has_focus(egui::Id::unique(GLOBAL_RELAY))) {
+            self.global.use_relay(&self.base.global_relay);
+        }
         self.global.tick();
         if self.secure.looked() && self.base.shot.is_none() {
             let now = timed::now();
@@ -3340,6 +3356,7 @@ impl eframe::App for Window {
             _ => "shown",
         };
         storage.set_string("global_chat", global.into());
+        storage.set_string("global_relay", self.base.global_relay.trim().to_owned());
         if self.base.shot.is_none() {
             self.secure.save();
         }

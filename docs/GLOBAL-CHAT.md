@@ -14,6 +14,13 @@ emoji. No "Claude Requests" in it, and no Claude reads, judges or logs it. Chose
 
 Stage: built and tested on OmicronVega's PC, not released. The relay on the server still has to be updated.
 
+## A relay of your own
+Settings, Secure Chat, "Global Chat relay": `name` or `name:port`, empty for the built-in one. Only who has the same address
+meets. The relay is `claude-relay` (`tools/relay-build.ps1`), installed on the PC that runs it with
+`tools/relay-install.ps1 -ChatOnly`, which turns phones away. For others to reach it, the router forwards TCP 47831 to that PC
+and a name (DuckDNS) points at the home address. Who runs it sees each caller's internet address and can read what is said,
+and each caller can find out the address of that home.
+
 ## What it does not protect
 - It is a public board. The key for the line is in the program, and the program is public: anybody who wants to, the one who
   runs the relay included, can read what is said.

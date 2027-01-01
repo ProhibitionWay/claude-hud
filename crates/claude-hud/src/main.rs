@@ -335,6 +335,7 @@ fn main() -> eframe::Result {
             }
             start.never_send = text("never_send");
             start.secure_at = text("secure_at").parse().unwrap_or_default();
+            start.global_relay = text("global_relay");
             start.global = match text("global_chat").as_str() {
                 "hidden" => Some(false),
                 "open" => Some(true),

@@ -1,4 +1,4 @@
-//! `claude-relay [--listen 0.0.0.0:47831] [--log FILE] [--rate KB]`: `docs/RELAY.md`.
+//! `claude-relay [--listen 0.0.0.0:47831] [--log FILE] [--rate KB] [--chat-only]`: `docs/RELAY.md`.
 
 use claude_relay::{Limits, Relay};
 use std::{
@@ -31,6 +31,11 @@ fn main() -> ExitCode {
     let (mut listen, mut file, mut limits) = ("0.0.0.0:47831".to_owned(), None, Limits::default());
     let mut args = std::env::args().skip(1);
     while let Some(name) = args.next() {
+        // The one without a value.
+        if name == "--chat-only" {
+            limits.chat_only = true;
+            continue;
+        }
         let value = args.next();
         match (name.as_str(), value) {
             ("--listen", Some(v)) => listen = v,
@@ -40,7 +45,7 @@ fn main() -> ExitCode {
                 limits.pair_rate = limits.pair_rate.min(limits.rate);
             }
             _ => {
-                eprintln!("claude-relay [--listen 0.0.0.0:47831] [--log FILE] [--rate KB per second]");
+                eprintln!("claude-relay [--listen 0.0.0.0:47831] [--log FILE] [--rate KB per second] [--chat-only]");
                 return ExitCode::FAILURE;
             }
         }

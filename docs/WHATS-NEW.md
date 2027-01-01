@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 65 · A relay of your own for Global Chat
+Settings, Secure Chat has a field "Global Chat relay". Type the address of a relay that you or a friend runs, and the chat goes through that one. Empty, it goes through the one built into the app.
+
 ## 64 · A tidied TODO stays gone
 After "Tidy" or "Qidy" the TODO list now updates itself when Claude has finished. Before, a removed item could come back when new text was written where its entry had been.
 

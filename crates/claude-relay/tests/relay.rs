@@ -201,3 +201,14 @@ fn the_hall_passes_on_to_all_to_one_and_to_somebody_and_is_not_endless() {
     while read_frame(&mut c).is_ok() {}
     assert!(relay.counts().contains("2 in the hall"), "{}", relay.counts());
 }
+
+#[test]
+fn a_relay_for_the_chat_only_joins_no_pc() {
+    let (_relay, address) = relay(Limits { chat_only: true, ..Limits::default() });
+    assert!(enter_hall(&address).is_ok());
+    let (own, name) = Room::keys().unwrap();
+    let port = Port::open(&[], 0);
+    port.relay(&Room { relay: address, own, name });
+    thread::sleep(Duration::from_secs(2));
+    assert!(port.relay_problem().is_some());
+}

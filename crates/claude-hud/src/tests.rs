@@ -12410,6 +12410,8 @@ fn the_list_above_the_chat_shows_the_tasks_and_what_claude_is_at() {
     for shown in ["A button", "A panel", "Look at the files"] {
         assert!(w.query_by_label(shown).is_some(), "{shown}");
     }
+    // The newest on top.
+    assert!(w.get_by_label("A panel").rect().top() < w.get_by_label("A button").rect().top());
     w.get_by_label("Working on").click();
     w.run_steps(30);
     assert!(w.query_by_label("A panel").is_none());

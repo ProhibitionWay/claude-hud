@@ -1644,7 +1644,9 @@ impl App {
                     });
                 })
                 .body(|ui| {
-                    ScrollArea::vertical().id_salt("working").auto_shrink(false).show(ui, |ui| {
+                    // Without it the list stays three lines high while the edge is dragged further up.
+                    let area = ScrollArea::vertical().id_salt("working").min_scrolled_height(0.0);
+                    area.auto_shrink(false).show(ui, |ui| {
                         let (weak, accent) = (ui.visuals().weak_text_color(), theme::accent());
                         let session = chat.session_id.as_deref();
                         let asking = chat.work.update(chat.busy, exe, home, &project, session);
@@ -1652,26 +1654,34 @@ impl App {
                             ui.ctx().request_repaint_after(Duration::from_millis(500));
                         }
                         let list = chat.work.list();
-                        // The one Claude is at: the last that is not done.
+                        // The one Claude is at: the newest that is not done.
                         let now = list.iter().rposition(|t| !t.done).filter(|_| at_work);
-                        for (n, task) in list.iter().enumerate() {
+                        let steps = |ui: &mut Ui| {
+                            for step in chat.work.steps() {
+                                ui.indent("step", |ui| {
+                                    ui.add(egui::Label::new(RichText::new(step).color(weak)).truncate());
+                                });
+                            }
+                        };
+                        // Claude's steps stand under the task it is at, or above all if it is at none of them.
+                        if at_work && now.is_none() {
+                            steps(ui);
+                        }
+                        // The newest on top.
+                        for (n, task) in list.iter().enumerate().rev() {
                             let (mark, color) = match (task.done, now == Some(n)) {
                                 (true, _) => ("✔", weak),
                                 (_, true) => ("▶", accent),
                                 _ => ("•", weak),
                             };
                             line(ui, mark, color, &task.text);
+                            if now == Some(n) {
+                                steps(ui);
+                            }
                         }
                         if list.is_empty() {
                             let none = if asking { "Reading the chat…" } else { "No tasks yet" };
                             ui.label(RichText::new(none).color(weak));
-                        }
-                        if at_work {
-                            for step in chat.work.steps() {
-                                ui.indent("step", |ui| {
-                                    ui.add(egui::Label::new(RichText::new(step).color(weak)).truncate());
-                                });
-                            }
                         }
                     });
                 });

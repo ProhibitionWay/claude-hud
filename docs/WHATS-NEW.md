@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 54 · "Working on": newest on top
+The newest task is now at the top of the list. Dragging the list shorter no longer stalls at three lines.
+
 ## 53 · "Working on" can be resized and hidden
 Drag its lower edge to make the list taller or shorter. The cross at its right hides it, and Settings has a switch that shows it again.
 

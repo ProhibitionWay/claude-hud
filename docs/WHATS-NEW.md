@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 62 · AC-AutoTODOs says how it really stops
+The label above the button is now "Stops When Done!", and the info text says that the app cannot tell by itself that Claude is stuck: it stops when Claude says it is done or needs you.
+
 ## 61 · Removed TODOs no longer stay in the list
 An old TODO could stay in the side panel after its row was gone from the file, and "Tidy" could not remove it. Such items now leave the list by themselves.
 

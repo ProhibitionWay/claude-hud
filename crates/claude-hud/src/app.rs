@@ -61,7 +61,7 @@ const WARNING: f32 = 13.0;
 /// The buttons with a warning above them, of how long Claude goes on or what it costs.
 const WARNS: [(usize, &str); 4] = [
     (MODES, "Stops After Task!"),
-    (MODES + 1, "Stops If Blocked!"),
+    (MODES + 1, "Stops When Done!"),
     (MODES + 2, "Never Stops!"),
     (STOP - 1, "Burns Tokens!"),
 ];

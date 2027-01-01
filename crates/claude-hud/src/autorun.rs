@@ -266,17 +266,19 @@ How does it work:
 Note:
 - You can get multiple tasks completed by queueing up messages, or using AC-AutoTODOs";
 const ABOUT_RUN: &str = "Auto-Compact AutoTODOs
-Works on Fresh/Expired TODOs without stopping!
+Works on Fresh/Expired TODOs until Claude says it is done or needs you!
 EXCEPTIONS:
-- A task will be put on hold if a question (no matter how small/big) needs answering.
-- A task fails more than twice in a row in the same way.
+- A task will be put on hold if a question (no matter how small/big) needs answering. Claude goes on with the others.
+- A task that fails more than twice in a row in the same way is put on hold too.
 
 How does it work:
 - Claude starts the task(s) you requested.
 - Then it takes your Fresh/Expired TODOs, one by one.
-- When they are all finished, failed, or need user input: it stops working.
+- When Claude says that nothing is left it can do without you, it stops working.
 
 Warning:
+- The app cannot tell by itself that Claude is stuck. It only stops when Claude says so.
+- If Claude does not say so, it is told to go on. It pauses if Claude does nothing three times in a row.
 - Claude has a vague limit on how many tasks it can remember at once.
 - DO NOT give it one large multi-task message. It may forget to finish all of it.
 - Split large tasks into smaller queued up task messages instead.";

@@ -11335,6 +11335,37 @@ fn global_chat_calls_the_relay_of_the_settings() {
 }
 
 #[test]
+fn a_phone_reads_and_writes_global_chat() {
+    let mut w = window(no_claude());
+    w.run_steps(12);
+    assert_eq!(w.state().phone_hub()["global"]["new"], false);
+    let g = &mut w.state_mut().global;
+    assert!(g.phone("global_say", &json!({"text": "hi"})).is_err(), "no name yet");
+    assert!(g.phone("global_join", &json!({"name": "ab"})).is_err());
+    g.phone("global_join", &json!({"name": "Vega"})).unwrap();
+    g.phone("global_say", &json!({"text": "hello"})).unwrap();
+    let page = g.phone("global", &json!({})).unwrap();
+    assert_eq!((&page["name"], &page["posts"][0]["text"], &page["earlier"]), (&json!("Vega"), &json!("hello"), &json!(false)));
+    let post = page["posts"][0]["post"].as_str().unwrap().to_owned();
+    // Nothing has changed: no messages again.
+    assert!(g.phone("global", &json!({"mark": page["mark"]})).unwrap()["posts"].is_null());
+    g.phone("global_say", &json!({"post": post, "text": "changed"})).unwrap();
+    g.phone("global_react", &json!({"post": post, "emoji": "😂"})).unwrap();
+    assert!(g.phone("global_react", &json!({"post": post, "emoji": "no"})).is_err());
+    let page = g.phone("global", &json!({"mark": page["mark"]})).unwrap();
+    let first = &page["posts"][0];
+    assert_eq!((&first["text"], &first["edited"], &first["mine"]), (&json!("changed"), &json!(true), &json!(true)));
+    assert_eq!(first["reactions"], json!([{"emoji": "😂", "count": 1, "own": true}]));
+    // Empty: deleted, and then it is gone for all that follows.
+    g.phone("global_say", &json!({"post": post, "text": ""})).unwrap();
+    assert_eq!(g.phone("global", &json!({})).unwrap()["posts"], json!([]));
+    assert!(g.phone("global_say", &json!({"post": post, "text": "back"})).is_err());
+    let mut off = window(Start { global: Some(false), ..no_claude() });
+    off.run_steps(4);
+    assert!(off.state().phone_hub()["global"].is_null());
+}
+
+#[test]
 fn global_chat_asks_for_a_name_and_then_takes_messages() {
     for look in crate::theme::Look::ALL.map(|l| l.0) {
         let mut w = window(Start { look, ..no_claude() });

@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 66 · Global Chat on the phone
+The side panel of the phone app has a "Global Chat" button. It shows and uses the Global Chat of your PC: the same nickname and messages, and you can write, edit, delete, react and vote from the phone. The button is not there while Global Chat is switched off on the PC.
+
 ## 65 · A relay of your own for Global Chat
 Settings, Secure Chat has a field "Global Chat relay". Type the address of a relay that you or a friend runs, and the chat goes through that one. Empty, it goes through the one built into the app.
 

@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'global.dart';
 import 'items.dart';
 import 'look.dart';
 import 'pages.dart';
@@ -63,6 +64,12 @@ class Side extends StatelessWidget {
                   Press('New chat', () => _do(context, () => pc.ask('new_chat')), icon: Icons.add, small: true),
                   Press('Search', () => _go(context, Search(pc)), icon: Icons.search, small: true),
                 ),
+              // Not on an older PC, and not where it is switched off there.
+              if (pc.hub['global'] case final Map<String, dynamic> global) ...[
+                const SizedBox(height: 4),
+                Press(global['new'] == true ? 'Global Chat · new' : 'Global Chat', () => _go(context, GlobalChat(pc)),
+                    on: global['new'] == true, small: true, icon: Icons.public, about: 'A public chat for everybody who has Claude HUD'),
+              ],
               const SizedBox(height: 4),
               Expanded(child: here ? _lists(context, s) : const SizedBox()),
               if (pc.hub.list('news').any((n) => (n['number'] as int) > pc.newsSeen.value)) News(pc),

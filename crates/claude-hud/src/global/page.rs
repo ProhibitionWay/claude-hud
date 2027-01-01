@@ -134,14 +134,11 @@ impl Global {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             ui.label(RichText::new("Global Chat").heading().color(theme::accent()));
-            let (state, color) = match (&self.line, self.trouble) {
-                (Some(_), _) => match self.others {
-                    0 => ("Nobody else is here at the moment".to_owned(), theme::dim()),
-                    1 => ("1 other is here".to_owned(), theme::good()),
-                    n => (format!("{n} others are here"), theme::good()),
-                },
-                (None, Some(why)) => (why.to_owned(), theme::warn()),
-                (None, None) => ("Connecting …".to_owned(), theme::dim()),
+            let (state, tone) = self.state();
+            let color = match tone {
+                "good" => theme::good(),
+                "warn" => theme::warn(),
+                _ => theme::dim(),
             };
             ui.label(RichText::new(state).small().color(color));
         });

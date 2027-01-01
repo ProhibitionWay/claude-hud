@@ -102,8 +102,10 @@ impl Window {
         let news = if self.shared.no_news { Vec::new() } else { crate::whatsnew::notes() };
         let news: Vec<Value> =
             news.iter().take(NEWS).map(|n| json!({"number": n.number, "title": n.title, "text": n.text})).collect();
+        // Null where it is switched off: a phone keeps what it was told until it is told otherwise.
+        let global = (self.base.global != Some(false)).then(|| json!({"new": self.global.is_unseen()}));
         json!({"tabs": tabs, "news": news, "look": self.base.look.written(), "version": env!("CARGO_PKG_VERSION"),
-            "pc": std::env::var("COMPUTERNAME").unwrap_or_default(), "address": self.phones.address()})
+            "pc": std::env::var("COMPUTERNAME").unwrap_or_default(), "address": self.phones.address(), "global": global})
     }
 
     fn tell_phone(&mut self, id: u64) {
@@ -157,9 +159,11 @@ impl Window {
 
     fn phone_asks(&mut self, id: u64, v: &Value) {
         let (what, key) = (v["do"].as_str().unwrap_or_default().to_owned(), v["key"].as_u64());
-        let quiet = ["see", "projects", "files", "assets", "more", "diff", "search", "earlier", "settings"];
+        let quiet = ["see", "projects", "files", "assets", "more", "diff", "search", "earlier", "settings", "global"];
         if !quiet.contains(&what.as_str()) {
-            let said = v["text"].as_str().or(v["value"].as_str()).unwrap_or_default();
+            // No log has what is said in Global Chat.
+            let said = v["text"].as_str().or(v["value"].as_str()).filter(|_| !what.starts_with("global_"));
+            let said = said.unwrap_or_default();
             let of = v["id"].as_str().filter(|_| what == "set").map(|id| format!("{id}: ")).unwrap_or_default();
             let place = key.and_then(|k| self.phone_place(k));
             let pane = place.map(|(pane, at)| (pane.map_or(&self.pane, |i| &self.others[i]), at));
@@ -192,6 +196,13 @@ impl Window {
             None
         };
         match what {
+            "global" | "global_join" | "global_say" | "global_react" | "global_vote" => {
+                Some(if self.base.global == Some(false) {
+                    Err("Global Chat is switched off on the PC".into())
+                } else {
+                    self.global.phone(what, v)
+                })
+            }
             // The phone installs a new version of its app only after this.
             "check_update" => {
                 let Some(review) = self.releases.phone_review(&self.base.exe) else {

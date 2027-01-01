@@ -3,6 +3,7 @@
 
 mod net;
 mod page;
+mod phone;
 pub mod store;
 
 use crate::timed::now;
@@ -137,6 +138,19 @@ impl Global {
             self.others = 0;
             self.trouble = None;
             self.unseen = false;
+        }
+    }
+
+    /// Who else is there, or why nobody can be: with the tone it is said in.
+    fn state(&self) -> (String, &'static str) {
+        match (&self.line, self.trouble) {
+            (Some(_), _) => match self.others {
+                0 => ("Nobody else is here at the moment".to_owned(), "dim"),
+                1 => ("1 other is here".to_owned(), "good"),
+                n => (format!("{n} others are here"), "good"),
+            },
+            (None, Some(why)) => (why.to_owned(), "warn"),
+            (None, None) => ("Connecting …".to_owned(), "dim"),
         }
     }
 

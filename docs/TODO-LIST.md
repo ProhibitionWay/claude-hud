@@ -22,6 +22,7 @@ has changed, the item stays.
 - A conversation starts fresh (new conversation, `/clear`): a list is made if there is none, else brought up to date.
 - After a compaction: brought up to date.
 - "Update" and "Start over" below the list.
+- When the turn of a "Tidy" or "Qidy" ends: brought up to date (`todos::tidies`). The app sees a removed line by itself, but where something else was written in its place, only Haiku can tell that it is not the same item.
 
 "Do" (until v0.82.0 "Resolve") at an item and on the line of an open group's title (two items or more) are something else: a "When idle" message for the conversation on screen, whose Claude then does the work. A
 group goes out as one message and is worked on up to 8 items at a time, with one round of questions for each part. "Tidy" of a group

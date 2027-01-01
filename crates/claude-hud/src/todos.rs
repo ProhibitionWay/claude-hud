@@ -1116,13 +1116,15 @@ fn found_at(file: &Path, cwd: &Path) -> String {
 
 /// How "Do" starts: AC-AutoPilot lets Claude ask after it, as the owner is there.
 pub const RESOLVE: &str = "Resolve the TODO";
+/// How "Tidy" and "Qidy" of one item start.
+const ONE: &str = "Bring this TODO up to date";
 /// Added to "Do" for work that waits on a branch.
 const BACK: &str = " Work on it is parked on a branch: once I have answered, switch to that branch and finish it as its \
     \"Parked on branch\" line says.";
 
 /// What Claude is told when the owner clicks "Do" or "Tidy". `head`: what the item stands under.
 pub fn message(task: Task, item: &Item, head: &str, cwd: &Path) -> String {
-    let start = if task == Task::Resolve { RESOLVE } else { "Bring this TODO up to date" };
+    let start = if task == Task::Resolve { RESOLVE } else { ONE };
     let mut end = task.told("Then ask me what you need to know");
     if task == Task::Resolve && item.whole.contains(crate::tidy::PARKED) {
         end += BACK;
@@ -1137,6 +1139,11 @@ pub fn message(task: Task, item: &Item, head: &str, cwd: &Path) -> String {
         begins.trim(),
         said("research", RESEARCH)
     )
+}
+
+/// Whether a message is a "Tidy" or "Qidy", of one item or of a group.
+pub fn tidies(message: &str) -> bool {
+    message.starts_with(ONE) || message.starts_with(group_start(Task::Tidy))
 }
 
 /// How the message for a group starts, before its name.

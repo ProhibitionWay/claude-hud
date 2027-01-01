@@ -10149,6 +10149,21 @@ fn the_todo_list_is_written_when_a_chat_starts_or_was_compacted() {
     assert!(other.query_by_label("by Haiku").is_some() && other.query_by_label("1.2 cents").is_none());
     // Off screen it waits.
     w.state_mut().start.no_todos = true;
+    // After a "Tidy" or "Qidy" it is brought up to date, once its turn has ended; after other work not.
+    let said = |text: &str| json!({"type":"user","uuid":"u","isReplay":true,"message":{"role":"user","content":text}}).to_string();
+    let ended = r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#;
+    for (text, due) in [
+        ("Resolve the TODO: Lamps", None),
+        ("Bring this TODO up to date: Lamps", Some(crate::todos::Why::Update)),
+        ("Bring this group of TODOs up to date: Bugs (2 items)", Some(crate::todos::Why::Update)),
+    ] {
+        w.state_mut().todos_due = None;
+        w.state_mut().event(Event::parse(&said(text)));
+        assert_eq!(w.state().todos_due, None, "not before the turn has ended: {text}");
+        w.state_mut().event(Event::parse(ended));
+        assert_eq!(w.state().todos_due, due, "{text}");
+    }
+    w.state_mut().todos_due = None;
     w.state_mut().event(Event::parse(r#"{"type":"system","subtype":"compact_boundary"}"#));
     w.run_steps(4);
     assert_eq!(w.state().todos_due, Some(crate::todos::Why::Update));

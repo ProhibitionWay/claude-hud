@@ -754,6 +754,8 @@ pub struct App {
     todos_read: Option<(Instant, bool)>,
     /// Claude has done something since: the files of the list may say something else.
     todos_touched: bool,
+    /// A "Tidy" or "Qidy" is being worked on: the list is brought up to date when that turn ends.
+    tidying: bool,
     /// The number of the last dismissed note of "What's new", and when it was read.
     news_seen: Option<(Instant, u32)>,
     /// `todos::ended` at that time.
@@ -1013,6 +1015,7 @@ impl App {
             todos: todos::Shown::default(),
             todos_read: None,
             todos_touched: false,
+            tidying: false,
             news_seen: None,
             todos_ended: 0,
             todos_due: None,
@@ -2794,6 +2797,13 @@ impl App {
             self.todos_due = Some(todos::Why::Fresh);
         }
         if matches!(&event, Event::System { subtype, .. } if subtype == "compact_boundary") {
+            self.todos_due.get_or_insert(todos::Why::Update);
+        }
+        // The app sees by itself that a line is gone, but not that what stands there now is something else.
+        if matches!(&event, Event::User { blocks, .. } if blocks.iter().any(|b| matches!(b, claude_link::Block::Text(t) if todos::tidies(t))))
+        {
+            self.tidying = true;
+        } else if turn_end && std::mem::take(&mut self.tidying) {
             self.todos_due.get_or_insert(todos::Why::Update);
         }
         // A TODO that Claude has removed goes at once, not with the next look.

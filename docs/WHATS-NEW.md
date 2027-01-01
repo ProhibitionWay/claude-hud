@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 64 · A tidied TODO stays gone
+After "Tidy" or "Qidy" the TODO list now updates itself when Claude has finished. Before, a removed item could come back when new text was written where its entry had been.
+
 ## 63 · Copy the phone app's update message
 When the phone app says something about an update, such as why it was not installed, a "Copy" button now copies the whole message. The message also gets the full width. This comes with the next phone release.
 

@@ -6,6 +6,7 @@ From ProhibitionWay (the owner), 2026-12-23. Tell your user the parts "First" an
 
 - `face.rs` is rewritten on `netrunner.rs` (the owner approved her looks); its entry points are the same. New: `theme::flat_cyber`, the look string `night-flat` for the phone, and on the phone a "Cyber in 3D" and "in 2D" pair like Clawd's.
 - **Please build and test the phone app before you release it**: no Flutter on this PC, so the Dart changes and `jarvis_test.dart` have not run.
+- v0.103.0: `phone_life` now keeps `Lives` (all three figures), so CYBER and Clawd change smoothly on the phone too. No Dart change.
 - `Cargo.toml` now builds `claude-looks` optimised in dev too: her picture is too slow to test otherwise.
 
 ## Important security update, 2026-12-29: v0.88.1, for the phone connection

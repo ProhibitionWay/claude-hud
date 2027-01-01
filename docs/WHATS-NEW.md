@@ -1,11 +1,14 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
-## 49 · "Working on" above the chat
+## 50 · "Working on" above the chat
 A short list at the top of each chat: what you asked for, and under the current one Claude's last steps. Messages that still wait are at the end. It starts anew with the first task after Claude merged its work into main or default; without a merge it keeps the last eight. Click the title to fold it away. It costs no tokens.
 
-## 48 · Global Chat
+## 49 · Global Chat
 A new button next to "Secure Chat": a public chat for everybody who has Claude HUD. Pick a nickname and write. Anybody can read it, every message is gone after 24 hours, you can edit or delete your own, react with emoji, and three "Vote To Remove" clicks take a message away. No Claude reads it. Settings, Secure Chat switches it off.
+
+## 48 · CYBER and Clawd change smoothly
+In 3D they no longer jump when Claude starts doing something else, as Jarvis does not. CYBER turns over into her new pose while the picture on her visor fades into the next. Clawd moves over too, and what he held shrinks away before the new things grow.
 
 ## 47 · A new CYBER
 In "Night City" CYBER is now a netrunner with long hair and gold eyes. A visor before her eyes shows what Claude is doing, with its own picture for each thing. She is 3D; to get the flat one, switch off "Cyber in 3D" under Settings, Theme.

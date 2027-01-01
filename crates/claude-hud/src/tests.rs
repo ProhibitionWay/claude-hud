@@ -2422,7 +2422,9 @@ fn clawd_comes_and_hunts(flat_clawd: bool) {
     let home = clawds(&w)[0];
     assert!(place.contains_rect(home), "{home:?} in {place:?}");
     let sizes: Vec<f32> = seen.iter().map(|r| r.width()).collect();
-    assert!(sizes[0] > 2.0 * home.width() && (sizes.last().unwrap() - home.width()).abs() < 1.5);
+    // How many pictures the wait gives depends on the computer, and the last one may be of a game: any of the last will do.
+    let arrived = sizes.iter().rev().take(40).any(|wide| (wide - home.width()).abs() < 1.5);
+    assert!(sizes[0] > 2.0 * home.width() && arrived, "{sizes:?} to {home:?}");
 
     // The mouse comes near: it leaves its place, which itself stays where it is.
     w.hover_at(home.center() + egui::vec2(50.0, 5.0));

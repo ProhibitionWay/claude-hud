@@ -117,7 +117,7 @@ const GLOBAL: [Card; 15] = [
         Group::Chats,
         One::Helps,
         "HELP WHILE YOU WORK",
-        "Suggest the next message suggestion Show what happened while you were away",
+        "Send messages \"When idle\" interrupt Suggest the next message suggestion Show what happened while you were away",
     ),
     card(
         Group::Chats,

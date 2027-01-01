@@ -1,6 +1,12 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 40 · "AC-Restart" is now "AC-SingleTask"
+The three AC buttons also explain themselves in more detail when the mouse rests on one.
+
+## 39 · Messages wait until Claude is idle
+What you send while Claude works now becomes a "When idle" message, so it no longer interrupts. "Send now" on it still sends it at once. To have it the old way, switch off "Send messages When idle" in the global settings, or on the phone (app 0.9.6) under Settings.
+
 ## 38 · When each mode stops, above its button
 "Stops After Task!" now stands above "AC-Restart" and "Stops If Blocked!" above "AC-AutoRun". The phone shows them too with app 0.9.5.
 

@@ -70,7 +70,7 @@ pub struct Choices {
     pub auto: Option<Mode>,
     /// "Get it done".
     pub agents: Option<bool>,
-    /// Questions that can wait do so after a reset of the usage limit: in AC-Restart, and in AC-AutoRun.
+    /// Questions that can wait do so after a reset of the usage limit: in AC-SingleTask, and in AC-AutoRun.
     pub hold_compact: Option<bool>,
     pub hold_run: Option<bool>,
     /// While the owner is away questions wait, and Claude takes other work first.

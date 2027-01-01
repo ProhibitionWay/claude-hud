@@ -2033,7 +2033,7 @@ fn the_modes_are_left_of_the_microphone() {
     w.set_size(egui::vec2(1900.0, 900.0));
     w.run_steps(12);
     let radio = |w: &Harness<'static, Window>, name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
-    let all = ["Off", "AC-Restart", "AC-AutoRun", "AC-AutoPilot"].map(|n| radio(&w, n));
+    let all = ["Off", "AC-SingleTask", "AC-AutoRun", "AC-AutoPilot"].map(|n| radio(&w, n));
     let done = w.get_by_role_and_label(egui::Role::Button, "Get it done!").rect();
     let speak = w.get_by_label("Speak").rect();
     assert!(all.windows(2).all(|r| r[0].right() < r[1].left()) && all[3].right() < done.left(), "{all:?} {done}");
@@ -5063,7 +5063,7 @@ fn the_bars_are_left_of_the_message_field_and_cover_nothing() {
             if let Some(done) = shown {
                 let radio = |name| w.get_by_role_and_label(egui::Role::RadioButton, name).rect();
                 let clean = w.get_by_label("Cleanup").rect();
-                let options = [clean, radio("Off"), radio("AC-Restart"), radio("AC-AutoRun"), done];
+                let options = [clean, radio("Off"), radio("AC-SingleTask"), radio("AC-AutoRun"), done];
                 assert!(
                     options.iter().all(|r| r.max.x <= width && r.max.y <= height),
                     "{options:?} cut off at {width}"
@@ -5400,10 +5400,32 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
     exe
 }
 
+/// The owner, 2026-12-31: "When idle" is the way messages are sent, unless that is switched off.
+#[test]
+fn what_is_written_while_claude_works_waits_until_it_is_idle() {
+    for off in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let start = Start { exe: answering(dir.path()), cwd: dir.path().into(), no_idle_send: off, ..Start::default() };
+        let mut w = window(start);
+        w.run_steps(12);
+        w.state_mut().say("slowly".into());
+        w.state_mut().input = "and then this".into();
+        w.run_steps(3);
+        w.key_press(egui::Key::Enter);
+        w.run_steps(3);
+        assert!(w.state().input.is_empty(), "off {off}");
+        assert_eq!(w.state().chat.waiting.len(), usize::from(off), "off {off}");
+        assert!(w.query_by_label("Send now").is_some(), "off {off}");
+        assert_eq!(w.state().waits_for_time(), usize::from(!off), "off {off}");
+    }
+}
+
 #[test]
 fn a_held_or_doubled_enter_does_not_hurry_what_it_just_queued() {
     let dir = tempfile::tempdir().unwrap();
-    let mut w = window(Start { exe: answering(dir.path()), cwd: dir.path().into(), ..Start::default() });
+    // Sent at once, as with "When idle" switched off.
+    let start = Start { exe: answering(dir.path()), cwd: dir.path().into(), no_idle_send: true, ..Start::default() };
+    let mut w = window(start);
     w.run_steps(12);
     let interrupts = || std::fs::read_to_string(dir.path().join("interrupts")).unwrap_or_default().lines().count();
     let enter = |w: &mut Harness<'static, Window>, pressed: bool| {

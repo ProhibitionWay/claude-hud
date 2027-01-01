@@ -351,6 +351,8 @@ pub struct Start {
     pub no_suggestions: bool,
     /// Who comes back is not told what happened.
     pub no_away: bool,
+    /// What is sent while Claude works goes to it at once, not once it is idle.
+    pub no_idle_send: bool,
     /// The conversation goes on to its end also while text in it is being selected.
     pub no_hold: bool,
     /// What is selected in the conversation is only copied with Ctrl+C.
@@ -476,6 +478,8 @@ pub struct Shared {
     pub stop_on_close: bool,
     pub no_suggestions: bool,
     pub no_away: bool,
+    /// What is sent while Claude works goes to it at once, not once it is idle.
+    pub no_idle_send: bool,
     pub no_hold: bool,
     pub no_copy: bool,
     /// No strip with the messages of the owner beside the conversation.
@@ -1273,6 +1277,7 @@ impl App {
             stop_on_close: self.start.stop_on_close,
             no_suggestions: self.start.no_suggestions,
             no_away: self.start.no_away,
+            no_idle_send: self.start.no_idle_send,
             no_hold: self.start.no_hold,
             no_copy: self.start.no_copy,
             no_marks: self.start.no_marks,
@@ -1303,6 +1308,7 @@ impl App {
         self.start.no_news = now.no_news;
         (self.start.spelling, self.start.no_spell_hold) = (now.spelling, now.no_spell_hold);
         self.start.no_away = now.no_away;
+        self.start.no_idle_send = now.no_idle_send;
         if now.no_away {
             self.away = None;
         }
@@ -3035,6 +3041,32 @@ impl App {
         self.tell(text, Vec::new());
     }
 
+    /// What the owner sends. It waits until Claude is idle if it would reach Claude in the middle of its work, unless that is
+    /// switched off.
+    fn owner_says(&mut self, text: String, pictures: Vec<Picture>) {
+        if self.start.no_idle_send || self.app_only(&text) || !self.would_interrupt() {
+            return self.tell(text, pictures);
+        }
+        let pictures = pictures.into_iter().map(|p| p.data).collect();
+        self.when_idle(Timed { text, pictures, ..Timed::default() });
+    }
+
+    /// Claude is at work or has a question open, or something waits for it already: that stays first.
+    fn would_interrupt(&self) -> bool {
+        let chat = &self.chat;
+        chat.busy && !chat.ended && self.session.is_some()
+            || !chat.asks.is_empty()
+            || !chat.waiting.is_empty()
+            || self.timed.iter().any(|m| m.idle && m.here == Some(self.generation) && m.problem.is_none())
+    }
+
+    /// These do something in the app or its terminal, and Claude never hears of them.
+    fn app_only(&self, text: &str) -> bool {
+        text.strip_prefix('!').is_some_and(|c| !c.trim().is_empty())
+            || ["/diff", "/permissions"].contains(&text)
+            || command_of(text).is_some_and(|c| self.in_terminal_only(c))
+    }
+
     fn tell(&mut self, text: String, pictures: Vec<Picture>) {
         if self.coming_back {
             // It takes a moment. The words stay where they were.
@@ -3115,11 +3147,7 @@ impl App {
             timing.focus = true;
             return;
         };
-        // These do something in the app or its terminal, and Claude never hears of them.
-        let ours = text.strip_prefix('!').is_some_and(|c| !c.trim().is_empty())
-            || ["/diff", "/permissions"].contains(&text.as_str())
-            || command_of(&text).is_some_and(|c| self.in_terminal_only(c));
-        if ours {
+        if self.app_only(&text) {
             let why = "Only what goes to Claude can wait for a time, not a command that the app or the terminal runs";
             self.timing.iter_mut().for_each(|t| t.problem = Some(why.into()));
             return;
@@ -4801,6 +4829,7 @@ impl App {
             None if !self.chat.waiting.is_empty() && self.chat.asks.is_empty() => {
                 "Enter sends the waiting message now, Up edits it".into()
             }
+            None if self.chat.busy && !self.start.no_idle_send => "Add something. Claude gets it when idle".into(),
             None if self.chat.busy => "Add something. Claude reads it after the current step".into(),
             None => {
                 "Message Claude. Enter sends, Shift+Enter makes a new line, / shows commands, @ files, ! runs a command"
@@ -4931,7 +4960,7 @@ impl App {
                 self.input.clear();
                 self.spell.let_go();
                 let pictures = std::mem::take(&mut self.pictures);
-                self.tell(text, pictures);
+                self.owner_says(text, pictures);
             } else if !self.chat.waiting.is_empty()
                 && self.chat.asks.is_empty()
                 && pressed

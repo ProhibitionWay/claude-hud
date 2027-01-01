@@ -264,17 +264,17 @@ fn lock(pen: &mut Pen, path: &[[f32; 2]], wide: f32, layer: f32, n: u32, strands
         let (v, much) = lock_point(x + sway + way.x * side * wide * full / 2.0, y + way.y * side * wide * full / 2.0, layer);
         (view.see(v, much), along, y, full)
     };
-    let cross: &[(f32, f32)] = &[(-1.0, 0.5), (-0.5, 0.9), (0.0, 1.12), (0.5, 0.82), (1.0, 0.45)];
+    let cross: &[(f32, f32)] = &[(-1.0, 0.72), (-0.5, 0.95), (0.0, 1.08), (0.5, 0.92), (1.0, 0.68)];
     let shade = |side: f32, by: f32, k: usize| {
         let (p, along, y, _) = at(k, side);
         let c = hair_color(along, y, by);
-        (p, Color32::BLACK.lerp_to_gamma(c, by.min(1.0) * dim))
+        (p, clear(Color32::BLACK.lerp_to_gamma(c, by.min(1.0) * dim), smooth(-0.02, 0.16, along)))
     };
     let all: Vec<_> = (0..line.len())
         .flat_map(|k| {
             let soft = pen.d.soft();
-            let (first, _) = shade(-1.0, 0.5, k);
-            let (end, _) = shade(1.0, 0.45, k);
+            let (first, _) = shade(-1.0, 0.72, k);
+            let (end, _) = shade(1.0, 0.68, k);
             let out = (first - end).normalized() * soft;
             let mut row = vec![(first + out, Color32::TRANSPARENT)];
             row.extend(cross.iter().map(|&(side, by)| shade(side, by, k)));
@@ -284,6 +284,7 @@ fn lock(pen: &mut Pen, path: &[[f32; 2]], wide: f32, layer: f32, n: u32, strands
         .collect();
     pen.d.sheet(cross.len() + 2, all.into_iter());
     // Single hairs of light and of dark on it.
+    let strands = strands * 8 / 5;
     for s in 0..strands {
         let side = -0.85 + 1.7 * (s as f32 + noise(n, s + 20) * 0.6) / strands as f32;
         let (from, to) = (noise(n, s + 40) * 0.25, 0.75 + noise(n, s + 60) * 0.3);
@@ -299,6 +300,36 @@ fn lock(pen: &mut Pen, path: &[[f32; 2]], wide: f32, layer: f32, n: u32, strands
                     rgb(24, 6, 38)
                 };
                 (p, 0.0045 * full, clear(c, end.max(0.0) * 0.85 * dim))
+            })
+            .collect();
+        pen.ribbon(&points);
+    }
+}
+
+/// Fine hairs that flow between two guide lines, so that no part of her hair is one flat patch.
+fn flow(pen: &mut Pen, from: &[[f32; 2]], to: &[[f32; 2]], layer: f32, count: u32, seed: u32, strong: f32) {
+    let view = pen.view;
+    for n in 0..count {
+        let f = (n as f32 + noise(seed + n, 91)) / count as f32;
+        let mix: Vec<[f32; 2]> = from.iter().zip(to).map(|(a, b)| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * f)).collect();
+        let line = spline(&mix, 7);
+        let last = (line.len() - 1) as f32;
+        let (start, end) = (noise(seed + n, 92) * 0.25, 0.7 + 0.3 * noise(seed + n, 93));
+        let bright = noise(seed + n, 94);
+        let points: Vec<_> = (line.iter().enumerate())
+            .filter(|(k, _)| (start..=end).contains(&(*k as f32 / last)))
+            .map(|(k, p)| {
+                let along = k as f32 / last;
+                let wave = (along * 11.0 + bright * 7.0).sin() * 0.007 * along;
+                let sway = (view.t * 1.3 + p[1] * 3.4 + bright * 6.0).sin() * 0.012 * smooth(-0.2, 0.9, p[1]);
+                let (v, much) = lock_point(p[0] + wave + sway, p[1], layer);
+                let fade = (std::f32::consts::PI * ((along - start) / (end - start)).clamp(0.0, 1.0)).sin().max(0.0);
+                let c = if bright > 0.35 {
+                    hair_color(along, p[1], 1.0).lerp_to_gamma(rgb(255, 170, 240), 0.5 * (bright - 0.35))
+                } else {
+                    rgb(26, 7, 42)
+                };
+                (view.see(v, much), 0.0036, clear(c, fade * strong))
             })
             .collect();
         pen.ribbon(&points);
@@ -332,6 +363,9 @@ fn hair_behind(pen: &mut Pen) {
     for (n, s) in [-1.0_f32, 1.0].into_iter().enumerate() {
         let n = n as u32 * 10;
         let m = |p: &[[f32; 2]]| p.iter().map(|p| [s * p[0], p[1]]).collect::<Vec<_>>();
+        let guide = m(&[[0.2, -0.62], [0.44, -0.32], [0.45, 0.05], [0.56, 0.4], [0.61, 0.7], [0.54, 0.95]]);
+        let inner = m(&[[0.1, -0.5], [0.22, -0.12], [0.2, 0.28], [0.22, 0.55], [0.18, 0.78], [0.14, 0.93]]);
+        flow(pen, &guide, &inner, -0.2, 16, 200 + n * 10, 0.5);
         lock(pen, &m(&[[0.1, -0.74], [0.38, -0.55], [0.47, -0.16], [0.46, 0.24], [0.59, 0.56], [0.54, 0.97]]), 0.17, -0.18, n + 1, 5, 0.72);
         lock(pen, &m(&[[0.18, -0.6], [0.4, -0.28], [0.35, 0.18], [0.46, 0.5], [0.4, 0.78], [0.48, 0.99]]), 0.14, -0.14, n + 2, 5, 0.66);
         lock(pen, &m(&[[0.28, -0.3], [0.31, 0.2], [0.25, 0.46], [0.32, 0.7], [0.26, 0.93]]), 0.13, -0.1, n + 3, 4, 0.55);
@@ -449,16 +483,21 @@ fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
     let open = view.open.clamp(0.0, 1.12);
     const N: usize = 24;
     const WIDE: f32 = 0.085;
-    // `k` from the inner corner (-1) to the outer one (1), which is a little higher.
+    // `k` from the inner corner (-1) to the outer one (1), which is a little higher. Each lid has a shape of its
+    // own: the upper one is highest a little inward of the middle, the lower one lowest a little outward.
     let x = |k: f32| cx + WIDE * k * s;
-    let tilt = |k: f32| -0.012 * k;
-    let bow = |k: f32, p: f32| (1.0 - k * k).max(0.0).powf(p);
-    let low = move |k: f32| cy + tilt(k) + 0.025 * bow(k, 0.85);
-    // Closed, it lies in a soft bow near the lower lid.
-    let up = move |k: f32| {
-        let up = cy + tilt(k) - 0.035 * bow(k, 0.72) * (1.0 - 0.1 * k);
-        let shut = cy + tilt(k) + 0.016 * bow(k, 0.9);
-        shut + (up - shut) * open
+    let upper = spline(&[[-1.0, 0.009], [-0.7, -0.019], [-0.25, -0.037], [0.25, -0.038], [0.68, -0.025], [1.0, -0.004]], 12);
+    let lower = spline(&[[-1.0, 0.009], [-0.68, 0.021], [-0.15, 0.029], [0.35, 0.027], [0.74, 0.015], [1.0, -0.004]], 12);
+    let along = |line: &[[f32; 2]], k: f32| {
+        let n = line.partition_point(|p| p[0] < k).clamp(1, line.len() - 1);
+        let (a, b) = (line[n - 1], line[n]);
+        a[1] + (b[1] - a[1]) * ((k - a[0]) / (b[0] - a[0]).max(1e-4)).clamp(0.0, 1.0)
+    };
+    let low = |k: f32| cy + along(&lower, k);
+    // Closed, the upper lid lies just above the lower one.
+    let up = |k: f32| {
+        let shut = low(k) - 0.007 * (1.0 - k * k).max(0.0);
+        shut + (cy + along(&upper, k) - shut) * open
     };
     let ks: Vec<f32> = (0..=N).map(|n| n as f32 / N as f32 * 2.0 - 1.0).collect();
     let on = |f: &dyn Fn(f32) -> f32| ks.iter().map(|k| view.skin(x(*k), f(*k), 0.01)).collect::<Vec<_>>();
@@ -468,7 +507,7 @@ fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
         let (a, b) = (on(&up), on(&low));
         pen.between(&a, &b, 4, |k, f| {
             let side = (k as f32 / N as f32 * 2.0 - 1.0).abs();
-            rgb(206, 192, 190).lerp_to_gamma(rgb(122, 86, 104), (1.0 - smooth(0.0, 0.5, f)).max(0.6 * side * side))
+            rgb(214, 200, 198).lerp_to_gamma(rgb(136, 96, 112), (1.0 - smooth(0.0, 0.5, f)).max(0.6 * side * side))
         });
         // The iris: upright pieces, each cut to what the lids leave.
         let (ix, iy) = (cx + view.gaze.x * 0.028, cy - 0.004 + view.gaze.y * 0.009);
@@ -493,7 +532,7 @@ fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
             });
         };
         let deep = iris_color.lerp_to_gamma(rgb(120, 60, 0), 0.6);
-        round(pen, 0.033, 0.034, &|dx, dy| {
+        round(pen, 0.037, 0.037, &|dx, dy| {
             let far = (dx * dx + dy * dy).sqrt();
             let c = deep.lerp_to_gamma(iris_color, smooth(-0.35, 0.65, dy));
             let c = c.lerp_to_gamma(Color32::WHITE, 0.55 * smooth(0.35, 0.8, dy) * (1.0 - smooth(0.6, 0.85, far)));
@@ -501,7 +540,7 @@ fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
             let c = c.lerp_to_gamma(deep, 0.35 * (dy.atan2(dx) * 13.0).sin().max(0.0) * smooth(0.35, 0.6, far));
             c.lerp_to_gamma(rgb(44, 22, 4), smooth(0.74, 0.98, far))
         });
-        round(pen, 0.013, 0.014, &|_, _| rgb(20, 8, 6));
+        round(pen, 0.014, 0.015, &|_, _| rgb(20, 8, 6));
         // The light in it.
         for (dx, dy, r, a) in [(-0.011, -0.01, 0.0062, 0.95), (0.012, 0.011, 0.003, 0.6)] {
             let k = ((ix + dx - cx) / (WIDE * s)).clamp(-1.0, 1.0);
@@ -510,31 +549,33 @@ fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
                 pen.d.disc(at, r * view.size, clear(Color32::WHITE, a));
             }
         }
+        // The corner by the nose.
+        pen.soft_spot(x(-0.88), cy + 0.01, (0.011, 0.008), clear(rgb(196, 112, 122), 0.8 * open.min(1.0)));
         pen.d.glow(view.skin(ix, iy, 0.02), 0.06 * view.size, iris_color, 0.22 * open.min(1.0));
     }
-    // The lashes: a full line above that ends in a wing, single ones at its end, and a fine line below.
-    let dark = rgb(40, 18, 30);
-    let lid: Vec<_> = ks.iter().map(|k| (view.skin(x(*k), up(*k), 0.016), 0.004 + 0.0095 * smooth(-1.0, 0.7, *k), dark)).collect();
+    // The lashes: a line above that gets fuller to the outside and ends in a short flick, fine ones on it, and a faint line below.
+    let dark = rgb(44, 20, 32);
+    let lid: Vec<_> = ks.iter().map(|k| (view.skin(x(*k), up(*k), 0.016), 0.0035 + 0.0072 * smooth(-1.0, 0.8, *k), dark)).collect();
     pen.ribbon(&lid);
     let (ex, ey) = (x(1.0), up(1.0));
-    let wing = spline(&[[ex - 0.01 * s, ey + 0.001], [ex + 0.014 * s, ey - 0.007], [ex + 0.03 * s, ey - 0.022]], 6);
+    let wing = spline(&[[x(0.8), up(0.8)], [ex + 0.004 * s, ey - 0.002], [ex + 0.017 * s, ey - 0.012]], 6);
     let last = (wing.len() - 1) as f32;
-    let wing: Vec<_> = wing.iter().enumerate().map(|(n, p)| (view.skin(p[0], p[1], 0.016), 0.013 * (1.0 - n as f32 / last), dark)).collect();
+    let wing: Vec<_> = wing.iter().enumerate().map(|(n, p)| (view.skin(p[0], p[1], 0.016), 0.01 * (1.0 - n as f32 / last), dark)).collect();
     pen.ribbon(&wing);
-    for (n, k) in [0.15_f32, 0.42, 0.66, 0.86].into_iter().enumerate() {
+    for n in 0..11 {
+        let k = -0.25 + 1.2 * n as f32 / 10.0;
         let (px, py) = (x(k), up(k));
-        let long = 0.012 + 0.004 * n as f32;
-        let lash = spline(&[[px, py], [px + long * 0.35 * s, py - long * 0.75 * open.max(0.4)], [px + long * s, py - long * open.max(0.4)]], 5);
-        let last = (lash.len() - 1) as f32;
-        let lash: Vec<_> = lash.iter().enumerate().map(|(n, p)| (view.skin(p[0], p[1], 0.018), 0.005 * (1.0 - n as f32 / last), dark)).collect();
-        pen.ribbon(&lash);
+        let long = (0.006 + 0.008 * smooth(-0.4, 0.9, k)) * open.max(0.35);
+        let lean = (0.15 + 0.75 * k.max(0.0)) * s;
+        let tip = view.skin(px + long * lean, py - long, 0.018);
+        pen.ribbon(&[(view.skin(px, py, 0.018), 0.0032, dark), (tip, 0.0006, clear(dark, 0.7))]);
     }
     let under: Vec<_> = (ks.iter().enumerate())
-        .map(|(n, k)| (view.skin(x(*k), low(*k) + 0.002, 0.012), 0.007 * smooth(0.3, 0.9, n as f32 / N as f32), clear(dark, 0.8)))
+        .map(|(n, k)| (view.skin(x(*k), low(*k) + 0.002, 0.012), 0.0045 * smooth(0.25, 0.9, n as f32 / N as f32), clear(dark, 0.6)))
         .collect();
     pen.ribbon(&under);
     // The fold of the lid, and the brow.
-    pen.on_skin(&[[x(-0.75), cy - 0.04], [x(0.05), cy - 0.058], [x(0.85), cy - 0.05]], 0.007, clear(rgb(140, 70, 120), 0.75));
+    pen.on_skin(&[[x(-0.78), cy - 0.038], [x(-0.05), cy - 0.058], [x(0.9), cy - 0.043]], 0.006, clear(rgb(140, 70, 120), 0.6));
     let brow = spline(&[[x(-1.12), cy - 0.084], [x(-0.35), cy - 0.104], [x(0.55), cy - 0.117], [x(1.4), cy - 0.09]], 12);
     let last = (brow.len() - 1) as f32;
     let hair = rgb(62, 30, 50);
@@ -688,6 +729,9 @@ fn hair_front(pen: &mut Pen) {
     lock(pen, &[[-0.13, -0.74], [-0.02, -0.51], [0.14, -0.31], [0.29, -0.17], [0.37, 0.01], [0.43, 0.17]], 0.2, 0.115, 35, 10, 1.0);
     lock(pen, &[[-0.12, -0.73], [-0.1, -0.47], [0.02, -0.29], [0.18, -0.18], [0.34, -0.1]], 0.13, 0.13, 36, 6, 0.93);
     lock(pen, &[[-0.14, -0.74], [-0.2, -0.47], [-0.28, -0.27], [-0.34, -0.08], [-0.4, 0.1]], 0.15, 0.125, 37, 7, 0.96);
+    // From the parting down to each side, over the top of her head and where the locks meet.
+    flow(pen, &[[-0.12, -0.78], [0.16, -0.75], [0.38, -0.59], [0.44, -0.3]], &[[-0.13, -0.73], [-0.02, -0.53], [0.15, -0.34], [0.33, -0.15]], 0.135, 26, 400, 0.6);
+    flow(pen, &[[-0.14, -0.78], [-0.32, -0.69], [-0.43, -0.5], [-0.45, -0.24]], &[[-0.13, -0.73], [-0.19, -0.52], [-0.27, -0.33], [-0.34, -0.13]], 0.135, 16, 500, 0.6);
     // A streak of cyan.
     let streak = spline(&[[-0.15, -0.69], [-0.34, -0.45], [-0.375, -0.12], [-0.335, 0.18], [-0.42, 0.46], [-0.33, 0.72], [-0.36, 0.9]], 10);
     let last = (streak.len() - 1) as f32;
@@ -713,7 +757,7 @@ fn hair_front(pen: &mut Pen) {
             .map(|(k, p)| {
                 let sway = (view.t * 1.6 + p[1] * 4.0 + n as f32).sin() * 0.018 * smooth(-0.3, 0.8, p[1]);
                 let (v, much) = lock_point(p[0] + sway, p[1], 0.11);
-                (view.see(v, much), 0.0038, clear(rgb(206, 96, 196), 0.75 * (1.0 - k as f32 / last * 0.8)))
+                (view.see(v, much), 0.0038, clear(rgb(206, 96, 196), 0.6 * smooth(0.0, 0.25, k as f32 / last) * (1.0 - k as f32 / last * 0.8)))
             })
             .collect();
         pen.ribbon(&all);

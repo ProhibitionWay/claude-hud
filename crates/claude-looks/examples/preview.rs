@@ -1,4 +1,4 @@
-//! Pictures of the figures in motion, without a window: `cargo run --example preview -- clawd|jarvis <folder> [first] [last]`.
+//! Pictures of the figures in motion, without a window: `cargo run --example preview -- clawd|jarvis|cyber|visors|cyberstart <folder> [first] [last]`.
 //! Each picture is one PNG, 30 in a second.
 
 use claude_looks::{clawd, face, hologram, jarvis::Mood, netrunner, theme, vector::Drawing};
@@ -161,6 +161,25 @@ fn start_of_clawd(ui: &mut Ui, t: f32, place: Rect) {
     }
 }
 
+/// Her start, her way to the side panel, and three states there at the size they have in the app.
+fn start_of_cyber(ui: &mut Ui, t: f32, place: Rect) {
+    let (begin, land) = (2.125, 0.9);
+    let (room, pixels) = (ui.max_rect(), ui.ctx().pixels_per_point());
+    let size = (room.height() * 0.36).min(room.width() * 0.42).clamp(40.0, 290.0);
+    let middle = room.center() - vec2(0.0, size * 0.1);
+    if t < begin + land {
+        let mut mesh = face::start((t / begin).min(1.0), middle, size, pixels).mesh;
+        if t >= begin {
+            face::on_the_way(&mut mesh, (middle, size), place, (t - begin) / land);
+        }
+        ui.painter().add(mesh);
+    }
+    if t >= begin + 0.65 * land {
+        let mood = [Mood::Idle, Mood::Thinking, Mood::Asking][(((t - begin - land).max(0.0) / 1.5) as usize).min(2)];
+        ui.painter().add(face::draw(mood, t, place, pixels).mesh);
+    }
+}
+
 fn start_of_jarvis(ui: &mut Ui, t: f32, place: Rect, life: &std::cell::RefCell<hologram::Life>) {
     let (begin, land) = (2.125, 0.9);
     let (room, pixels) = (ui.max_rect(), ui.ctx().pixels_per_point());
@@ -212,7 +231,6 @@ fn start_of_jarvis(ui: &mut Ui, t: f32, place: Rect, life: &std::cell::RefCell<h
     }
 }
 
-/// Never near the gold of her eyes: cyan, and magenta or red for a warning.
 /// Her visor in every state.
 fn visors(painter: &Painter, t: f32, pixels: f32) {
     for (n, mood) in Mood::ALL.into_iter().enumerate() {
@@ -281,6 +299,7 @@ fn main() {
         "states" => ([1784, 888], 1.5, theme::Look::Terminal, 239),
         "cyber" => ([1400, 990], 1.5, theme::Look::Night, 179),
         "visors" => ([1784, 1192], 1.5, theme::Look::Night, 179),
+        "cyberstart" => ([1280, 800], 1.25, theme::Look::Night, 209),
         "clawd" => ([1280, 800], 1.25, theme::Look::Terminal, 224),
         _ => ([1280, 800], 1.25, theme::Look::Jarvis, 209),
     };
@@ -305,6 +324,7 @@ fn main() {
             "cyber" => portraits(ui.painter(), t, scale),
             "visors" => visors(ui.painter(), t, scale),
             "clawd" => start_of_clawd(ui, t, place),
+            "cyberstart" => start_of_cyber(ui, t, place),
             _ => start_of_jarvis(ui, t, place, &life),
         });
     }

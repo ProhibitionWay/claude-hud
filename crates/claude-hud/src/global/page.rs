@@ -167,12 +167,12 @@ impl Global {
                     ui.add(Label::new(written(&post.text)).wrap());
                     ui.horizontal_wrapped(|ui| {
                         for (emoji, (count, own)) in self.store.reactions(id, me) {
-                            let text = written(format!("{emoji} {count}")).small();
+                            let text = written(format!("{emoji} {count}"));
                             if ui.add(egui::Button::new(text).selected(own)).clicked() {
                                 clicked = Some(Click::React(id, emoji.to_owned()));
                             }
                         }
-                        ui.menu_button(small("React"), |ui| {
+                        ui.menu_button("React", |ui| {
                             ui.horizontal(|ui| {
                                 for emoji in QUICK {
                                     if ui.button(written(emoji)).clicked() {
@@ -213,7 +213,7 @@ impl Global {
                         if votes > 0 {
                             ui.end_row();
                             let who = if votes == 1 { "person has" } else { "people have" };
-                            let text = format!("{votes} of {VOTES}: {votes} {who} voted to remove this");
+                            let text = format!("{votes} {who} voted to remove this ({VOTES} removes it)");
                             ui.label(RichText::new(text).small().color(Color32::from_rgb(0xff, 0x5c, 0x5c)));
                         }
                     });

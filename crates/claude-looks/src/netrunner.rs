@@ -113,8 +113,6 @@ pub struct View {
     pub flat: bool,
     /// For her hair.
     pub t: f32,
-    /// For the pictures on her visor.
-    pub visor_t: f32,
 }
 
 impl View {
@@ -948,28 +946,42 @@ fn hair_front(pen: &mut Pen) {
     }
 }
 
+/// One picture on her visor: what Claude does, its colour, the time for its movement, and how much of it there is while one
+/// goes over into the next.
+#[derive(Clone, Copy)]
+pub struct Screen {
+    pub mood: Mood,
+    pub color: Color32,
+    pub t: f32,
+    pub strength: f32,
+}
+
 /// A see-through visor before her eyes, that shows what Claude does: `u` from side to side (-1 to 1), `v` from its top down.
-fn visor(pen: &mut Pen, mood: Mood, color: Color32) {
+fn visor(pen: &mut Pen, screens: &[Screen]) {
     let view = pen.view;
-    let t = view.visor_t;
     // It lies round her head.
     let at = |u: f32, v: f32| {
         let x = u * 0.43;
         let y = -0.135 + v * (0.23 - 0.05 * u * u * u * u) + 0.025 * u * u * (1.0 - v);
         view.see([x, y, 0.53 - 0.2 * u * u], 1.0)
     };
-    let on = if mood == Mood::Offline { 0.35 } else { 1.0 };
+    let dim = |mood| if mood == Mood::Offline { 0.35 } else { 1.0 };
+    // The glass is one, of all their colours as much as each is there.
+    let Some(first) = screens.first() else { return };
+    let mut sum = first.strength;
+    let (mut color, mut on) = (first.color, dim(first.mood));
+    for s in &screens[1..] {
+        sum += s.strength;
+        let part = s.strength / sum.max(1e-6);
+        color = color.lerp_to_gamma(s.color, part);
+        on += (dim(s.mood) - on) * part;
+    }
     let line = |pen: &mut Pen, from: (f32, f32), to: (f32, f32), wide: f32, color: Color32| {
         let points: Vec<_> = (0..=8)
             .map(|n| n as f32 / 8.0)
             .map(|f| (at(from.0 + (to.0 - from.0) * f, from.1 + (to.1 - from.1) * f), wide, color))
             .collect();
         pen.ribbon(&points);
-    };
-    let block = |pen: &mut Pen, (a, b): (f32, f32), (c, d): (f32, f32), color: Color32| {
-        let top: Vec<_> = (0..=6).map(|n| at(a + (b - a) * n as f32 / 6.0, c)).collect();
-        let low: Vec<_> = (0..=6).map(|n| at(a + (b - a) * n as f32 / 6.0, d)).collect();
-        pen.between(&top, &low, 1, |_, _| color);
     };
     // The glass: hardly there, darker to its edges.
     let us: Vec<f32> = (0..=24).map(|n| n as f32 / 12.0 - 1.0).collect();
@@ -987,6 +999,36 @@ fn visor(pen: &mut Pen, mood: Mood, color: Color32) {
     for s in [-1.0, 1.0] {
         line(pen, (s, 0.0), (s, 1.0), 0.012, clear(color, on));
     }
+    for &Screen { mood, color, t, strength } in screens {
+        let first = pen.d.mesh.vertices.len();
+        picture(pen, mood, color, t);
+        for v in &mut pen.d.mesh.vertices[first..] {
+            v.color = v.color.gamma_multiply(strength);
+        }
+    }
+}
+
+/// What is on the glass for one state.
+fn picture(pen: &mut Pen, mood: Mood, color: Color32, t: f32) {
+    let view = pen.view;
+    // It lies round her head.
+    let at = |u: f32, v: f32| {
+        let x = u * 0.43;
+        let y = -0.135 + v * (0.23 - 0.05 * u * u * u * u) + 0.025 * u * u * (1.0 - v);
+        view.see([x, y, 0.53 - 0.2 * u * u], 1.0)
+    };
+    let line = |pen: &mut Pen, from: (f32, f32), to: (f32, f32), wide: f32, color: Color32| {
+        let points: Vec<_> = (0..=8)
+            .map(|n| n as f32 / 8.0)
+            .map(|f| (at(from.0 + (to.0 - from.0) * f, from.1 + (to.1 - from.1) * f), wide, color))
+            .collect();
+        pen.ribbon(&points);
+    };
+    let block = |pen: &mut Pen, (a, b): (f32, f32), (c, d): (f32, f32), color: Color32| {
+        let top: Vec<_> = (0..=6).map(|n| at(a + (b - a) * n as f32 / 6.0, c)).collect();
+        let low: Vec<_> = (0..=6).map(|n| at(a + (b - a) * n as f32 / 6.0, d)).collect();
+        pen.between(&top, &low, 1, |_, _| color);
+    };
     let white = color.lerp_to_gamma(Color32::WHITE, 0.6);
     let wave = |speed: f32| 0.5 + 0.5 * (t * speed).sin();
     match mood {
@@ -1239,8 +1281,8 @@ fn hologram(pen: &mut Pen, first: usize, light: Color32) {
     }
 }
 
-/// All of her, `iris` the colour of her eyes and implants. `shows`: what Claude does and its colour, on her visor.
-pub fn draw(d: &mut Drawing, view: View, iris: Color32, shows: Option<(Mood, Color32)>) {
+/// All of her, `iris` the colour of her eyes and implants. `screens`: what her visor shows; none: she wears none.
+pub fn draw(d: &mut Drawing, view: View, iris: Color32, screens: &[Screen]) {
     let mut pen = Pen { d, view, kept: Vec::new() };
     let first = pen.d.mesh.vertices.len();
     hair_behind(&mut pen);
@@ -1267,9 +1309,7 @@ pub fn draw(d: &mut Drawing, view: View, iris: Color32, shows: Option<(Mood, Col
     pen.kept.push((end..pen.d.mesh.vertices.len(), 0.04));
     hair_front(&mut pen);
     hologram(&mut pen, first, rgb(96, 220, 255));
-    if let Some((mood, color)) = shows {
-        visor(&mut pen, mood, color);
-    }
+    visor(&mut pen, screens);
     // Light from her eyes on the air.
     let at = view.skin(0.0, 0.0, 0.1);
     pen.d.glow(at, 0.9 * view.size, shine(rgb(150, 60, 220), 1.0), 0.05);
@@ -1285,20 +1325,16 @@ mod tests {
         for flat in [false, true] {
             for (turn, mouth) in [(vec2(-1.0, -1.0), 0.0), (vec2(1.0, 1.0), 1.0), (Vec2::ZERO, 0.3)] {
                 let mut d = Drawing::new(2.0);
-                let view = View {
-                    middle: pos2(0.0, 0.0),
-                    size: 100.0,
-                    turn,
-                    gaze: turn,
-                    open: 1.0,
-                    mouth,
-                    flat,
-                    t: 3.0,
-                    visor_t: 3.0,
-                };
+                let view =
+                    View { middle: pos2(0.0, 0.0), size: 100.0, turn, gaze: turn, open: 1.0, mouth, flat, t: 3.0 };
                 for mood in Mood::ALL {
                     d = Drawing::new(2.0);
-                    draw(&mut d, view, rgb(248, 230, 50), Some((mood, rgb(110, 240, 250))));
+                    draw(
+                        &mut d,
+                        view,
+                        rgb(248, 230, 50),
+                        &[Screen { mood, color: rgb(110, 240, 250), t: 3.0, strength: 1.0 }],
+                    );
                     assert!(d.mesh.vertices.len() < 60_000, "{}", d.mesh.vertices.len());
                 }
                 assert!(d.mesh.is_valid() && d.mesh.vertices.iter().all(|v| v.pos.is_finite()));

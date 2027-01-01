@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 48 · CYBER and Clawd change smoothly
+In 3D they no longer jump when Claude starts doing something else, as Jarvis does not. CYBER turns over into her new pose while the picture on her visor fades into the next. Clawd moves over too, and what he held shrinks away before the new things grow.
+
 ## 47 · A new CYBER
 In "Night City" CYBER is now a netrunner with long hair and gold eyes. A visor before her eyes shows what Claude is doing, with its own picture for each thing. She is 3D; to get the flat one, switch off "Cyber in 3D" under Settings, Theme.
 

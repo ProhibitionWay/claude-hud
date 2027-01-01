@@ -1,6 +1,6 @@
 //! Who shows what Claude does, and the colours, for `android/lib/look.dart`.
 
-use claude_looks::{Sign, figure, hologram::Life, jarvis::Mood, theme};
+use claude_looks::{Lives as Life, Sign, figure, jarvis::Mood, theme};
 use egui::Mesh;
 use serde_json::{Map, Value};
 use std::ffi::{CStr, CString, c_char};
@@ -71,7 +71,7 @@ pub unsafe extern "C" fn phone_colors(look: *const c_char) -> *mut c_char {
     CString::new(Value::Object(all).to_string()).unwrap_or_default().into_raw()
 }
 
-/// What Jarvis in 3D keeps from picture to picture. To be given back to `phone_life_end`.
+/// What the figures keep from picture to picture. To be given back to `phone_life_end`.
 #[unsafe(no_mangle)]
 pub extern "C" fn phone_life() -> *mut Life {
     Box::into_raw(Box::default())

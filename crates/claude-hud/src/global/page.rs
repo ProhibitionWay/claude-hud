@@ -14,6 +14,12 @@ use eframe::egui::{
 
 /// Offered for a click. Any other one can be typed.
 const QUICK: [&str; 6] = ["👍", "👎", "❤\u{fe0f}", "😂", "😮", "😢"];
+const WARNING: &str = "Public chat: never share personal information, addresses, passwords or keys.";
+const ABOUT: [&str; 3] = [
+    "Encrypted on the way, but with a key built into Claude HUD: anyone with the app can read it, the relay's owner too.",
+    "A relay server passes messages from PC to PC and stores none. It sees your internet address; other users don't.",
+    "Messages last 24 hours, as encrypted copies on users' PCs. Delete can't unsend what was already read or copied.",
+];
 /// Messages that are drawn at first, and with each "Show earlier".
 const PART: usize = 100;
 
@@ -51,6 +57,18 @@ fn small(text: impl Into<String>) -> RichText {
 /// What others write: with Windows' emoji in their colours.
 fn written(text: impl Into<String>) -> RichText {
     RichText::new(text).family(FontFamily::Name(theme::CHAT.into()))
+}
+
+/// What one should know before writing: kept short (owner, 2026-12-31).
+fn notice(ui: &mut Ui) {
+    let frame = Frame::new().stroke(Stroke::new(1.0, theme::warn())).corner_radius(3).inner_margin(Margin::same(6));
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new(WARNING).small().strong().color(theme::warn()));
+        for line in ABOUT {
+            ui.add(Label::new(small(line)).wrap());
+        }
+    });
 }
 
 fn clock(at: u64) -> String {
@@ -134,8 +152,10 @@ impl Global {
                 self.page.name = self.name().unwrap_or_default().to_owned();
                 (self.page.naming, self.page.want_focus) = (true, true);
             }
-            ui.label(small("· Public · gone after 24 hours · no Claude reads it"));
+            ui.label(small("· no Claude reads it"));
         });
+        ui.add_space(4.0);
+        notice(ui);
         ui.add_space(4.0);
     }
 

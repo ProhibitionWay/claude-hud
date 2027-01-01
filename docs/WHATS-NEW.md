@@ -5,7 +5,7 @@
 A short list at the top of each chat: what you asked for, and under the current one Claude's last steps. Messages that still wait are at the end. It starts anew with the first task after Claude merged its work into main or default; without a merge it keeps the last eight. Click the title to fold it away. It costs no tokens.
 
 ## 49 · Global Chat
-A new button next to "Secure Chat": a public chat for everybody who has Claude HUD. Pick a nickname and write. Anybody can read it, every message is gone after 24 hours, you can edit or delete your own, react with emoji, and three "Vote To Remove" clicks take a message away. No Claude reads it. Settings, Secure Chat switches it off.
+A new button next to "Secure Chat": a public chat for everybody who has Claude HUD. Pick a nickname and write. Anybody can read it, every message is gone after 24 hours, you can edit or delete your own, react with emoji, and three "Vote To Remove" clicks take a message away. No Claude reads it. A notice at the top says what not to share and how messages travel. Settings, Secure Chat switches it off.
 
 ## 48 · CYBER and Clawd change smoothly
 In 3D they no longer jump when Claude starts doing something else, as Jarvis does not. CYBER turns over into her new pose while the picture on her visor fades into the next. Clawd moves over too, and what he held shrinks away before the new things grow.

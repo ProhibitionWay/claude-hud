@@ -11175,6 +11175,7 @@ fn global_chat_asks_for_a_name_and_then_takes_messages() {
         w.run_steps(4);
         w.state_mut().global.page.draft = "see [this](https://example.com) 👍".into();
         w.run_steps(4);
+        w.get_by_label("Public chat: never share personal information, addresses, passwords or keys.");
         click(&mut w, "Send");
         assert!(w.state().global.page.draft.is_empty());
         // Plain text, no link.

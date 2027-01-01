@@ -48,6 +48,10 @@ void main() {
     await settle(t);
     final said = fake.said.lastWhere((w) => w['do'] == 'todo');
     expect((said['group'], said['age'], said['tidy']), ('Sound', 'fresh', false));
+    await t.tap(find.text('Qidy').first);
+    await settle(t);
+    final quick = fake.said.lastWhere((w) => w['do'] == 'todo');
+    expect((quick['tidy'], quick['quick']), (true, true));
     await end(t, pc);
   });
 

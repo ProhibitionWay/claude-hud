@@ -1390,7 +1390,7 @@ fn short_name(ui: &Ui, group: &Group) -> (String, bool) {
 }
 
 /// From the right, as they stand.
-const ALL: [Task; 3] = [Task::Resolve, Task::Tidy, Task::Quick];
+pub const ALL: [Task; 3] = [Task::Resolve, Task::Tidy, Task::Quick];
 /// Between the buttons.
 const GAP: f32 = 3.0;
 /// Left and right in the button beside a title.

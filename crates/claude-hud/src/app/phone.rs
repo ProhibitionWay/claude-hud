@@ -141,7 +141,8 @@ impl App {
         let todos = self.todos.groups.iter().map(|g| {
             let items = g.items.iter().map(|i| {
                 let file = i.file.strip_prefix(cwd).unwrap_or(&i.file).display().to_string();
-                let waits = queued.contains(&todos::message(TodoTask::Resolve, i, &g.name, cwd).as_str());
+                let waits =
+                    todos::ALL.into_iter().any(|t| queued.contains(&todos::message(t, i, &g.name, cwd).as_str()));
                 json!({"title": i.title, "whole": cut(&i.whole).0, "file": file, "line": i.line, "waits": waits,
                     "age": age_name(i.age)})
             });
@@ -612,7 +613,12 @@ impl App {
                 self.keep_timed();
             }
             "todo" => {
-                let task = if v["tidy"] == true { TodoTask::Tidy } else { TodoTask::Resolve };
+                // "quick" is "Qidy": it comes with "tidy", so that a PC from before it tidies.
+                let task = match (v["tidy"] == true, v["quick"] == true) {
+                    (true, true) => TodoTask::Quick,
+                    (true, false) => TodoTask::Tidy,
+                    _ => TodoTask::Resolve,
+                };
                 let name = text("group");
                 let group = self.todos.groups.iter().find(|g| g.name == name).ok_or("The list has changed")?;
                 // From a section of a sorted list, its buttons mean what stands in that section.

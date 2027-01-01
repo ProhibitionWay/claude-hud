@@ -9,7 +9,7 @@ without breaking.
 keeper we did not start, nor replace its exe by hand: `tools/update.ps1 -Exe $env:USERPROFILE\Tools\claude-hud.exe` does it, `tools/reboot.ps1` restarts the app.
 
 ## Next steps
-0. 2026-12-31: new CYBER (`netrunner.rs`, `face.rs`) merged with their v0.101.0; release only on the owner's yes. Phone switches untested (no Flutter here).
+0. 2026-12-31: v0.102.0 (new CYBER, with their updates to v0.101.0) is released. Phone switches untested and the phone app not released (no Flutter here).
 1. **Phone and relay** (`docs/PHONE.md`, `docs/RELAY.md`): v0.92.0 (several secure chats) and app v0.8.1 are out (GitHub: `claude-hud-phone`; no wake lock: questions late after an hour of sleep?).. Key `%USERPROFILE%\Keys\claude-hud-phone` needs a backup.
 2. **Making assets** (`docs/ASSETS.md`): released in v0.87.0, works on the owner's RX 9070 XT. Not tried: NVIDIA, Intel.
 3. "Gaps found" (`docs/PARITY.md`): 1, 2, 4, 6, 7 open.

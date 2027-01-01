@@ -418,10 +418,15 @@ fn next(roots: &[PathBuf], old: Option<Kept>, why: Why, now: u64, claude: &Claud
         Some(old) => {
             let change = Change::between(&old.sources, &old.entries, &sources);
             let much = change.told.len();
-            if much > 100_000 || much > 20_000 && much * 2 > parts(&sources).iter().map(String::len).sum::<usize>() {
+            // "Update" is one question: 75,000 letters were not answered in its time (owner, 2026-12-31).
+            if much > 2 * PART || much > 20_000 && much * 2 > parts(&sources).iter().map(String::len).sum::<usize>() {
                 make(&sources, claude)?
             } else {
-                update(&old.entries, &change, &sources, claude)?
+                match update(&old.entries, &change, &sources, claude) {
+                    // In parts it still gets done.
+                    Err(e) if e == settings::NO_ANSWER => make(&sources, claude)?,
+                    done => done?,
+                }
             }
         }
         None => make(&sources, claude)?,

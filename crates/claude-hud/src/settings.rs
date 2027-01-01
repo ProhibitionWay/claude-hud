@@ -590,6 +590,8 @@ pub fn helper(
     Session::start(&options).map_err(|e| format!("Claude did not start: {e}"))
 }
 
+pub const NO_ANSWER: &str = "Claude did not answer";
+
 pub fn until<T>(
     events: &Receiver<Event>,
     patience: u64,
@@ -606,7 +608,7 @@ pub fn until<T>(
                     return Ok(done);
                 }
             }
-            Err(_) => return Err("Claude did not answer".into()),
+            Err(_) => return Err(NO_ANSWER.into()),
         }
     }
 }

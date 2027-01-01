@@ -10,7 +10,7 @@ Code: `crates/claude-hud/src/todos.rs`. The project's files are only read.
    A project without such a file: the app collects the marks in the code (`TODO`, `FIXME`, `HACK`, `XXX`).
 2. **Make** (`MAKE`): no tools. The app sends the files with line numbers, in parts of about 24,000 letters, four at a time. In one piece Haiku left out most of a large project: 48 items of about 380.
    Lines over 320 letters are cut in the middle. At most 60 files and 400,000 letters; the panel says how many files were left out.
-3. **Update** (`UPDATE`): no tools. The app compares the files with those Claude has seen and sends only the new and changed lines, with the items of these files.
+3. **Update** (`UPDATE`): no tools. The app compares the files with those Claude has seen and sends only the new and changed lines, with the items of these files. A large change (over 48,000 letters), or one that gets no answer in time, makes the list anew in parts.
    Claude has to answer for each new entry: asked only for "what is new", it passed over 18 of 40. Now 90 of 100 are taken; most of the others are nearly the same as an item that is there. That an entry is
    the same as an item counts only if the words fit.
 

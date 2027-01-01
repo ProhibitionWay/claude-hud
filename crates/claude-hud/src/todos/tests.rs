@@ -355,3 +355,35 @@ fn tried(real: &Kept, exe: &Path, cwd: &Path, t: usize) -> String {
     }
     out
 }
+
+/// Owner, 2026-12-31: "Update" stopped with "Claude did not answer" after a lot of work in the notes.
+#[test]
+fn a_large_or_unanswered_update_makes_the_list_in_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = [dir.path().to_owned()];
+    let first: String = (0..900).map(|i| format!("- Task number {i} {}\n", "word ".repeat(12))).collect();
+    put(&root[0], "plan.md", &first);
+    let asked = Mutex::new(Vec::new());
+    let claude = |step: Step, _: &str| {
+        asked.lock().unwrap().push(step);
+        match step {
+            Step::Find => Ok(r#"{"files":["plan.md"]}"#.into()),
+            Step::Make => Ok(r#"{"groups":[{"name":"A","items":[["Do it",0,1]]}]}"#.into()),
+            Step::Update => Err(settings::NO_ANSWER.into()),
+        }
+    };
+    let kept = next(&root, None, Why::Fresh, 1, &claude).unwrap();
+    // Small: asked once, and made anew as there is no answer.
+    put(&root[0], "plan.md", &format!("{first}- One more\n"));
+    asked.lock().unwrap().clear();
+    let small = next(&root, Some(kept.clone()), Why::Update, 2, &claude).unwrap();
+    let steps = asked.lock().unwrap().clone();
+    assert!(steps[0] == Step::Update && steps[1..].iter().all(|s| *s == Step::Make) && steps.len() > 1);
+    assert!(!small.entries.is_empty());
+    // Large: not asked at all.
+    let more: String = (0..700).map(|i| format!("- New task {i} {}\n", "word ".repeat(12))).collect();
+    put(&root[0], "plan.md", &format!("{first}{more}"));
+    asked.lock().unwrap().clear();
+    next(&root, Some(kept), Why::Update, 3, &claude).unwrap();
+    assert!(asked.lock().unwrap().iter().all(|s| *s == Step::Make));
+}

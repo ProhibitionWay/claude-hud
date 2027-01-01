@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 37 · "Update" of the TODO list copes with large changes
+After a lot of work in the notes it could stop with "Claude did not answer". The list is now rebuilt in parts then.
+
 ## 36 · AC-AutoPilot says which TODOs it takes
 Its info text now says that it only works through Fresh and Expired TODOs, not Old ones. The phone's warning says the same with app 0.9.4.
 

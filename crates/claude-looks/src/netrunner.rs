@@ -71,13 +71,21 @@ fn half_width(y: f32) -> f32 {
     a[1] + (b[1] - a[1]) * ((y - a[0]) / (b[0] - a[0]).max(1e-6)).clamp(0.0, 1.0)
 }
 
+/// How far her nose stands out of her face: a narrow bridge that grows to a small round tip, and its two wings.
+fn nose_relief(x: f32, y: f32) -> f32 {
+    let bump = |cx: f32, cy: f32, sx: f32, sy: f32| (-((x - cx) / sx).powi(2) - ((y - cy) / sy).powi(2)).exp();
+    let along = smooth(-0.1, 0.16, y) * (1.0 - smooth(0.165, 0.225, y));
+    let wide = 0.032 + 0.016 * smooth(0.0, 0.16, y);
+    0.042 * along * (-(x / wide).powi(2)).exp()
+        + 0.03 * bump(0.0, 0.165, 0.036, 0.032)
+        + 0.012 * (bump(0.035, 0.182, 0.02, 0.022) + bump(-0.035, 0.182, 0.02, 0.022))
+}
+
 /// How far the skin comes to the front.
 fn depth(x: f32, y: f32) -> f32 {
     let bump = |cx: f32, cy: f32, sx: f32, sy: f32| (-((x - cx) / sx).powi(2) - ((y - cy) / sy).powi(2)).exp();
     let round = (1.0 - (x / 0.43).powi(2) - ((y + 0.06) / 0.7).powi(2)).max(0.0).sqrt();
-    // The bridge of the nose grows down to its small tip.
-    let along = smooth(-0.1, 0.17, y) * (1.0 - smooth(0.175, 0.235, y));
-    let nose = 0.05 * along * (-(x / 0.038).powi(2)).exp() + 0.028 * bump(0.0, 0.17, 0.045, 0.035);
+    let nose = nose_relief(x, y);
     let eyes = bump(0.17, -0.02, 0.095, 0.065) + bump(-0.17, -0.02, 0.095, 0.065);
     let cheeks = bump(0.23, 0.1, 0.11, 0.1) + bump(-0.23, 0.1, 0.11, 0.1);
     let lips = bump(0.0, 0.305, 0.09, 0.04);
@@ -138,7 +146,9 @@ fn skin_color(view: &View, x: f32, y: f32) -> Color32 {
         return c.lerp_to_gamma(rgb(255, 70, 190), 0.3 * smooth(0.88, 1.0, side) * f32::from(x > 0.0));
     }
     let e = 0.012;
-    let (dx, dy) = ((depth(x + e, y) - depth(x - e, y)) / (2.0 * e), (depth(x, y + e) - depth(x, y - e)) / (2.0 * e));
+    // The light takes her nose flatter than it is: a hard shadow beside it looks like a stripe.
+    let lit = |x: f32, y: f32| depth(x, y) - 0.6 * nose_relief(x, y);
+    let (dx, dy) = ((lit(x + e, y) - lit(x - e, y)) / (2.0 * e), (lit(x, y + e) - lit(x, y - e)) / (2.0 * e));
     let n = view.turned([-dx, -dy, 1.0], 1.0);
     // The turn moves the point it turns around, not a direction.
     let o = view.turned([0.0, 0.0, 0.0], 1.0);
@@ -312,7 +322,7 @@ fn flow(pen: &mut Pen, from: &[[f32; 2]], to: &[[f32; 2]], layer: f32, count: u3
     for n in 0..count {
         let f = (n as f32 + noise(seed + n, 91)) / count as f32;
         let mix: Vec<[f32; 2]> = from.iter().zip(to).map(|(a, b)| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * f)).collect();
-        let line = spline(&mix, 7);
+        let line = spline(&mix, 6);
         let last = (line.len() - 1) as f32;
         let (start, end) = (noise(seed + n, 92) * 0.25, 0.7 + 0.3 * noise(seed + n, 93));
         let bright = noise(seed + n, 94);
@@ -598,24 +608,33 @@ fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
     }
 }
 
+/// Her nose, painted: no outline down the bridge, only light and soft shade, the round of its wings and two nostrils.
 fn nose(pen: &mut Pen) {
-    let shade = rgb(140, 76, 88);
-    if pen.view.flat {
-        pen.on_skin(&[[0.012, 0.08], [0.034, 0.16], [0.018, 0.192]], 0.009, clear(shade, 0.7));
-    } else {
-        pen.soft_spot(0.032, 0.205, (0.036, 0.018), clear(shade, 0.22));
+    let (shade, deep, light) = (rgb(150, 84, 92), rgb(96, 42, 56), rgb(255, 240, 232));
+    let more = if pen.view.flat { 1.25 } else { 1.0 };
+    // The sides of the bridge, from the inner end of each brow, and the light down its middle.
+    for (s, a) in [(1.0, 0.24), (-1.0, 0.14)] {
+        pen.soft_spot(s * 0.047, -0.035, (0.022, 0.05), clear(shade, a * more));
+        pen.soft_spot(s * 0.035, 0.07, (0.017, 0.105), clear(shade, a * more));
     }
+    pen.soft_spot(-0.004, 0.05, (0.013, 0.11), clear(light, 0.32));
+    // The round tip, and the light on it.
+    pen.soft_spot(0.0, 0.175, (0.033, 0.028), clear(rgb(232, 150, 140), 0.22));
+    pen.soft_spot(-0.007, 0.16, (0.019, 0.017), clear(light, 0.62));
+    // The shadow it throws.
+    pen.soft_spot(0.006, 0.217, (0.042, 0.017), clear(shade, 0.3));
+    for (s, a) in [(1.0_f32, 0.5), (-1.0, 0.36)] {
+        // The wing, curving round to the nostril, with its own small light.
+        pen.on_skin(&[[s * 0.036, 0.163], [s * 0.048, 0.174], [s * 0.052, 0.188], [s * 0.044, 0.2], [s * 0.031, 0.199]], 0.0062, clear(shade, a * more));
+        pen.soft_spot(s * 0.036, 0.179, (0.012, 0.012), clear(light, 0.24));
+        pen.on_skin(&[[s * 0.008, 0.202], [s * 0.018, 0.1955], [s * 0.031, 0.1985]], 0.0085, clear(deep, 0.88));
+    }
+    // Between the nostrils, and the hollow above the lip.
+    pen.on_skin(&[[-0.013, 0.203], [0.0, 0.209], [0.013, 0.203]], 0.0045, clear(shade, 0.55 * more));
+    pen.soft_spot(0.0, 0.242, (0.013, 0.028), clear(shade, 0.26));
     for s in [-1.0, 1.0] {
-        pen.soft_spot(s * 0.021, 0.198, (0.012, 0.007), clear(rgb(80, 34, 50), 0.75));
-        pen.soft_spot(s * 0.04, 0.183, (0.016, 0.017), clear(shade, 0.34));
+        pen.soft_spot(s * 0.02, 0.244, (0.007, 0.026), clear(light, 0.2));
     }
-    // The sides of its bridge.
-    for (s, a) in [(1.0, 0.34), (-1.0, 0.16)] {
-        pen.soft_spot(s * 0.045, 0.09, (0.022, 0.11), clear(shade, a));
-    }
-    // The hollow above the lip.
-    pen.soft_spot(0.0, 0.242, (0.016, 0.03), clear(shade, 0.28));
-    pen.soft_spot(-0.008, 0.155, (0.022, 0.018), clear(rgb(255, 240, 232), 0.55));
 }
 
 fn lips(pen: &mut Pen) {

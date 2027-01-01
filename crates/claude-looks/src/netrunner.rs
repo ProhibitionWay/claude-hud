@@ -124,6 +124,8 @@ impl View {
 
     fn see(&self, v: [f32; 3], much: f32) -> Pos2 {
         let [x, y, z] = self.turned(v, much);
+        // Less height from her brows to the top of her head.
+        let y = y.max(-0.12) + 0.87 * (y + 0.12).min(0.0);
         let near = if self.flat { 1.0 } else { 1.0 / (1.0 - 0.1 * z) };
         self.middle + vec2(x, y) * near * self.size
     }
@@ -247,8 +249,8 @@ fn lock_point(x: f32, y: f32, layer: f32) -> ([f32; 3], f32) {
     let free = smooth(0.3, 0.9, y);
     let z = if layer < 0.0 { layer } else { depth(x.clamp(-0.34, 0.34), y.clamp(-0.55, 0.3)) * 0.72 + layer };
     // Her hair lies close: beyond her face and above her head it keeps only a part of what was laid out.
-    let x = x.signum() * (x.abs().min(0.24) + 0.68 * (x.abs() - 0.24).max(0.0));
-    let y = y.max(-0.3) + 0.82 * (y + 0.3).min(0.0);
+    let x = x.signum() * (x.abs().min(0.25) + 0.8 * (x.abs() - 0.25).max(0.0));
+    let y = y.max(-0.3) + 0.87 * (y + 0.3).min(0.0);
     ([x, y, z], 1.0 - 0.72 * free)
 }
 
@@ -262,7 +264,7 @@ fn hair_color(along: f32, y: f32, own: f32) -> Color32 {
 
 /// One lock: `path` is its middle, `wide` its width at the widest. `n` gives it its own shade, sway and strands.
 fn lock(pen: &mut Pen, path: &[[f32; 2]], wide: f32, layer: f32, n: u32, strands: u32, dim: f32) {
-    let wide = wide * 0.8;
+    let wide = wide * 0.89;
     let line = spline(path, 12);
     let last = (line.len() - 1) as f32;
     let view = pen.view;
@@ -645,7 +647,7 @@ fn lips(pen: &mut Pen) {
     let view = pen.view;
     let open = view.mouth.clamp(0.0, 1.0) * 0.055;
     let y = 0.302;
-    const WIDE: f32 = 0.098;
+    const WIDE: f32 = 0.088;
     const N: usize = 28;
     let ks: Vec<f32> = (0..=N).map(|n| n as f32 / N as f32 * 2.0 - 1.0).collect();
     let bow = |k: f32, p: f32| (1.0 - k * k).max(0.0).powf(p);
@@ -653,14 +655,14 @@ fn lips(pen: &mut Pen) {
     let seam = move |k: f32| y - 0.019 * k * k * k * k + 0.006 * bow(k, 1.0) - 0.006 * (-(k / 0.22).powi(2)).exp();
     let top = move |k: f32| {
         // Two small hills and the dip between them.
-        let hills = 0.039 * bow(k, 0.9) - 0.012 * (-(k / 0.17).powi(2)).exp();
+        let hills = 0.029 * bow(k, 0.9) - 0.009 * (-(k / 0.17).powi(2)).exp();
         seam(k) - hills.max(0.0)
     };
     let upper_low = move |k: f32| seam(k) - open * 0.25 * bow(k, 0.8);
     let lower_top = move |k: f32| seam(k) + open * 0.75 * bow(k, 0.8);
-    let bottom = move |k: f32| lower_top(k) + 0.05 * bow(k, 0.75);
+    let bottom = move |k: f32| lower_top(k) + 0.037 * bow(k, 0.75);
     let on = |f: &dyn Fn(f32) -> f32| ks.iter().map(|k| view.skin(WIDE * k, f(*k), 0.01)).collect::<Vec<_>>();
-    pen.soft_spot(0.0, y + 0.075 + open * 0.75, (0.09, 0.03), clear(rgb(140, 66, 112), 0.4));
+    pen.soft_spot(0.0, y + 0.06 + open * 0.75, (0.08, 0.026), clear(rgb(140, 66, 112), 0.4));
     if open > 0.004 {
         let (a, b) = (on(&upper_low), on(&lower_top));
         pen.between(&a, &b, 5, |_, f| rgb(60, 8, 38).lerp_to_gamma(rgb(150, 40, 76), smooth(0.55, 1.0, f)));
@@ -686,9 +688,9 @@ fn lips(pen: &mut Pen) {
     pen.ribbon(&line);
     // The light on the upper one, and in the corners.
     for s in [-1.0, 1.0] {
-        pen.on_skin(&[[s * 0.012, y - 0.036], [s * 0.035, y - 0.033], [s * 0.065, y - 0.018]], 0.005, clear(gloss, 0.4));
+        pen.on_skin(&[[s * 0.011, y - 0.027], [s * 0.031, y - 0.025], [s * 0.058, y - 0.014]], 0.004, clear(gloss, 0.4));
     }
-    pen.soft_spot(-0.022, lower_top(-0.2) + 0.02, (0.018, 0.007), clear(Color32::WHITE, 0.6));
+    pen.soft_spot(-0.02, lower_top(-0.2) + 0.015, (0.016, 0.006), clear(Color32::WHITE, 0.6));
 }
 
 /// What a netrunner has under her skin.
@@ -999,7 +1001,7 @@ fn visor(pen: &mut Pen, mood: Mood, color: Color32) {
 /// Half the width of all of her at a height, for the lines of the hologram.
 fn silhouette(y: f32) -> f32 {
     const ALL: [[f32; 2]; 9] =
-        [[-0.705, 0.0], [-0.65, 0.23], [-0.5, 0.37], [-0.22, 0.42], [0.1, 0.44], [0.4, 0.49], [0.68, 0.54], [0.85, 0.6], [1.0, 0.64]];
+        [[-0.66, 0.0], [-0.61, 0.25], [-0.47, 0.41], [-0.22, 0.46], [0.1, 0.48], [0.4, 0.54], [0.68, 0.59], [0.85, 0.6], [1.0, 0.64]];
     let n = ALL.partition_point(|p| p[0] < y).clamp(1, ALL.len() - 1);
     let (a, b) = (ALL[n - 1], ALL[n]);
     a[1] + (b[1] - a[1]) * ((y - a[0]) / (b[0] - a[0])).clamp(0.0, 1.0)

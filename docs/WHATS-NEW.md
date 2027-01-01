@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 46 · "Tidy" takes a large group in parts
+"Tidy" on a group with more than 8 TODOs now makes several "When idle" messages of up to 8 each, sent one after the other. The same from the phone.
+
 ## 45 · A try at the hanging old copies
 After saving everything, the app now ends itself at once. This should stop old copies from staying behind after an update.
 

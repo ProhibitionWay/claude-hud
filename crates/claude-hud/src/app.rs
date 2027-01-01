@@ -3774,7 +3774,9 @@ impl App {
             note: self.todos_note.as_ref(),
         };
         match todos::show(ui, &self.todos, &look) {
-            Some(todos::Click::Send(text)) => self.when_idle(Timed { text, ..Timed::default() }),
+            Some(todos::Click::Send(texts)) => {
+                texts.into_iter().for_each(|text| self.when_idle(Timed { text, ..Timed::default() }));
+            }
             Some(todos::Click::Make(why)) => self.write_todos(why),
             None => {}
         }

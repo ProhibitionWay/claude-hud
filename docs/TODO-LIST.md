@@ -24,7 +24,8 @@ has changed, the item stays.
 - "Update" and "Start over" below the list.
 
 "Do" (until v0.82.0 "Resolve") at an item and on the line of an open group's title (two items or more) are something else: a "When idle" message for the conversation on screen, whose Claude then does the work. A
-group goes out as one message and is worked on up to 8 items at a time, with one round of questions for each part.
+group goes out as one message and is worked on up to 8 items at a time, with one round of questions for each part. "Tidy" of a group
+with more than 8 items goes out as several "When idle" messages of up to 8 items each (owner, 2026-12-31; `todos::messages_group`).
 
 What "Do" leaves open on an old entry becomes a new TODO too, and `tidy_left` checks it (owner, 2026-12-31).
 

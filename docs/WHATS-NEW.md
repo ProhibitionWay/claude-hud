@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 34 · What "Do" leaves undone becomes a new TODO
+If Claude does not finish an old TODO you clicked "Do" on, it now asks you for a category, makes a new TODO of the rest and takes the old entry out.
+
 ## 33 · "Tidy" turns old TODOs into new ones
 Tidying an old TODO no longer just rewrites it in its old list: Claude asks you for a category, adds what is still needed as a new TODO and takes the old entry out. If old entries are left, the app sends Claude back once.
 

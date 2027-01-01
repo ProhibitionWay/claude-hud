@@ -728,7 +728,8 @@ impl Judge {
                     .flatten()
                     .and_then(|text| self.caused(text, session));
                 let mut why: Vec<String> = cause.into_iter().chain(self.moved_by_hand(session, &checks)).collect();
-                why.extend(self.tidy_left(session, &checks));
+                let reply = input["last_assistant_message"].as_str().unwrap_or_default();
+                why.extend(self.tidy_left(session, &checks, reply));
                 why.extend(self.clean_due(session, &checks));
                 (!why.is_empty()).then(|| json!({"decision": "block", "reason": why.join("\n\n")}))
             }
@@ -806,10 +807,11 @@ impl Judge {
         tidy::written_by_hand(&self.project, &files)
     }
 
-    /// The old lists that a "Tidy" message names, each as [file, how many of its entries are named, how many it has now].
+    /// The old lists that a "Tidy" or "Do" message names, each as [file, how many of its entries are named, how many it has now].
     fn old_named(&mut self, message: &str) -> Value {
-        let single = message.starts_with("Bring this TODO up to date:");
-        if !single && !message.starts_with("Bring this group of TODOs up to date:") {
+        let starts = |all: [&str; 2]| all.iter().any(|a| message.starts_with(a));
+        let single = starts(["Bring this TODO up to date:", "Resolve the TODO:"]);
+        if !single && !starts(["Bring this group of TODOs up to date:", "Resolve the TODO group:"]) {
             return Value::Null;
         }
         let mut named: Vec<(String, usize)> = Vec::new();
@@ -839,11 +841,13 @@ impl Judge {
     }
 
     /// Asking Claude to move old TODOs over was not enough, it rewrote them in their old list (owner, 2026-12-31): it is sent
-    /// back, once.
-    fn tidy_left(&mut self, session: &str, checks: &Checks) -> Option<String> {
+    /// back, once. `reply`: how its turn ends.
+    fn tidy_left(&mut self, session: &str, checks: &Checks, reply: &str) -> Option<String> {
         let mut s = self.session(session);
         let due = s["tidy_due"].as_array()?.clone();
-        if checks.todos == Some(false) {
+        // Not done yet: a "Do" goes over several turns.
+        let waits = reply.lines().rev().find(|l| !l.trim().is_empty()).is_some_and(|l| l.contains("AUTO-RUN WAITING"));
+        if checks.todos == Some(false) || waits {
             return None;
         }
         let now = self.hand_written();
@@ -863,7 +867,7 @@ impl Judge {
         }
         self.log("TODO NOT MOVED", session, &left.join(" "));
         Some(format!(
-            "[TODOs] \"Tidy\" is not done:\n{}\nWhat is still needed must become a new TODO: ask the user its category with \
+            "[TODOs] Old TODOs are not moved over:\n{}\nWhat is still needed must become a new TODO: ask the user its category with \
              AskUserQuestion (first `areas`; one question for all), `add` it, then take the old entry out. What is not needed: take \
              it out. Left there on purpose (another Claude works on it, no answer yet): change nothing and say so.",
             left.join("\n")
@@ -975,10 +979,9 @@ impl Judge {
         s["todos_sent_back"] = false.into();
         if checks.todos != Some(false) && self.files.has_code() {
             let due = self.old_named(text);
-            // A word of the app does not end the task.
-            let app = text.starts_with(autorun::TAG)
-                || text.trim_start().starts_with('<')
-                || text.starts_with("[Claude HUD]");
+            // A word of the app does not end the task, nor answers to what Claude asked about it.
+            let app = [autorun::TAG, "[Claude HUD]", autorun::ANSWERS].iter().any(|a| text.starts_with(a))
+                || text.trim_start().starts_with('<');
             if !due.is_null() || !app {
                 s["tidy_due"] = due;
             }

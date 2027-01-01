@@ -1033,8 +1033,10 @@ const RESEARCH: &str = "First check whether it is out of date, in the code as it
     about it, say whether it was out of date and name the place that shows it (file:line), or say that you could not check it.";
 /// So that each question comes with what was found, and nothing is taken out without the owner.
 const ASK: &str = "with AskUserQuestion, now and not as ASK LATER: short, in plain words, with what you found and what you recommend, also if \
-    it can just go. Then do what I answer and check it. Resolved or not wanted: remove it from the file. Something stays open: bring it up \
-    to date instead.";
+    it can just go. Then do what I answer and check it. Resolved or not wanted: remove it from the file. Something stays open, kept by \
+    `--todo`: update it with `checked`. Anywhere else (an old list, a notes file), it must not stay there: make a new TODO of it with \
+    `--todo add` (ask me which category, one question for all), then take the old entry out (owner, 2026-12-31). Only where this \
+    project has no `--todo` command, bring it up to date where it is.";
 
 /// "Tidy": the list is brought up to date, and nothing else (owner, 2026-12-28). What is not wanted any more only the owner knows, so that is not guessed.
 const TIDY: &str = "A rule is no TODO (owner, 2026-12-31): an item that only says how to work, what was decided or where something is, \

@@ -422,6 +422,11 @@ fn tidy_that_rewrites_old_entries_in_their_list_sends_claude_back() {
     ask(says("Bring this TODO up to date: Three\nTODOs.md, about line 1, under \"Sound\", begins: three"));
     ask(says("[Claude HUD] go on"));
     assert!(ask(stops("Done."))["reason"].as_str().unwrap().contains("1 of the 1"));
+    // "Do" goes over several turns: not while it waits, and the answers to its questions do not end it.
+    ask(says("Resolve the TODO group: Sound (1 items)\nTODOs.md, about line:\n- 1: Three\n\nRead each."));
+    assert_eq!(ask(stops("Testing.\nAUTO-RUN WAITING: the test")), json!({}));
+    ask(says(&format!("{}\n- Keep it? => yes", crate::autorun::ANSWERS)));
+    assert!(ask(stops("Done."))["reason"].as_str().unwrap().contains("1 of the 1"));
 }
 
 #[test]

@@ -26,6 +26,8 @@ has changed, the item stays.
 "Do" (until v0.82.0 "Resolve") at an item and on the line of an open group's title (two items or more) are something else: a "When idle" message for the conversation on screen, whose Claude then does the work. A
 group goes out as one message and is worked on up to 8 items at a time, with one round of questions for each part.
 
+What "Do" leaves open on an old entry becomes a new TODO too, and `tidy_left` checks it (owner, 2026-12-31).
+
 "Tidy" beside each of them only brings the list up to date (owner, 2026-12-28; `todos::TIDY`): a rule, with no work left in it, is
 turned into a TODO for the work behind it or removed; what is proven to be no longer needed or is not understood is removed. What is
 still needed and stands in an old list becomes a new TODO (`--todo add`, the owner picks the category) and leaves the old list

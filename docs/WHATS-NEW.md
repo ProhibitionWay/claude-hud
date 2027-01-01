@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 53 · "Working on" can be resized and hidden
+Drag its lower edge to make the list taller or shorter. The cross at its right hides it, and Settings has a switch that shows it again.
+
 ## 52 · Enter on an empty box sends the next "When idle" message
 If a message waits for Claude to be idle, press Enter in the empty message box and it goes at once, also while Claude is at work. Each further Enter sends the next one.
 

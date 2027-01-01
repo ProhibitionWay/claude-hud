@@ -371,6 +371,8 @@ pub struct Start {
     pub no_todos: bool,
     /// No "What's new" in the side panel.
     pub no_news: bool,
+    /// The list "Working on" is hidden.
+    pub no_list: bool,
     /// The message field marks misspelled words. Off until switched on.
     pub spelling: bool,
     /// A message with misspelled words goes at once.
@@ -455,6 +457,7 @@ impl Start {
             no_marks: self.no_marks,
             no_todos: self.no_todos,
             no_news: self.no_news,
+            no_list: self.no_list,
             spelling: self.spelling,
             no_spell_hold: self.no_spell_hold,
             makes_todos: self.makes_todos,
@@ -496,6 +499,8 @@ pub struct Shared {
     /// No TODO list under the name of the project.
     pub no_todos: bool,
     pub no_news: bool,
+    /// The list "Working on" is hidden.
+    pub no_list: bool,
     /// The message field marks misspelled words.
     pub spelling: bool,
     /// A message with misspelled words goes at once.
@@ -1292,6 +1297,7 @@ impl App {
             no_marks: self.start.no_marks,
             no_todos: self.start.no_todos,
             no_news: self.start.no_news,
+            no_list: self.start.no_list,
             spelling: self.start.spelling,
             no_spell_hold: self.start.no_spell_hold,
             keep: self.start.keep,
@@ -1315,6 +1321,7 @@ impl App {
         (self.start.no_marks, self.start.keep) = (now.no_marks, now.keep);
         self.start.no_todos = now.no_todos;
         self.start.no_news = now.no_news;
+        self.start.no_list = now.no_list;
         (self.start.spelling, self.start.no_spell_hold) = (now.spelling, now.no_spell_hold);
         self.start.no_away = now.no_away;
         self.start.no_idle_send = now.no_idle_send;
@@ -1598,9 +1605,10 @@ impl App {
     }
 
     /// The tasks of the project in this conversation, and what Claude is at. It folds away, and stays so.
-    /// Only while it is open is Haiku asked for the list.
+    /// Only while it is open is Haiku asked for the list. Its lower edge can be dragged, and the cross hides it.
     fn work_list(&mut self, ui: &mut Ui) {
-        if !self.start.work_list || !self.chat.work.any() {
+        use egui::collapsing_header::CollapsingState;
+        if !self.start.work_list || self.start.no_list || !self.chat.work.any() {
             return;
         }
         let project = self.name();
@@ -1613,41 +1621,67 @@ impl App {
                 ui.add(egui::Label::new(text).truncate());
             });
         };
-        Panel::top("working").resizable(false).show(ui, |ui| {
-            egui::CollapsingHeader::new(RichText::new("Working on").color(theme::accent()))
-                .id_salt("working on")
-                .default_open(true)
-                .show(ui, |ui| {
-                    let (weak, accent) = (ui.visuals().weak_text_color(), theme::accent());
-                    let session = chat.session_id.as_deref();
-                    let asking = chat.work.update(chat.busy, exe, home, &project, session);
-                    if asking {
-                        ui.ctx().request_repaint_after(Duration::from_millis(500));
-                    }
-                    let list = chat.work.list();
-                    // The one Claude is at: the last that is not done.
-                    let now = list.iter().rposition(|t| !t.done).filter(|_| at_work);
-                    for (n, task) in list.iter().enumerate() {
-                        let (mark, color) = match (task.done, now == Some(n)) {
-                            (true, _) => ("✔", weak),
-                            (_, true) => ("▶", accent),
-                            _ => ("•", weak),
-                        };
-                        line(ui, mark, color, &task.text);
-                    }
-                    if list.is_empty() {
-                        let none = if asking { "Reading the chat…" } else { "No tasks yet" };
-                        ui.label(RichText::new(none).color(weak));
-                    }
-                    if at_work {
-                        for step in chat.work.steps() {
-                            ui.indent("step", |ui| {
-                                ui.add(egui::Label::new(RichText::new(step).color(weak)).truncate());
-                            });
+        let id = egui::Id::unique("working on");
+        let open = || CollapsingState::load_with_default_open(ui.ctx(), id, true);
+        // Folded it is as low as its title, and the height that was dragged to is kept for when it is open.
+        let panel = if open().is_open() {
+            let most = (ui.available_height() * 0.6).max(60.0);
+            Panel::top("working").resizable(true).default_size(130.0).size_range(50.0..=most)
+        } else {
+            Panel::top("working folded").resizable(false)
+        };
+        let (mut fold, mut hide) = (false, false);
+        panel.show(ui, |ui| {
+            CollapsingState::load_with_default_open(ui.ctx(), id, true)
+                .show_header(ui, |ui| {
+                    let title = RichText::new("Working on").color(theme::accent());
+                    fold = ui.add(egui::Label::new(title).sense(egui::Sense::click())).clicked();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let cross = ui.add(egui::Button::new("✕").frame(false));
+                        let name = "Hide this list";
+                        cross.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+                        hide = cross.on_hover_text("Hide this list. Settings shows it again.").clicked();
+                    });
+                })
+                .body(|ui| {
+                    ScrollArea::vertical().id_salt("working").auto_shrink(false).show(ui, |ui| {
+                        let (weak, accent) = (ui.visuals().weak_text_color(), theme::accent());
+                        let session = chat.session_id.as_deref();
+                        let asking = chat.work.update(chat.busy, exe, home, &project, session);
+                        if asking {
+                            ui.ctx().request_repaint_after(Duration::from_millis(500));
                         }
-                    }
+                        let list = chat.work.list();
+                        // The one Claude is at: the last that is not done.
+                        let now = list.iter().rposition(|t| !t.done).filter(|_| at_work);
+                        for (n, task) in list.iter().enumerate() {
+                            let (mark, color) = match (task.done, now == Some(n)) {
+                                (true, _) => ("✔", weak),
+                                (_, true) => ("▶", accent),
+                                _ => ("•", weak),
+                            };
+                            line(ui, mark, color, &task.text);
+                        }
+                        if list.is_empty() {
+                            let none = if asking { "Reading the chat…" } else { "No tasks yet" };
+                            ui.label(RichText::new(none).color(weak));
+                        }
+                        if at_work {
+                            for step in chat.work.steps() {
+                                ui.indent("step", |ui| {
+                                    ui.add(egui::Label::new(RichText::new(step).color(weak)).truncate());
+                                });
+                            }
+                        }
+                    });
                 });
         });
+        if fold {
+            let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, true);
+            state.toggle(ui);
+            state.store(ui.ctx());
+        }
+        self.start.no_list |= hide;
     }
 
     /// The conversations that were found, in the place of the one on screen.

@@ -313,6 +313,7 @@ fn main() -> eframe::Result {
             start.no_marks = text("marks") == "false";
             start.no_todos = text("todos") == "false";
             start.no_news = text("whats_new") == "false";
+            start.no_list = text("working_on") == "false";
             start.spelling = text("spelling") == "true";
             start.no_spell_hold = text("spell_hold") == "false";
             // Not for a picture or the demo.

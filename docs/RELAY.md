@@ -17,7 +17,7 @@ Stage: live, see the end.
 - The PC keeps `SPARES` calls waiting at the relay. A phone gets one of them, and the PC calls again.
 
 ## On the wire (TCP, `claude-line/src/relay.rs`)
-1. Caller: `CHR1`, one byte (`H` PC, `G` phone), the room (32 bytes).
+1. Caller: `CHR1`, one byte (`H` PC, `G` phone, `C` Global Chat, see `docs/GLOBAL-CHAT.md`), the room (32 bytes).
 2. PC only: relay sends 48 bytes, the PC answers with 48.
 3. Relay: `0` are you there (the PC answers `0`), `1` go, `2` too much going on, `3` the PC is not there. After `1`: the line itself.
 

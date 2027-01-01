@@ -323,6 +323,8 @@ pub struct Start {
     pub short: bool,
     /// "Secure Chat" is at the top, and whether it is open. `None`: it is not there.
     pub secure: Option<bool>,
+    /// "Global Chat": `Some(false)` its button is switched off, `Some(true)` it was on screen.
+    pub global: Option<bool>,
     /// What the owner never sends there.
     pub never_send: String,
     /// Which chat of Secure Chat was on screen.

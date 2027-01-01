@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 47 · Global Chat
+A new button next to "Secure Chat": a public chat for everybody who has Claude HUD. Pick a nickname and write. Anybody can read it, every message is gone after 24 hours, you can edit or delete your own, react with emoji, and three "Vote To Remove" clicks take a message away. No Claude reads it. Settings, Secure Chat switches it off.
+
 ## 46 · "Tidy" takes a large group in parts
 "Tidy" on a group with more than 8 TODOs now makes several "When idle" messages of up to 8 each, sent one after the other. The same from the phone.
 

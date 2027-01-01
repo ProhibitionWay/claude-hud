@@ -1,6 +1,9 @@
 //! PCs, phones and a relay, all on this PC.
 
-use claude_line::{Line, News, PHONE, Peer, Port, Route, relay::Room};
+use claude_line::{
+    Line, News, PHONE, Peer, Port, Route,
+    relay::{EVERYBODY, FRAME, Room, SOMEBODY, enter_hall, frame, read_frame},
+};
 use claude_relay::{Limits, Relay};
 use serde_json::json;
 use std::{
@@ -152,4 +155,49 @@ fn it_is_no_faster_than_it_may_be() {
     assert!(matches!(wait(&host), News::Heard(_)));
     // Five seconds' worth, of which two may come at once.
     assert!(start.elapsed() > Duration::from_millis(2500), "{:?}", start.elapsed());
+}
+
+/// The next frame that one of the others sent, past what the relay says itself.
+fn said(from: &mut TcpStream) -> (u32, Vec<u8>) {
+    loop {
+        let (number, what) = read_frame(from).expect("nothing came");
+        if number != EVERYBODY {
+            return (number, what);
+        }
+    }
+}
+
+fn hall(address: &str) -> TcpStream {
+    let stream = enter_hall(address).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    stream
+}
+
+#[test]
+fn the_hall_passes_on_to_all_to_one_and_to_somebody_and_is_not_endless() {
+    let (relay, address) = relay(Limits { hall_address: 3, ..Limits::default() });
+    let (mut a, mut b) = (hall(&address), hall(&address));
+    // Alone at first, then two: the relay says how many others are there.
+    assert_eq!(read_frame(&mut a).unwrap(), (EVERYBODY, 0_u32.to_be_bytes().to_vec()));
+    assert_eq!(read_frame(&mut a).unwrap(), (EVERYBODY, 1_u32.to_be_bytes().to_vec()));
+    let mut c = hall(&address);
+    assert_eq!(enter_hall(&address).err(), Some("Global Chat is full at the moment."));
+    a.write_all(&frame(EVERYBODY, b"to all")).unwrap();
+    let (from, what) = said(&mut b);
+    assert_eq!(what, b"to all");
+    assert_eq!(said(&mut c), (from, b"to all".to_vec()));
+    // Back to the one who said it, and to nobody else.
+    b.write_all(&frame(from, b"to you")).unwrap();
+    assert_eq!(said(&mut a).1, b"to you");
+    a.write_all(&frame(SOMEBODY, b"anybody")).unwrap();
+    a.write_all(&frame(EVERYBODY, b"last")).unwrap();
+    let (first_b, first_c) = (said(&mut b).1, said(&mut c).1);
+    assert!((first_b == b"anybody") != (first_c == b"anybody"), "{first_b:?} {first_c:?}");
+    // The line answers, so that both know it is alive.
+    c.write_all(&frame(EVERYBODY, &[])).unwrap();
+    while read_frame(&mut c).unwrap() != (EVERYBODY, Vec::new()) {}
+    // Too long ends it.
+    c.write_all(&frame(EVERYBODY, &vec![0; FRAME + 1])).unwrap();
+    while read_frame(&mut c).is_ok() {}
+    assert!(relay.counts().contains("2 in the hall"), "{}", relay.counts());
 }

@@ -21,7 +21,7 @@ const PORT: u16 = 47_830;
 /// The one port of a relay, for all who use it (`docs/RELAY.md`).
 const RELAY_PORT: u16 = 47_831;
 /// The relay for everybody. It is used only where the owner switches it on.
-const RELAY: &str = "claudehud.duckdns.org:47831";
+pub(crate) const RELAY: &str = "claudehud.duckdns.org:47831";
 /// So long a code can be used.
 const CODE: Duration = Duration::from_secs(300);
 /// No more often than this a phone hears what has changed.

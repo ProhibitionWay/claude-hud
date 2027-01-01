@@ -17,6 +17,7 @@ mod find;
 mod form;
 mod fresh;
 mod gauges;
+mod global;
 mod history;
 mod intro;
 mod live;
@@ -327,6 +328,11 @@ fn main() -> eframe::Result {
             }
             start.never_send = text("never_send");
             start.secure_at = text("secure_at").parse().unwrap_or_default();
+            start.global = match text("global_chat").as_str() {
+                "hidden" => Some(false),
+                "open" => Some(true),
+                _ => None,
+            };
             season::watch();
             // Not for a picture, and only for an app that can go over into a new exe.
             start.news = start.own.is_some() && start.shot.is_none();

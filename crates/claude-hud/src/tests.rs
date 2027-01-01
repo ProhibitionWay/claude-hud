@@ -11139,6 +11139,43 @@ fn secure_chat_is_a_tab_at_the_top_that_the_owner_switches_on() {
     }
 }
 
+#[test]
+fn global_chat_asks_for_a_name_and_then_takes_messages() {
+    for look in crate::theme::Look::ALL.map(|l| l.0) {
+        let mut w = window(Start { look, ..no_claude() });
+        w.run_steps(12);
+        let click = |w: &mut Harness<'static, Window>, what: &str| {
+            w.get_by_label(what).click();
+            w.run_steps(4);
+        };
+        click(&mut w, "Global Chat");
+        assert!(w.state().global.name().is_none());
+        assert!(w.state_mut().global.join("Vega"));
+        w.run_steps(4);
+        w.state_mut().global.page.draft = "see [this](https://example.com) 👍".into();
+        w.run_steps(4);
+        click(&mut w, "Send");
+        assert!(w.state().global.page.draft.is_empty());
+        // Plain text, no link.
+        w.get_by_label("see [this](https://example.com) 👍");
+        click(&mut w, "Edit");
+        assert!(w.state().global.page.draft.starts_with("see "));
+        w.state_mut().global.page.draft = "changed".into();
+        w.run_steps(4);
+        click(&mut w, "Save");
+        w.get_by_label("changed");
+        click(&mut w, "React");
+        click(&mut w, "😂");
+        w.get_by_label("😂 1");
+        click(&mut w, "Delete");
+        click(&mut w, "Really delete");
+        assert!(w.query_by_label("changed").is_none());
+        w.key_press(egui::Key::Escape);
+        w.run_steps(4);
+        assert!(!w.state().pane.global);
+    }
+}
+
 /// `answering`, which also tells its session and notes how it was started.
 fn telling(dir: &Path) -> PathBuf {
     let exe = answering(dir);

@@ -1,10 +1,11 @@
 //! Joins phones with their PC. Both call here; what they say to each other is encrypted between them, and this program can
 //! neither read nor change it. It keeps nothing: who called is in memory only, the log has counts. `docs/RELAY.md`.
+//! It also has the hall of Global Chat, where what one says goes on to the others (`docs/GLOBAL-CHAT.md`).
 //! Strangers can call it, so everything has a limit.
 
 use claude_line::{
     Key,
-    relay::{ASK, Caller, FULL, GO, NOBODY, PATIENCE, receive, there},
+    relay::{ASK, Caller, EVERYBODY, FULL, GO, NOBODY, PATIENCE, SOMEBODY, frame, read_frame, receive, there},
 };
 use std::{
     collections::HashMap,
@@ -36,6 +37,12 @@ pub struct Limits {
     pub rate: u64,
     /// After so long without a word a connection ends. Both sides say something every 20 seconds.
     pub silence: Duration,
+    /// In the hall of Global Chat at the same time: in all, and of one address.
+    pub hall: usize,
+    pub hall_address: usize,
+    /// Bytes in a second that one in the hall may say, and that the hall passes on in all.
+    pub say_rate: u64,
+    pub hall_rate: u64,
 }
 
 impl Default for Limits {
@@ -49,6 +56,10 @@ impl Default for Limits {
             pair_rate: 1_500_000,
             rate: 3_000_000,
             silence: Duration::from_secs(90),
+            hall: 500,
+            hall_address: 6,
+            say_rate: 64_000,
+            hall_rate: 1_000_000,
         }
     }
 }
@@ -56,6 +67,10 @@ impl Default for Limits {
 /// So much may go at once after a pause, in seconds of the rate.
 const BURST: f64 = 2.0;
 const STACK: usize = 192 * 1024;
+/// Frames that wait for one in the hall. Who falls further behind is let go, and asks again when it is back.
+const QUEUE: usize = 512;
+/// A short frame counts as this many bytes, so that a flood of them is slowed too.
+const LEAST: usize = 256;
 
 /// Lets only so many bytes through in a second.
 struct Tap {
@@ -113,6 +128,52 @@ impl Drop for Counted {
     }
 }
 
+/// One in the hall.
+struct Member {
+    address: IpAddr,
+    to: SyncSender<Arc<[u8]>>,
+    stream: TcpStream,
+}
+
+#[derive(Default)]
+struct Hall {
+    all: HashMap<u32, Member>,
+    last: u32,
+    /// For the one of the others whom a frame for somebody goes to.
+    turn: usize,
+}
+
+impl Hall {
+    /// Who has fallen too far behind is let go.
+    fn pass(&mut self, from: u32, to: u32, what: &[u8]) {
+        let frame: Arc<[u8]> = frame(from, what).into();
+        let mut others: Vec<u32> = self.all.keys().copied().filter(|n| *n != from).collect();
+        if to == SOMEBODY {
+            others.sort_unstable();
+            self.turn = self.turn.wrapping_add(1);
+            others = others.get(self.turn % others.len().max(1)).copied().into_iter().collect();
+        } else if to != EVERYBODY {
+            others.retain(|n| *n == to);
+        }
+        for n in others {
+            if self.all.get(&n).is_some_and(|m| m.to.try_send(frame.clone()).is_err())
+                && let Some(slow) = self.all.remove(&n)
+            {
+                let _ = slow.stream.shutdown(Shutdown::Both);
+            }
+        }
+    }
+
+    /// Tells each how many others are there.
+    fn count(&mut self) {
+        let others = u32::try_from(self.all.len().saturating_sub(1)).unwrap_or(u32::MAX);
+        let frame: Arc<[u8]> = frame(EVERYBODY, &others.to_be_bytes()).into();
+        for m in self.all.values() {
+            let _ = m.to.try_send(frame.clone());
+        }
+    }
+}
+
 struct Guest {
     from: Counted,
     until: Instant,
@@ -124,6 +185,8 @@ pub struct Relay {
     open: AtomicUsize,
     addresses: Mutex<HashMap<IpAddr, Address>>,
     homes: Mutex<HashMap<Key, Home>>,
+    hall: Mutex<Hall>,
+    hall_tap: Tap,
     next: AtomicU64,
     joined: AtomicU64,
     refused: AtomicU64,
@@ -134,6 +197,8 @@ impl Relay {
     pub fn new(limits: Limits) -> Arc<Relay> {
         Arc::new(Relay {
             tap: Tap::new(limits.rate),
+            hall: Mutex::default(),
+            hall_tap: Tap::new(limits.hall_rate),
             limits,
             open: AtomicUsize::new(0),
             addresses: Mutex::default(),
@@ -152,11 +217,12 @@ impl Relay {
             (homes.len(), homes.values().map(|h| h.joined).sum::<usize>())
         };
         format!(
-            "{} connections, {pcs} PCs, {now} phones; since the last line {} joined, {} refused, {} KB",
+            "{} connections, {pcs} PCs, {now} phones; since the last line {} joined, {} refused, {} KB; {} in the hall",
             self.open.load(Relaxed),
             self.joined.swap(0, Relaxed),
             self.refused.swap(0, Relaxed),
-            self.bytes.swap(0, Relaxed) / 1000
+            self.bytes.swap(0, Relaxed) / 1000,
+            lock(&self.hall).all.len()
         )
     }
 
@@ -206,7 +272,77 @@ impl Relay {
         match receive(&call.stream) {
             Some((Caller::Host, room)) => self.host(call, room),
             Some((Caller::Guest, room)) => self.guest(Guest { from: call, until: Instant::now() + PATIENCE }, room),
+            Some((Caller::Chat, _)) => self.chat(call),
             None => {}
+        }
+    }
+
+    /// One in the hall, until it goes.
+    fn chat(&self, call: Counted) {
+        let (tx, rx) = sync_channel::<Arc<[u8]>>(QUEUE);
+        let _ = call.stream.set_write_timeout(Some(Duration::from_secs(30)));
+        let _ = call.stream.set_read_timeout(Some(self.limits.silence));
+        thread::scope(|s| {
+            let writer = thread::Builder::new().stack_size(STACK).spawn_scoped(s, || {
+                let mut to = &call.stream;
+                for frame in rx {
+                    if to.write_all(&frame).is_err() {
+                        break;
+                    }
+                }
+                let _ = to.shutdown(Shutdown::Both);
+            });
+            if writer.is_ok()
+                && let Some(number) = self.let_in(&call, tx)
+            {
+                self.hear(&call.stream, number);
+                let mut hall = lock(&self.hall);
+                // Without it the writer has nothing more to wait for.
+                hall.all.remove(&number);
+                hall.count();
+            }
+        });
+    }
+
+    /// The number in the hall, if there is room.
+    fn let_in(&self, call: &Counted, to: SyncSender<Arc<[u8]>>) -> Option<u32> {
+        let stream = call.stream.try_clone().ok()?;
+        let mut hall = lock(&self.hall);
+        let here = hall.all.values().filter(|m| m.address == call.address).count();
+        if hall.all.len() >= self.limits.hall || here >= self.limits.hall_address {
+            let _ = to.try_send([FULL].into());
+            return None;
+        }
+        // Never the two numbers that mean something else.
+        hall.last = hall.last % (SOMEBODY - 1) + 1;
+        let number = hall.last;
+        // The first thing it hears; whoever hears it is counted.
+        let _ = to.try_send([GO].into());
+        hall.all.insert(number, Member { address: call.address, to, stream });
+        hall.count();
+        Some(number)
+    }
+
+    fn hear(&self, mut from: &TcpStream, number: u32) {
+        let tap = Tap::new(self.limits.say_rate);
+        while let Ok((to, what)) = read_frame(&mut from) {
+            tap.wait(what.len().max(LEAST));
+            let mut hall = lock(&self.hall);
+            if what.is_empty() {
+                if let Some(me) = hall.all.get(&number) {
+                    let _ = me.to.try_send(frame(EVERYBODY, &[]).into());
+                }
+                continue;
+            }
+            let others = match to {
+                EVERYBODY => hall.all.len().saturating_sub(1),
+                _ => 1,
+            };
+            let bytes = what.len().max(LEAST) * others;
+            hall.pass(number, to, &what);
+            drop(hall);
+            self.bytes.fetch_add(bytes as u64, Relaxed);
+            self.hall_tap.wait(bytes);
         }
     }
 

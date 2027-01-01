@@ -141,7 +141,12 @@ const GLOBAL: [Card; 15] = [
          Let Claude check each new version, and build it on this PC safe source \
          Restart by itself when a new version of the app is there",
     ),
-    card(Group::Secure, One::Secure, "SECURE CHAT", "Show Secure Chat at the top requests friend person"),
+    card(
+        Group::Secure,
+        One::Secure,
+        "SECURE CHAT",
+        "Show Secure Chat at the top requests friend person Global Chat public everybody",
+    ),
     card(
         Group::Phone,
         One::Phone,

@@ -8,6 +8,7 @@ use crate::{
     app::{App, ChatTab, Shared, Sign, Start, name_of, save_png},
     assets,
     attach::Picture,
+    global::Global,
     history::{self, Hit},
     intro,
     live::{self, Live},
@@ -303,6 +304,8 @@ pub struct Pane {
     pub short: bool,
     /// "Secure Chat" is on screen in place of the project.
     pub secure: bool,
+    /// "Global Chat" is on screen in place of the project.
+    pub global: bool,
     /// The owner is asked whether to close this one although it is at work.
     pub asked: Option<u64>,
     /// The question is about this one conversation of it.
@@ -343,6 +346,7 @@ impl Pane {
             assets: false,
             short: false,
             secure: false,
+            global: false,
             asked: None,
             asked_chat: None,
             slots: Vec::new(),
@@ -446,6 +450,7 @@ pub struct Window {
     /// The sign for a Play-Test.
     pub alert: Alert,
     pub secure: Chats,
+    pub global: Global,
     pub phones: crate::phone::Phones,
     frames_until_shot: u32,
     /// A new version of the app is ready to go over into.
@@ -543,6 +548,7 @@ impl Window {
                 &base.never_send,
                 base.secure_at,
             ),
+            global: Global::new(ctx, base.store.0.as_deref(), base.shot.is_none()),
             phones: crate::phone::Phones::new(ctx, base.store.0.clone()),
             frames_until_shot: 60,
             newer: false,
@@ -604,6 +610,7 @@ impl Window {
         }
         // Opening the projects has closed it.
         w.pane.secure = w.base.secure == Some(true);
+        w.pane.global = !w.pane.secure && w.base.global == Some(true);
         w
     }
 
@@ -1266,7 +1273,7 @@ impl Window {
             self.find_projects();
         }
         self.ask_news();
-        self.pane.secure = false;
+        (self.pane.secure, self.pane.global) = (false, false);
         self.pane.active = Some(key);
         self.pane.pick = 0;
         self.pane.want_focus = true;
@@ -1917,7 +1924,7 @@ impl Window {
             };
             self.go_entry(&tabs, at);
         }
-        if !self.pane.secure && self.app().is_some_and(App::in_terminal) {
+        if !self.pane.secure && !self.pane.global && self.app().is_some_and(App::in_terminal) {
             return;
         }
         if key(ctrl, Key::Slash) || self.pane.keys && key(Modifiers::NONE, Key::Escape) {
@@ -1948,8 +1955,11 @@ impl Window {
                 self.project_settings(None);
             }
         }
-        if self.pane.secure && key(Modifiers::NONE, Key::Escape) {
-            self.pane.secure = false;
+        // An open menu there takes Escape for itself.
+        if (self.pane.secure || self.pane.global && !egui::Popup::is_any_open(ui.ctx()))
+            && key(Modifiers::NONE, Key::Escape)
+        {
+            (self.pane.secure, self.pane.global) = (false, false);
             self.focus();
         }
         if key(both, Key::T) {
@@ -2007,8 +2017,19 @@ impl Window {
                         self.pane.keys = !self.pane.keys;
                     }
                     let (waiting, new) = (self.secure.waiting(), self.secure.is_unseen());
+                    if self.base.global != Some(false)
+                        && global_tab(ui, self.pane.global, self.global.is_unseen()).clicked()
+                    {
+                        self.pane.global = !self.pane.global;
+                        self.pane.secure = false;
+                        self.global.page.want_focus = self.pane.global;
+                        // The field of the chat had it.
+                        ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
+                        self.focus();
+                    }
                     if self.base.secure.is_some() && secure_tab(ui, self.pane.secure, waiting, new).clicked() {
                         self.pane.secure = !self.pane.secure;
+                        self.pane.global = false;
                         self.secure.want_focus = self.pane.secure;
                         // The field of the chat had it.
                         ui.memory_mut(|m| m.focused().into_iter().for_each(|f| m.surrender_focus(f)));
@@ -2080,7 +2101,8 @@ impl Window {
                     last = Some(i);
                     let name = &chat.map_or_else(|| name.clone(), |c| format!("{name} · {}", c.title));
                     let shown = chat.is_none_or(|c| c.on);
-                    let on = shown && self.pane.active == Some(p.key) && !self.pane.secure;
+                    let covered = self.pane.secure || self.pane.global;
+                    let on = shown && self.pane.active == Some(p.key) && !covered;
                     let (r, x) = tab(ui, p, chat, name, on, width);
                     if on && std::mem::take(&mut self.pane.reveal) {
                         r.scroll_to_me(None);
@@ -2875,6 +2897,14 @@ impl Window {
                     self.base.secure = secure.then_some(false);
                     self.pane.secure &= secure;
                 }
+                let mut global = self.base.global != Some(false);
+                let text = "A public chat for everybody who has Claude HUD: text only, gone after 24 hours, and no Claude reads \
+                            it. Once you have chosen a nickname there, this PC connects to the relay while Claude HUD is open \
+                            and passes the messages on. Switched off, it does neither.";
+                if switch(ui, &mut global, "Show Global Chat at the top", text).changed() {
+                    self.base.global = (!global).then_some(false);
+                    self.pane.global &= global;
+                }
             }
             One::Phone => self.phones.settings(ui),
             One::Assets => self.assets.show(ui, &mut self.base.make_assets, &mut self.base.assets_folder),
@@ -3024,6 +3054,9 @@ impl Window {
             let places = self.places();
             return self.secure.ui(ui, &self.base.exe, &places);
         }
+        if self.pane.global {
+            return self.global.ui(ui);
+        }
         let (jarvis, narrow, short) = (self.pane.jarvis, self.pane.narrow, self.pane.short);
         let assets = self.pane.assets;
         // Only the main window has a start.
@@ -3166,7 +3199,7 @@ impl eframe::App for Window {
                     moved.append(&mut app.moved);
                     results.append(&mut app.results);
                     requests.extend(app.requests.drain(..).map(|text| (from.clone(), text)));
-                    app.news &= pane.active != Some(p.key) || pane.secure;
+                    app.news &= pane.active != Some(p.key) || pane.secure || pane.global;
                 }
             }
         }
@@ -3181,6 +3214,8 @@ impl eframe::App for Window {
             self.secure.open_now(&places);
         }
         self.secure.tick();
+        self.global.switch(self.base.global != Some(false));
+        self.global.tick();
         if self.secure.looked() && self.base.shot.is_none() {
             let now = timed::now();
             let panes = std::iter::once(&mut self.pane).chain(&mut self.others);
@@ -3277,6 +3312,13 @@ impl eframe::App for Window {
         storage.set_string("secure_open", self.pane.secure.to_string());
         storage.set_string("secure_at", self.secure.shown().to_string());
         storage.set_string("never_send", self.secure.never.clone());
+        // `open`: it is on screen. `hidden`: its button is off.
+        let global = match (self.base.global, self.pane.global) {
+            (Some(false), _) => "hidden",
+            (_, true) => "open",
+            _ => "shown",
+        };
+        storage.set_string("global_chat", global.into());
         if self.base.shot.is_none() {
             self.secure.save();
         }
@@ -3311,6 +3353,7 @@ impl eframe::App for Window {
         store.quitting("the window is closing");
         self.phones.shut();
         self.secure.shut();
+        self.global.shut();
         store.quitting("the ports are closed");
         self.admin_here.iter().for_each(|on| on.store(false, Ordering::Relaxed));
         let mut ending = std::mem::take(&mut self.closing);
@@ -3403,6 +3446,32 @@ fn ghost(ui: &mut Ui, name: &str, width: f32) {
     let text = egui::WidgetText::from(RichText::new(name).color(theme::accent().gamma_multiply(0.7)));
     let text = text.into_galley(ui, Some(egui::TextWrapMode::Truncate), width - 24.0, TextStyle::Button);
     ui.painter().galley(rect.center() - text.size() / 2.0, text, theme::accent());
+}
+
+/// The tab of "Global Chat", with a globe. Something new shows in its colour; it does not blink, as anybody can write there.
+fn global_tab(ui: &mut Ui, on: bool, new: bool) -> egui::Response {
+    let color = if new { theme::warn() } else { ui.visuals().text_color() };
+    let text = egui::WidgetText::from(RichText::new("Global Chat").color(color));
+    let text = text.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Button);
+    let (rect, r) = ui.allocate_exact_size(vec2(text.size().x + 38.0, TAB.y), Sense::click());
+    r.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, "Global Chat"));
+    let style = if r.hovered() { ui.visuals().widgets.hovered } else { ui.visuals().widgets.inactive };
+    let paint = ui.painter();
+    paint.rect(rect, style.corner_radius, style.bg_fill, style.bg_stroke, egui::StrokeKind::Inside);
+    if on {
+        paint.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(2.0, theme::accent()));
+    }
+    let (at, line) = (rect.left_center() + vec2(16.0, 0.0), Stroke::new(1.2, theme::accent()));
+    paint.circle_stroke(at, 6.5, line);
+    paint.hline(at.x - 6.5..=at.x + 6.5, at.y, line);
+    // The meridian, seen from the side.
+    let half = [(0.0, -6.5), (2.4, -4.0), (3.2, 0.0), (2.4, 4.0), (0.0, 6.5)];
+    for side in [-1.0, 1.0] {
+        paint.line(half.iter().map(|p| at + vec2(side * p.0, p.1)).collect(), line);
+    }
+    paint.galley(egui::pos2(rect.left() + 28.0, rect.center().y - text.size().y / 2.0), text, color);
+    let about = if new { "Something new was said" } else { "A public chat for everybody who has Claude HUD" };
+    r.on_hover_text(about)
 }
 
 /// The tab of "Secure Chat", with a lock that is closed. It blinks while something new was not looked at.

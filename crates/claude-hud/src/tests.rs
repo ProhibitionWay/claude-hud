@@ -10005,6 +10005,8 @@ fn the_todo_buttons_fit_in_each_look() {
         assert!(right[0] == right[1] && right[0] < w.state().shown_at.left(), "{right:?}");
         let gap = w.get_by_label("Do: Lamps").rect().left() - w.get_by_label("Tidy: Lamps").rect().right();
         assert!((0.0..8.0).contains(&gap), "side by side: {gap}");
+        let gap = w.get_by_label("Tidy: Lamps").rect().left() - w.get_by_label("Qidy: Lamps").rect().right();
+        assert!((0.0..8.0).contains(&gap), "Qidy left of Tidy: {gap}");
         // The whole group in one message: then none of its items can be queued a second time.
         let all = w.get_by_label("Do Group: Bugs");
         assert!((all.rect().right() - right[0]).abs() < 2.0, "{:?} {right:?}", all.rect());
@@ -10035,7 +10037,8 @@ fn the_todo_buttons_fit_in_each_look() {
         for label in ["Group queued: Bugs", "Queued: Lamps", "Queued: Rain"] {
             assert!(w.query_by_label(label).is_some(), "{label}");
         }
-        assert!(w.query_by_label_contains("Tidy").is_none(), "one of the two at a time");
+        let any = w.query_by_label_contains("Tidy").or_else(|| w.query_by_label_contains("Qidy"));
+        assert!(any.is_none(), "one of the three at a time");
         // Taken back, the list can be tidied: no questions and no work.
         w.state_mut().timed.clear();
         w.run_steps(4);
@@ -10084,6 +10087,8 @@ fn the_todo_list_stands_under_the_name_and_can_be_switched_off() {
     w.run_steps(4);
     w.get_by_label("Queued: Repair the lamps").click();
     w.get_by_label("Later  ·  1").click();
+    w.run_steps(12);
+    w.get_by_label("Do: Write the store page").scroll_to_me();
     w.run_steps(12);
     w.get_by_label("Do: Write the store page").click();
     w.run_steps(4);
@@ -11010,8 +11015,8 @@ fn the_todo_buttons_cover_nothing_in_the_smallest_panel() {
         assert!(edge < 180.0, "{look:?} it can be made small: {edge}");
         let title = w.get_by_label_contains("… · 2").rect();
         let button = |label: &str| w.get_by_label(label).rect();
-        let group = [button("Tidy Group: Interface and long texts"), button("Do Group: Interface and long texts")];
-        let item = [button("Tidy: Lamps"), button("Do: Lamps")];
+        let group = ["Qidy", "Tidy", "Do"].map(|b| button(&format!("{b} Group: Interface and long texts")));
+        let item = ["Qidy", "Tidy", "Do"].map(|b| button(&format!("{b}: Lamps")));
         let words = w.get_by_label("Lamps").rect();
         // The title has an empty edge around it.
         assert!(
@@ -11019,7 +11024,8 @@ fn the_todo_buttons_cover_nothing_in_the_smallest_panel() {
             "{look:?} {title:?} {group:?}"
         );
         assert!(item.iter().all(|b| !b.intersects(words) && b.right() < edge), "{look:?} {words:?} {item:?}");
-        assert!(!group[0].intersects(group[1]) && !item[0].intersects(item[1]), "{look:?} {group:?} {item:?}");
+        let apart = |b: &[egui::Rect; 3]| !b[0].intersects(b[1]) && !b[1].intersects(b[2]) && !b[0].intersects(b[2]);
+        assert!(apart(&group) && apart(&item), "{look:?} {group:?} {item:?}");
     }
 }
 

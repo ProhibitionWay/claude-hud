@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 60 · "Qidy": Quick Tidy
+A new button left of "Tidy" in the TODO list, at single items and at groups. It does what "Tidy" does, but Claude asks you nothing: where it would ask (keep or drop, which category), it takes its own recommendation and tells you afterwards what it chose.
+
 ## 59 · AC-AutoTODOs works through your TODOs
 After what you asked for, it now takes your TODOs one by one, the expired ones too. One that needs an answer from you is marked as waiting and the next one is taken. It stops when none is left that can go on without you, so it uses more of your plan than before.
 

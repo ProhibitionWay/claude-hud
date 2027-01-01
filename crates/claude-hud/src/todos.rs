@@ -1057,19 +1057,27 @@ const TIDY: &str = "A rule is no TODO (owner, 2026-12-31): an item that only say
     small fix, and don't ask me whether to: change only the TODO lists. Then tell me in a few lines what you removed and why, and \
     what you added, and end your turn.";
 
+/// "Qidy" (Quick Tidy): what comes behind [`TIDY`]. The owner takes Claude's recommendation before it is said (owner, 2027-01-01).
+const QUICK: &str = "This is a Quick Tidy (Qidy): I accept your recommendation for every question this tidying would bring up. So ask me \
+    nothing about it, not with AskUserQuestion and not as ASK LATER, also where the text above or a later message of the app says to ask \
+    first. Where you would ask (keep or drop, which category, anything else), choose what you would have recommended and do it: that \
+    is my yes, also for `--todo add`. Take an existing category where one fits. At the end, say what you chose, one line each.";
+
 /// What Claude is to do with an item or a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Task {
     Resolve,
     Tidy,
+    /// "Tidy" without questions.
+    Quick,
 }
 
 /// What a window asks the installed app for, so that an update counts before the window has started anew.
 pub const WORDS: &str = "TodoWords";
 
-/// The parts of "Do" and "Tidy" that say what to do, as this version has them.
+/// The parts of "Do", "Tidy" and "Qidy" that say what to do, as this version has them.
 pub fn endings() -> serde_json::Value {
-    serde_json::json!({"research": RESEARCH, "ask": ASK, "tidy": TIDY})
+    serde_json::json!({"research": RESEARCH, "ask": ASK, "tidy": TIDY, "quick": QUICK})
 }
 
 /// Those of the installed app if it is a newer one, else ours.
@@ -1084,6 +1092,7 @@ impl Task {
         match self {
             Task::Resolve => format!("{ask}, {}", said("ask", ASK)),
             Task::Tidy => said("tidy", TIDY),
+            Task::Quick => format!("{}\n\n{}", said("tidy", TIDY), said("quick", QUICK)),
         }
     }
 }
@@ -1128,7 +1137,7 @@ fn group_start(task: Task) -> &'static str {
     if task == Task::Resolve { "Resolve the TODO group" } else { "Bring this group of TODOs up to date" }
 }
 
-/// What a click on the buttons of a group sends. "Tidy" of a large group goes in parts of [`TOGETHER`] items, each a message of its
+/// What a click on the buttons of a group sends. "Tidy" or "Qidy" of a large group goes in parts of [`TOGETHER`] items, each a message of its
 /// own, so that one is finished before the next begins (owner, 2026-12-31). "Do" is one message: Claude takes it in parts itself.
 pub fn messages_group(task: Task, group: &Group, cwd: &Path) -> Vec<String> {
     if task == Task::Resolve || group.items.len() <= TOGETHER {
@@ -1147,8 +1156,7 @@ pub fn messages_group(task: Task, group: &Group, cwd: &Path) -> Vec<String> {
 /// Whether a message for this group waits that names one of its items. The lines and the parts change while such messages are worked
 /// off, the titles stay.
 pub fn group_waits(queued: &[&str], group: &Group) -> bool {
-    let of_group =
-        |m: &&&str| BOTH.into_iter().any(|t| m.starts_with(&format!("{}: {} (", group_start(t), group.name)));
+    let of_group = |m: &&&str| ALL.into_iter().any(|t| m.starts_with(&format!("{}: {} (", group_start(t), group.name)));
     let named = |line: &str, title: &str| line.starts_with("- ") && line.split_once(": ").is_some_and(|l| l.1 == title);
     queued.iter().filter(of_group).any(|m| m.lines().any(|l| group.items.iter().any(|i| named(l, &i.title))))
 }
@@ -1280,7 +1288,7 @@ fn group_view(ui: &mut Ui, look: &Look<'_>, age: Option<Age>, group: &Group) -> 
         }
         for item in &group.items {
             let text = |t| message(t, item, &group.name, look.cwd);
-            let queued = whole || BOTH.into_iter().any(|t| waits(text(t)));
+            let queued = whole || ALL.into_iter().any(|t| waits(text(t)));
             if let Some(task) = line(ui, item, queued) {
                 wanted = Some(Click::Send(vec![text(task)]));
             }
@@ -1374,7 +1382,7 @@ fn short_name(ui: &Ui, group: &Group) -> (String, bool) {
         }
         fits(&shown).then_some(shown)
     };
-    if let Some(shown) = cut(line - button("Tidy") - GAP - button("Do")) {
+    if let Some(shown) = cut(line - button("Qidy") - GAP - button("Tidy") - GAP - button("Do")) {
         return (shown, false);
     }
     // Longer than its line it would keep the panel from getting smaller.
@@ -1382,8 +1390,8 @@ fn short_name(ui: &Ui, group: &Group) -> (String, bool) {
 }
 
 /// From the right, as they stand.
-const BOTH: [Task; 2] = [Task::Resolve, Task::Tidy];
-/// Between "Tidy" and "Do".
+const ALL: [Task; 3] = [Task::Resolve, Task::Tidy, Task::Quick];
+/// Between the buttons.
 const GAP: f32 = 3.0;
 /// Left and right in the button beside a title.
 const BESIDE: f32 = 5.0;
@@ -1420,7 +1428,19 @@ fn group_buttons(ui: &mut Ui, title: egui::Rect, group: &Group, queued: bool) ->
          others with what it finds. It does not start work on them. A large group uses many tokens"
     );
     let tidy = button("Tidy", format!("Tidy Group: {head}"), &about);
-    if resolve { Some(Task::Resolve) } else { tidy.then_some(Task::Tidy) }
+    let about = format!(
+        "Quick Tidy of all {many} items of \"{head}\": like Tidy, but Claude asks you nothing. Where Tidy would ask (keep or drop, which \
+         category), it takes the answer it recommends and does it, then says what it chose. So items can be removed or rewritten without \
+         your yes. It does not start work on them. A large group uses many tokens"
+    );
+    let quick = button("Qidy", format!("Qidy Group: {head}"), &about);
+    if resolve {
+        Some(Task::Resolve)
+    } else if tidy {
+        Some(Task::Tidy)
+    } else {
+        quick.then_some(Task::Quick)
+    }
 }
 
 /// Which button of the item was clicked.
@@ -1429,12 +1449,12 @@ fn line(ui: &mut Ui, item: &Item, queued: bool) -> Option<Task> {
     let font = egui::TextStyle::Small.resolve(ui.style());
     let long = |t: &str| ui.painter().layout_no_wrap(t.into(), font.clone(), theme::dim()).size().x;
     let wide = |t: &str| (long(t) + 2.0 * BESIDE).ceil();
-    // "Queued" takes the place of both, so that nothing moves.
-    let (tidy_wide, resolve_wide) = (wide("Tidy"), wide("Do"));
-    let both = (tidy_wide + GAP + resolve_wide).max(wide("Queued"));
+    // "Queued" takes the place of all, so that nothing moves.
+    let (quick_wide, tidy_wide, resolve_wide) = (wide("Qidy"), wide("Tidy"), wide("Do"));
+    let all = (quick_wide + GAP + tidy_wide + GAP + resolve_wide).max(wide("Queued"));
     // In a small panel one below the other, or no room is left for the words.
-    let stacked = ui.available_width() - both < 110.0;
-    let buttons_wide = if stacked { resolve_wide.max(wide("Queued")) } else { both };
+    let stacked = ui.available_width() - all < 100.0;
+    let buttons_wide = if stacked { quick_wide.max(tidy_wide).max(wide("Queued")) } else { all };
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let dot = if item.age == Age::Expired { theme::warn() } else { theme::dim() };
@@ -1468,17 +1488,27 @@ fn line(ui: &mut Ui, item: &Item, queued: bool) -> Option<Task> {
                      else it updates it with what it finds. It does not start work on it";
         let about = "Once Claude is idle, the Claude of the open tab reads this item, checks the documentation, the code and the history, \
                      asks you what it needs to know, and removes the item when it is resolved";
-        let both = |ui: &mut Ui| {
-            let (tidy_wide, resolve_wide) = if stacked { (buttons_wide, buttons_wide) } else { (tidy_wide, resolve_wide) };
-            let tidy = button(ui, "Tidy", tidy_wide, tidy_about);
-            let resolve = button(ui, "Do", resolve_wide, about);
-            if tidy { Some(Task::Tidy) } else { resolve.then_some(Task::Resolve) }
+        let quick_about = "Quick Tidy: like Tidy, but Claude asks you nothing. Where Tidy would ask (keep or drop, which category), it takes \
+                     the answer it recommends and does it, then says what it chose. So this item can be removed or rewritten without your \
+                     yes. It does not start work on it";
+        let buttons = |ui: &mut Ui| {
+            let widths = if stacked { [buttons_wide; 3] } else { [quick_wide, tidy_wide, resolve_wide] };
+            let quick = button(ui, "Qidy", widths[0], quick_about);
+            let tidy = button(ui, "Tidy", widths[1], tidy_about);
+            let resolve = button(ui, "Do", widths[2], about);
+            if quick {
+                Some(Task::Quick)
+            } else if tidy {
+                Some(Task::Tidy)
+            } else {
+                resolve.then_some(Task::Resolve)
+            }
         };
         if stacked {
             let layout = egui::Layout::top_down(egui::Align::Center);
-            ui.allocate_ui_with_layout(egui::vec2(buttons_wide, 0.0), layout, both).inner
+            ui.allocate_ui_with_layout(egui::vec2(buttons_wide, 0.0), layout, buttons).inner
         } else {
-            both(ui)
+            buttons(ui)
         }
     })
     .inner
@@ -1512,6 +1542,10 @@ mod tidied_tests {
         let group = |n| Group { name: "Bugs".into(), items: (1..=n).map(item).collect() };
         assert_eq!(messages_group(Task::Tidy, &group(8), cwd), vec![message_group(Task::Tidy, &group(8), cwd)]);
         assert_eq!(messages_group(Task::Resolve, &group(20), cwd).len(), 1, "Do stays one message");
+        let quick = messages_group(Task::Quick, &group(20), cwd);
+        assert!(
+            quick.len() == 3 && quick.iter().all(|m| m.contains("Quick Tidy") && m.starts_with("Bring this group"))
+        );
         let parts = messages_group(Task::Tidy, &group(20), cwd);
         assert_eq!(parts.len(), 3);
         for (part, (items, at)) in parts.iter().zip([(8, 1), (8, 2), (4, 3)]) {

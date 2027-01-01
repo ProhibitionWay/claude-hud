@@ -29,7 +29,7 @@ with more than 8 items goes out as several "When idle" messages of up to 8 items
 
 What "Do" leaves open on an old entry becomes a new TODO too, and `tidy_left` checks it (owner, 2026-12-31).
 
-"Tidy" beside each of them only brings the list up to date (owner, 2026-12-28; `todos::TIDY`): a rule, with no work left in it, is
+"Qidy" (Quick Tidy, owner, 2027-01-01) is "Tidy" with Claude's recommendation taken for every question (`todos::QUICK`). "Tidy" beside each of them only brings the list up to date (owner, 2026-12-28; `todos::TIDY`): a rule, with no work left in it, is
 turned into a TODO for the work behind it or removed; what is proven to be no longer needed or is not understood is removed. What is
 still needed and stands in an old list becomes a new TODO (`--todo add`, the owner picks the category) and leaves the old list
 (owner, 2026-12-31). If named entries still stand there when the turn ends, Claude is sent back once (`checks.rs`, `tidy_left`).

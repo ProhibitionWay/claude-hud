@@ -29,8 +29,8 @@ pub use admin::elevated;
 pub use check::check;
 pub use event::{Ask, Block, ELICITATION, Event, ToolResult, TurnEnd};
 pub use job::{
-    Family, Job, Program, allow_ctrl_c, beep, children, end, file_of, folder_of, hide_windows, is_running, programs,
-    wait_for,
+    Family, Job, Program, allow_ctrl_c, beep, children, end, end_at_once, file_of, folder_of, hide_windows, is_running,
+    programs, wait_for,
 };
 pub use judge::{Judge, SAID, judge_with};
 pub use link::{Host, Kept, KeptConsole, Screen};

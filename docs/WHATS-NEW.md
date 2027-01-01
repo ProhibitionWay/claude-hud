@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 45 · A try at the hanging old copies
+After saving everything, the app now ends itself at once. This should stop old copies from staying behind after an update.
+
 ## 44 · AutoPilot keeps to your branch, and two fixes for all three AC modes
 AC-AutoPilot now starts each task from the branch you were on and merges back into it. In all three AC modes, Claude stops a task and asks after the same failure a third time. And a server or program that is meant to stay open no longer holds back your "When idle" messages.
 

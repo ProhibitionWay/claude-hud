@@ -30,6 +30,8 @@ The app goes over into a newer exe by itself, and Claude goes on with what it wa
   the owner has it). `main.rs` waits until the keeper sees that, then starts the exe with `--again front|minimized|behind`.
 - **A copy that never ends** (2026-12-31, Windows 11, Direct3D 12, Radeon: 3 updates in a row left the old process with one thread, which Windows could not end; cause not known). The
   ports (phone, Secure Chat) are therefore closed first in `on_exit`, and each step of quitting is written to `quit.log` in the app's folder: the last line of a hanging process shows how far it came.
+  The first one caught (v0.99.1) had passed every step, to "ends now": it hangs while Windows ends it. Since v0.100.1 the app then ends itself with `TerminateProcess` (`end_at_once`), without
+  the libraries cleaning up. Not yet seen whether that is enough.
 - **After:** all tabs and conversations whatever "When the app starts" says, no animation, unsent text back (`drafts` in the storage).
   Without the focus before, the window does not take it (`with_active(false)`), goes behind the window in front or down to the taskbar.
 - **Auto-Run goes on** (OmicronVega, 2026-12-26): what goes on with the keeper is decided by `Chat::begun`, not by the owner's words in memory;

@@ -310,6 +310,16 @@ pub fn beep() {
     unsafe { MessageBeep(MB_ICONASTERISK) };
 }
 
+/// Ends our own process without letting the libraries clean up: after an update an app could hang for good in that, with one thread
+/// that Windows could not end. Only when all is saved.
+pub fn end_at_once() -> ! {
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    // SAFETY: the handle stands for this process and needs no closing.
+    unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+    // Only if Windows says no.
+    std::process::exit(0)
+}
+
 /// Hides the windows of this thread at once, for an end that takes a moment.
 pub fn hide_windows() {
     use windows_sys::Win32::Foundation::{HWND, LPARAM};

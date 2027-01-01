@@ -386,5 +386,8 @@ fn main() -> eframe::Result {
     }
     // What is left is Windows ending the process.
     store.quitting("ends now");
+    if done.is_ok() {
+        claude_link::end_at_once();
+    }
     done
 }

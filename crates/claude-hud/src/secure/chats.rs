@@ -39,6 +39,13 @@ impl Doors {
     }
 }
 
+impl Chats {
+    /// Lets go of the ports, for the end of the app.
+    pub fn shut(&mut self) {
+        self.all.iter_mut().for_each(Secure::shut);
+    }
+}
+
 /// All chats. What is asked of it that is not here is asked of the one on screen.
 pub struct Chats {
     ctx: egui::Context,

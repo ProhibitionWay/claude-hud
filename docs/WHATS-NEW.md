@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 42 · A copy that hangs while quitting no longer blocks your phone
+After an update an old copy of the app could stay behind, without a window, and keep the port your phone uses. The app now closes its ports first. Such a copy goes away when the PC restarts.
+
 ## 41 · 3D start, and Clawd in 3D
 At the start Jarvis now powers up in 3D: from the core outwards, then his shell flies in plate by plate. In "Claude terminal" Clawd is 3D too, with the same movements as before. To get the flat one back, switch off "Clawd in 3D" under Settings, Theme.
 

@@ -28,6 +28,8 @@ The app goes over into a newer exe by itself, and Claude goes on with what it wa
   and so does a press of the update button once the new exe is there (`News::at_once`, OmicronVega, 2026-12-27): no quiet moment, also with the settings open or several windows.
 - **How** (`Window::renew`): closes without a question and lets go of everything, also with "Keep Claude running" off (the setting stays as
   the owner has it). `main.rs` waits until the keeper sees that, then starts the exe with `--again front|minimized|behind`.
+- **A copy that never ends** (2026-12-31, Windows 11, Direct3D 12, Radeon: 3 updates in a row left the old process with one thread, which Windows could not end; cause not known). The
+  ports (phone, Secure Chat) are therefore closed first in `on_exit`, and each step of quitting is written to `quit.log` in the app's folder: the last line of a hanging process shows how far it came.
 - **After:** all tabs and conversations whatever "When the app starts" says, no animation, unsent text back (`drafts` in the storage).
   Without the focus before, the window does not take it (`with_active(false)`), goes behind the window in front or down to the taskbar.
 - **Auto-Run goes on** (OmicronVega, 2026-12-26): what goes on with the keeper is decided by `Chat::begun`, not by the owner's words in memory;

@@ -375,6 +375,8 @@ impl Phones {
             };
             let room = self.room();
             if self.open.as_ref().is_none_or(|o| o.0 != places || o.2 != room) {
+                // The old one lets go first, or the new one finds the port taken.
+                self.open = None;
                 let port = Port::open(&places, self.port);
                 if let Some(room) = &room {
                     port.relay(room);
@@ -393,6 +395,11 @@ impl Phones {
                 p.line = Some(port.expect(PHONE, &p.peer, move || wake()));
             }
         }
+    }
+
+    /// Stops listening, for the end of the app. The choices stay as they are.
+    pub fn shut(&mut self) {
+        self.open = None;
     }
 
     pub fn start_pairing(&mut self) {

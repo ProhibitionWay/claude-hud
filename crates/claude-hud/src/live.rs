@@ -101,6 +101,8 @@ pub struct Live {
     pub free_packages: bool,
     /// A packaged build may run beside others. Else it runs alone, whatever is chosen for its project.
     pub light_packages: bool,
+    /// A Play-Test runs alone, whatever is chosen for its project.
+    pub heavy_play: bool,
     /// A Claude that waits for its turn is sent to other open work.
     pub work: bool,
     /// So many projects test at the same time. 0 is 1 too.
@@ -138,6 +140,7 @@ impl Live {
             builds: v["free_builds"] == false,
             free_packages: v["free_packages"] == true,
             light_packages: v["light_packages"] == true,
+            heavy_play: v["heavy_play"] == true,
             work: v["work"] == true,
             same: v["same"].as_u64().unwrap_or(0),
             heavy: heavy.filter_map(|p| p.as_str().map(str::to_owned)).collect(),
@@ -152,7 +155,7 @@ impl Live {
 
     pub fn written(&self) -> Value {
         json!({"hidden": self.hidden, "empty": self.empty, "times": self.times.told().0, "order": self.order.told().0, "play_first": self.play_first,
-            "free_builds": !self.builds, "free_packages": self.free_packages, "light_packages": self.light_packages, "work": self.work,
+            "free_builds": !self.builds, "free_packages": self.free_packages, "light_packages": self.light_packages, "heavy_play": self.heavy_play, "work": self.work,
             "same": self.same, "heavy": self.heavy, "chooses": self.chooses, "longest": self.longest, "test": self.test, "away": self.away, "ranks": self.ranks})
     }
 
@@ -193,7 +196,11 @@ impl Live {
 
     /// It runs alone, whatever project it is of.
     pub fn alone(&self, kind: Kind) -> bool {
-        kind == Kind::Package && !self.light_packages && !self.free_packages
+        match kind {
+            Kind::Package => !self.light_packages && !self.free_packages,
+            Kind::Play => self.heavy_play,
+            Kind::Auto | Kind::Compile => false,
+        }
     }
 
     /// With the projects as Resource Heavy whose task is, for as long as it is.
@@ -255,6 +262,9 @@ pub fn show(ui: &mut Ui, live: &mut Live, projects: &[(String, String)]) {
         live.same = if same == 1 { 0 } else { same };
         let about = "A game opened for you to try goes ahead of waiting Auto-Tests and builds";
         switch(ui, "Play-Tests go first", about, &mut live.play_first);
+        let about = "A game opened for you to try runs alone: it starts once nobody else is at it, and nobody starts beside it. The other \
+                     tests of the same project are not Resource Heavy by this";
+        switch(ui, "Run Play-Tests as Resource Heavy", about, &mut live.heavy_play);
         let about = "A Claude that waits for its turn takes other open work that needs no test or build. It reads the notes that Claudes of the \
                      same project share, and leaves alone what another one works on. With Auto-Run it is sent on once per wait if it \
                      stops. This costs tokens; waiting costs none";

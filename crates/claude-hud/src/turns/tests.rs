@@ -948,6 +948,20 @@ fn a_packaged_build_is_told_from_a_normal_one() {
 }
 
 #[test]
+fn a_play_test_runs_alone_if_the_owner_wants_that() {
+    let t = 1_000_000;
+    let two = Live { same: 2, ..Live::default() };
+    let heavy = Live { heavy_play: true, ..two.clone() };
+    let test = |p: &str| Busy::from([(p.to_owned(), Work { what: "run".into(), since: t, kind: Kind::Auto })]);
+    let play = ("RunGame.ps1", Kind::Play);
+    assert_eq!(ask(&mut json!({}), A, play, t, test(B), &two), None, "off at first");
+    let why = ask(&mut json!({}), A, play, t, test(B), &heavy).unwrap();
+    assert!(why.contains("a Play-Test runs alone"), "{why}");
+    assert_eq!(ask(&mut json!({}), A, play, t, test(A), &heavy), None, "beside a test of its own");
+    assert_eq!(Live::read(&heavy.written()), heavy);
+}
+
+#[test]
 fn a_packaged_build_waits_for_its_turn_and_runs_alone() {
     let t = 1_000_000;
     let two = Live { same: 2, ..Live::default() };

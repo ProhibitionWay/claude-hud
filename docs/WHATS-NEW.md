@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 58 · "Run Play-Tests as Resource Heavy"
+A new switch in Settings, Live Queue, off at first. With it, a game opened for you to try runs alone: it waits until no other project is testing or building, and none starts beside it.
+
 ## 57 · "AC-AutoRun" is now "AC-AutoTODOs"
 Only the name changed, on the button, in Settings, on the phone and in the texts that explain the modes.
 

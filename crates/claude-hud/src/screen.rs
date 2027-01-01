@@ -163,7 +163,7 @@ const GLOBAL: [Card; 15] = [
         Group::Queue,
         One::Queue,
         "LIVE QUEUE",
-        "Show Live Queue Show when empty Times Queue order place in line longest wait least hardware time Tests at the same time Play-Tests go first Normal builds take a turn Packaged builds take a turn Packaged builds are Resource Heavy Work while waiting \
+        "Show Live Queue Show when empty Times Queue order place in line longest wait least hardware time Tests at the same time Play-Tests go first Run Play-Tests as Resource Heavy Normal builds take a turn Packaged builds take a turn Packaged builds are Resource Heavy Work while waiting \
          Longest turn Longest test Close a Play-Test without you away Priority Resource Heavy taking turns",
     ),
 ];

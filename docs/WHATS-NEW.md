@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 36 · AC-AutoPilot says which TODOs it takes
+Its info text now says that it only works through Fresh and Expired TODOs, not Old ones. The phone's warning says the same with app 0.9.4.
+
 ## 35 · Updates reach open windows at once
 A change to how TODOs are handled now counts in your open Claude windows with your next message, without a restart. And two copies of a project no longer give two new TODOs the same number.
 

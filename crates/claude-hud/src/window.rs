@@ -401,6 +401,9 @@ pub struct Carry {
     alone: bool,
 }
 
+/// Beside the setting that lets messages wait.
+const IDLE_WARNING: &str = "Off: a message interrupts Claude while it works, which is inefficient.";
+
 pub struct Window {
     ctx: egui::Context,
     tx: Sender<Msg>,
@@ -492,6 +495,7 @@ impl Window {
                 stop_on_close: base.stop_on_close,
                 no_suggestions: base.no_suggestions,
                 no_away: base.no_away,
+                no_idle_send: base.no_idle_send,
                 no_hold: base.no_hold,
                 no_copy: base.no_copy,
                 no_marks: base.no_marks,
@@ -2772,6 +2776,15 @@ impl Window {
                 );
             }
             One::Helps => {
+                let text = "What you send while Claude works waits in the list above the message field until Claude is idle: nothing \
+                            it works on or runs in the background, and no question to you. \"Send now\" there sends it at once.";
+                let mut on = !self.shared.no_idle_send;
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut on, settings::name(ui, "Send messages \"When idle\""));
+                    ui.label(RichText::new(IDLE_WARNING).small().color(theme::warn()));
+                });
+                self.shared.no_idle_send = !on;
+                explain(ui, text);
                 let text =
                     "After each turn Claude guesses what you may write next, with a small request. Tab takes it.";
                 switch_off(ui, &mut self.shared.no_suggestions, "Suggest the next message", text);
@@ -3249,6 +3262,7 @@ impl eframe::App for Window {
         storage.set_string("keep_running", (!self.renewing.unwrap_or(self.shared.stop_on_close)).to_string());
         storage.set_string("suggestions", (!self.shared.no_suggestions).to_string());
         storage.set_string("away", (!self.shared.no_away).to_string());
+        storage.set_string("idle_send", (!self.shared.no_idle_send).to_string());
         storage.set_string("hold_still", (!self.shared.no_hold).to_string());
         storage.set_string("copy_selected", (!self.shared.no_copy).to_string());
         storage.set_string("volume", format!("{:.2}", crate::view::volume()));

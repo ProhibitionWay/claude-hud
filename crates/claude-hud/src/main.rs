@@ -304,6 +304,7 @@ fn main() -> eframe::Result {
             start.stop_on_close = cc.storage.and_then(|s| s.get_string("keep_running")).as_deref() == Some("false");
             start.no_suggestions = cc.storage.and_then(|s| s.get_string("suggestions")).as_deref() == Some("false");
             start.no_away = cc.storage.and_then(|s| s.get_string("away")).as_deref() == Some("false");
+            start.no_idle_send = text("idle_send") == "false";
             start.no_hold = text("hold_still") == "false";
             start.no_copy = text("copy_selected") == "false";
             start.no_marks = text("marks") == "false";

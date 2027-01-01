@@ -324,6 +324,12 @@ impl Window {
                         .and_then(|a| if a.chat.earlier { a.phone_do("earlier", v) } else { Ok(Value::Null) }),
                 )
             }
+            "idle_send" => {
+                self.shared.no_idle_send = v["on"] != true;
+                let shared = self.shared.clone();
+                self.apps_mut().for_each(|a| a.share(&shared));
+                Some(Ok(Value::Null))
+            }
             "take_back" => {
                 let done = key.ok_or_else(gone).and_then(|k| self.phone_app(k)).and_then(|a| a.phone_do(what, v));
                 self.phones.view(id).into_iter().for_each(|view| view.takes |= done.is_ok());

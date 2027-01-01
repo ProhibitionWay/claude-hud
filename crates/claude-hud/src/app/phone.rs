@@ -206,6 +206,7 @@ impl App {
             "agents": wants.agents.unwrap_or_default(),
             // An app that knows the page shows its button only where the PC has it.
             "settings": true,
+            "idle_send": !self.start.no_idle_send,
             "goes_on": goes_on,
         });
         let more = json!({
@@ -473,7 +474,7 @@ impl App {
                 }
                 // What the owner is writing at the PC stays there.
                 let draft = (std::mem::take(&mut self.input), std::mem::take(&mut self.pictures));
-                self.tell(said, pictures);
+                self.owner_says(said, pictures);
                 let sent = self.input.is_empty() && self.pictures.is_empty();
                 (self.input, self.pictures) = draft;
                 if !sent {

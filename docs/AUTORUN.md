@@ -6,7 +6,7 @@ its own branch. Code: `crates/claude-hud/src/autorun.rs` decides, `Chat::steer` 
 
 ## Decided (OmicronVega69420, 2026-12-23)
 
-- New conversations start in **AC-Restart**, for everyone. The limit is 400k tokens unless the settings say
+- New conversations start in **AC-SingleTask**, for everyone. The limit is 400k tokens unless the settings say
   otherwise (owner, 2026-12-23): the app's defaults, then the project. Since v0.22.0 the mode and "Get it done" too
   (`Choices::tune`), and nothing of it is per conversation. A project's mode and "Get it done" are buttons at the message field
   (`App::by_itself`), no longer on its settings page; the defaults for all projects stay in the settings. A model with less room lowers it to 80% of what it has.
@@ -40,10 +40,10 @@ first of those that wait (owner, 2026-12-31); more answers go into the one that 
 
 ## Steps
 
-1. **Built, in `main` since v0.21.0:** the limit, AC-Restart, AC-AutoRun, "Get it done".
+1. **Built, in `main` since v0.21.0:** the limit, AC-SingleTask, AC-AutoRun, "Get it done".
 2. Auto-Run and Auto-Restart, in which a fresh conversation took over at the limit (v0.23.0 to v0.48.2). **Removed 2026-12-24**
    (OmicronVega69420): the modes that compact do the same without losing the thread. Settings that name them count as
-   AC-AutoRun and AC-Restart (`Mode::read`). `Order::Restart` in `claude-link/src/keeper.rs` is left from it, unused.
+   AC-AutoRun and AC-SingleTask (`Mode::read`). `Order::Restart` in `claude-link/src/keeper.rs` is left from it, unused.
 3. **Built, in `main` since v0.23.0:**
    - Mode, "Get it done" and the limit come from the settings of the project (owner, 2026-12-23), so `auto.json` was left out in the merge.
    - An Auto-Run conversation that is opened again, was stopped or paused shows **Continue** next to Send and does nothing before.
@@ -59,7 +59,7 @@ first of those that wait (owner, 2026-12-31); more answers go into the one that 
 - The two modes that compact tell Claude so: from the first reply on, at 70% and after each compaction (`COMPACTS`, `FILLING`).
   Not with the first message: Haiku then forgot half of a question in two parts, and every reopened conversation showed the note.
   In the terminal version Claude did not know it, followed project rules to wrap up at a context limit, and asked for a new session at 376k
-  to 392k of 400k. In AC-Restart a reply that still asks for one goes back once per turn (`asks_for_new_session`, compared
+  to 392k of 400k. In AC-SingleTask a reply that still asks for one goes back once per turn (`asks_for_new_session`, compared
   with the terminal's pattern on 6,400 real replies: 56 of its 57 hits, none more).
 
 - The same offer as a question (OmicronVega69420, 2026-12-23: it stops ProhibitionWay's work too): "Phase 2 is done. What next? Wrap up
@@ -73,7 +73,7 @@ first of those that wait (owner, 2026-12-31); more answers go into the one that 
   asks in its text goes back once (`asks_in_text`). A question that can wait is a line `ASK LATER: <question>`. The app keeps these
   lines (`Auto::later`), also over a compaction and a takeover, and has them asked together (`ASK_NOW`): at the end of the turn; in the modes
   that keep working at the end of the work, when it waits, or after the owner has said something.
-  After a reset of the usage limit they wait longer (2026-12-24): there the owner counts as away, and AC-Restart asks only once
+  After a reset of the usage limit they wait longer (2026-12-24): there the owner counts as away, and AC-SingleTask asks only once
   no command that Claude started since still runs (`Auto::returned`). Each can be switched off in the settings, under WORKING BY ITSELF. Urgent questions always come at once, unless parked (below).
   A conversation read from its file (opened again, also as admin) collects its old lines anew: those in an `ASK_NOW` message were asked and
   are dropped (`Auto::told`).

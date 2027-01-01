@@ -239,6 +239,57 @@ const KEPT: &str = "\n\nKept for later:";
 const OTHER_WORK: &str = "What waits for the user can wait: leave it as it is, the app keeps your questions until later. No \
     answer is not a yes: do nothing that depends on one.";
 
+/// What the buttons of the modes say about them, in the owner's words (2026-12-31).
+const ABOUT_SINGLE: &str = "Auto-Compact Single Task
+Works on a single request until finished!
+EXCEPTIONS:
+- A task will be put on hold if a question (no matter how small/big) needs answering.
+- A task fails more than twice in a row in the same way.
+
+How does it work:
+- Claude starts a task you requested.
+- When it is finished, failed, or needs user input: it stops working.
+
+Note:
+- You can get multiple tasks completed by queueing up messages, or using AC-AutoRun";
+const ABOUT_RUN: &str = "Auto-Compact AutoRun
+Works on a large list of tasks without stopping!
+EXCEPTIONS:
+- A task will be put on hold if a question (no matter how small/big) needs answering.
+- A task fails more than twice in a row in the same way.
+
+How does it work:
+- Claude starts a task(s) you requested.
+- Keeps working on them individually.
+- When they are all finished, failed, or need user input: it stops working.
+
+Warning:
+- Claude has a vague limit on how many tasks it can remember at once.
+- DO NOT give it one large multi-task message. It may forget to finish all of it.
+- Split large tasks into smaller queued up task messages instead.";
+const ABOUT_PILOT: &str = "Auto-Compact AutoPilot
+Never stops working on your project!
+EXCEPTIONS:
+- No Fresh/Expired TODOs exist
+- Fresh/Expired TODOs are all blocked
+- You stop this mode, or tell Claude to stop
+
+How does it work:
+- Work always originates from the branch you were on when AC-AutoPilot was enabled.
+- Works on the current task until it's done or blocked.
+- Non-Blocking questions are saved into special AC-AutoPilot TODOs for later.
+- If blocked, it saves its work on a new branch, creates a special AC-AutoPilot TODO for you to address later.
+- If the blocked branch & TODO are created, it creates a new branch from your last good commit.
+- If task was finished, it stays on the current branch.
+
+Notes:
+- This mode DOES NOT consume extra tokens!
+- This mode works exactly like AC-AutoRun, except it was designed to keep working on new tasks.
+
+Warnings:
+- Depending on your project, this may work through your 5-hour limit and weekly limit of tokens automatically.
+- You may find that AC-AutoPilot stops working with LOTS of TODOs left. See EXCEPTIONS above.";
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
     Off,
@@ -314,7 +365,7 @@ impl Mode {
     pub fn name(self) -> &'static str {
         match self {
             Mode::Off => "Off",
-            Mode::Compact => "AC-Restart",
+            Mode::Compact => "AC-SingleTask",
             Mode::Run => "AC-AutoRun",
             Mode::Pilot => "AC-AutoPilot",
         }
@@ -323,19 +374,9 @@ impl Mode {
     pub fn about(self) -> &'static str {
         match self {
             Mode::Off => "The app never tells Claude anything by itself",
-            Mode::Compact => {
-                "At the limit Claude compacts, catches up, finishes the job and waits for you. It never stops to ask for a new session"
-            }
-            Mode::Run => {
-                "Claude keeps working by itself, and compacts at the limit. It never stops to ask for a new session. \
-                    Starts with your next message"
-            }
-            Mode::Pilot => {
-                "Warning: never stops by itself while there is work, so it can use up your 5-hour and weekly limits. Only \
-                    those limits and the weekly stop in the settings pause it. As AC-AutoRun, through the TODO list too, but only Fresh and Expired TODOs, not Old ones. Questions become TODOs instead of stopping the work, each task gets \
-                    its own branch, blocked work is committed and pushed there, and finished work is merged by itself. Starts \
-                    with your next message"
-            }
+            Mode::Compact => ABOUT_SINGLE,
+            Mode::Run => ABOUT_RUN,
+            Mode::Pilot => ABOUT_PILOT,
         }
     }
 

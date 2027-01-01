@@ -1,6 +1,21 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 46 · "Tidy" takes a large group in parts
+"Tidy" on a group with more than 8 TODOs now makes several "When idle" messages of up to 8 each, sent one after the other. The same from the phone.
+
+## 45 · A try at the hanging old copies
+After saving everything, the app now ends itself at once. This should stop old copies from staying behind after an update.
+
+## 44 · AutoPilot keeps to your branch, and two fixes for all three AC modes
+AC-AutoPilot now starts each task from the branch you were on and merges back into it. In all three AC modes, Claude stops a task and asks after the same failure a third time. And a server or program that is meant to stay open no longer holds back your "When idle" messages.
+
+## 43 · "How to connect" for your phone
+Settings, Phone now says in five steps how to get the phone app, connect it and reach your PC from anywhere.
+
+## 42 · A copy that hangs while quitting no longer blocks your phone
+After an update an old copy of the app could stay behind, without a window, and keep the port your phone uses. The app now closes its ports first. Such a copy goes away when the PC restarts.
+
 ## 41 · 3D start, and Clawd in 3D
 At the start Jarvis now powers up in 3D: from the core outwards, then his shell flies in plate by plate. In "Claude terminal" Clawd is 3D too, with the same movements as before. To get the flat one back, switch off "Clawd in 3D" under Settings, Theme.
 

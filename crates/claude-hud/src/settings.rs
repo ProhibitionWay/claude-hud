@@ -404,6 +404,19 @@ impl Store {
         Store::write(self.defaults_file(), &choices.written())
     }
 
+    /// How far the app has come in quitting, in `quit.log`: a copy that never ends shows where it stopped.
+    pub fn quitting(&self, step: &str) {
+        let Some(file) = self.0.as_ref().map(|d| d.join("quit.log")) else { return };
+        if std::fs::metadata(&file).is_ok_and(|m| m.len() > 50_000) {
+            let _ = std::fs::rename(&file, file.with_extension("old.log"));
+        }
+        if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+            let now = crate::timed::shown(crate::phone::now(), 0);
+            let line = format!("{now} {} v{}: {step}\n", std::process::id(), env!("CARGO_PKG_VERSION"));
+            let _ = std::io::Write::write_all(&mut log, line.as_bytes());
+        }
+    }
+
     fn drawing_file(&self) -> Option<PathBuf> {
         Some(self.0.as_ref()?.join("drawing.json"))
     }

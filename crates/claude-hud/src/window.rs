@@ -3316,6 +3316,11 @@ impl eframe::App for Window {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         // Claude can take seconds to end, and until then a window would only hang there.
         claude_link::hide_windows();
+        let store = self.base.store.clone();
+        store.quitting("the window is closing");
+        self.phones.shut();
+        self.secure.shut();
+        store.quitting("the ports are closed");
         self.admin_here.iter().for_each(|on| on.store(false, Ordering::Relaxed));
         let mut ending = std::mem::take(&mut self.closing);
         let open = std::iter::once(&mut self.pane).chain(&mut self.others).flat_map(|p| p.open.drain(..));
@@ -3327,9 +3332,11 @@ impl eframe::App for Window {
         if self.shared.stop_on_close {
             self.hosts().for_each(|h| ending.extend(h.end_rest()));
         }
+        store.quitting(&format!("waits for {} that still end", ending.len()));
         for t in ending {
             let _ = t.join();
         }
+        store.quitting("all have ended, the window goes");
     }
 }
 

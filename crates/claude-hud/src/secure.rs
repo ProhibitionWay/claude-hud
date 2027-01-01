@@ -1831,6 +1831,11 @@ impl Secure {
         });
     }
 
+    /// Lets go of the port, for the end of the app.
+    fn shut(&mut self) {
+        self.door = None;
+    }
+
     fn end(&mut self) {
         self.stop(None);
         if let Some(line) = self.line.take()

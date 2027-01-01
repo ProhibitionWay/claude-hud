@@ -1123,9 +1123,39 @@ pub fn message(task: Task, item: &Item, head: &str, cwd: &Path) -> String {
     )
 }
 
+/// How the message for a group starts, before its name.
+fn group_start(task: Task) -> &'static str {
+    if task == Task::Resolve { "Resolve the TODO group" } else { "Bring this group of TODOs up to date" }
+}
+
+/// What a click on the buttons of a group sends. "Tidy" of a large group goes in parts of [`TOGETHER`] items, each a message of its
+/// own, so that one is finished before the next begins (owner, 2026-12-31). "Do" is one message: Claude takes it in parts itself.
+pub fn messages_group(task: Task, group: &Group, cwd: &Path) -> Vec<String> {
+    if task == Task::Resolve || group.items.len() <= TOGETHER {
+        return vec![message_group(task, group, cwd)];
+    }
+    let parts = group.items.len().div_ceil(TOGETHER);
+    let part = |(at, items): (usize, &[Item])| {
+        let few = Group { name: group.name.clone(), items: items.to_vec() };
+        let text = message_group(task, &few, cwd);
+        // Behind the count, in the first line: what reads the message looks at how it starts.
+        text.replacen(" items)\n", &format!(" items), part {} of {parts}\n", at + 1), 1)
+    };
+    group.items.chunks(TOGETHER).enumerate().map(part).collect()
+}
+
+/// Whether a message for this group waits that names one of its items. The lines and the parts change while such messages are worked
+/// off, the titles stay.
+pub fn group_waits(queued: &[&str], group: &Group) -> bool {
+    let of_group =
+        |m: &&&str| BOTH.into_iter().any(|t| m.starts_with(&format!("{}: {} (", group_start(t), group.name)));
+    let named = |line: &str, title: &str| line.starts_with("- ") && line.split_once(": ").is_some_and(|l| l.1 == title);
+    queued.iter().filter(of_group).any(|m| m.lines().any(|l| group.items.iter().any(|i| named(l, &i.title))))
+}
+
 /// The same for all items of a group, in one message: what belongs together is looked up once.
 pub fn message_group(task: Task, group: &Group, cwd: &Path) -> String {
-    let start = if task == Task::Resolve { "Resolve the TODO group" } else { "Bring this group of TODOs up to date" };
+    let start = group_start(task);
     let mut end = task.told("Then ask me about them together");
     if task == Task::Resolve && group.items.iter().any(|i| i.whole.contains(crate::tidy::PARKED)) {
         end += BACK;
@@ -1156,8 +1186,8 @@ pub fn message_group(task: Task, group: &Group, cwd: &Path) -> String {
 /// What was clicked in the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Click {
-    /// The message for the Claude of the open tab.
-    Send(String),
+    /// The messages for the Claude of the open tab, in order.
+    Send(Vec<String>),
     Make(Why),
 }
 
@@ -1240,7 +1270,7 @@ fn group_view(ui: &mut Ui, look: &Look<'_>, age: Option<Age>, group: &Group) -> 
     let open = id.and_then(|id| CollapsingState::load(ui.ctx(), id)).is_some_and(|s| s.is_open());
     let many = open && group.items.len() > 1;
     let waits = |text: String| look.queued.contains(&text.as_str());
-    let whole = open && BOTH.into_iter().any(|t| waits(message_group(t, group, look.cwd)));
+    let whole = open && group_waits(look.queued, group);
     let (name, alone) = if many { short_name(ui, group) } else { (group_name(&group.name, group), false) };
     let mut below = None;
     let header = CollapsingHeader::new(name).id_salt(salt).show_unindented(ui, |ui| {
@@ -1252,7 +1282,7 @@ fn group_view(ui: &mut Ui, look: &Look<'_>, age: Option<Age>, group: &Group) -> 
             let text = |t| message(t, item, &group.name, look.cwd);
             let queued = whole || BOTH.into_iter().any(|t| waits(text(t)));
             if let Some(task) = line(ui, item, queued) {
-                wanted = Some(Click::Send(text(task)));
+                wanted = Some(Click::Send(vec![text(task)]));
             }
         }
         ui.add_space(4.0);
@@ -1262,7 +1292,7 @@ fn group_view(ui: &mut Ui, look: &Look<'_>, age: Option<Age>, group: &Group) -> 
     }
     ui.data_mut(|d| d.insert_temp(here, header.header_response.id));
     if many && let Some(task) = group_buttons(ui, below.unwrap_or(header.header_response.rect), group, whole) {
-        wanted = Some(Click::Send(message_group(task, group, look.cwd)));
+        wanted = Some(Click::Send(messages_group(task, group, look.cwd)));
     }
     wanted
 }
@@ -1470,6 +1500,29 @@ mod tidied_tests {
         let kept = json!({"files": ["a.md"], "found": 0, "sources": [{"name": "a.md", "text": text}],
             "items": [["Tools", "Check windows for guard errors", 0, 1]]});
         assert_eq!(Kept::read(&kept).unwrap().entries[0].line, 4);
+    }
+
+    #[test]
+    fn tidy_of_a_large_group_goes_in_parts_of_eight() {
+        let cwd = Path::new("C:/p");
+        let item = |n: usize| {
+            let title = format!("Item {n}");
+            Item { title: title.clone(), whole: title, file: cwd.join("TODO.md"), line: n, age: Age::Fresh }
+        };
+        let group = |n| Group { name: "Bugs".into(), items: (1..=n).map(item).collect() };
+        assert_eq!(messages_group(Task::Tidy, &group(8), cwd), vec![message_group(Task::Tidy, &group(8), cwd)]);
+        assert_eq!(messages_group(Task::Resolve, &group(20), cwd).len(), 1, "Do stays one message");
+        let parts = messages_group(Task::Tidy, &group(20), cwd);
+        assert_eq!(parts.len(), 3);
+        for (part, (items, at)) in parts.iter().zip([(8, 1), (8, 2), (4, 3)]) {
+            let head = format!("Bring this group of TODOs up to date: Bugs ({items} items), part {at} of 3\n");
+            assert!(part.starts_with(&head), "{part}");
+            assert_eq!(part.lines().filter(|l| l.starts_with("- ")).count(), items);
+        }
+        assert!(parts[2].contains("- 20: Item 20") && !parts[2].contains("- 1: Item 1\n"), "{}", parts[2]);
+        // Also once the first parts are sent and the list has moved.
+        let left = [parts[2].as_str()];
+        assert!(group_waits(&left, &group(20)) && !group_waits(&left, &group(16)) && !group_waits(&[], &group(20)));
     }
 
     #[test]

@@ -363,6 +363,7 @@ fn main() -> eframe::Result {
         return done;
     }
     // All is saved and the window is gone.
+    store.quitting("the window is gone");
     let next = next.lock().ok().and_then(|mut n| n.take());
     if let (Some(next), Some(exe), true) = (next, own, host.is_some()) {
         // The keeper needs a moment to see that we let go.
@@ -382,6 +383,12 @@ fn main() -> eframe::Result {
         let args: Vec<String> = same.into_iter().chain(["--again".to_owned(), how.to_owned()]).collect();
         // It was there and started a moment ago; if it is gone, the icon by the clock still opens the app.
         let _ = claude_link::renew::start(&exe, &args);
+        store.quitting("the new version is started");
+    }
+    // What is left is Windows ending the process.
+    store.quitting("ends now");
+    if done.is_ok() {
+        claude_link::end_at_once();
     }
     done
 }

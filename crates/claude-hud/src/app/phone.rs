@@ -621,18 +621,22 @@ impl App {
                     group.items.retain(|i| age_name(i.age) == age);
                 }
                 let title = v["title"].as_str();
-                let text = match title {
-                    None => todos::message_group(task, &group, &self.start.cwd),
+                let waiting: Vec<&str> = self.timed.iter().filter(|m| m.idle).map(|m| m.text.as_str()).collect();
+                if title.is_none() && todos::group_waits(&waiting, &group) {
+                    return Err("It is waiting already".into());
+                }
+                let texts = match title {
+                    None => todos::messages_group(task, &group, &self.start.cwd),
                     Some(title) => {
                         let item =
                             group.items.iter().find(|i| i.title == title && Some(i.line as u64) == number("line"));
-                        todos::message(task, item.ok_or("The list has changed")?, &group.name, &self.start.cwd)
+                        vec![todos::message(task, item.ok_or("The list has changed")?, &group.name, &self.start.cwd)]
                     }
                 };
-                if self.timed.iter().any(|m| m.idle && m.text == text) {
+                if self.timed.iter().any(|m| m.idle && texts.contains(&m.text)) {
                     return Err("It is waiting already".into());
                 }
-                self.when_idle(Timed { text, ..Timed::default() });
+                texts.into_iter().for_each(|text| self.when_idle(Timed { text, ..Timed::default() }));
             }
             "todo_make" => {
                 if self.start.makes_todos && !todos::at_work(&self.todos.key) {

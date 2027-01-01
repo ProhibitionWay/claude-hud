@@ -313,6 +313,7 @@ fn the_phone_button_is_at_the_top_while_it_is_switched_on() {
     w.get_by_label("Phone").click();
     w.run_steps(12);
     assert!(w.query_by_label("Let my phone connect").is_some());
+    assert!(w.query_by_label("How to connect").is_some() && w.query_by_label("Download the phone app").is_some());
     // Again: it closes. In the menu at the left of the page is a "Phone" too.
     w.get_all_by_label("Phone").min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap().click();
     w.run_steps(12);

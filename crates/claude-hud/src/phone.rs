@@ -578,6 +578,7 @@ impl Phones {
         let text = "Your phone shows the conversations of this app, and you can write, answer and start chats there. It works while \
                     this app is open on this PC. While it is on, \"Phone\" is at the top. Off: nothing listens.";
         screen::switch(ui, &mut self.on, "Let my phone connect", text);
+        how_to_connect(ui, self.all.is_empty());
         if self.on {
             ui.checkbox(&mut self.home, "At home: the network this PC is in");
             ui.checkbox(&mut self.tailscale, "On the way: Tailscale, if both have it");
@@ -608,6 +609,9 @@ impl Phones {
             ui.label(RichText::new(text).small().color(theme::dim()));
             for (place, why) in port.problems() {
                 ui.label(RichText::new(format!("{place}: {why}")).small().color(theme::warn()));
+            }
+            if !port.problems().is_empty() {
+                ui.label(RichText::new(PORT_TAKEN).small().color(theme::dim()));
             }
             if room.is_some() {
                 let (text, color) = match port.relay_problem() {
@@ -675,6 +679,28 @@ impl Phones {
             self.start_pairing();
         }
     }
+}
+
+const PORT_TAKEN: &str = "Another program has this port, most often a second copy of Claude HUD, also one without a window. \
+                          A restart of the PC frees it. Until then a phone can still come over the relay.";
+
+const DOWNLOAD: &str = "https://github.com/ProhibitionWay/claude-hud-phone/releases/latest";
+
+/// The way to a connected phone, in order. Open until the first phone is there.
+fn how_to_connect(ui: &mut Ui, open: bool) {
+    egui::CollapsingHeader::new("How to connect").id_salt("phone how").default_open(open).show(ui, |ui| {
+        ui.label("1. On the phone (Android), download the app, the file that ends in .apk, and open it. Android asks once \
+                  whether the browser may install apps.");
+        ui.hyperlink_to("Download the phone app", DOWNLOAD);
+        ui.label("2. Here, switch on \"Let my phone connect\".");
+        ui.label("3. To reach this PC from anywhere, also tick \"From everywhere\" and leave the address of the relay as it is. \
+                  There is nothing to set up in your router.");
+        ui.label("4. Press \"Add a phone\" and scan the code with the phone app. Both show a number: if it is the same, say yes on both.");
+        ui.label("5. Try it away from home: switch Wi-Fi off on the phone. It should still connect.");
+        ui.label(
+            RichText::new("This PC has to be on and awake, with Claude HUD running.").small().color(theme::dim()),
+        );
+    });
 }
 
 impl Phones {

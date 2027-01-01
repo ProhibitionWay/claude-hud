@@ -6,7 +6,7 @@ use crate::settings::Store;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    hash::{Hash, Hasher},
+    hash::{BuildHasher, Hash, Hasher, RandomState},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -64,6 +64,13 @@ fn day(date: &str) -> Option<i64> {
 fn today() -> String {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     claude_link::clock::local(now).map_or_else(String::new, |t| format!("{:04}-{:02}-{:02}", t.year, t.month, t.day))
+}
+
+/// One of them by chance: while a question is open, another chat or project gets to ask about something else.
+fn any_of<T>(mut all: Vec<T>) -> Option<T> {
+    let chance = RandomState::new().build_hasher().finish();
+    let at = usize::try_from(chance % all.len().max(1) as u64).unwrap_or(0);
+    (!all.is_empty()).then(|| all.swap_remove(at))
 }
 
 fn stale(item: &Item, now: &str, after: u64) -> bool {
@@ -519,7 +526,7 @@ fn act(
         }
         "next" => {
             // The older lists first: until they are empty, no item of the new one is looked at again.
-            if let Some(entry) = old_lists(project).iter().flat_map(|f| entries(f)).next() {
+            if let Some(entry) = any_of(old_lists(project).iter().flat_map(|f| entries(f)).collect()) {
                 return Ok(format!(
                     "From an old list, {}:{}. Check whether it is still open. Finished: old-done {key}. You find nothing it refers to, or don't \
                      understand it: old-done {key}, and tell the user. \
@@ -530,7 +537,7 @@ fn act(
                     key = entry.key
                 ));
             }
-            let old = list.items.iter().filter(|i| stale(i, now, after)).min_by(|a, b| a.checked.cmp(&b.checked));
+            let old = any_of(list.items.iter().filter(|i| stale(i, now, after)).collect());
             let Some(item) = old else { return Ok("Nothing to clean.".into()) };
             Ok(format!(
                 "Stale. Check it against what it refers to. Finished, or what it refers to is gone, or you don't \
@@ -663,10 +670,13 @@ mod tests {
         std::fs::write(at.join("docs").join("TODO-LIST.md"), "- a design, no list\n").unwrap();
         // Long after: the items are stale again, and still the old list comes first.
         let next = run(at, "2027-03-01", "next", "");
-        assert!(next.contains("- first\n  more of it") && next.contains("A rule is no TODO"), "{next}");
+        // One of the two, by chance.
+        let first = next.contains("- first\n  more of it");
+        assert!((first || next.contains("- second")) && next.contains("A rule is no TODO"), "{next}");
         let key = next.split("old-done ").nth(1).unwrap().split('.').next().unwrap().to_owned();
         assert!(run(at, "2027-01-01", &format!("old-done {key}"), "").starts_with("Removed"));
-        assert_eq!(std::fs::read_to_string(&old).unwrap(), "# Open\r\n- [x] ticked\r\n- second\r\n");
+        let left = if first { "- second\r\n" } else { "- first\r\n  more of it\r\n" };
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), format!("# Open\r\n- [x] ticked\r\n{left}"));
     }
 
     #[test]
@@ -686,5 +696,14 @@ mod tests {
         assert_eq!(day("1970-01-01"), Some(0));
         assert_eq!(day("2027-01-01").unwrap() - day("2026-12-31").unwrap(), 1);
         assert_eq!(day("2028-03-01").unwrap() - day("2028-02-28").unwrap(), 2);
+    }
+    #[test]
+    fn the_item_to_look_at_is_picked_by_chance() {
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..200 {
+            seen.insert(any_of(vec![1, 2, 3]).unwrap());
+        }
+        assert_eq!(seen.len(), 3);
+        assert_eq!(any_of(Vec::<u8>::new()), None);
     }
 }

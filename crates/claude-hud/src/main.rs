@@ -52,6 +52,7 @@ mod view;
 mod watch;
 mod whatsnew;
 mod window;
+mod working;
 
 use app::Start;
 use claude_link::keep::Keep;
@@ -311,10 +312,12 @@ fn main() -> eframe::Result {
             start.no_marks = text("marks") == "false";
             start.no_todos = text("todos") == "false";
             start.no_news = text("whats_new") == "false";
+            start.no_list = text("working_on") == "false";
             start.spelling = text("spelling") == "true";
             start.no_spell_hold = text("spell_hold") == "false";
             // Not for a picture or the demo.
             start.makes_todos = start.shot.is_none() && !start.demo;
+            start.work_list = true;
             view::set_volume(text("volume").parse().ok().filter(|v: &f32| v.is_finite()).unwrap_or(1.0));
             let many = |key: &'static str, first: usize| text(key).parse().unwrap_or(first);
             let first = Keep::default();

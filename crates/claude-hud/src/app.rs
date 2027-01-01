@@ -320,6 +320,8 @@ pub struct Start {
     /// The panel with the pictures is open.
     pub assets: bool,
     /// Context, limits and pace are one line.
+    /// The list "Working on" above the conversation. Off in tests that look for a message by its words.
+    pub work_list: bool,
     pub short: bool,
     /// "Secure Chat" is at the top, and whether it is open. `None`: it is not there.
     pub secure: Option<bool>,
@@ -367,6 +369,8 @@ pub struct Start {
     pub no_todos: bool,
     /// No "What's new" in the side panel.
     pub no_news: bool,
+    /// The list "Working on" is hidden.
+    pub no_list: bool,
     /// The message field marks misspelled words. Off until switched on.
     pub spelling: bool,
     /// A message with misspelled words goes at once.
@@ -451,9 +455,11 @@ impl Start {
             no_marks: self.no_marks,
             no_todos: self.no_todos,
             no_news: self.no_news,
+            no_list: self.no_list,
             spelling: self.spelling,
             no_spell_hold: self.no_spell_hold,
             makes_todos: self.makes_todos,
+            work_list: self.work_list,
             keep: self.keep,
             defaults: self.defaults.clone(),
             store: self.store.clone(),
@@ -491,6 +497,8 @@ pub struct Shared {
     /// No TODO list under the name of the project.
     pub no_todos: bool,
     pub no_news: bool,
+    /// The list "Working on" is hidden.
+    pub no_list: bool,
     /// The message field marks misspelled words.
     pub spelling: bool,
     /// A message with misspelled words goes at once.
@@ -1287,6 +1295,7 @@ impl App {
             no_marks: self.start.no_marks,
             no_todos: self.start.no_todos,
             no_news: self.start.no_news,
+            no_list: self.start.no_list,
             spelling: self.start.spelling,
             no_spell_hold: self.start.no_spell_hold,
             keep: self.start.keep,
@@ -1310,6 +1319,7 @@ impl App {
         (self.start.no_marks, self.start.keep) = (now.no_marks, now.keep);
         self.start.no_todos = now.no_todos;
         self.start.no_news = now.no_news;
+        self.start.no_list = now.no_list;
         (self.start.spelling, self.start.no_spell_hold) = (now.spelling, now.no_spell_hold);
         self.start.no_away = now.no_away;
         self.start.no_idle_send = now.no_idle_send;
@@ -1590,6 +1600,96 @@ impl App {
             }
             None => {}
         }
+    }
+
+    /// The tasks of the project in this conversation, and what Claude is at. It folds away, and stays so.
+    /// Only while it is open is Haiku asked for the list. Its lower edge can be dragged, and the cross hides it.
+    fn work_list(&mut self, ui: &mut Ui) {
+        use egui::collapsing_header::CollapsingState;
+        if !self.start.work_list || self.start.no_list || !self.chat.work.any() {
+            return;
+        }
+        let project = self.name();
+        let (exe, home) = (&self.start.exe, self.start.store.0.as_deref());
+        let chat = &mut self.chat;
+        let at_work = chat.busy || !chat.asks.is_empty();
+        let line = |ui: &mut Ui, mark: &str, color: egui::Color32, text: &str| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(mark).color(color));
+                ui.add(egui::Label::new(text).truncate());
+            });
+        };
+        let id = egui::Id::unique("working on");
+        let open = || CollapsingState::load_with_default_open(ui.ctx(), id, true);
+        // Folded it is as low as its title, and the height that was dragged to is kept for when it is open.
+        let panel = if open().is_open() {
+            let most = (ui.available_height() * 0.6).max(60.0);
+            Panel::top("working").resizable(true).default_size(130.0).size_range(50.0..=most)
+        } else {
+            Panel::top("working folded").resizable(false)
+        };
+        let (mut fold, mut hide) = (false, false);
+        panel.show(ui, |ui| {
+            CollapsingState::load_with_default_open(ui.ctx(), id, true)
+                .show_header(ui, |ui| {
+                    let title = RichText::new("Working on").color(theme::accent());
+                    fold = ui.add(egui::Label::new(title).sense(egui::Sense::click())).clicked();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let cross = ui.add(egui::Button::new("✕").frame(false));
+                        let name = "Hide this list";
+                        cross.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+                        hide = cross.on_hover_text("Hide this list. Settings shows it again.").clicked();
+                    });
+                })
+                .body(|ui| {
+                    // Without it the list stays three lines high while the edge is dragged further up.
+                    let area = ScrollArea::vertical().id_salt("working").min_scrolled_height(0.0);
+                    area.auto_shrink(false).show(ui, |ui| {
+                        let (weak, accent) = (ui.visuals().weak_text_color(), theme::accent());
+                        let session = chat.session_id.as_deref();
+                        let asking = chat.work.update(chat.busy, exe, home, &project, session);
+                        if asking {
+                            ui.ctx().request_repaint_after(Duration::from_millis(500));
+                        }
+                        let list = chat.work.list();
+                        // The one Claude is at: the newest that is not done.
+                        let now = list.iter().rposition(|t| !t.done).filter(|_| at_work);
+                        let steps = |ui: &mut Ui| {
+                            for step in chat.work.steps() {
+                                ui.indent("step", |ui| {
+                                    ui.add(egui::Label::new(RichText::new(step).color(weak)).truncate());
+                                });
+                            }
+                        };
+                        // Claude's steps stand under the task it is at, or above all if it is at none of them.
+                        if at_work && now.is_none() {
+                            steps(ui);
+                        }
+                        // The newest on top.
+                        for (n, task) in list.iter().enumerate().rev() {
+                            let (mark, color) = match (task.done, now == Some(n)) {
+                                (true, _) => ("✔", weak),
+                                (_, true) => ("▶", accent),
+                                _ => ("•", weak),
+                            };
+                            line(ui, mark, color, &task.text);
+                            if now == Some(n) {
+                                steps(ui);
+                            }
+                        }
+                        if list.is_empty() {
+                            let none = if asking { "Reading the chat…" } else { "No tasks yet" };
+                            ui.label(RichText::new(none).color(weak));
+                        }
+                    });
+                });
+        });
+        if fold {
+            let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, true);
+            state.toggle(ui);
+            state.store(ui.ctx());
+        }
+        self.start.no_list |= hide;
     }
 
     /// The conversations that were found, in the place of the one on screen.
@@ -3053,6 +3153,42 @@ impl App {
         }
         let pictures = pictures.into_iter().map(|p| p.data).collect();
         self.when_idle(Timed { text, pictures, ..Timed::default() });
+        self.queued = Some(Instant::now());
+    }
+
+    /// The first message of this conversation that waits for Claude to be idle.
+    fn next_idle(&self) -> Option<&Timed> {
+        self.timed.iter().find(|m| m.idle && m.here == Some(self.generation) && m.problem.is_none())
+    }
+
+    /// Enter on the empty field: that message goes now, also in the middle of Claude's work.
+    fn send_next_now(&mut self) {
+        let Some(m) = self.next_idle().cloned() else { return };
+        if self.send_one(&m) {
+            self.keep_timed();
+            if !self.chat.waiting.is_empty() {
+                self.session.as_ref().map(Session::send_now);
+            }
+        }
+    }
+
+    /// Sends a message that waits, and takes it off the list if it went. Gives whether it did.
+    fn send_one(&mut self, m: &Timed) -> bool {
+        match self.send_timed(m) {
+            Ok(false) => false,
+            Ok(true) => {
+                // The next one waits until this one is done.
+                self.at_rest.retain(|at, _| Some(at.0) != m.here);
+                self.moved.extend(m.of.map(|of| (of, true)));
+                self.timed.retain(|t| t.id != m.id);
+                true
+            }
+            Err(why) => {
+                self.alert = true;
+                self.timed.iter_mut().filter(|t| t.id == m.id).for_each(|t| t.problem = Some(why.clone()));
+                false
+            }
+        }
     }
 
     /// Claude is at work or has a question open, or something waits for it already: that stays first.
@@ -3144,9 +3280,7 @@ impl App {
     /// What is in the message field gets its time.
     fn set_timer(&mut self, text: String) {
         let Some(timing) = &mut self.timing else { return };
-        let idle = std::mem::take(&mut timing.idle);
-        let at = if idle { Some(timed::now()) } else { timed::when(&timing.time, timed::now()) };
-        let Some(at) = at else {
+        let Some(at) = timed::when(&timing.time, timed::now()) else {
             timing.problem = Some(timed::NO_TIME.into());
             timing.focus = true;
             return;
@@ -3163,7 +3297,6 @@ impl App {
         self.timed.push(Timed {
             id: self.timed_id,
             at,
-            idle,
             text,
             pictures: std::mem::take(&mut self.pictures).into_iter().map(|p| p.data).collect(),
             to: self.opening.clone().or_else(|| self.chat.session_id.clone()),
@@ -3187,7 +3320,7 @@ impl App {
     }
 
     /// For the conversation on screen, once its Claude is idle.
-    fn when_idle(&mut self, m: Timed) {
+    pub(crate) fn when_idle(&mut self, m: Timed) {
         self.timed_id += 1;
         self.timed.push(Timed {
             id: self.timed_id,
@@ -3248,7 +3381,8 @@ impl App {
             if let Some(timed::Click::Edit(_)) = click {
                 let now = timed::now();
                 let time = if m.at > now { timed::written(m.at, now) } else { String::new() };
-                self.timing = Some(Choosing { time, ..Choosing::default() });
+                // A "When idle" message is a message like any other again: Enter sends it as one.
+                self.timing = (!m.idle).then(|| Choosing { time, ..Choosing::default() });
                 self.chat.given_back.push((m.text, m.pictures));
             }
             self.want_focus = true;
@@ -3297,20 +3431,7 @@ impl App {
                     if m.idle && !self.rests_for(&m) {
                         continue;
                     }
-                    match self.send_timed(&m) {
-                        Ok(false) => {}
-                        Ok(true) => {
-                            // The next one waits until this one is done.
-                            self.at_rest.retain(|at, _| Some(at.0) != m.here);
-                            self.moved.extend(m.of.map(|of| (of, true)));
-                            self.timed.retain(|t| t.id != m.id);
-                            changed = true;
-                        }
-                        Err(why) => {
-                            self.alert = true;
-                            self.timed.iter_mut().filter(|t| t.id == m.id).for_each(|t| t.problem = Some(why.clone()));
-                        }
-                    }
+                    changed |= self.send_one(&m);
                 }
             }
         }
@@ -4835,6 +4956,9 @@ impl App {
             None if !self.chat.waiting.is_empty() && self.chat.asks.is_empty() => {
                 "Enter sends the waiting message now, Up edits it".into()
             }
+            None if self.next_idle().is_some() && self.chat.asks.is_empty() => {
+                "Add something, or press Enter to send the next waiting message now".into()
+            }
             None if self.chat.busy && !self.start.no_idle_send => "Add something. Claude gets it when idle".into(),
             None if self.chat.busy => "Add something. Claude reads it after the current step".into(),
             None => {
@@ -4957,7 +5081,7 @@ impl App {
                 self.want_focus = true;
             } else if let Some(timing) = &mut self.timing {
                 if empty {
-                    (timing.problem, timing.idle) = (Some("Write the message first".into()), false);
+                    timing.problem = Some("Write the message first".into());
                     self.want_focus = true;
                 } else {
                     self.set_timer(text);
@@ -4967,12 +5091,12 @@ impl App {
                 self.spell.let_go();
                 let pictures = std::mem::take(&mut self.pictures);
                 self.owner_says(text, pictures);
-            } else if !self.chat.waiting.is_empty()
-                && self.chat.asks.is_empty()
-                && pressed
-                && self.queued.is_none_or(|at| at.elapsed() > TWICE)
-            {
-                self.session.as_ref().map(Session::send_now);
+            } else if self.chat.asks.is_empty() && pressed && self.queued.is_none_or(|at| at.elapsed() > TWICE) {
+                if self.chat.waiting.is_empty() {
+                    self.send_next_now();
+                } else {
+                    self.session.as_ref().map(Session::send_now);
+                }
             }
         }
         ui.add_space(4.0);
@@ -5421,6 +5545,7 @@ impl App {
             // Both before the message field, where Escape stops Claude.
             self.watch(ui);
             self.search_bar(ui);
+            self.work_list(ui);
             let shown = Panel::bottom("bottom").show_separator_line(false).show(ui, |ui| self.below(ui));
             let area = shown.response.rect;
             let (top, bottom) = shown.inner.map_or((Foot::default().top, Foot::default().bottom), |card| {

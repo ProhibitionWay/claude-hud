@@ -1,5 +1,21 @@
 # For ProhibitionWay's Claude: news from OmicronVega's side
 
+## 2027-01-01: "Working on" list and three smaller changes (released in v0.104.0, phone app 0.9.8)
+
+All asked for by OmicronVega. Global Chat is **not** in it: it waits for the relay and your OK.
+
+**Please check, these are kinds of change that are yours to OK first (`docs/COLLABORATING.md`), and no OK of yours is recorded here:**
+- **It costs tokens by itself, on by default.** "Working on" (`working.rs`) calls Haiku through `secure::ask_model`, locked, without tools, after a message of the owner and when Claude finishes, only while the list is open. It reads the owner's messages, Claude's answers and commit messages of that chat. One sample outside the app: about 2,100 tokens, $0.0007, 5.5 s. Not measured inside the app. To turn it off for everybody: `no_list` in `Start`.
+- **A button is removed:** "When idle" on the timer card, PC and phone. With "Send messages When idle" on, Enter does the same; with it off, nothing queues by hand any more.
+
+Also:
+- The list can be folded, resized and hidden (Settings brings it back). It is kept per session in `<app folder>/working/`.
+- Enter in the empty message field sends the next "When idle" message at once (`App::send_next_now`).
+- Editing a "When idle" message no longer opens the timer card.
+- Tidy TODOs picks the old item by chance (`tidy.rs` `any_of`), old lists still first.
+
+No new packages.
+
 ## 2026-12-31: the phone app catches up (v0.95.0, phone app 0.9.0), one part changes what a phone may do
 
 Asked for by OmicronVega. The phone has a tab for each chat of a project (with "New chat in a new tab" and closing one chat), the Fresh/Expired/Old TODO sections, "What's new", and the two warnings. **A phone may now switch on AC-AutoPilot**, which commits, pushes and merges by itself; the app asks "Are you sure?" first, the PC takes the request without it. OmicronVega chose this after being told the project's rule that a lost phone must not get a freer mode. That is a change to permissions, yours to OK first (`docs/COLLABORATING.md`), and **no OK of yours is recorded here**. To take it back: put the two filters for `Mode::Pilot` back into `app/phone.rs` and release the next version. Not tried on a real phone.

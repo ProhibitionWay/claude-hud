@@ -6,6 +6,7 @@ use crate::{
     jarvis::Mood,
     shell::{self, Output},
     timers::Timers,
+    working::Work,
 };
 use claude_link::{
     Ask, Block, Event, ToolResult,
@@ -198,6 +199,8 @@ pub struct Chat {
     pub trimmed: Option<(usize, Keep)>,
     /// It does this task of somebody else, so Claude has to ask here: `Choices::for_another`.
     pub task: Option<u64>,
+    /// The list "Working on" above it.
+    pub work: Work,
 }
 
 /// Since when Claude is at what it does now: each action has its own time, not that of the whole turn.
@@ -555,6 +558,7 @@ impl Chat {
 
     /// `uuid`: only if we gave it one.
     pub fn said(&mut self, text: &str, pictures: Vec<String>, uuid: Option<String>) {
+        self.work.task(text);
         self.items.push(Item::User { text: text.to_owned(), pictures, uuid });
         self.busy = true;
     }
@@ -566,6 +570,7 @@ impl Chat {
         self.busy = true;
         self.spoken(); // "send now" stopped a turn, which must not hold Auto-Run
         if w.whole {
+            self.work.task(&w.text);
             self.items.push(Item::User { text: w.text, pictures: w.pictures, uuid: Some(w.uuid) });
         } // else the echo brings it, with its pictures
     }
@@ -856,6 +861,7 @@ impl Chat {
                 let old = self.items.iter().rposition(clear).unwrap_or(self.items.len());
                 self.items.drain(..old);
                 self.begins();
+                self.work = Work::default();
                 self.suggestion = None;
                 self.live_text.clear();
                 self.live_thinking.clear();
@@ -956,6 +962,7 @@ impl Chat {
         match block {
             Block::Text(text) => {
                 self.live_text.clear();
+                self.work.answer(&text);
                 self.items.push(Item::Text(text));
             }
             Block::Thinking(text) => {
@@ -966,6 +973,7 @@ impl Chat {
                 }
             }
             Block::ToolUse { id, name, input } => {
+                self.work.step(&name, &input);
                 self.items.push(Item::Tool(Tool {
                     id,
                     name,
@@ -1031,6 +1039,7 @@ impl Chat {
                 if replay {
                     self.spoken(); // written on the phone
                 }
+                self.work.task(&text);
                 self.items.push(Item::User { text, pictures, uuid });
             }
         }
@@ -1055,7 +1064,13 @@ impl Chat {
     }
 
     fn result(&mut self, r: ToolResult) {
-        if let Some(t) = self.tool(&r.tool_use_id) {
+        let pilot = self.auto.pilots();
+        if let Some(at) = self.items.iter().rposition(|i| matches!(i, Item::Tool(t) if t.id == r.tool_use_id))
+            && let Item::Tool(t) = &mut self.items[at]
+        {
+            if !r.is_error {
+                self.work.did(&t.name, &t.input, &r.text, pilot);
+            }
             t.result = Some(r);
         }
         self.once();

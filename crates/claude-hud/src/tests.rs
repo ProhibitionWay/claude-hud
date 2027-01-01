@@ -5470,6 +5470,36 @@ fn what_is_written_while_claude_works_waits_until_it_is_idle() {
     }
 }
 
+/// The owner, 2026-12-31: Enter in the empty field sends the next "When idle" message at once.
+#[test]
+fn enter_in_the_empty_field_sends_the_next_when_idle_message_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { exe: answering(dir.path()), cwd: dir.path().into(), ..Start::default() });
+    w.run_steps(12);
+    let interrupts = || std::fs::read_to_string(dir.path().join("interrupts")).unwrap_or_default().lines().count();
+    w.state_mut().say("slowly".into());
+    for text in ["first", "second"] {
+        w.state_mut().input = text.into();
+        w.run_steps(3);
+        w.key_press(egui::Key::Enter);
+        w.run_steps(3);
+    }
+    // A second Enter right behind the first is a slip.
+    w.key_press(egui::Key::Enter);
+    w.run_steps(3);
+    assert_eq!(w.state().waits_for_time(), 2);
+    std::thread::sleep(Duration::from_millis(700));
+    w.key_press(egui::Key::Enter);
+    w.run_steps(3);
+    assert_eq!(w.state().waits_for_time(), 1, "the first has gone, the second still waits");
+    let from = std::time::Instant::now();
+    while interrupts() == 0 && from.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(interrupts(), 1);
+    w.state_mut().session.take().unwrap().close(Duration::from_secs(10));
+}
+
 #[test]
 fn a_held_or_doubled_enter_does_not_hurry_what_it_just_queued() {
     let dir = tempfile::tempdir().unwrap();
@@ -10241,20 +10271,23 @@ fn a_message_waits_until_claude_is_idle() {
     let store = Store(Some(home.path().into()));
     let mut w = window(Start { cwd: dir.path().into(), store: store.clone(), ..no_claude() });
     w.run_steps(12);
-    // Without words nothing is set.
+    // The card for a time has no button for it: Enter alone sends "When idle".
     w.get_by_label("Timer").click();
     w.run_steps(4);
-    w.get_by_label("When idle").click();
-    w.run_steps(4);
-    assert!(w.state().timed.is_empty() && w.state().timing.as_ref().is_some_and(|t| t.problem.is_some() && !t.idle));
+    assert!(w.query_by_label("When idle").is_none());
+    w.state_mut().timing = None;
     w.state_mut().chat.busy = true;
     for text in ["first", "second"] {
-        w.state_mut().timing = Some(crate::timed::Choosing::default());
-        w.state_mut().input = text.into();
-        w.run_steps(3);
-        w.get_by_label("When idle").click();
+        w.state_mut().when_idle(crate::timed::Timed { text: text.into(), ..Default::default() });
         w.run_steps(4);
     }
+    // Edited, it is a message in the field like any other.
+    w.get_all_by_label("Edit").nth(1).unwrap().click();
+    w.run_steps(4);
+    assert!(w.state().timing.is_none() && w.state().input == "second", "{}", w.state().input);
+    w.state_mut().input.clear();
+    w.state_mut().when_idle(crate::timed::Timed { text: "second".into(), ..Default::default() });
+    w.run_steps(4);
     assert_eq!(w.get_all_by_label("When Claude is idle").count(), 2);
     let kept = read(&store, dir.path());
     assert!(kept.len() == 2 && kept.iter().all(|m| m.idle));
@@ -12318,4 +12351,34 @@ fn a_job_left_open_does_not_hold_a_message() {
         runs(&mut chat, &["server"]);
         assert!(chat.free_for_message(), "{end}: kept");
     }
+}
+
+#[test]
+fn the_list_above_the_chat_shows_the_tasks_and_what_claude_is_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut w = window(Start { cwd: dir.path().into(), work_list: true, ..no_claude() });
+    w.run_steps(4);
+    assert!(w.query_by_label("Working on").is_none());
+    w.state_mut().chat.said("Add a panel", Vec::new(), None);
+    w.run_steps(4);
+    assert!(w.query_by_label("No tasks yet").is_some(), "no folder of the app here: nothing is asked");
+    let step = json!({"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls", "description": "Look at the files"}}]}});
+    w.state_mut().chat.apply(Event::parse(&step.to_string()));
+    w.state_mut().chat.work.answered("done: A button\nopen: A panel");
+    w.run_steps(4);
+    for shown in ["A button", "A panel", "Look at the files"] {
+        assert!(w.query_by_label(shown).is_some(), "{shown}");
+    }
+    // The newest on top.
+    assert!(w.get_by_label("A panel").rect().top() < w.get_by_label("A button").rect().top());
+    w.get_by_label("Working on").click();
+    w.run_steps(30);
+    assert!(w.query_by_label("A panel").is_none());
+    w.get_by_label("Working on").click();
+    w.run_steps(30);
+    assert!(w.query_by_label("A panel").is_some());
+    w.get_by_label("Hide this list").click();
+    w.run_steps(4);
+    assert!(w.query_by_label("Working on").is_none() && w.state().start.no_list);
 }

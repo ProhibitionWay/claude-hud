@@ -212,9 +212,13 @@ fn start_of_jarvis(ui: &mut Ui, t: f32, place: Rect, life: &std::cell::RefCell<h
     }
 }
 
-/// Cyan, so that her yellow eyes stand out; a warning keeps its colour.
+/// Never near the gold of her eyes: cyan, and magenta or red for a warning.
 fn visor_color(mood: Mood) -> Color32 {
-    if mood.color() == theme::accent() { theme::eye() } else { mood.color() }
+    match mood {
+        Mood::Asking | Mood::Limit => Color32::from_rgb(255, 70, 200),
+        Mood::Retrying | Mood::Offline => mood.color(),
+        _ => theme::eye(),
+    }
 }
 
 /// Her visor in every state.
@@ -228,14 +232,14 @@ fn visors(painter: &Painter, t: f32, pixels: f32) {
         let mouth = if mood == Mood::Writing { ((t * 11.0).sin() * (t * 4.3).sin()).abs() } else { 0.0 };
         let view = netrunner::View { middle: corner + vec2(115.0, 114.0), size: 112.0, turn, gaze: turn, open, mouth, flat: false, t };
         let mut d = Drawing::new(pixels);
-        netrunner::draw(&mut d, view, Color32::from_rgb(248, 230, 50), Some((mood, visor_color(mood))));
+        netrunner::draw(&mut d, view, Color32::from_rgb(255, 204, 20), Some((mood, visor_color(mood))));
         painter.add(d.mesh);
     }
 }
 
 /// The netrunner: large in 3D and flat, and as small as in the side panel.
 fn portraits(painter: &Painter, t: f32, pixels: f32) {
-    let iris = Color32::from_rgb(248, 230, 50);
+    let iris = Color32::from_rgb(255, 204, 20);
     let one = |middle: Pos2, size: f32, flat: bool| {
         let turn = vec2((t * 0.9).sin() * 0.8, (t * 0.6).sin() * 0.35);
         let blink = (1.0 - ((t % 3.0) - 2.6).abs() / 0.12).max(0.0);

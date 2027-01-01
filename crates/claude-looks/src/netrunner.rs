@@ -77,7 +77,7 @@ fn depth(x: f32, y: f32) -> f32 {
     let round = (1.0 - (x / 0.43).powi(2) - ((y + 0.06) / 0.7).powi(2)).max(0.0).sqrt();
     // The bridge of the nose grows down to its small tip.
     let along = smooth(-0.1, 0.17, y) * (1.0 - smooth(0.175, 0.235, y));
-    let nose = 0.062 * along * (-(x / 0.038).powi(2)).exp() + 0.028 * bump(0.0, 0.17, 0.045, 0.035);
+    let nose = 0.05 * along * (-(x / 0.038).powi(2)).exp() + 0.028 * bump(0.0, 0.17, 0.045, 0.035);
     let eyes = bump(0.17, -0.02, 0.095, 0.065) + bump(-0.17, -0.02, 0.095, 0.065);
     let cheeks = bump(0.23, 0.1, 0.11, 0.1) + bump(-0.23, 0.1, 0.11, 0.1);
     let lips = bump(0.0, 0.305, 0.09, 0.04);
@@ -128,10 +128,10 @@ impl View {
 
 /// The colour of her skin at a point, with the light on it.
 fn skin_color(view: &View, x: f32, y: f32) -> Color32 {
-    let (fair, warm, shade) = (rgb(240, 206, 192), rgb(204, 148, 142), rgb(108, 66, 104));
+    let (fair, warm, shade) = (rgb(236, 194, 170), rgb(194, 136, 118), rgb(100, 58, 76));
     // Under the hair and at the sides it is darker.
     let side = (x.abs() / half_width(y).max(0.05)).min(1.0);
-    let under_hair = 1.0 - smooth(-0.52, -0.36, y - 0.5 * x.abs() * x.abs());
+    let under_hair = 1.0 - smooth(-0.43, -0.25, y - 0.5 * x.abs() * x.abs());
     if view.flat {
         let mut c = fair.lerp_to_gamma(warm, 0.7 * smooth(0.6, 1.0, side) + 0.25 * smooth(0.25, 0.5, y));
         c = c.lerp_to_gamma(shade, 0.35 * under_hair);
@@ -147,7 +147,7 @@ fn skin_color(view: &View, x: f32, y: f32) -> Color32 {
     let [nx, ny, nz] = n.map(|k| k / long);
     // From above, a little from the left.
     let key = (-0.34 * nx - 0.5 * ny + 0.8 * nz).max(0.0);
-    let light = (0.14 + 0.94 * key).min(1.0);
+    let light = (0.3 + 0.8 * key).min(1.0);
     let c = shade.lerp_to_gamma(warm, smooth(0.35, 0.7, light)).lerp_to_gamma(fair, smooth(0.65, 0.97, light));
     let c = c.lerp_to_gamma(shade, 0.35 * under_hair);
     // Neon from both sides.
@@ -159,6 +159,8 @@ fn skin_color(view: &View, x: f32, y: f32) -> Color32 {
 struct Pen<'a> {
     d: &'a mut Drawing,
     view: View,
+    /// The points that are less turned into light than the rest, and how much they are.
+    kept: Vec<(std::ops::Range<usize>, f32)>,
 }
 
 impl Pen<'_> {
@@ -348,7 +350,7 @@ fn body(pen: &mut Pen) {
     pen.between(&a, &b, 10, |k, f| {
         let y = neck[k][1];
         let edge = (2.0 * f - 1.0).abs().powi(2);
-        let (fair, shade) = (rgb(240, 190, 176), rgb(112, 62, 108));
+        let (fair, shade) = (rgb(218, 170, 150), rgb(96, 54, 76));
         // The shadow of her chin lies on it.
         let c = fair.lerp_to_gamma(shade, (1.0 - smooth(0.46, 0.66, y - 0.06 * edge)).max(0.7 * edge));
         c.lerp_to_gamma(rgb(255, 60, 180), 0.5 * edge * f32::from(f > 0.5))
@@ -420,13 +422,33 @@ fn face(pen: &mut Pen) {
     }
 }
 
+/// The shadows that give her face its form, as a painter lays them.
+fn painted(pen: &mut Pen) {
+    let shade = rgb(112, 58, 76);
+    for s in [-1.0_f32, 1.0] {
+        // The sockets of her eyes, her temples and the line of her jaw.
+        pen.soft_spot(0.075 * s, -0.035, (0.045, 0.06), clear(shade, 0.34));
+        pen.soft_spot(0.17 * s, -0.062, (0.12, 0.035), clear(shade, 0.3));
+        pen.soft_spot(0.29 * s, -0.17, (0.08, 0.17), clear(shade, 0.22));
+        pen.soft_spot(0.24 * s, 0.31, (0.065, 0.09), clear(shade, 0.22));
+        // Light on her cheekbones.
+        pen.soft_spot(0.2 * s, 0.065, (0.085, 0.045), clear(rgb(255, 238, 230), 0.34));
+    }
+    // What her hair throws on her forehead, and light on her chin and brow.
+    for (x, y) in [(-0.27, -0.25), (-0.13, -0.37), (0.02, -0.33), (0.15, -0.26), (0.28, -0.17)] {
+        pen.soft_spot(x, y, (0.12, 0.07), clear(shade, 0.26));
+    }
+    pen.soft_spot(0.0, -0.17, (0.1, 0.075), clear(rgb(255, 238, 230), 0.22));
+    pen.soft_spot(0.0, 0.44, (0.06, 0.032), clear(rgb(255, 232, 224), 0.3));
+}
+
 /// One eye. `s`: -1 left of who looks, 1 right.
 fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
     let view = pen.view;
     let (cx, cy) = (0.158 * s, -0.02);
     let open = view.open.clamp(0.0, 1.12);
     const N: usize = 24;
-    const WIDE: f32 = 0.09;
+    const WIDE: f32 = 0.085;
     // `k` from the inner corner (-1) to the outer one (1), which is a little higher.
     let x = |k: f32| cx + WIDE * k * s;
     let tilt = |k: f32| -0.012 * k;
@@ -441,12 +463,12 @@ fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
     let ks: Vec<f32> = (0..=N).map(|n| n as f32 / N as f32 * 2.0 - 1.0).collect();
     let on = |f: &dyn Fn(f32) -> f32| ks.iter().map(|k| view.skin(x(*k), f(*k), 0.01)).collect::<Vec<_>>();
     // Colour above it.
-    pen.soft_spot(cx + 0.012 * s, cy - 0.038, (0.12, 0.052), clear(rgb(150, 54, 120), 0.5));
+    pen.soft_spot(cx + 0.012 * s, cy - 0.038, (0.12, 0.052), clear(rgb(128, 60, 96), 0.42));
     if open > 0.06 {
         let (a, b) = (on(&up), on(&low));
         pen.between(&a, &b, 4, |k, f| {
             let side = (k as f32 / N as f32 * 2.0 - 1.0).abs();
-            rgb(222, 214, 224).lerp_to_gamma(rgb(132, 100, 140), (1.0 - smooth(0.0, 0.5, f)).max(0.6 * side * side))
+            rgb(206, 192, 190).lerp_to_gamma(rgb(122, 86, 104), (1.0 - smooth(0.0, 0.5, f)).max(0.6 * side * side))
         });
         // The iris: upright pieces, each cut to what the lids leave.
         let (ix, iy) = (cx + view.gaze.x * 0.028, cy - 0.004 + view.gaze.y * 0.009);
@@ -470,8 +492,8 @@ fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
                 color((top[k].0 - ix) / rx, (y - iy) / ry)
             });
         };
-        let deep = iris_color.lerp_to_gamma(rgb(70, 34, 8), 0.72);
-        round(pen, 0.036, 0.037, &|dx, dy| {
+        let deep = iris_color.lerp_to_gamma(rgb(120, 60, 0), 0.6);
+        round(pen, 0.033, 0.034, &|dx, dy| {
             let far = (dx * dx + dy * dy).sqrt();
             let c = deep.lerp_to_gamma(iris_color, smooth(-0.35, 0.65, dy));
             let c = c.lerp_to_gamma(Color32::WHITE, 0.55 * smooth(0.35, 0.8, dy) * (1.0 - smooth(0.6, 0.85, far)));
@@ -479,20 +501,20 @@ fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
             let c = c.lerp_to_gamma(deep, 0.35 * (dy.atan2(dx) * 13.0).sin().max(0.0) * smooth(0.35, 0.6, far));
             c.lerp_to_gamma(rgb(44, 22, 4), smooth(0.74, 0.98, far))
         });
-        round(pen, 0.014, 0.015, &|_, _| rgb(20, 8, 6));
+        round(pen, 0.013, 0.014, &|_, _| rgb(20, 8, 6));
         // The light in it.
-        for (dx, dy, r, a) in [(-0.012, -0.011, 0.009, 1.0), (0.013, 0.012, 0.0045, 0.8)] {
+        for (dx, dy, r, a) in [(-0.011, -0.01, 0.0062, 0.95), (0.012, 0.011, 0.003, 0.6)] {
             let k = ((ix + dx - cx) / (WIDE * s)).clamp(-1.0, 1.0);
             if up(k) < iy + dy - r * 0.6 {
                 let at = view.skin(ix + dx, iy + dy, 0.016);
                 pen.d.disc(at, r * view.size, clear(Color32::WHITE, a));
             }
         }
-        pen.d.glow(view.skin(ix, iy, 0.02), 0.085 * view.size, iris_color, 0.24 * open.min(1.0));
+        pen.d.glow(view.skin(ix, iy, 0.02), 0.06 * view.size, iris_color, 0.22 * open.min(1.0));
     }
     // The lashes: a full line above that ends in a wing, single ones at its end, and a fine line below.
-    let dark = rgb(38, 8, 40);
-    let lid: Vec<_> = ks.iter().map(|k| (view.skin(x(*k), up(*k), 0.016), 0.005 + 0.012 * smooth(-1.0, 0.7, *k), dark)).collect();
+    let dark = rgb(40, 18, 30);
+    let lid: Vec<_> = ks.iter().map(|k| (view.skin(x(*k), up(*k), 0.016), 0.004 + 0.0095 * smooth(-1.0, 0.7, *k), dark)).collect();
     pen.ribbon(&lid);
     let (ex, ey) = (x(1.0), up(1.0));
     let wing = spline(&[[ex - 0.01 * s, ey + 0.001], [ex + 0.014 * s, ey - 0.007], [ex + 0.03 * s, ey - 0.022]], 6);
@@ -513,33 +535,46 @@ fn eye(pen: &mut Pen, s: f32, iris_color: Color32) {
     pen.ribbon(&under);
     // The fold of the lid, and the brow.
     pen.on_skin(&[[x(-0.75), cy - 0.04], [x(0.05), cy - 0.058], [x(0.85), cy - 0.05]], 0.007, clear(rgb(140, 70, 120), 0.75));
-    let brow = spline(&[[x(-1.12), cy - 0.086], [x(-0.35), cy - 0.106], [x(0.55), cy - 0.118], [x(1.4), cy - 0.09]], 10);
+    let brow = spline(&[[x(-1.12), cy - 0.084], [x(-0.35), cy - 0.104], [x(0.55), cy - 0.117], [x(1.4), cy - 0.09]], 12);
     let last = (brow.len() - 1) as f32;
-    let brow: Vec<_> = (brow.iter().enumerate())
+    let hair = rgb(62, 30, 50);
+    let under: Vec<_> = (brow.iter().enumerate())
         .map(|(n, p)| {
             let f = n as f32 / last;
-            (view.skin(p[0], p[1], 0.014), 0.019 * (1.0 - 0.75 * f) * (0.6 + 0.4 * smooth(0.0, 0.2, f)), clear(rgb(74, 30, 68), 0.92))
+            (view.skin(p[0], p[1], 0.014), 0.016 * (1.0 - 0.75 * f), clear(hair, 0.45 * (1.0 - 0.4 * f)))
         })
         .collect();
-    pen.ribbon(&brow);
+    pen.ribbon(&under);
+    // Each hair grows up and out.
+    for n in 0..34 {
+        let f = n as f32 / 34.0;
+        let p = brow[(f * last) as usize];
+        let off = (noise(n, 71) - 0.5) * 0.012 * (1.0 - f);
+        let (long, up) = (0.022 + 0.008 * noise(n, 72), 0.016 * (1.0 - 1.4 * f));
+        let from = view.skin(p[0], p[1] + off + up * 0.4, 0.016);
+        let to = view.skin(p[0] + long * s, p[1] + off - up * 0.6, 0.016);
+        pen.ribbon(&[(from, 0.0036, clear(hair, 0.85)), (to, 0.0012, clear(hair, 0.4))]);
+    }
 }
 
 fn nose(pen: &mut Pen) {
-    let shade = rgb(166, 88, 120);
+    let shade = rgb(140, 76, 88);
     if pen.view.flat {
         pen.on_skin(&[[0.012, 0.08], [0.034, 0.16], [0.018, 0.192]], 0.009, clear(shade, 0.7));
     } else {
-        pen.soft_spot(0.035, 0.205, (0.04, 0.022), clear(shade, 0.45));
+        pen.soft_spot(0.032, 0.205, (0.036, 0.018), clear(shade, 0.22));
     }
-    pen.on_skin(&[[-0.034, 0.188], [-0.022, 0.2], [-0.008, 0.196]], 0.01, clear(shade, 0.85));
-    pen.on_skin(&[[0.008, 0.196], [0.022, 0.2], [0.034, 0.188]], 0.01, clear(shade, 0.85));
+    for s in [-1.0, 1.0] {
+        pen.soft_spot(s * 0.021, 0.198, (0.012, 0.007), clear(rgb(80, 34, 50), 0.75));
+        pen.soft_spot(s * 0.04, 0.183, (0.016, 0.017), clear(shade, 0.34));
+    }
     // The sides of its bridge.
     for (s, a) in [(1.0, 0.34), (-1.0, 0.16)] {
         pen.soft_spot(s * 0.045, 0.09, (0.022, 0.11), clear(shade, a));
     }
     // The hollow above the lip.
     pen.soft_spot(0.0, 0.242, (0.016, 0.03), clear(shade, 0.28));
-    pen.soft_spot(-0.008, 0.155, (0.022, 0.018), clear(Color32::WHITE, 0.7));
+    pen.soft_spot(-0.008, 0.155, (0.022, 0.018), clear(rgb(255, 240, 232), 0.55));
 }
 
 fn lips(pen: &mut Pen) {
@@ -573,23 +608,23 @@ fn lips(pen: &mut Pen) {
             .unzip();
         pen.between(&a, &b, 2, |_, _| rgb(236, 226, 238));
     }
-    let (rose, dark, gloss) = (rgb(192, 72, 114), rgb(124, 36, 82), rgb(246, 184, 202));
+    let (rose, dark, gloss) = (rgb(178, 82, 96), rgb(122, 46, 68), rgb(232, 166, 166));
     let (a, b) = (on(&top), on(&upper_low));
     pen.between(&a, &b, 5, |_, f| rose.lerp_to_gamma(dark, 0.25 + 0.55 * f));
     let (a, b) = (on(&lower_top), on(&bottom));
     pen.between(&a, &b, 8, |n, f| {
         let k = n as f32 / N as f32 * 2.0 - 1.0;
         let c = dark.lerp_to_gamma(rose, smooth(0.0, 0.45, f));
-        let c = c.lerp_to_gamma(gloss, 0.65 * (-((f - 0.52) / 0.2).powi(2) - ((k + 0.18) / 0.42).powi(2)).exp());
+        let c = c.lerp_to_gamma(gloss, 0.5 * (-((f - 0.52) / 0.2).powi(2) - ((k + 0.18) / 0.42).powi(2)).exp());
         c.lerp_to_gamma(rgb(166, 44, 104), smooth(0.75, 1.0, f))
     });
-    let line: Vec<_> = ks.iter().map(|k| (view.skin(WIDE * 1.04 * k, upper_low(*k), 0.014), 0.007 * bow(*k * 0.9, 0.3), rgb(110, 14, 66))).collect();
+    let line: Vec<_> = ks.iter().map(|k| (view.skin(WIDE * 1.04 * k, upper_low(*k), 0.014), 0.005 * bow(*k * 0.9, 0.3), rgb(96, 30, 52))).collect();
     pen.ribbon(&line);
     // The light on the upper one, and in the corners.
     for s in [-1.0, 1.0] {
-        pen.on_skin(&[[s * 0.012, y - 0.036], [s * 0.035, y - 0.033], [s * 0.065, y - 0.018]], 0.006, clear(gloss, 0.7));
+        pen.on_skin(&[[s * 0.012, y - 0.036], [s * 0.035, y - 0.033], [s * 0.065, y - 0.018]], 0.005, clear(gloss, 0.4));
     }
-    pen.d.disc(view.skin(-0.022, lower_top(-0.2) + 0.022, 0.02), 0.0085 * view.size, clear(Color32::WHITE, 0.85));
+    pen.soft_spot(-0.022, lower_top(-0.2) + 0.02, (0.018, 0.007), clear(Color32::WHITE, 0.6));
 }
 
 /// What a netrunner has under her skin.
@@ -617,8 +652,8 @@ fn implants(pen: &mut Pen, light: Color32) {
     }
     for (x, y) in [(0.135, 0.13), (0.13, 0.39), (-0.2, 0.29)] {
         let at = view.skin(x, y, 0.016);
-        pen.d.disc(at, 0.012 * view.size, light);
-        pen.d.glow(at, 0.045 * view.size, light, 0.4);
+        pen.d.disc(at, 0.007 * view.size, light);
+        pen.d.glow(at, 0.028 * view.size, light, 0.3);
     }
 }
 
@@ -627,7 +662,7 @@ fn hair_front(pen: &mut Pen) {
     // The top of her head, down to where the fringe begins.
     let view = pen.view;
     let top = spline(&[[-0.45, -0.32], [-0.41, -0.57], [-0.22, -0.75], [0.04, -0.795], [0.27, -0.73], [0.43, -0.54], [0.45, -0.28]], 10);
-    let under = spline(&[[-0.34, -0.16], [-0.31, -0.38], [-0.22, -0.48], [-0.12, -0.57], [0.06, -0.45], [0.27, -0.32], [0.355, -0.14]], 10);
+    let under = spline(&[[-0.34, -0.12], [-0.315, -0.28], [-0.23, -0.35], [-0.12, -0.42], [0.06, -0.33], [0.26, -0.22], [0.355, -0.1]], 10);
     let see = |all: &[[f32; 2]]| {
         all.iter()
             .map(|p| {
@@ -650,9 +685,9 @@ fn hair_front(pen: &mut Pen) {
     lock(pen, &[[0.0, -0.75], [0.31, -0.6], [0.42, -0.28], [0.385, 0.08], [0.41, 0.36], [0.33, 0.62], [0.42, 0.97]], 0.17, 0.08, 33, 9, 1.0);
     lock(pen, &[[0.22, -0.6], [0.35, -0.34], [0.34, 0.0], [0.31, 0.22], [0.4, 0.5], [0.27, 0.8]], 0.075, 0.11, 34, 5, 0.9);
     // The fringe, swept from the parting to the side.
-    lock(pen, &[[-0.13, -0.74], [0.03, -0.6], [0.18, -0.4], [0.3, -0.22], [0.37, -0.04], [0.43, 0.14]], 0.19, 0.115, 35, 10, 1.0);
-    lock(pen, &[[-0.12, -0.73], [-0.04, -0.54], [0.06, -0.35], [0.19, -0.23], [0.34, -0.15]], 0.11, 0.13, 36, 6, 0.93);
-    lock(pen, &[[-0.14, -0.74], [-0.24, -0.57], [-0.3, -0.36], [-0.34, -0.14], [-0.4, 0.06]], 0.14, 0.125, 37, 7, 0.96);
+    lock(pen, &[[-0.13, -0.74], [-0.02, -0.51], [0.14, -0.31], [0.29, -0.17], [0.37, 0.01], [0.43, 0.17]], 0.2, 0.115, 35, 10, 1.0);
+    lock(pen, &[[-0.12, -0.73], [-0.1, -0.47], [0.02, -0.29], [0.18, -0.18], [0.34, -0.1]], 0.13, 0.13, 36, 6, 0.93);
+    lock(pen, &[[-0.14, -0.74], [-0.2, -0.47], [-0.28, -0.27], [-0.34, -0.08], [-0.4, 0.1]], 0.15, 0.125, 37, 7, 0.96);
     // A streak of cyan.
     let streak = spline(&[[-0.15, -0.69], [-0.34, -0.45], [-0.375, -0.12], [-0.335, 0.18], [-0.42, 0.46], [-0.33, 0.72], [-0.36, 0.9]], 10);
     let last = (streak.len() - 1) as f32;
@@ -906,7 +941,8 @@ fn silhouette(y: f32) -> f32 {
 /// Makes light of her: cooler, a little see-through, gone at her lower end, with the lines of a projector over her.
 fn hologram(pen: &mut Pen, first: usize, light: Color32) {
     let view = pen.view;
-    for v in &mut pen.d.mesh.vertices[first..] {
+    for (n, v) in pen.d.mesh.vertices.iter_mut().enumerate().skip(first) {
+        let tint = pen.kept.iter().find(|k| k.0.contains(&n)).map_or(0.24, |k| k.1);
         let [r, g, b, a] = v.color.to_array();
         if a == 0 {
             continue;
@@ -920,10 +956,10 @@ fn hologram(pen: &mut Pen, first: usize, light: Color32) {
             (u32::from(g) * 255 / u32::from(a)) as u8,
             (u32::from(b) * 255 / u32::from(a)) as u8,
         );
-        let seen = own.lerp_to_gamma(holo, 0.26);
+        let seen = own.lerp_to_gamma(holo, tint);
         // Gone at the bottom, as from a projector below her.
         let there = f32::from(a) / 255.0 * (1.0 - 0.8 * smooth(0.62, 1.0, y));
-        v.color = seen.gamma_multiply(0.94 * there);
+        v.color = seen.gamma_multiply((if tint < 0.2 { 1.0 } else { 0.95 }) * there);
     }
     // Lines that go up slowly.
     let high = 0.034;
@@ -936,7 +972,7 @@ fn hologram(pen: &mut Pen, first: usize, light: Color32) {
         }
         let across = |dy: f32| [-half, 0.0, half].map(|x| view.middle + vec2(x, y + dy) * view.size);
         let (a, b) = (across(0.0), across(high * 0.28));
-        pen.between(&a, &b, 1, |k, _| clear(rgb(8, 2, 20), if k == 1 { 0.17 } else { 0.0 }));
+        pen.between(&a, &b, 1, |k, _| clear(rgb(8, 2, 20), if k == 1 { 0.11 } else { 0.0 }));
     }
     // A brighter one goes over her.
     let y = 1.0 - (view.t * 0.28).fract() * 2.2;
@@ -958,7 +994,7 @@ fn hologram(pen: &mut Pen, first: usize, light: Color32) {
         pen.ribbon(&edge);
     }
     // Specks of light that rise.
-    for n in 0..26_u32 {
+    for n in 0..14_u32 {
         let up = (noise(n, 91) + view.t * (0.03 + 0.05 * noise(n, 92))).fract();
         let x = (noise(n, 93) - 0.5) * 1.5;
         let at = view.middle + vec2(x, 0.95 - 1.7 * up) * view.size;
@@ -968,11 +1004,13 @@ fn hologram(pen: &mut Pen, first: usize, light: Color32) {
 
 /// All of her, `iris` the colour of her eyes and implants. `shows`: what Claude does and its colour, on her visor.
 pub fn draw(d: &mut Drawing, view: View, iris: Color32, shows: Option<(Mood, Color32)>) {
-    let mut pen = Pen { d, view };
+    let mut pen = Pen { d, view, kept: Vec::new() };
     let first = pen.d.mesh.vertices.len();
     hair_behind(&mut pen);
     body(&mut pen);
+    let skin = pen.d.mesh.vertices.len();
     face(&mut pen);
+    painted(&mut pen);
     for s in [-1.0, 1.0] {
         pen.soft_spot(0.215 * s, 0.115, (0.12, 0.075), clear(rgb(226, 90, 126), 0.22));
     }
@@ -982,10 +1020,14 @@ pub fn draw(d: &mut Drawing, view: View, iris: Color32, shows: Option<(Mood, Col
     }
     nose(&mut pen);
     lips(&mut pen);
+    // Her own eyes come first in the list: they stay as gold as they are.
+    let end = pen.d.mesh.vertices.len();
     implants(&mut pen, iris);
     for s in [-1.0, 1.0] {
         eye(&mut pen, s, iris);
     }
+    pen.kept.push((skin..end, 0.07));
+    pen.kept.push((end..pen.d.mesh.vertices.len(), 0.04));
     hair_front(&mut pen);
     hologram(&mut pen, first, rgb(96, 220, 255));
     if let Some((mood, color)) = shows {

@@ -455,6 +455,28 @@ fn a_message_goes_back_to_the_phone_that_wants_it_and_not_to_the_pc() {
 }
 
 #[test]
+fn a_message_from_a_phone_waits_for_its_time_with_its_pictures() {
+    let (dir, [project]) = folders(["project"]);
+    let (exe, store) = (answering(dir.path()), Store(Some(dir.path().join("kept"))));
+    let (mut w, mut phone, _) = with_phone(Start { exe, store, ..Start::default() });
+    w.state_mut().open_folder(project);
+    w.run_steps(6);
+    let key = w.state().active().map(|at| w.state().pane.open[at].key).unwrap();
+    phone.ask(&mut w, json!({"do": "see", "key": key})).unwrap();
+    let picture = claude_media::attach_pixels(8, 8, [200, 40, 30, 255].repeat(64)).unwrap().base64;
+    // With words, and alone.
+    for text in ["look at this", ""] {
+        let v = json!({"do": "timed", "key": key, "text": text, "when": "2h", "pictures": [picture]});
+        phone.ask(&mut w, v).unwrap();
+    }
+    let kept: Vec<_> = w.state().timed.iter().map(|m| (m.text.as_str(), m.pictures.len())).collect();
+    assert_eq!(kept, [("look at this", 1), ("", 1)]);
+    phone.wait(&mut w, "listed", |p| p.tab["timed"][1]["pictures"] == 1 && p.tab["timed_pictures"] == true);
+    let none = json!({"do": "timed", "key": key, "text": "", "when": "2h", "pictures": ["no picture"]});
+    assert!(phone.ask(&mut w, none).is_err());
+}
+
+#[test]
 fn a_phone_gets_small_pictures_and_all_of_one_on_request() {
     let (dir, [project]) = folders(["project"]);
     let (exe, store) = (answering(dir.path()), Store(Some(dir.path().join("kept"))));

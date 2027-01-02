@@ -134,7 +134,8 @@ impl App {
             let when = if m.idle { "when idle".to_owned() } else { timed::told(m.at, now.as_secs()) };
             let text = if m.about.is_empty() { &m.text } else { &m.about };
             let (up, down) = timed::can_shift(&self.timed, m.id);
-            json!({"id": m.id, "text": text, "when": when, "title": m.title, "problem": m.problem, "up": up, "down": down})
+            json!({"id": m.id, "text": text, "when": when, "title": m.title, "problem": m.problem, "up": up, "down": down,
+                "pictures": m.pictures.len()})
         });
         let queued = self.queued_todos();
         let cwd = &self.start.cwd;
@@ -228,6 +229,8 @@ impl App {
             "parked": parked.collect::<Vec<_>>(),
             "saved": saved.collect::<Vec<_>>(),
             "timed": timed.collect::<Vec<_>>(),
+            // A phone must not give pictures to a PC that would leave them behind.
+            "timed_pictures": true,
         });
         let last = json!({
             "todos": if self.phone_has_todos() { Some(todos.collect::<Vec<_>>()) } else { None },
@@ -596,14 +599,19 @@ impl App {
             "ask_idle" => self.chat.auto.ask_when_idle(v["on"] == true),
             "timed" => {
                 let said = self.phone_text(text("text").trim())?;
-                if said.is_empty() {
+                let pictures = v["pictures"].as_array().into_iter().flatten().take(10);
+                let pictures: Vec<String> = pictures
+                    .filter_map(|p| Picture::again(&self.ctx, p.as_str()?.to_owned()))
+                    .map(|p| p.data)
+                    .collect();
+                if said.is_empty() && pictures.is_empty() {
                     return Err("There is nothing to send".into());
                 }
                 let idle = v["idle"] == true;
                 let now = timed::now();
                 let at = if idle { Some(now) } else { timed::when(&text("when"), now) };
                 let at = at.ok_or_else(|| timed::NO_TIME.to_owned())?;
-                self.when_idle(Timed { text: said, ..Timed::default() });
+                self.when_idle(Timed { text: said, pictures, ..Timed::default() });
                 if let Some(m) = self.timed.last_mut().filter(|_| !idle) {
                     (m.at, m.idle) = (at, false);
                 }

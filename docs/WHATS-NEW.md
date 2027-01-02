@@ -1,6 +1,10 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 75 · Pictures for later, from the phone
+
+In the phone app, a message with pictures can now wait for a time or until Claude is idle: add the pictures, then tap the clock. The list of waiting messages shows how many go with each. The PC and the phone app both need this version.
+
 ## 74 · Quieter still
 
 Between two replies, the steps stand by their kind, such as "Ran 3 shell commands" and "Made 2 file edits": open one to see each. File edits start shut. Notes about compacting and the app's reminders to Claude are left out, and the lines that prove a cause are behind a small "proof". Set the detail to "Everything" to see all of it. On the phone this comes with the next phone release.

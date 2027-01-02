@@ -55,6 +55,7 @@ pub fn told(names: &[&str]) -> String {
             "Bash" | "PowerShell" => ("ran", "shell command", "shell commands"),
             "Read" => ("read", "file", "files"),
             "Grep" | "Glob" => ("searched for", "pattern", "patterns"),
+            "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ("made", "file edit", "file edits"),
             "WebSearch" => ("searched the web", "time", "times"),
             "WebFetch" => ("fetched", "page", "pages"),
             "Agent" | "Task" => ("ran", "agent", "agents"),
@@ -76,6 +77,38 @@ pub fn told(names: &[&str]) -> String {
     letters.next().map_or_else(String::new, |c| c.to_uppercase().chain(letters).collect())
 }
 
+/// The steps of a run of work by their kind, each kind where its first one stands.
+pub fn kinds(items: &[Item]) -> Vec<(String, Vec<usize>)> {
+    let mut all: Vec<(String, Vec<usize>)> = Vec::new();
+    for (n, item) in items.iter().enumerate() {
+        let Item::Tool(t) = item else { continue };
+        let kind = match t.name.as_str() {
+            "PowerShell" => "Bash",
+            "Write" | "MultiEdit" | "NotebookEdit" => "Edit",
+            "Glob" => "Grep",
+            "Task" => "Agent",
+            other => other,
+        };
+        match all.iter_mut().find(|k| k.0 == kind) {
+            Some(k) => k.1.push(n),
+            None => all.push((kind.to_owned(), vec![n])),
+        }
+    }
+    all
+}
+
+/// What a kind of steps is called: "Ran 3 shell commands · 1 failed".
+pub fn kind_title(items: &[Item], these: &[usize]) -> String {
+    let tools: Vec<&Tool> = these.iter().filter_map(|n| if let Item::Tool(t) = &items[*n] { Some(t) } else { None }).collect();
+    let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+    let failed = tools.iter().filter(|t| crate::chat::outcome(t) == crate::chat::Outcome::Failed).count();
+    let mut title = told(&names);
+    if failed > 0 {
+        title += &format!(" · {failed} failed");
+    }
+    title
+}
+
 /// 3m 53s
 pub fn span(time: Duration) -> String {
     let s = time.as_secs();
@@ -95,22 +128,42 @@ pub fn unit(ui: &mut Ui, cache: &mut Cache, items: &[Item], detail: Detail) {
         }
         return;
     }
-    ui.add_space(LINE);
-    let names: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
-    beside(ui, "", theme::dim(), |ui| {
-        if opens(ui, ui.scope_id().with("steps"), false, &told(&names), theme::dim()) {
-            for (n, i) in items.iter().enumerate() {
-                ui.push_id(n, |ui| item(ui, cache, i, detail));
-            }
-        } else {
-            cache.pictures_of(ui, items);
+    for (kind, these) in kinds(items) {
+        if let [one] = these[..] {
+            ui.push_id(one, |ui| item(ui, cache, &items[one], detail));
+            continue;
         }
-    });
+        ui.add_space(LINE);
+        beside(ui, "", theme::dim(), |ui| {
+            let id = ui.scope_id().with(("steps", &kind));
+            if opens(ui, id, false, &kind_title(items, &these), theme::dim()) {
+                for n in &these {
+                    ui.push_id(n, |ui| item(ui, cache, &items[*n], detail));
+                }
+            } else {
+                for n in &these {
+                    cache.pictures_of(ui, std::slice::from_ref(&items[*n]));
+                }
+            }
+        });
+    }
 }
 
 fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
+    let all = detail == Detail::Everything;
+    let hidden = match item {
+        Item::Reminder(_) => true,
+        Item::Note { text, error } => !error && crate::fold::housekeeping(text),
+        _ => false,
+    };
+    if hidden && !all {
+        return;
+    }
     ui.add_space(LINE);
     match item {
+        Item::Reminder(text) => beside(ui, "", theme::dim(), |ui| {
+            ui.label(RichText::new(text).color(theme::dim()));
+        }),
         Item::User { text, pictures, .. } => {
             Frame::new().fill(theme::said()).inner_margin(Margin::symmetric(0, 2)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -127,7 +180,18 @@ fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
                 });
             });
         }
-        Item::Text(text) => reply(ui, cache, text),
+        Item::Text(text) => match crate::fold::proof(text).filter(|_| !all) {
+            Some((body, proofs)) => {
+                reply(ui, cache, &body);
+                beside(ui, "", theme::dim(), |ui| {
+                    let id = ui.scope_id().with("proof");
+                    if opens(ui, id, false, "proof", theme::dim()) {
+                        ui.push_id("proof", |ui| view::markdown(ui, &mut cache.md, &proofs));
+                    }
+                });
+            }
+            None => reply(ui, cache, text),
+        },
         Item::Thinking(text) => beside(ui, "✻", theme::dim(), |ui| {
             if opens(ui, ui.scope_id().with("thinking"), detail == Detail::Everything, "Thinking…", theme::dim()) {
                 ui.label(RichText::new(text).color(theme::dim()));
@@ -166,7 +230,7 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
         (name, about) => format!("{name}({about})"),
     };
     beside(ui, "●", color, |ui| {
-        let open = opens(ui, ui.scope_id().with((&t.id, all)), all || view::is_edit(&t.input), &title, theme::strong());
+        let open = opens(ui, ui.scope_id().with((&t.id, all)), all, &title, theme::strong());
         // A shut step with nothing to keep in sight is its title alone.
         if !open && !view::shows(t) {
             return;

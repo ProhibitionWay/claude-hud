@@ -30,6 +30,26 @@ pub fn note(text: &str) -> Option<String> {
     })
 }
 
+/// A grey note about the app's own housekeeping, which the chat leaves out unless all is shown (owner, 2027-01-01).
+pub fn housekeeping(text: &str) -> bool {
+    text.starts_with("Conversation compacted") || text.starts_with("Compacted ") || text.ends_with(": compacting")
+}
+
+/// A reply without its lines that prove a cause, and those lines. `None`: it has none.
+pub fn proof(text: &str) -> Option<(String, String)> {
+    let (mut body, mut proof, mut fenced) = (Vec::new(), Vec::new(), false);
+    for line in text.lines() {
+        let start = line.trim_start().trim_start_matches("- ");
+        fenced ^= start.starts_with("```");
+        if !fenced && (start.starts_with("Code: `") || start.starts_with("No code:")) {
+            proof.push(line.trim());
+        } else {
+            body.push(line);
+        }
+    }
+    (!proof.is_empty()).then(|| (body.join("\n"), proof.join("\n\n")))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,5 +70,12 @@ mod tests {
         assert_eq!(note(hook).unwrap(), "What the compaction was told");
         assert_eq!(note("## Context Usage\n\nModel: x\n\nTokens: 2").unwrap(), "## Context Usage");
         assert_eq!(note(&"ü".repeat(400)).unwrap(), "ü".repeat(70) + "…");
+
+        assert!(housekeeping("298k of 250k: compacting") && housekeeping("Conversation compacted"));
+        assert!(!housekeeping("Stopped"));
+        let said = "It was the lock.\nCode: `a.rs:3` `lock()`\n\n```\nCode: `kept`\n```";
+        let (body, proofs) = proof(said).unwrap();
+        assert_eq!((body.as_str(), proofs.as_str()), ("It was the lock.\n\n```\nCode: `kept`\n```", "Code: `a.rs:3` `lock()`"));
+        assert_eq!(proof("The code: fine."), None);
     }
 }

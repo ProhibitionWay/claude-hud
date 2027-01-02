@@ -35,6 +35,8 @@ pub enum Item {
         text: String,
         error: bool,
     },
+    /// What the app has told Claude: only seen where all is shown.
+    Reminder(String),
     Shell(Shell),
 }
 
@@ -730,14 +732,17 @@ impl Chat {
         if self.busy { self.doing() } else { idle.to_owned() }
     }
 
-    /// Items that are drawn as one, as ranges. Anything that failed, changed a file or still runs stays on its own.
+    /// Items that are drawn as one, as ranges: all the work between two things that are said, which is then shown by its kind
+    /// (owner, 2027-01-01). What asks, sends a file or still runs stays on its own.
     pub fn units(&self, detail: Detail) -> Vec<std::ops::Range<usize>> {
         let quiet = |i: &Item| match i {
             Item::Thinking(_) => detail == Detail::Normal,
             Item::Tool(t) => {
-                let shows = ["Write", "ExitPlanMode", "AskUserQuestion", SEND].contains(&t.name.as_str());
-                t.result.as_ref().is_some_and(|r| !r.is_error) && !shows && !t.input["new_string"].is_string()
+                let shows = ["ExitPlanMode", "AskUserQuestion", SEND].contains(&t.name.as_str());
+                t.result.is_some() && !shows
             }
+            Item::Reminder(_) => true,
+            Item::Note { text, error } => !error && crate::fold::housekeeping(text),
             _ => false,
         };
         let mut units = Vec::new();
@@ -1039,7 +1044,13 @@ impl Chat {
                 // What the owner clicked stands there already.
                 let clicked = |i: &Item| matches!(i, Item::User { text, .. } if text == cleanup::SAID);
                 if !(t.starts_with(&cleanup::task()) && self.items.last().is_some_and(clicked)) {
-                    self.note(autorun::note(t).unwrap_or(t), false);
+                    let said = autorun::note(t).unwrap_or(t);
+                    // How much is left of the week is for the owner too.
+                    if said.starts_with(autorun::WEEK_AT) || said.starts_with("The weekly limit") {
+                        self.note(said, false);
+                    } else {
+                        self.items.push(Item::Reminder(said.to_owned()));
+                    }
                 }
             }
             t if t.starts_with("<system-reminder>") || t.starts_with("<local-command-caveat>") => {}

@@ -321,13 +321,18 @@ impl App {
                 let fold = crate::fold::message(text);
                 json!({"k": "user", "text": text, "pictures": pictures.len(), "back": uuid.is_some(), "fold": fold})
             }
-            Item::Text(text) => json!({"k": "text", "text": text}),
+            Item::Text(text) => match crate::fold::proof(text) {
+                Some((body, proof)) => json!({"k": "text", "text": text, "body": body, "proof": proof}),
+                None => json!({"k": "text", "text": text}),
+            },
+            Item::Reminder(text) => json!({"k": "note", "text": text, "error": false, "hide": true}),
             Item::Thinking(text) => {
                 json!({"k": "thinking", "text": if self.start.detail == Detail::Normal { cut(text).0 } else { text.clone() }})
             }
             Item::Note { text, error } => {
                 let fold = crate::fold::note(text).filter(|_| !error);
-                json!({"k": "note", "text": text, "error": error, "fold": fold})
+                let hide = !error && crate::fold::housekeeping(text);
+                json!({"k": "note", "text": text, "error": error, "fold": fold, "hide": hide})
             }
             Item::Shell(s) => json!({"k": "shell", "command": s.command, "runs": s.output.is_none()}),
             Item::Tool(t) => {

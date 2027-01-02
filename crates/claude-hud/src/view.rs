@@ -1009,34 +1009,30 @@ pub fn unit(ui: &mut Ui, cache: &mut Cache, items: &[Item], detail: Detail) {
         return crate::plain::unit(ui, cache, items, detail);
     }
     let steps = items.iter().filter(|i| matches!(i, Item::Tool(_))).count();
-    match items {
-        _ if steps > 1 => {
-            let mut names: Vec<(&str, usize)> = Vec::new();
-            for i in items {
-                let Item::Tool(t) = i else { continue };
-                match names.iter_mut().find(|n| n.0 == t.name) {
-                    Some(n) => n.1 += 1,
-                    None => names.push((&t.name, 1)),
-                }
-            }
-            let names: Vec<String> =
-                names.iter().map(|(n, count)| if *count > 1 { format!("{n} ×{count}") } else { (*n).into() }).collect();
-            let font = egui::TextStyle::Body.resolve(ui.style());
-            let title = format!("{steps} steps: {}", names.join(", "));
-            let title = egui::text::LayoutJob::simple_singleline(title, font, theme::dim());
-            let steps = egui::CollapsingHeader::new(one_line(ui, title)).id_salt("steps").show(ui, |ui| {
-                for (n, i) in items.iter().enumerate() {
-                    ui.push_id(n, |ui| item(ui, cache, i, detail));
-                }
-            });
-            // Closed, the pictures are still there to be seen.
-            if steps.body_returned.is_none() {
-                cache.pictures_of(ui, items);
-            }
+    if steps < 2 || detail == Detail::Everything {
+        for i in items.iter().filter(|i| detail != Detail::Normal || !matches!(i, Item::Thinking(_))) {
+            item(ui, cache, i, detail);
         }
-        _ => {
-            for i in items.iter().filter(|i| detail != Detail::Normal || !matches!(i, Item::Thinking(_))) {
-                item(ui, cache, i, detail);
+        return;
+    }
+    // A line for each kind of work.
+    for (kind, these) in crate::plain::kinds(items) {
+        if let [one] = these[..] {
+            ui.push_id(one, |ui| item(ui, cache, &items[one], detail));
+            continue;
+        }
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let title = crate::plain::kind_title(items, &these);
+        let title = egui::text::LayoutJob::simple_singleline(title, font, theme::dim());
+        let head = egui::CollapsingHeader::new(one_line(ui, title)).id_salt(("steps", &kind)).show(ui, |ui| {
+            for n in &these {
+                ui.push_id(n, |ui| item(ui, cache, &items[*n], detail));
+            }
+        });
+        // Closed, the pictures are still there to be seen.
+        if head.body_returned.is_none() {
+            for n in &these {
+                cache.pictures_of(ui, std::slice::from_ref(&items[*n]));
             }
         }
     }
@@ -1056,7 +1052,20 @@ fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
                 cache.pictures(ui, pictures.iter().map(|p| (p.as_str(), None)));
             });
         }
-        Item::Text(text) => markdown(ui, &mut cache.md, text),
+        Item::Text(text) => match crate::fold::proof(text).filter(|_| !all) {
+            Some((body, proofs)) => {
+                markdown(ui, &mut cache.md, &body);
+                folded(ui, "proof", theme::dim(), false, |ui| {
+                    ui.push_id("proof", |ui| markdown(ui, &mut cache.md, &proofs));
+                });
+            }
+            None => markdown(ui, &mut cache.md, text),
+        },
+        Item::Reminder(text) => {
+            if all {
+                ui.label(RichText::new(text).small().color(theme::dim()));
+            }
+        }
         Item::Thinking(text) => {
             egui::CollapsingHeader::new(RichText::new("Thinking").color(theme::dim()))
                 .id_salt(("thinking", all))
@@ -1066,6 +1075,9 @@ fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
         Item::Tool(t) => tool(ui, cache, t, all),
         Item::Shell(s) => shell(ui, s),
         Item::Note { text, error } => {
+            if !all && !error && crate::fold::housekeeping(text) {
+                return;
+            }
             let said = RichText::new(text).small().color(if *error { theme::bad() } else { theme::dim() });
             match crate::fold::note(text).filter(|_| !*error) {
                 Some(title) => folded(ui, &title, theme::dim(), all, |ui| ui.label(said)),
@@ -1076,7 +1088,7 @@ fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
 }
 
 /// A long block under its title, shut until it is clicked.
-fn folded(ui: &mut Ui, title: &str, color: Color32, open: bool, body: impl FnOnce(&mut Ui) -> egui::Response) {
+fn folded<R>(ui: &mut Ui, title: &str, color: Color32, open: bool, body: impl FnOnce(&mut Ui) -> R) {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let job = egui::text::LayoutJob::simple_singleline(title.to_owned(), font, color);
     egui::CollapsingHeader::new(one_line(ui, job)).id_salt(("fold", title, open)).default_open(open).show(ui, body);
@@ -1124,7 +1136,7 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
         add(about, theme::dim());
         let steps = egui::CollapsingHeader::new(one_line(ui, title))
             .id_salt((&t.id, all))
-            .default_open(all || is_edit(&t.input))
+            .default_open(all)
             .show(ui, |ui| {
                 // Its boxes and those of the result need different ids, else they scroll together.
                 ui.push_id("input", |ui| input_of(ui, t));

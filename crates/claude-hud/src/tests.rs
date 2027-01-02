@@ -353,21 +353,25 @@ fn quiet_steps_fold_and_the_rest_stays() {
     step("4", "Edit", json!({"file_path": "a", "old_string": "x", "new_string": "y"}), Some(false));
     step("5", "Read", json!({"file_path": "d"}), Some(false));
     step("6", "Bash", json!({"command": "slow"}), None);
-    assert_eq!(chat.units(Detail::Normal), [0..2, 2..3, 3..4, 4..5, 5..6], "failed, edited and running stay visible");
+    assert_eq!(chat.units(Detail::Normal), [0..5, 5..6], "only the running step stays on its own");
     assert_eq!(chat.units(Detail::Everything).len(), 6);
     assert_eq!(chat.doing(), "Bash  slow");
 
     let dir = tempfile::tempdir().unwrap();
     let mut w = window(Start { exe: "no-such.exe".into(), cwd: dir.path().into(), ..Start::default() });
     w.run_steps(3);
+    chat.items.push(Item::Reminder("Auto-Run is on.".into()));
     w.state_mut().chat = chat;
     w.run_steps(12);
-    w.get_by_label("2 steps: Read, Bash").click();
+    assert!(w.query_by_label("Auto-Run is on.").is_none(), "what the app told Claude is not shown");
+    w.get_by_label("Ran 2 shell commands · 1 failed");
+    w.get_by_label("Read 2 files").click();
     w.run_steps(12);
     w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::O);
     w.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::O);
     w.run_steps(12);
-    assert!(w.state().start.detail == Detail::Everything && w.query_by_label("2 steps: Read, Bash").is_none());
+    assert!(w.state().start.detail == Detail::Everything && w.query_by_label("Read 2 files").is_none());
+    w.get_by_label("Auto-Run is on.");
 }
 
 #[test]
@@ -1085,7 +1089,7 @@ fn saved(uuid: &str, parent: Option<&str>, role: &str, content: serde_json::Valu
 
 fn texts(chat: &Chat) -> Vec<String> {
     let text = |i: &Item| match i {
-        Item::User { text, .. } | Item::Text(text) | Item::Note { text, .. } => text.clone(),
+        Item::User { text, .. } | Item::Text(text) | Item::Note { text, .. } | Item::Reminder(text) => text.clone(),
         Item::Tool(t) => format!("{} {}", t.id, t.result.as_ref().map_or("open", |r| &r.text)),
         Item::Thinking(_) => "thinking".into(),
         Item::Shell(s) => format!("! {} {:?}", s.command, s.output.as_ref().map(|o| &o.out)),
@@ -3517,14 +3521,15 @@ fn a_conversation_is_drawn_as_in_a_terminal() {
         w.state_mut().chat.mode = Some(mode.into());
         w.run_steps(12);
     }
-    for text in ["Ran 1 shell command, read 1 file", "Read what is not there", "Wait a little"] {
+    for text in ["Ran 2 shell commands · 1 failed", "Wait a little"] {
         w.get_by_label(text);
     }
     assert!(w.query_by_label("$ sleep 9").is_none(), "the command is behind its title");
     w.get_by_label_contains("1 shell · esc to interrupt");
-    w.get_by_label("Ran 1 shell command, read 1 file").click();
+    w.get_by_label("Ran 2 shell commands · 1 failed").click();
     w.run_steps(12);
     w.get_by_label("List files");
+    w.get_by_label("Read what is not there");
 
     w.state_mut().event(Event::parse(r#"{"type":"result"}"#));
     w.run_steps(12);
@@ -5048,7 +5053,7 @@ fn what_the_app_says_is_a_note_and_a_typed_compact_keeps_the_owners_words() {
     let mut chat = Chat::default();
     let echo = |text: &str| json!({"type":"user","uuid":"u","isReplay":true,"message":{"role":"user","content":text}});
     happens(&mut chat, &echo("[Claude HUD] Auto-Run is on. Go on with the next step. If all"));
-    assert!(matches!(&chat.items[..], [Item::Note { text, .. }] if text == "Auto-Run is on."));
+    assert!(matches!(&chat.items[..], [Item::Reminder(text)] if text == "Auto-Run is on."));
     let sent = autorun::compact(" keep the port 7778 ");
     assert!(sent.starts_with("/compact ") && sent.contains("keep the port 7778") && sent.contains("9. REOPEN"));
     assert_eq!(autorun::written(&sent["/compact ".len()..]), "keep the port 7778");
@@ -5327,7 +5332,10 @@ fn haiku_start(cwd: &Path, tools: &str) -> Start {
 }
 
 fn notes(chat: &Chat) -> Vec<&str> {
-    chat.items.iter().filter_map(|i| if let Item::Note { text, .. } = i { Some(text.as_str()) } else { None }).collect()
+    chat.items.iter().filter_map(|i| match i {
+        Item::Note { text, .. } | Item::Reminder(text) => Some(text.as_str()),
+        _ => None,
+    }).collect()
 }
 
 /// Uses a little Haiku.
@@ -5665,7 +5673,7 @@ fn the_conversation_of_a_play_test_is_told_that_the_owner_has_gone() {
     };
     let heard = |c: &Chat, text: &str| {
         c.items.iter().any(|i| match i {
-            Item::User { text: t, .. } | Item::Note { text: t, .. } => t.contains(text),
+            Item::User { text: t, .. } | Item::Note { text: t, .. } | Item::Reminder(t) => t.contains(text),
             _ => false,
         })
     };
@@ -11099,7 +11107,7 @@ fn told(items: &[Item]) -> Vec<String> {
     let one = |i: &Item| match i {
         Item::User { text, pictures, .. } => format!("{text} {}", pictures.join(",")),
         Item::Tool(t) => crate::chat::looked_at(t).map(|p| p.0.to_owned()).collect(),
-        Item::Text(text) | Item::Note { text, .. } => text.clone(),
+        Item::Text(text) | Item::Note { text, .. } | Item::Reminder(text) => text.clone(),
         _ => "?".into(),
     };
     items.iter().map(one).collect()

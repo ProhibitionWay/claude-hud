@@ -1,6 +1,10 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 74 · Quieter still
+
+Between two replies, the steps stand by their kind, such as "Ran 3 shell commands" and "Made 2 file edits": open one to see each. File edits start shut. Notes about compacting and the app's reminders to Claude are left out, and the lines that prove a cause are behind a small "proof". Set the detail to "Everything" to see all of it. On the phone this comes with the next phone release.
+
 ## 73 · A quieter chat
 
 The long messages of the TODO buttons and other long grey notes now stand as one line that says what they are: click or tap it to read it, and again to shut it. A step of Claude shows only its title until you open it. On the phone this comes with the next phone release.

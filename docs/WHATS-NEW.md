@@ -1,6 +1,10 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 79 · "Stops On Error!"
+
+The label above AC-AutoTODOs now says "Stops On Error!". The mode works as before. On the phone this comes with the next phone release.
+
 ## 78 · "New chat" opens a tab
 
 In the phone app, "New chat" now opens a new tab in the same project, and the chat you were in goes on beside it. This comes with the next phone release.

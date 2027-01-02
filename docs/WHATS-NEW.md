@@ -1,6 +1,10 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 81 · Global Chat says "more info"
+
+The warning under the Global Chat text box now ends "Ask Claude about Global Chat for more info." On the phone this comes with the next phone release.
+
 ## 80 · A hook's words fold into one line
 
 When a hook sends Claude back to work ("Stop hook feedback"), its words looked like a message you had typed and could not be folded. They are now a grey note, one line until you click it. On the phone the same, with this version of the PC app.

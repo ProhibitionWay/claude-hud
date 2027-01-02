@@ -15,7 +15,7 @@ use eframe::egui::{
 /// Offered for a click. Any other one can be typed.
 const QUICK: [&str; 6] = ["👍", "👎", "❤\u{fe0f}", "😂", "😮", "😢"];
 /// Under the field: as short as it can be (owner, 2027-01-01).
-const WARNING: &str = "Public chat, share nothing private. Encrypted enough to be convenient. Messages last 24 hours. Ask Claude about Global Chat for more.";
+const WARNING: &str = "Public chat, share nothing private. Encrypted enough to be convenient. Messages last 24 hours. Ask Claude about Global Chat for more info.";
 /// What Claude is told once the owner asks about it.
 pub const ABOUT: [&str; 3] = [
     "Encrypted on the way, but with a key built into Claude HUD: anyone with the app can read it, the relay's owner too.",

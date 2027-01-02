@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 69 · Reactions and delete in Secure Chat
+Each message has "React", with the same emoji as Global Chat, and "Delete". Deleting your own message removes it on both PCs, with its files. A message of the other person you can only remove from your own screen. Both of you need this version.
+
 ## 68 · A new built-in relay
 Phones and Global Chat now meet at a new built-in relay. For a while your PC waits at the old one as well, so a paired phone learns the new address by itself the next time it connects, wherever it is. An address you typed yourself in Settings stays.
 

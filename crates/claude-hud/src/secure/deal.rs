@@ -2,6 +2,7 @@
 //! What comes from the other side is never believed: what it may say depends on what was said before, and all else is refused.
 
 use super::{MOST, clean, files};
+use crate::global::store::is_emoji;
 use crate::timed::now;
 use serde_json::{Value, json};
 
@@ -17,6 +18,8 @@ const KEPT: usize = 300;
 const SAVED: usize = 50;
 /// So long, in seconds, all is kept after it was sent. The owner can't change that: both have to be able to rely on it.
 pub const DAY: u64 = 86_400;
+/// So many reactions of one side can be on one message.
+const REACTIONS: usize = 12;
 
 /// A file that belongs to a message or a result: what the other side is told of it. It is fetched later, piece by piece.
 #[derive(Debug, Clone, PartialEq)]
@@ -91,6 +94,17 @@ pub enum Wire {
         text: String,
         files: Vec<Gift>,
     },
+    /// A message of the sender that its owner has deleted.
+    Delete {
+        id: u64,
+    },
+    /// An emoji put on a message, or taken off again. `mine`: whether the message is one of the sender.
+    React {
+        id: u64,
+        mine: bool,
+        emoji: String,
+        on: bool,
+    },
 }
 
 impl Wire {
@@ -116,6 +130,10 @@ impl Wire {
             Wire::Say { id, text, .. } => json!({"is": "say", "id": id, "text": text}),
             Wire::Stopped { id, rev, why } => json!({"is": "stopped", "id": id, "rev": rev, "text": why}),
             Wire::Result { id, rev, text, .. } => json!({"is": "result", "id": id, "rev": rev, "text": text}),
+            Wire::Delete { id } => json!({"is": "delete", "id": id}),
+            Wire::React { id, mine, emoji, on } => {
+                json!({"is": "react", "id": id, "mine": mine, "text": emoji, "on": on})
+            }
         }
     }
 
@@ -136,6 +154,8 @@ impl Wire {
             "say" => Wire::Say { id, text: text()?, files: gifts(&v["files"])? },
             "stopped" => Wire::Stopped { id, rev: rev()?, why: text()? },
             "result" => Wire::Result { id, rev: rev()?, text: text()?, files: gifts(&v["files"])? },
+            "delete" => Wire::Delete { id },
+            "react" => Wire::React { id, mine: v["mine"].as_bool()?, emoji: text()?, on: v["on"].as_bool()? },
             _ => return None,
         })
     }
@@ -183,6 +203,8 @@ pub struct Deal {
     pub files: Vec<Gift>,
     /// One bit for each: it is here and checked, or the other side has said that it has it.
     pub arrived: u32,
+    /// The emoji on a message, and for each whether the owner here put it.
+    pub reactions: Vec<(bool, String)>,
     /// When this version or its conditions were sent, in seconds.
     pub at: u64,
     /// The same for the result.
@@ -247,6 +269,7 @@ impl Deal {
             stopped: None,
             files: Vec::new(),
             arrived: 0,
+            reactions: Vec::new(),
             at: now(),
             came: 0,
         }
@@ -265,7 +288,7 @@ impl Deal {
         json!({"mine": self.key.0, "id": self.key.1, "rev": self.rev, "text": self.text, "agreed": self.agreed, "open": self.open,
             "state": state, "before": self.before, "accepted": self.accepted, "hidden": self.hidden, "result": self.result,
             "stopped": self.stopped, "files": listed(&self.files), "arrived": self.arrived,
-            "at": self.at, "came": self.came})
+            "reactions": self.reactions, "at": self.at, "came": self.came})
     }
 
     fn read(v: &Value) -> Option<Deal> {
@@ -296,6 +319,12 @@ impl Deal {
                 _ => Vec::new(),
             },
             arrived: v["arrived"].as_u64().and_then(|a| u32::try_from(a).ok()).unwrap_or_default(),
+            reactions: v["reactions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|r| Some((r[0].as_bool()?, r[1].as_str().filter(|e| is_emoji(e))?.to_owned())))
+                .collect(),
             // From before there was a time: it begins now.
             at: v["at"].as_u64().unwrap_or_else(now),
             came: v["came"].as_u64().unwrap_or_else(now),
@@ -369,6 +398,37 @@ impl Deals {
 
     pub fn remove(&mut self, key: Key) {
         self.all.retain(|d| d.key != key);
+    }
+
+    /// Takes a message out. A request stays: it is withdrawn or denied, not deleted.
+    pub fn delete(&mut self, key: Key) -> bool {
+        let is = self.get(key).is_some_and(|d| d.state == State::Said);
+        if is {
+            self.remove(key);
+        }
+        is
+    }
+
+    /// Puts an emoji of one side on a message, or takes it off. Whether anything is new.
+    fn mark(&mut self, key: Key, here: bool, emoji: &str, on: bool) -> bool {
+        let found = self.all.iter_mut().find(|d| d.key == key && d.state == State::Said);
+        let Some(d) = found.filter(|_| is_emoji(emoji)) else { return false };
+        let at = d.reactions.iter().position(|r| r.0 == here && r.1 == emoji);
+        match at {
+            Some(at) if !on => drop(d.reactions.remove(at)),
+            None if on && d.reactions.iter().filter(|r| r.0 == here).count() < REACTIONS => {
+                d.reactions.push((here, emoji.to_owned()));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// The owner here clicked an emoji on a message: it goes on, or off again.
+    pub fn react(&mut self, key: Key, emoji: &str) -> Option<Wire> {
+        let on = !self.get(key)?.reactions.iter().any(|r| r.0 && r.1 == emoji);
+        let emoji = emoji.to_owned();
+        self.mark(key, true, &emoji, on).then_some(Wire::React { id: key.1, mine: key.0, emoji, on })
     }
 
     /// When the next of it goes.
@@ -549,6 +609,15 @@ impl Deals {
                 (d.result, d.hidden, d.files, d.came) = (Some(text), hidden, files, now());
                 Ok(d.key)
             }
+            // Only a message of theirs: nothing of this side can be taken out from over there.
+            Wire::Delete { id } => {
+                self.delete((false, id)).then_some((false, id)).ok_or("Nothing to delete")
+            }
+            Wire::React { id, mine, emoji, on } => {
+                // Whose message it is, seen from here, is the other way round.
+                let key = (!mine, id);
+                self.mark(key, false, &emoji, on).then_some(key).ok_or("A reaction on nothing")
+            }
             Wire::Withdrawn { id } => {
                 let d = self.all.iter_mut().find(|d| d.key == (false, id) && !d.finished());
                 let d = d.ok_or("Nothing to withdraw")?;
@@ -611,6 +680,30 @@ mod tests {
 
     fn states(a: &Deals, b: &Deals) -> (State, State) {
         (a.all[0].state, b.all[0].state)
+    }
+
+    #[test]
+    fn only_messages_are_marked_and_the_other_side_deletes_only_its_own() {
+        let (mut a, mut b) = (Deals::default(), Deals::default());
+        let said = a.say("hello", Vec::new()).unwrap();
+        let mine = b.take(said).unwrap();
+        let wire = b.react(mine, "👍").unwrap();
+        assert_eq!(Wire::read(&wire.written()), Some(wire.clone()));
+        a.take(wire).unwrap();
+        assert_eq!(a.all[0].reactions, [(false, "👍".to_owned())]);
+        assert_eq!(Deal::read(&a.all[0].written()), Some(a.all[0].clone()));
+        // The second click takes it off.
+        a.take(b.react(mine, "👍").unwrap()).unwrap();
+        assert!(a.all[0].reactions.is_empty());
+        assert!(b.react(mine, "words").is_none(), "a reaction can't say things");
+        // A message of this side can't be deleted from over there: the number is read as one of theirs.
+        assert!(a.take(Wire::Delete { id: 1 }).is_err() && a.all.len() == 1);
+        let asked = a.ask("do it").unwrap();
+        let key = b.take(asked).unwrap();
+        assert!(b.take(Wire::Delete { id: key.1 }).is_err() && b.react(key, "👍").is_none() && !b.delete(key));
+        let delete = Wire::Delete { id: 1 };
+        assert_eq!(Wire::read(&delete.written()), Some(delete.clone()));
+        assert!(b.take(delete).is_ok() && b.get(mine).is_none());
     }
 
     #[test]

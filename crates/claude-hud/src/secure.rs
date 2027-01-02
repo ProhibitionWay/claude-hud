@@ -620,6 +620,12 @@ pub struct Secure {
     takes_files: bool,
     /// Their app deletes all after a day, too.
     they_fade: bool,
+    /// Their app knows deleting a message and reactions.
+    takes_marks: bool,
+    /// "Delete" was clicked once on this message.
+    sure: Option<Key>,
+    /// What is typed into the field of a "React" menu.
+    emoji: String,
     transfer: Transfer,
     /// Files the owner has chosen in the window of Windows.
     picked: (Sender<Vec<PathBuf>>, Receiver<Vec<PathBuf>>),
@@ -773,6 +779,9 @@ impl Secure {
             takes_messages: false,
             takes_files: false,
             they_fade: false,
+            takes_marks: false,
+            sure: None,
+            emoji: String::new(),
             transfer,
             picked: channel(),
             file,
@@ -1034,7 +1043,7 @@ impl Secure {
     fn greet(&mut self) {
         if let Some(line) = &self.line {
             line.say(json!({"t": "hello", "run": self.run, "knows": self.their_run, "heard": self.heard,
-                "can": ["result", "stopped", "say", "files", "fades"]}));
+                "can": ["result", "stopped", "say", "files", "fades", "marks"]}));
         }
     }
 
@@ -1115,6 +1124,15 @@ impl Secure {
                 (self.takes_results, self.takes_stops) = (can("result"), can("stopped"));
                 (self.takes_messages, self.takes_files) = (can("say"), can("files"));
                 self.they_fade = can("fades");
+                self.takes_marks = can("marks");
+                if !self.takes_marks {
+                    // An older version than before: it would hang up on these.
+                    for (_, wire, _) in &mut self.outbox {
+                        if matches!(wire, Wire::Delete { .. } | Wire::React { .. }) {
+                            *wire = NOTHING;
+                        }
+                    }
+                }
                 let known = if v["knows"].as_u64() == Some(self.run) { v["heard"].as_u64()? } else { 0 };
                 self.outbox.retain(|o| o.0 > known);
                 self.there = true;
@@ -1389,6 +1407,16 @@ impl Secure {
     /// Something that was sent so many seconds ago.
     fn hear_late(&mut self, wire: Wire, age: u64) {
         self.look_at = 0;
+        // Neither is news: nothing blinks for it.
+        if matches!(wire, Wire::Delete { .. } | Wire::React { .. }) {
+            let gone = matches!(wire, Wire::Delete { .. });
+            if let Ok(key) = self.deals.take(wire)
+                && gone
+            {
+                self.dropped(key);
+            }
+            return;
+        }
         // What does not fit is thrown away, and nothing changes.
         let result = matches!(wire, Wire::Result { .. } | Wire::Say { .. });
         if let Ok(key) = self.deals.take_late(wire, age) {
@@ -1505,6 +1533,102 @@ impl Secure {
                 Some(whole(&d.text, &all))
             }
         }
+    }
+
+    /// Why a message of one's own can't be deleted for both now, and no reaction can go.
+    fn can_mark(&self) -> Result<(), &'static str> {
+        match self.side {
+            Side::Practice => Ok(()),
+            Side::Person if !self.there => Err("The other app is not connected"),
+            Side::Person if !self.takes_marks => Err("The other app is older and can't do that yet"),
+            Side::Person => Ok(()),
+            _ => Err("Nobody is there"),
+        }
+    }
+
+    /// A message is gone: its files go too.
+    fn dropped(&mut self, key: Key) {
+        self.transfer.forget(key);
+        let new = |d: &&Deal| d.result.is_some() == d.key.0 && (d.key.0 || d.state == State::Said);
+        self.fresh = self.fresh.min(self.deals.all.iter().filter(new).count());
+    }
+
+    /// One's own message goes on both PCs, one of the other person only here.
+    fn delete(&mut self, key: Key) {
+        // The first click only asks whether it is meant.
+        if self.sure.replace(key) != Some(key) {
+            return;
+        }
+        self.sure = None;
+        if key.0 && self.can_mark().is_err() || !self.deals.delete(key) {
+            return;
+        }
+        self.dropped(key);
+        if key.0 {
+            // What is still on its way does not have to arrive.
+            for (_, wire, _) in &mut self.outbox {
+                if matches!(wire, Wire::Say { id, .. } if *id == key.1) {
+                    *wire = NOTHING;
+                }
+            }
+            self.tell(Wire::Delete { id: key.1 });
+        }
+        self.keep();
+    }
+
+    fn react(&mut self, key: Key, emoji: &str) {
+        if self.can_mark().is_err() {
+            return;
+        }
+        if let Some(wire) = self.deals.react(key, emoji) {
+            self.tell(wire);
+            self.keep();
+        }
+    }
+
+    /// Under a message: its reactions, "React" and "Delete".
+    fn marks(&mut self, ui: &mut Ui, d: &Deal, clicked: &mut Option<Click>) {
+        let can = self.can_mark();
+        let why = can.err().unwrap_or_default();
+        ui.push_id(d.key, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                let mut shown: Vec<&str> = Vec::new();
+                for (_, emoji) in &d.reactions {
+                    if !shown.contains(&emoji.as_str()) {
+                        shown.push(emoji);
+                    }
+                }
+                for emoji in shown {
+                    let all = d.reactions.iter().filter(|r| r.1 == emoji);
+                    let (count, own) = (all.clone().count(), all.clone().any(|r| r.0));
+                    let text = RichText::new(format!("{emoji} {count}")).family(egui::FontFamily::Name(theme::CHAT.into()));
+                    let button = egui::Button::new(text).selected(own);
+                    if ui.add_enabled(can.is_ok(), button).on_disabled_hover_text(why).clicked() {
+                        *clicked = Some(Click::React(d.key, emoji.to_owned()));
+                    }
+                }
+                ui.add_enabled_ui(can.is_ok(), |ui| {
+                    if let Some(emoji) = crate::global::react_menu(ui, &mut self.emoji) {
+                        *clicked = Some(Click::React(d.key, emoji));
+                    }
+                })
+                .response
+                .on_disabled_hover_text(why);
+                let sure = self.sure == Some(d.key);
+                let (text, about) = match (d.key.0, sure) {
+                    (true, false) => ("Delete", "It goes on both PCs, with its files. They may have read it already"),
+                    (true, true) => ("Really delete", "It goes on both PCs, with its files"),
+                    (false, false) => ("Remove here", "Only from this screen: the other person keeps it"),
+                    (false, true) => ("Really remove", "Only from this screen: the other person keeps it"),
+                };
+                let button = egui::Button::new(text).small();
+                let on = !d.key.0 || can.is_ok();
+                let r = ui.add_enabled(on, button).on_hover_text(about).on_disabled_hover_text(why);
+                if r.clicked() {
+                    *clicked = Some(Click::Delete(d.key));
+                }
+            });
+        });
     }
 
     /// For the other owner to read, and nothing else, so no Claude checks it. What `private` finds still does not leave.
@@ -1868,6 +1992,7 @@ impl Secure {
         (self.takes_results, self.takes_stops) = (false, false);
         (self.takes_messages, self.takes_files) = (false, false);
         self.they_fade = false;
+        self.takes_marks = false;
         self.stopped.clear();
         self.draft.clear();
         self.forget_typed();
@@ -1885,6 +2010,7 @@ impl Secure {
         (self.takes_results, self.takes_stops) = (true, true);
         (self.takes_messages, self.takes_files) = (true, true);
         self.they_fade = true;
+        self.takes_marks = true;
     }
 
     /// The practice partner asks nothing by itself: its first request comes after 1.5 seconds, wherever a slow test is then.
@@ -1899,6 +2025,7 @@ impl Secure {
     #[cfg(test)]
     pub fn older(&mut self) {
         (self.takes_messages, self.takes_files, self.they_fade) = (false, false, false);
+        self.takes_marks = false;
     }
 
     #[cfg(test)]
@@ -1944,6 +2071,8 @@ impl Secure {
         });
         match clicked {
             Some(Click::Say(text)) => self.say(&text),
+            Some(Click::React(key, emoji)) => self.react(key, &emoji),
+            Some(Click::Delete(key)) => self.delete(key),
             Some(Click::Give(what)) => self.give(what, exe, false),
             Some(Click::Stop(key)) => {
                 self.not_by_itself(key);
@@ -2425,6 +2554,7 @@ impl Secure {
         }
         if said {
             self.came_or_went(ui, d, clicked);
+            self.marks(ui, d, clicked);
         }
         if d.hidden > 0 {
             let text = format!("{} hidden characters were taken out. That can be a trick.", d.hidden);
@@ -3105,6 +3235,8 @@ fn same_code(code: &str, typed: &str) -> bool {
 
 enum Click {
     Say(String),
+    React(Key, String),
+    Delete(Key),
     Give(What),
     Stop(Option<Key>),
     Deny(Key, u32),
@@ -4000,6 +4132,32 @@ mod tests {
         // It is gone meanwhile: its folder, and not whatever Windows makes of it.
         view::open(&folder.join("b.png"));
         assert_eq!(view::SHOWN.take(), [format!("\"{}\"", folder.display())]);
+    }
+
+    #[test]
+    fn reactions_and_deleting_go_from_app_to_app() {
+        let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (mut a, mut b) = met(one.path(), two.path());
+        a.agree();
+        b.agree();
+        until(&mut a, &mut b, |a, b| a.takes_marks && b.takes_marks);
+        a.say("one");
+        b.say("two");
+        until(&mut a, &mut b, |a, b| a.deals.all.len() == 2 && b.deals.all.len() == 2);
+        b.react((false, a.deals.all.iter().find(|d| d.key.0).unwrap().key.1), "👍");
+        until(&mut a, &mut b, |a, _| a.deals.all.iter().any(|d| d.key.0 && d.reactions == [(false, "👍".to_owned())]));
+        // Their message goes only from this screen, and only at the second click.
+        let theirs = a.deals.all.iter().find(|d| !d.key.0).unwrap().key;
+        a.delete(theirs);
+        assert_eq!(a.deals.all.len(), 2);
+        a.delete(theirs);
+        assert_eq!((a.deals.all.len(), a.outbox.len()), (1, 0));
+        // An own one goes on both.
+        let own = a.deals.all[0].key;
+        a.delete(own);
+        a.delete(own);
+        until(&mut a, &mut b, |a, b| b.deals.all.len() == 1 && a.outbox.is_empty());
+        assert!(a.deals.all.is_empty() && b.deals.all[0].text == "two");
     }
 
     #[test]

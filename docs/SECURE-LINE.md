@@ -75,6 +75,9 @@ From OmicronVega's side, 2026-12-26. Both owners talked it over, and OmicronVega
   stopped is not asked again. It can be wrong, so it is not the only protection.
   Taste and tone are not its business: jokes, teasing and rude words between the two owners go through. A trick dressed up as a joke and a serious threat
   are still stopped (`CHECK`).
+- **Reactions and deleting, for messages only** (OmicronVega, 2027-01-01). `Wire::React` carries one emoji (no letters, at most 12 of a side on a message), `Wire::Delete` only
+  takes out a message of the one who sends it: its files go too, and what is still on its way is not delivered. The other one's message can be removed from the own screen
+  only. Neither blinks. Only to an app that says it can (`hello`, `"can": ["marks"]`). What the other person has read or copied stays theirs.
 - **A message is no request.** Enter sends a message (`Wire::Say`, `State::Said`): the other owner reads it, there is nothing to approve, and no Claude with tools
   ever gets it. "Ask their Claude" sends a request. A message leaves at once: no Claude checks it (wish of OmicronVega), only
   the list of private things (`private`), without a Claude. A request is checked as ever. Only an app that knows the word gets a message (`"can"` has `"say"`); to an

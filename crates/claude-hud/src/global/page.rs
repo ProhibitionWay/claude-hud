@@ -71,6 +71,40 @@ fn notice(ui: &mut Ui) {
     });
 }
 
+/// The "React" button, with its quick row and a field for any other emoji. Gives the one that was picked.
+pub(crate) fn react_menu(ui: &mut Ui, typed: &mut String) -> Option<String> {
+    let mut picked = None;
+    // egui closes a menu at any click, also one into the field.
+    let stays = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    MenuButton::new("React").config(stays).ui(ui, |ui| {
+        ui.horizontal(|ui| {
+            for emoji in QUICK {
+                if ui.button(written(emoji)).clicked() {
+                    picked = Some(emoji.to_owned());
+                    ui.close();
+                }
+            }
+        });
+        ui.label(small("Or another one: press Win + . and pick it"));
+        let field = TextEdit::singleline(typed).desired_width(120.0);
+        let r = ui.add(field.font(egui::FontId::new(14.0, FontFamily::Name(theme::CHAT.into()))));
+        // The menu has just opened: Windows' panel writes where the cursor is.
+        if ui.is_sizing_pass() {
+            typed.clear();
+            r.request_focus();
+        }
+        if r.changed() {
+            let emoji = typed.trim().to_owned();
+            if store::is_emoji(&emoji) {
+                picked = Some(emoji);
+                typed.clear();
+                ui.close();
+            }
+        }
+    });
+    picked
+}
+
 fn clock(at: u64) -> String {
     clock::local(at).map(clock::shown).unwrap_or_default()
 }
@@ -191,34 +225,9 @@ impl Global {
                                 clicked = Some(Click::React(id, emoji.to_owned()));
                             }
                         }
-                        // egui closes a menu at any click, also one into the field.
-                        let stays = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-                        MenuButton::new("React").config(stays).ui(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                for emoji in QUICK {
-                                    if ui.button(written(emoji)).clicked() {
-                                        clicked = Some(Click::React(id, emoji.to_owned()));
-                                        ui.close();
-                                    }
-                                }
-                            });
-                            ui.label(small("Or another one: press Win + . and pick it"));
-                            let field = TextEdit::singleline(&mut self.page.emoji).desired_width(120.0);
-                            let r = ui.add(field.font(egui::FontId::new(14.0, FontFamily::Name(theme::CHAT.into()))));
-                            // The menu has just opened: Windows' panel writes where the cursor is.
-                            if ui.is_sizing_pass() {
-                                self.page.emoji.clear();
-                                r.request_focus();
-                            }
-                            if r.changed() {
-                                let emoji = self.page.emoji.trim().to_owned();
-                                if store::is_emoji(&emoji) {
-                                    clicked = Some(Click::React(id, emoji));
-                                    self.page.emoji.clear();
-                                    ui.close();
-                                }
-                            }
-                        });
+                        if let Some(emoji) = react_menu(ui, &mut self.page.emoji) {
+                            clicked = Some(Click::React(id, emoji));
+                        }
                         let (votes, voted) = self.store.votes(id, me);
                         if mine {
                             if ui.small_button("Edit").clicked() {

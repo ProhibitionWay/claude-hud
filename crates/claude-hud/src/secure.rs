@@ -1627,6 +1627,10 @@ impl Secure {
                 if r.clicked() {
                     *clicked = Some(Click::Delete(d.key));
                 }
+                // Not only on hover: a button that is greyed out does not say why by itself.
+                if !why.is_empty() {
+                    ui.label(small(why));
+                }
             });
         });
     }

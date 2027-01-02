@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 71 · Small fixes
+In Secure Chat, greyed-out "React" and "Delete" buttons now say why beside them. On the phone, a long message no longer slips under the keyboard, Settings sits under Project settings, Global Chat is at the top of the menu, apart from the rest, and the panel with the lists has a title. The phone changes come with the next phone release.
+
 ## 70 · Swipes on the phone
 In the phone app, swipe to the left on the chat for the pictures and sounds: small ones in a column at the right, and the one you tap large at the left. Swipe to the right for "Working on", "Todos" and "Chats". A swipe back closes them. The menu keeps only its buttons, with Settings at the bottom. This comes with the next phone release.
 

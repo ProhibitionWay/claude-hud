@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 68 · A new built-in relay
+Phones and Global Chat now meet at a new built-in relay. For a while your PC waits at the old one as well, so a paired phone learns the new address by itself the next time it connects, wherever it is. An address you typed yourself in Settings stays.
+
 ## 67 · "Working on" and "Compact" on the phone
 The phone app has the "Working on" list in its side panel, folded at first: Haiku is asked only while it is open. It also has the "Compact" button, left of "Cleanup".
 

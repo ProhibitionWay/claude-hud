@@ -21,7 +21,15 @@ const PORT: u16 = 47_830;
 /// The one port of a relay, for all who use it (`docs/RELAY.md`).
 const RELAY_PORT: u16 = 47_831;
 /// The relay for everybody. It is used only where the owner switches it on.
-pub(crate) const RELAY: &str = "claudehud.duckdns.org:47831";
+pub(crate) const RELAY: &str = "frg-osiris.duckdns.org:47831";
+/// The relay up to v0.105. While phones move, a PC on the relay for everybody waits there too and names both, so that a
+/// phone learns the new one wherever it is (`docs/RELAY.md`, "The move").
+const OLD_RELAY: &str = "claudehud.duckdns.org:47831";
+
+/// The second place to wait at: only for who has not chosen a relay of their own.
+fn also(room: &Room) -> Option<Room> {
+    (room.relay == RELAY).then(|| Room { relay: OLD_RELAY.into(), ..room.clone() })
+}
 /// So long a code can be used.
 const CODE: Duration = Duration::from_secs(300);
 /// No more often than this a phone hears what has changed.
@@ -341,7 +349,9 @@ impl Phones {
     pub fn address(&self) -> String {
         let Some((places, _, room)) = &self.open else { return String::new() };
         let near = Some(self.written(places)).filter(|a| !a.is_empty());
-        near.into_iter().chain(room.as_ref().map(Room::address)).collect::<Vec<_>>().join(",")
+        let old = room.as_ref().and_then(also);
+        let relays = room.iter().chain(&old).map(Room::address);
+        near.into_iter().chain(relays).collect::<Vec<_>>().join(",")
     }
 
     /// Where this PC waits at the relay, if it shall.
@@ -380,6 +390,9 @@ impl Phones {
                 let port = Port::open(&places, self.port);
                 if let Some(room) = &room {
                     port.relay(room);
+                    if let Some(old) = also(room) {
+                        port.relay_too(&old);
+                    }
                 }
                 self.open = Some((places, port, room));
                 // Those that are connected over the old one come again.
@@ -780,7 +793,16 @@ pub fn inbox(store: &Store) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use super::relay_at;
+    use super::{OLD_RELAY, RELAY, Room, also, relay_at};
+
+    #[test]
+    fn only_the_relay_for_everybody_has_the_old_one_beside_it() {
+        let room = |relay: &str| Room { relay: relay.into(), own: [1; 32], name: [2; 32] };
+        let old = also(&room(RELAY)).unwrap();
+        assert_eq!((old.relay.as_str(), old.own, old.name), (OLD_RELAY, [1; 32], [2; 32]));
+        assert!(also(&room("relay.example.org:47831")).is_none());
+        assert!(also(&room(OLD_RELAY)).is_none());
+    }
 
     #[test]
     fn an_address_of_a_relay_gets_its_port_and_nothing_else_fits() {

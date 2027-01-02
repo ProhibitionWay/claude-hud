@@ -38,3 +38,10 @@ and in all, silence. It keeps no log of who called: only counts.
 - Its name is `claudehud.duckdns.org`, the default in `phone.rs`. Nothing on the server keeps the name up to date (the owner's choice): if its address
   changes, the owner sets it on the DuckDNS page.
 - A change of what is said on the wire needs a new relay on the server as well (`tools/relay-build.ps1`, `tools/relay-install.ps1`).
+
+## The move to another built-in relay (2027-01-01)
+- Until v0.105 the built-in relay was `claudehud.duckdns.org`. Now it is `frg-osiris.duckdns.org`, on the owner's PC (owner:
+  "Everyone, built in"), so it is there only while that PC is on.
+- While phones move, a PC on the built-in relay waits at both (`OLD_RELAY` in `phone.rs`) and gives phones both addresses, the
+  new one first. A paired phone gets them at its next connection, wherever it is.
+- Later, once phones have the new one, `OLD_RELAY` can go.

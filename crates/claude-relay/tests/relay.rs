@@ -81,6 +81,21 @@ fn a_phone_is_paired_and_talks_over_the_relay() {
     assert_eq!(wait(&host), News::Gone);
 }
 
+/// While phones move to another relay: one that only knows the old address comes in, and so does one that knows the new.
+#[test]
+fn a_pc_waits_at_two_relays_at_once() {
+    let ((_one, new), (_two, old)) = (relay(Limits::default()), relay(Limits::default()));
+    let (port, room) = pc(&new);
+    let before = Room { relay: old, ..room.clone() };
+    port.relay_too(&before);
+    thread::sleep(Duration::from_secs(1));
+    for address in [before.address(), room.address()] {
+        let (host, guest) = pair(&port, &address);
+        let (host, guest) = (port.expect(PHONE, &host, || {}), Line::again_for(PHONE, &guest, || {}));
+        assert_eq!((wait(&host), wait(&guest)), (News::There, News::There));
+    }
+}
+
 #[test]
 fn each_phone_gets_only_its_own_pc() {
     let (_relay, at) = relay(Limits::default());

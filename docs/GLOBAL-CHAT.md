@@ -12,7 +12,7 @@ emoji. No "Claude Requests" in it, and no Claude reads, judges or logs it. Chose
 - **500 characters**, 10 messages a minute.
 - PC first, the phone later (added 2027-01-01).
 
-Stage: built and tested on OmicronVega's PC, not released. The relay on the server still has to be updated.
+Stage: released with v0.106.0 for testing (owner, 2027-01-01). The built-in relay runs on the owner's PC (`docs/RELAY.md`).
 
 ## On the phone
 The phone app shows and uses the chat of the PC (`android/lib/global.dart`, `global/phone.rs`): one nickname, one copy of the

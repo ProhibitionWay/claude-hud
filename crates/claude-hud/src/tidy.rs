@@ -28,7 +28,8 @@ struct Item {
     title: String,
     added: String,
     checked: String,
-    waiting: String,
+    /// Why it can't be finished now (owner, 2027-01-02). Older files call it "Waiting on".
+    blocked: String,
     /// Where the work on it is parked (AC-AutoPilot).
     branch: String,
     done_when: String,
@@ -75,7 +76,7 @@ fn any_of<T>(mut all: Vec<T>) -> Option<T> {
 
 fn stale(item: &Item, now: &str, after: u64) -> bool {
     let age = day(now).zip(day(&item.checked)).map_or(0, |(now, then)| now - then);
-    item.waiting.is_empty() && after > 0 && age >= i64::try_from(after).unwrap_or(i64::MAX)
+    after > 0 && age >= i64::try_from(after).unwrap_or(i64::MAX)
 }
 
 impl List {
@@ -110,7 +111,7 @@ impl List {
                 match named {
                     Some(("Added", v)) => (item.added, field) = (v.trim().into(), ""),
                     Some(("Last checked", v)) => (item.checked, field) = (v.trim().into(), ""),
-                    Some(("Waiting on", v)) => (item.waiting, field) = (v.trim().into(), ""),
+                    Some(("Blocked" | "Waiting on", v)) => (item.blocked, field) = (v.trim().into(), ""),
                     Some((PARKED, v)) => (item.branch, field) = (v.split('`').nth(1).unwrap_or_default().into(), ""),
                     Some(("Done when", v)) => (item.done_when, field) = (v.trim().into(), "done"),
                     Some(("Why not done", v)) => (item.why, field) = (v.trim().into(), "why"),
@@ -138,10 +139,10 @@ impl List {
             if items.is_empty() {
                 continue;
             }
-            let waiting = items.iter().filter(|i| !i.waiting.is_empty()).count();
+            let blocked = items.iter().filter(|i| !i.blocked.is_empty()).count();
             let old: Vec<&str> = items.iter().filter(|i| stale(i, now, after)).map(|i| i.code.as_str()).collect();
             text += &format!(
-                "- {name} ({area}): {} open, {waiting} waiting, {} stale {}\n",
+                "- {name} ({area}): {} open, {blocked} blocked, {} stale {}\n",
                 items.len(),
                 old.len(),
                 old.join(" ")
@@ -159,8 +160,8 @@ impl List {
                     "\n### {} · {} · {}\n- Added: {}\n- Last checked: {}\n",
                     i.code, i.kind, i.title, i.added, i.checked
                 );
-                if !i.waiting.is_empty() {
-                    text += &format!("- Waiting on: {}\n", i.waiting);
+                if !i.blocked.is_empty() {
+                    text += &format!("- Blocked: {}\n", i.blocked);
                 }
                 // The item itself says how the work is taken up again: whoever reads it needs nothing else.
                 if !i.branch.is_empty() {
@@ -206,13 +207,13 @@ impl List {
     }
 
     fn line(&self, i: &Item, now: &str, after: u64) -> String {
-        let mark = if !i.waiting.is_empty() {
-            format!(" (waiting on {})", i.waiting)
-        } else if stale(i, now, after) {
-            " (stale)".into()
-        } else {
-            String::new()
-        };
+        let mut mark = String::new();
+        if !i.blocked.is_empty() {
+            mark = format!(" (blocked: {})", i.blocked);
+        }
+        if stale(i, now, after) {
+            mark += " (stale)";
+        }
         format!("{} {} {}{mark}", i.code, i.kind, i.title)
     }
 }
@@ -234,6 +235,8 @@ pub struct Listed {
     pub line: usize,
     /// Not checked for too long.
     pub expired: bool,
+    /// Why it can't be finished now; empty: nothing is in the way.
+    pub blocked: String,
 }
 
 /// The items of a project, as `--todo` keeps them. `after`: days without a check until one is expired.
@@ -249,6 +252,7 @@ pub fn listed(project: &Path, after: u64) -> Vec<Listed> {
             whole: shown(i),
             line: text.lines().position(|l| l.starts_with(&head)).map_or(1, |n| n + 1),
             expired: stale(i, &now, after),
+            blocked: i.blocked.clone(),
         }
     };
     list.items.iter().map(listed).collect()
@@ -271,7 +275,8 @@ fn take(item: &mut Item, v: &Value) {
     };
     set(&mut item.kind, "type", true);
     set(&mut item.title, "title", true);
-    set(&mut item.waiting, "waiting", true);
+    set(&mut item.blocked, "waiting", true);
+    set(&mut item.blocked, "blocked", true);
     set(&mut item.branch, "branch", true);
     set(&mut item.done_when, "done_when", false);
     set(&mut item.why, "why", false);
@@ -527,6 +532,26 @@ fn act(
             list.items[i].checked = now.into();
             save(&list).map(|()| format!("{} checked on {now}", list.items[i].code))
         }
+        "block" => {
+            let (i, v) = (at(&list)?, json()?);
+            if !["blocked", "waiting"].iter().any(|k| v[*k].as_str().is_some_and(|r| !r.trim().is_empty())) {
+                return Err("Say why it is blocked: {\"blocked\": \"<the reason>\"}".into());
+            }
+            take(&mut list.items[i], &v);
+            referred(project, &list.items[i].refs)?;
+            list.items[i].checked = now.into();
+            let said = format!("{} is blocked: {}", list.items[i].code, list.items[i].blocked);
+            save(&list).map(|()| said)
+        }
+        "unblock" => {
+            let i = at(&list)?;
+            if list.items[i].blocked.is_empty() {
+                return Err(format!("{} is not blocked", list.items[i].code));
+            }
+            list.items[i].blocked.clear();
+            list.items[i].checked = now.into();
+            save(&list).map(|()| format!("{} is not blocked any more", list.items[i].code))
+        }
         "done" => {
             let gone = list.items.remove(at(&list)?);
             save(&list).map(|()| format!("Removed {} {}", gone.code, gone.title))
@@ -546,6 +571,16 @@ fn act(
             }
             let old = any_of(list.items.iter().filter(|i| stale(i, now, after)).collect());
             let Some(item) = old else { return Ok("Nothing to clean.".into()) };
+            if !item.blocked.is_empty() {
+                return Ok(format!(
+                    "Blocked, and not checked for a while. Check against what it refers to whether the block still holds. Gone: \
+                     unblock {0}, and tell the user. Still blocked: checked {0} (with \"blocked\" if the reason is another one \
+                     now), and ask the user nothing. Finished, or what it refers to is gone, or you don't understand it: done {0}, \
+                     and tell the user. {NO_RULES} {AFTER}\n\n{1}",
+                    item.code,
+                    shown(item)
+                ));
+            }
             Ok(format!(
                 "Stale. Check it against what it refers to. Finished, or what it refers to is gone, or you don't \
                  understand it: done {0}, and tell the user. \
@@ -562,7 +597,7 @@ fn act(
             Ok(format!("Removed from {}", entry.file.display()))
         }
         _ => {
-            Err("The commands: areas, list [area], show CODE, add, checked CODE, done CODE, next, old-done KEY".into())
+            Err("The commands: areas, list [area], show CODE, add, checked CODE, block CODE, unblock CODE, done CODE, next, old-done KEY".into())
         }
     }
 }
@@ -605,11 +640,14 @@ pub fn rule(store: &Store, project: &Path, clean: u64) -> String {
     format!(
         "[TODOs] The user wants the TODOs of this project kept with one command. Don't read or edit the list files for that. In Bash:\n\
          {} <command>\n\
-         Commands: `areas`, `list [area]`, `show CODE`, `add`, `checked CODE`, `done CODE`, `next`, `old-done KEY`. `add` and `checked` read \
+         Commands: `areas`, `list [area]`, `show CODE`, `add`, `checked CODE`, `block CODE`, `unblock CODE`, `done CODE`, `next`, \
+         `old-done KEY`. `add`, `checked` and `block` read \
          JSON from standard input (`<<'EOF'`): {{\"area\",\"type\":\"bug|change|ask|check\",\"title\",\"why\",\"done_when\",\
-         \"refs\":[],\"waiting\",\"new_area\"}}. `why`: all that stands in the way, `refs`: every file:line, commit and document it needs, so that \
+         \"refs\":[],\"blocked\",\"new_area\"}}. `why`: all that stands in the way, `refs`: every file:line, commit and document it needs, so that \
          nobody has to search again: at least one a file that is there, or \"user: <their words>\". An item without, or one you don't \
-         understand, is removed. `waiting`: whom or what it waits for, then it does not go stale.\n\
+         understand, is removed. `blocked`: why it can't be finished now, if so; whom or what it waits for is such a reason.\n\
+         Blocked TODOs: when you can't finish an item because something is in the way that you can't remove, run `block CODE` with \
+         {{\"blocked\": \"<the reason>\"}} right then. Leave a blocked one alone until the block is gone: then `unblock CODE`.\n\
          Never write a TODO into a notes file yourself (no checkbox, no list below a to-do heading), also when the user says to add some: \
          only `add` keeps one, and the app looks when you finish.\n\
          Never add an item without asking the user first, with AskUserQuestion, all at once. The user also picks each \
@@ -660,15 +698,17 @@ mod tests {
         assert_eq!(run(at, "2026-12-02", "checked SOU-3", r#"{"waiting":"a friend"}"#), "SOU-3 checked on 2026-12-02");
         assert_eq!(
             run(at, "2027-01-01", "list", ""),
-            "SOU-1 bug No sound (stale)\nSOU-3 bug No sound (waiting on a friend)"
+            "SOU-1 bug No sound (stale)\nSOU-3 bug No sound (blocked: a friend) (stale)"
         );
+        // A blocked one is looked at again too; here it just was, so the other one is picked.
+        run(at, "2027-01-01", "checked SOU-3", "");
         assert!(run(at, "2027-01-01", "next", "").contains("### SOU-1"));
         run(at, "2027-01-01", "checked SOU-1", "");
         let file = std::fs::read_to_string(at.join("docs").join(FILE)).unwrap();
         let there = listed(at, 14);
         assert_eq!((there[0].area.as_str(), there[0].title.as_str()), ("Sound", "SOU-1 No sound"));
         assert!(file.lines().nth(there[0].line - 1).unwrap().starts_with("### SOU-1"));
-        assert!(file.contains("- Sound (SOU): 2 open, 1 waiting, 0 stale"), "{file}");
+        assert!(file.contains("- Sound (SOU): 2 open, 1 blocked, 0 stale"), "{file}");
         assert_eq!(List::read(&file).written("2027-01-01", 14), file);
         // Parked work: the item says how to get back to it, and keeps that.
         run(at, "2027-01-01", "checked SOU-1", r#"{"branch":"no-sound"}"#);
@@ -689,6 +729,32 @@ mod tests {
         assert!(run(at, "2027-01-01", &format!("old-done {key}"), "").starts_with("Removed"));
         let left = if first { "- second\r\n" } else { "- first\r\n  more of it\r\n" };
         assert_eq!(std::fs::read_to_string(&old).unwrap(), format!("# Open\r\n- [x] ticked\r\n{left}"));
+    }
+
+    #[test]
+    fn a_blocked_item_says_why_and_is_looked_at_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path();
+        let new = r#"{"area":"Net","new_area":true,"title":"Lines","why":"w","done_when":"d","refs":["user: x"]}"#;
+        assert_eq!(run(at, "2026-12-01", "add", new), "Added NET-1");
+        for none in ["", r#"{"blocked":"  "}"#] {
+            assert!(run(at, "2026-12-01", "block NET-1", none).contains("Say why"), "{none}");
+        }
+        let why = r#"{"blocked":"the server is down"}"#;
+        assert_eq!(run(at, "2026-12-01", "block NET-1", why), "NET-1 is blocked: the server is down");
+        assert_eq!(listed(at, 14)[0].blocked, "the server is down");
+        assert!(run(at, "2026-12-01", "show NET-1", "").contains("- Blocked: the server is down"));
+        assert_eq!(run(at, "2026-12-01", "next", ""), "Nothing to clean.");
+        let next = run(at, "2027-01-01", "next", "");
+        assert!(next.contains("unblock NET-1") && next.contains("ask the user nothing"), "{next}");
+        assert_eq!(run(at, "2027-01-01", "unblock NET-1", ""), "NET-1 is not blocked any more");
+        assert_eq!(listed(at, 14)[0].blocked, "");
+        assert!(run(at, "2027-01-01", "unblock NET-1", "").contains("is not blocked"));
+        // A list from before keeps what it waited for as the reason.
+        let file = at.join("docs").join(FILE);
+        let old = std::fs::read_to_string(&file).unwrap().replace("- Done when", "- Waiting on: the user\n- Done when");
+        std::fs::write(&file, old).unwrap();
+        assert_eq!(listed(at, 14)[0].blocked, "the user");
     }
 
     #[test]

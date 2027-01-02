@@ -1,6 +1,10 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 87 · Blocked TODOs
+
+The TODO list has a new part: "Blocked TODOs". When Claude can't finish a TODO because something is in the way, it moves it there and says why. TODOs that waited for somebody stand there too. Claude checks them again later. The phone shows it from app 0.9.23 on.
+
 ## 86 · The queue clock no longer depends on a name
 
 A tab of a project that waits in the Live Queue now shows the clock also when Claude put the wait and the test into one command.

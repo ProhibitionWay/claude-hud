@@ -68,13 +68,17 @@ pub struct Item {
     pub line: usize,
     /// In which section of the side panel it stands, in a project that has "Tidy TODOs".
     pub age: Age,
+    /// Why it is blocked; empty: it is not.
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Age {
-    /// Added or checked lately, or waiting for somebody.
+    /// Added or checked lately.
     #[default]
     Fresh,
+    /// Something is in the way of finishing it.
+    Blocked,
     /// Not checked for too long.
     Expired,
     /// From before "Tidy TODOs".
@@ -82,8 +86,9 @@ pub enum Age {
 }
 
 /// The sections of a sorted list, with their names and what they say under the mouse.
-const SECTIONS: [(Age, &str, &str); 3] = [
-    (Age::Fresh, "Fresh TODOs", "Added or checked lately, or waiting for somebody"),
+const SECTIONS: [(Age, &str, &str); 4] = [
+    (Age::Fresh, "Fresh TODOs", "Added or checked lately"),
+    (Age::Blocked, "Blocked TODOs", "Claude can't finish them now; each says why"),
     (Age::Expired, "Expired TODOs", "Not checked for too long: Claude checks them again, a few at a time"),
     (Age::Old, "Old TODOs", "From a list from before \"Tidy TODOs\": Claude moves them over, a few at a time"),
 ];
@@ -324,8 +329,13 @@ fn tidied(store: &Store, cwd: &Path, mut shown: Shown) -> Shown {
     let file = cwd.join("docs").join(tidy::FILE);
     let mut at = 0;
     for new in items {
-        let age = if new.expired { Age::Expired } else { Age::Fresh };
-        let item = Item { title: new.title, whole: new.whole, file: file.clone(), line: new.line, age };
+        let age = match () {
+            () if !new.blocked.is_empty() => Age::Blocked,
+            () if new.expired => Age::Expired,
+            () => Age::Fresh,
+        };
+        let reason = new.blocked;
+        let item = Item { title: new.title, whole: new.whole, file: file.clone(), line: new.line, age, reason };
         match shown.groups.iter_mut().position(|g| g.name.eq_ignore_ascii_case(&new.area)) {
             // The new ones before the old ones.
             Some(g) => {
@@ -375,6 +385,7 @@ fn as_kept(store: &Store, cwd: &Path, open: &[PathBuf]) -> Shown {
             file: source.path.clone(),
             line,
             age: Age::default(),
+            reason: String::new(),
         };
         match groups.iter_mut().find(|g| g.name == e.area) {
             Some(g) => g.items.push(item),
@@ -1278,6 +1289,10 @@ pub fn show(ui: &mut Ui, list: &Shown, look: &Look<'_>) -> Option<Click> {
                 };
                 let groups: Vec<Group> = list.groups.iter().map(of).filter(|g| !g.items.is_empty()).collect();
                 let count: usize = groups.iter().map(|g| g.items.len()).sum();
+                // Nothing blocked: its heading would only take room.
+                if age == Age::Blocked && count == 0 {
+                    continue;
+                }
                 let color = if age == Age::Expired && count > 0 { theme::warn() } else { theme::accent() };
                 // A title does not wrap: in a narrow panel the shorter one, under "TODO" as it stands.
                 let name = if ui.available_width() < 200.0 { name.trim_end_matches(" TODOs") } else { name };
@@ -1502,7 +1517,12 @@ fn line(ui: &mut Ui, item: &Item, queued: bool) -> Option<Task> {
             ui.set_width(room);
             let title = RichText::new(&item.title);
             let title = if item.age == Age::Old { title.color(theme::dim()) } else { title };
-            ui.add(Label::new(title).wrap().selectable(false).sense(Sense::click()))
+            let r = ui.add(Label::new(title).wrap().selectable(false).sense(Sense::click()));
+            if !item.reason.is_empty() {
+                let why = RichText::new(format!("Blocked: {}", item.reason)).small().color(theme::dim());
+                ui.add(Label::new(why).wrap().selectable(false));
+            }
+            r
         });
         let r = r.inner;
         let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1580,7 +1600,7 @@ mod tidied_tests {
         let cwd = Path::new("C:/p");
         let item = |n: usize| {
             let title = format!("Item {n}");
-            Item { title: title.clone(), whole: title, file: cwd.join("TODO.md"), line: n, age: Age::Fresh }
+            Item { title: title.clone(), whole: title, file: cwd.join("TODO.md"), line: n, age: Age::Fresh, reason: String::new() }
         };
         let group = |n| Group { name: "Bugs".into(), items: (1..=n).map(item).collect() };
         assert_eq!(messages_group(Task::Tidy, &group(8), cwd), vec![message_group(Task::Tidy, &group(8), cwd)]);
@@ -1610,7 +1630,7 @@ mod tidied_tests {
         tidy::command(dir.path().join("settings"), dir.path(), &["add".into()], new);
         let old = |name: &str, file: &str| {
             let item =
-                Item { title: name.into(), whole: name.into(), file: dir.path().join(file), line: 1, age: Age::Fresh };
+                Item { title: name.into(), whole: name.into(), file: dir.path().join(file), line: 1, age: Age::Fresh, reason: String::new() };
             Group { name: name.into(), items: vec![item] }
         };
         let kept = Shown {

@@ -762,7 +762,7 @@ impl Judge {
         s["worked"] = true.into();
         if command.contains("--todo") {
             let words: Vec<&str> = command.split_whitespace().collect();
-            let looked = words.windows(2).filter(|w| w[0] == "checked").map(|w| w[1]);
+            let looked = words.windows(2).filter(|w| ["checked", "block", "unblock"].contains(&w[0])).map(|w| w[1]);
             let mut all = s["tidy_checked"].as_array().cloned().unwrap_or_default();
             all.extend(looked.map(Value::from));
             s["tidy_checked"] = all.into();
@@ -777,7 +777,7 @@ impl Judge {
                 })
             };
             if words.contains(&"old-done")
-                || words.windows(2).any(|w| ["done", "checked"].contains(&w[0]) && code(w[1]))
+                || words.windows(2).any(|w| ["done", "checked", "unblock"].contains(&w[0]) && code(w[1]))
             {
                 s["answered"] = true.into();
             }

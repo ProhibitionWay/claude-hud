@@ -18,8 +18,8 @@ A switch counts at once, also in a conversation at work.
 Asked for by OmicronVega (2026-12-30): TODOs were added without asking, never looked at again and mostly outdated. `tidy.rs`.
 
 - One file per project, `docs/TODO-ITEMS.md`, with contents at the top. Claude does not read it: `claude-hud --todo <settings folder> <project>`
-  with `areas`, `list [area]`, `show CODE`, `add`, `checked CODE`, `done CODE`, `next`, `old-done KEY`.
-- An item: a code (`SND-4`, never used twice), type, title, added, last checked, waiting on, done when, why not done, references.
+  with `areas`, `list [area]`, `show CODE`, `add`, `checked CODE`, `block CODE`, `unblock CODE`, `done CODE`, `next`, `old-done KEY`.
+- An item: a code (`SND-4`, never used twice), type, title, added, last checked, blocked (why), done when, why not done, references.
 - **Written by hand:** when a reply ends, the app looks for TODOs that it put into notes files (unticked boxes, entries of the old
   lists, bullets below a to-do heading; not in `.claude` or `archive`). More than at the owner's message: Claude is sent back once per
   message to keep them with `add` and take them out. A to-do written as running text is not seen.
@@ -29,8 +29,9 @@ Asked for by OmicronVega (2026-12-30): TODOs were added without asking, never lo
 - **The answer comes first:** the keep or drop question about an old TODO is an `ASK LATER:` line at the end of the reply, which the
   app asks after it.
 - **Category:** the owner picks it; `add` refuses one that is not there unless it says `new_area` (told to set it only for one the owner chose).
-- **Side panel:** the new items come straight from the file, without Haiku; the panel has three sections: Fresh TODOs, Expired TODOs (not checked for the stale time) and Old TODOs (from older lists).
-- **Stale:** not checked for 3 days (settings) and not waiting for anybody.
+- **Side panel:** the new items come straight from the file, without Haiku; the panel has four sections: Fresh TODOs, Blocked TODOs (each with its reason), Expired TODOs (not checked for the stale time) and Old TODOs (from older lists).
+- **Stale:** not checked for 3 days (settings).
+- **Blocked** (owner, 2027-01-02): when Claude can't finish an item, it runs `block CODE` with the reason; "Waiting on" of older files counts as this. A stale blocked item is checked by `next`: gone, `unblock`; else `checked`, without asking the owner. AC-AutoTODOs and AC-AutoPilot take none of them.
 - **Cleaning:** after each finished task `next` gives the next bullet of an older list (`TODOs.md` and names
   like it, at the top, in `docs`, in `docs/TODOs`), and once those are empty an expired item picked by chance, 1 at first (settings, 0: only when asked). While there is neither, Claude is not told to clean at all, and fresh items are never picked. Done ones are removed; for one still open Claude first researches whether it still matters, then the user chooses, with that finding and a recommendation.
 - **Nothing to look up, not kept:** `add` and `checked` refuse an item without a reference that is there (a file of the project, or `user: …`). The "Tidy" button, `next` and the rule tell Claude to remove such an item, or one it does not understand, and to say so.

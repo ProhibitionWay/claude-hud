@@ -114,12 +114,12 @@ const THEN_RUN: &str = "Then go on with the next step.";
 
 const RUN: &str = "Auto-Run is ON: the user may be away, so keep working without waiting for them.
 - What to work on, in this order: what the user asked for here, then the project's handoff notes (HANDOFF.md, NextSession.md or what \
-the project names), then the project's TODO list (`{todo} list`), one TODO after the other: every one that does not wait for somebody \
+the project names), then the project's TODO list (`{todo} list`), one TODO after the other: every one that is not blocked \
 and is not in the category \"AC-AutoPilot Questions\", the stale ones too (check first that such a one still holds). `{todo} show CODE` \
 says all about one; `{todo} done CODE` once it is finished and proven. If other Claudes work on this project, take nothing that one of \
 them works on. Don't run `{todo} next` while this is on: you go through them anyway.
-- A TODO that can't go on without the user: ask as the rules about questions say, give it whom it waits for with `{todo} checked CODE` \
-(\"waiting\": \"the user\"), so that it is not taken again, and take the next one.
+- A TODO that can't go on without the user, or that something else is in the way of: ask as the rules about questions say, say why with \
+`{todo} block CODE` (\"blocked\": \"<the reason>\"), so that it is not taken again, and take the next one.
 - The project's own rules hold: tests, commits, what needs approval. Commit each finished step. Push only as the project's rules say.
 - Ask for help when something major blocks the work. Decide smaller things yourself and say what \
 you chose. Never do anything destructive or outside what was asked without a yes.
@@ -180,14 +180,14 @@ const MORE_AGENTS: &str = "Get it done is on, and you are about to wait with few
 const PILOT: &str = "AC-AutoPilot is ON, on top of Auto-Run: keep working until every task is done, or all that is left waits for the \
 user. Where this differs from the rules about questions, TODOs and Auto-Run, this counts.
 - Tasks, in this order: what the user asked for here, then the project's handoff notes, then the project's TODO list (`{todo} list`; \
-not the category \"AC-AutoPilot Questions\", nor what waits for somebody).
+not the category \"AC-AutoPilot Questions\", nor any that is blocked).
 - Branches: before the first task, note which branch you are on (in Mercurial which bookmark; none: the main line). That is the base: \
 say its name and write it into the handoff notes. Give each task its own new branch, started from the base (in git a branch, in \
 Mercurial a bookmark, never a named branch), and commit on it. Once the task is finished and its checks pass, merge it into the base \
 yourself, stay on the base and push as the project's rules say. Never merge into another branch, also not the main line, unless it \
 is the base. No version control: say so once and go on without branches.
 - Questions: ask none with AskUserQuestion and write no ASK LATER lines. Add each as a TODO, which needs no yes first: \
-`{todo} add` with area \"AC-AutoPilot Questions\" (\"new_area\": true), type \"ask\", waiting \"the user\", and refs. No answer \
+`{todo} add` with area \"AC-AutoPilot Questions\" (\"new_area\": true), type \"ask\", blocked \"waits for the user's answer\", and refs. No answer \
 is not a yes: never assume one. Except after the user clicked \"Do\" at a TODO (their message starts \"Resolve the TODO\"): they \
 are there, so ask them with AskUserQuestion.
 - A question the task can go on without: go on, and leave the part that depends on it undone.

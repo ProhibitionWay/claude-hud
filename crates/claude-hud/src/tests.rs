@@ -5381,7 +5381,7 @@ fn autotodos_works_through_the_todos_and_an_open_chat_hears_it() {
     let mut a = Auto::at(Mode::Run, 500_000);
     a.pilot_todo = "hud --todo".into();
     let news = a.news().unwrap();
-    assert!(news.contains("`hud --todo list`") && news.contains("`hud --todo checked CODE`"), "{news}");
+    assert!(news.contains("`hud --todo list`") && news.contains("`hud --todo block CODE`"), "{news}");
     assert!(!news.contains("{todo}") && a.news().is_none(), "{news}");
     // Kept from before the TODOs were named: told once more.
     let mut old = a.written();

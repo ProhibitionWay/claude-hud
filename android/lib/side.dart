@@ -299,15 +299,19 @@ class _TodosState extends State<Todos> {
           Press('Do', () => _send({...more, 'tidy': false}), small: true, about: 'Claude does it'),
         ]);
 
-  static const _sections = [('fresh', 'Fresh TODOs'), ('expired', 'Expired TODOs'), ('old', 'Old TODOs')];
+  static const _sections = [
+    ('fresh', 'Fresh TODOs'), ('blocked', 'Blocked TODOs'), ('expired', 'Expired TODOs'), ('old', 'Old TODOs'),
+  ];
 
-  /// Fresh, Expired or Old TODOs, as the sections of the PC, each with its categories.
+  /// Fresh, Blocked, Expired or Old TODOs, as the sections of the PC, each with its categories.
   List<Widget> _section(Skin s, List<Json> groups, String age, String name) {
     final of = <Json>[
       for (final g in groups)
         {'name': g['name'], 'items': [for (final i in (g['items'] as List).cast<Json>()) if (i['age'] == age) i]},
     ]..removeWhere((g) => (g['items'] as List).isEmpty);
     final count = of.fold(0, (n, g) => n + (g['items'] as List).length);
+    // Nothing blocked: its heading would only take room.
+    if (age == 'blocked' && count == 0) return const [];
     final shown = !Todos._shutSections.contains(age);
     return [
       _head(s, '$name  ·  $count', shown, () {
@@ -345,7 +349,11 @@ class _TodosState extends State<Todos> {
                           ),
                         ),
                       ),
-                      child: Text('${i['title']}', style: s.body.copyWith(fontSize: 13.5), maxLines: 4, overflow: TextOverflow.ellipsis),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('${i['title']}', style: s.body.copyWith(fontSize: 13.5), maxLines: 4, overflow: TextOverflow.ellipsis),
+                        if ('${i['reason'] ?? ''}'.isNotEmpty)
+                          Text('Blocked: ${i['reason']}', style: s.body.copyWith(fontSize: 12, color: s.dim)),
+                      ]),
                     ),
                   ),
                   const SizedBox(width: 6),

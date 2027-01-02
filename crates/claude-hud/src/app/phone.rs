@@ -63,6 +63,7 @@ fn is_picture(path: &Path) -> bool {
 fn age_name(age: todos::Age) -> &'static str {
     match age {
         todos::Age::Fresh => "fresh",
+        todos::Age::Blocked => "blocked",
         todos::Age::Expired => "expired",
         todos::Age::Old => "old",
     }
@@ -148,7 +149,7 @@ impl App {
                 let waits = grouped
                     || todos::ALL.into_iter().any(|t| queued.contains(&todos::message(t, i, &g.name, cwd).as_str()));
                 json!({"title": i.title, "whole": cut(&i.whole).0, "file": file, "line": i.line, "waits": waits, "grouped": grouped,
-                    "age": age_name(i.age)})
+                    "age": age_name(i.age), "reason": i.reason})
             });
             json!({"name": g.name, "items": items.collect::<Vec<_>>()})
         });

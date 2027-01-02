@@ -677,6 +677,12 @@ impl Chat {
         !self.tasks.is_empty() && self.tasks.iter().all(waits)
     }
 
+    /// As `queued`; `in_line`: the queue has the project waiting. Then a lone command is the wait, whatever its name:
+    /// Claude may chain the wait and the test into one.
+    pub fn lines_up(&self, in_line: bool) -> bool {
+        self.queued() || in_line && matches!(&self.tasks[..], [t] if t.kind == "local_bash")
+    }
+
     pub fn mood(&self) -> Mood {
         match () {
             () if self.ended => Mood::Offline,

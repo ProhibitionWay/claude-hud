@@ -3428,6 +3428,33 @@ fn a_tab_of_a_project_that_tests_shows_a_hammer() {
 }
 
 #[test]
+fn a_tab_whose_project_waits_in_the_queue_shows_a_clock_whatever_the_command_is_called() {
+    use crate::{turns, window::shown};
+    let (_dir, [one]) = folders(["one"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one.clone()));
+    w.run_steps(12);
+    w.state_mut().chat = Chat::default();
+    let mut mine = crate::settings::Choices::default();
+    mine.checks.turns = Some(true);
+    w.state_mut().choose(mine);
+    let mut tell = |waits: bool, abouts: &[&str]| {
+        let tasks: Vec<_> =
+            abouts.iter().map(|a| json!({"task_id": a, "task_type": "local_bash", "description": a})).collect();
+        let line = json!({"type":"system","subtype":"background_tasks_changed","tasks":tasks}).to_string();
+        w.state_mut().event(Event::parse(&line));
+        let row = turns::Row { project: crate::window::plain(&one), ..turns::Row::default() };
+        let waiting = if waits { vec![row] } else { Vec::new() };
+        w.state_mut().show_queue(turns::Queue { waiting, ..turns::Queue::default() });
+        w.run_steps(3);
+        shown(&w.state().pane.open[0]).0
+    };
+    assert_eq!(tell(true, &["Build and run"]), Sign::Queued);
+    assert_ne!(tell(false, &["Build and run"]), Sign::Queued, "not in line");
+    assert_ne!(tell(true, &["Build and run", "a server"]), Sign::Queued, "something else may run");
+    assert_ne!(tell(true, &[]), Sign::Queued);
+}
+
+#[test]
 fn a_tab_of_a_conversation_that_compacts_shows_so() {
     use crate::window::shown;
     let (_dir, [one]) = folders(["one"]);

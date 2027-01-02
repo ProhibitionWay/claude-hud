@@ -1,6 +1,10 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 86 · The queue clock no longer depends on a name
+
+A tab of a project that waits in the Live Queue now shows the clock also when Claude put the wait and the test into one command.
+
 ## 85 · Arrows on a tab that compacts
 
 While Claude compacts a conversation, its tab shows two small arrows that press together. The phone shows it from app 0.9.22 on.

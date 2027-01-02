@@ -760,6 +760,8 @@ pub struct App {
     queue_reads: bool,
     /// A test of this project is at work now. The window sets it from the queue looked at last.
     pub testing: bool,
+    /// The queue has this project waiting for its turn. Set like `testing`.
+    pub in_line: bool,
     pub todos: todos::Shown,
     /// When they were last read. `true`: they are being read.
     todos_read: Option<(Instant, bool)>,
@@ -1024,6 +1026,7 @@ impl App {
             queue_read: None,
             queue_reads: false,
             testing: false,
+            in_line: false,
             todos: todos::Shown::default(),
             todos_read: None,
             todos_touched: false,
@@ -1417,10 +1420,11 @@ impl App {
         all.any(|c| !c.tasks.is_empty()) || self.shell.is_some() || self.tab_shell && matches!(self.tab, Tab::Open(_))
     }
 
-    /// When the queue was looked at, and the projects that test now or have a game open to try.
-    pub fn tested(&self) -> (Option<Instant>, Vec<String>) {
+    /// When the queue was looked at, the projects that test now or have a game open to try, and those that wait.
+    pub fn tested(&self) -> (Option<Instant>, Vec<String>, Vec<String>) {
         let tests = |r: &&turns::Row| matches!(r.kind, Some(turns::Kind::Auto | turns::Kind::Play));
-        (self.queue_read, self.queue.at_work.iter().filter(tests).map(|r| r.project.clone()).collect())
+        let testing = self.queue.at_work.iter().filter(tests).map(|r| r.project.clone()).collect();
+        (self.queue_read, testing, self.queue.waiting.iter().map(|r| r.project.clone()).collect())
     }
 
     /// The sign a tab shows: a test that is at work tells more than all but a question and a compaction.
@@ -1432,7 +1436,9 @@ impl App {
     pub fn queued(&self) -> bool {
         let chats = || std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat));
         let only = self.shell.is_none() && !(self.tab_shell && matches!(self.tab, Tab::Open(_)));
-        only && chats().any(Chat::queued) && chats().all(|c| c.tasks.is_empty() || c.queued())
+        let named = chats().any(Chat::queued) && chats().all(|c| c.tasks.is_empty() || c.queued());
+        let lone = chats().map(|c| c.tasks.len()).sum::<usize>() == 1 && chats().any(|c| c.lines_up(self.in_line));
+        only && (named || lone)
     }
 
     /// What going over into a new version of the app would lose now.

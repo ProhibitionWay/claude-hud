@@ -1892,12 +1892,13 @@ impl Window {
     /// Which projects test now, for their tabs.
     fn mark_testing(&mut self) {
         let looked = self.panes().flat_map(|p| &p.open).filter_map(|p| p.app.as_ref()).map(App::tested);
-        let tested = looked.max_by_key(|t| t.0).map(|t| t.1).unwrap_or_default();
+        let (_, tested, waiting) = looked.max_by_key(|t| t.0).unwrap_or_default();
         let others = self.others.iter_mut().flat_map(|o| &mut o.open);
         for p in self.pane.open.iter_mut().chain(others) {
             let here = plain(&p.cwd);
             if let Some(app) = p.app.as_mut() {
                 app.testing = tested.contains(&here);
+                app.in_line = waiting.contains(&here);
             }
         }
     }

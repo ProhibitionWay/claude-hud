@@ -59,6 +59,8 @@ pub struct View {
     first: usize,
     len: usize,
     items: Vec<u64>,
+    /// Another conversation, and the phone has not heard: also an empty one has to be told, or the old messages stay.
+    anew: bool,
     told: Option<Instant>,
     /// It takes a message back: the text goes to its message field, not to that of the PC.
     pub takes: bool,
@@ -83,7 +85,9 @@ impl View {
         if self.talk != Some(talk) || len < self.first {
             (self.talk, self.first) = (Some(talk), len.saturating_sub(PART));
             self.items.clear();
-            self.live = Default::default();
+            // Unlike any text, so that what was being written there is taken off the screen too.
+            self.live = ("\0".into(), String::new());
+            self.anew = true;
         } else if len > self.len + PART / 2 && self.first == 0 && self.len > 0 {
             self.first = (len - self.len).saturating_sub(PART);
             self.items.clear();
@@ -101,7 +105,7 @@ impl View {
         };
         let new: Vec<u64> = all.iter().map(hash).collect();
         let at = new.iter().zip(&self.items).take_while(|(a, b)| a == b).count();
-        if at == new.len() && at == self.items.len() && self.told.is_some() {
+        if !std::mem::take(&mut self.anew) && at == new.len() && at == self.items.len() && self.told.is_some() {
             return None;
         }
         self.items = new;

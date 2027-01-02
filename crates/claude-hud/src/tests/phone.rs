@@ -477,6 +477,27 @@ fn a_message_from_a_phone_waits_for_its_time_with_its_pictures() {
 }
 
 #[test]
+fn a_new_chat_from_a_phone_has_a_tab_of_its_own() {
+    let (dir, [project]) = folders(["project"]);
+    let (exe, store) = (answering(dir.path()), Store(Some(dir.path().join("kept"))));
+    let (mut w, mut phone, _) = with_phone(Start { exe, store, ..Start::default() });
+    w.state_mut().open_folder(project);
+    w.run_steps(6);
+    let key = w.state().active().map(|at| w.state().pane.open[at].key).unwrap();
+    phone.ask(&mut w, json!({"do": "see", "key": key})).unwrap();
+    phone.ask(&mut w, json!({"do": "say", "key": key, "text": "hello"})).unwrap();
+    phone.wait(&mut w, "answered", |p| p.said("text") == ["answer 1"] && p.tab["busy"] == false);
+    let old = w.state().chat_tabs()[0].generation;
+
+    phone.ask(&mut w, json!({"do": "new_tab", "key": key})).unwrap();
+    phone.wait(&mut w, "a new one", |p| p.said("user").is_empty() && p.tab["parked"][0]["at"] == old);
+    assert_eq!(w.state().chat_tabs().len(), 2);
+    // The first one is as it was.
+    w.state_mut().switch_tab(old);
+    phone.wait(&mut w, "the old one", |p| p.said("user") == ["hello"] && p.said("text") == ["answer 1"]);
+}
+
+#[test]
 fn a_phone_gets_small_pictures_and_all_of_one_on_request() {
     let (dir, [project]) = folders(["project"]);
     let (exe, store) = (answering(dir.path()), Store(Some(dir.path().join("kept"))));

@@ -1,6 +1,10 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 78 · "New chat" opens a tab
+
+In the phone app, "New chat" now opens a new tab in the same project, and the chat you were in goes on beside it. This comes with the next phone release.
+
 ## 77 · The model line is a button
 
 In the phone app, the line at the bottom with the model and permissions now looks like the button it is: tap it to change model, effort, permissions and how much is shown. This comes with the next phone release.

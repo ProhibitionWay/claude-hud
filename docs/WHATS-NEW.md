@@ -3,15 +3,15 @@
 
 ## 85 · Arrows on a tab that compacts
 
-While Claude compacts a conversation, its tab shows two small arrows that press together. On the phone this comes with the next phone release.
+While Claude compacts a conversation, its tab shows two small arrows that press together. The phone shows it from app 0.9.22 on.
 
 ## 84 · A hammer on a tab that tests
 
-While a test of a project runs, or a game is open for you to try, its tab shows a small orange hammer that pounds. On the phone this comes with the next phone release.
+While a test of a project runs, or a game is open for you to try, its tab shows a small orange hammer that pounds. The phone shows it from app 0.9.22 on.
 
 ## 83 · A clock on a tab that waits in the queue
 
-While all a project does is wait for its turn to test or build, its tab shows a small orange clock in place of the green dot. On the phone this comes with the next phone release.
+While all a project does is wait for its turn to test or build, its tab shows a small orange clock in place of the green dot. The phone shows it from app 0.9.22 on.
 
 ## 82 · No tidying when nothing is old
 

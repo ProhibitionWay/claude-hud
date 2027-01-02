@@ -412,7 +412,8 @@ fn tidy_that_rewrites_old_entries_in_their_list_sends_claude_back() {
     let answer = ask(stops("Done."));
     let why = answer["reason"].as_str().unwrap();
     assert!(answer["decision"] == "block" && why.contains("2 of the 2") && why.contains("`add`"), "{why}");
-    assert_eq!(ask(stops("Done.")), json!({}), "once");
+    assert_eq!(ask(stops("Done."))["decision"], "block", "a second time");
+    assert_eq!(ask(stops("Done.")), json!({}), "and no more");
     // Moved over, or gone: nothing to say.
     write(&list, "- one\n- two\n- three\n").unwrap();
     ask(says(tidy));
@@ -427,6 +428,37 @@ fn tidy_that_rewrites_old_entries_in_their_list_sends_claude_back() {
     assert_eq!(ask(stops("Testing.\nAUTO-RUN WAITING: the test")), json!({}));
     ask(says(&format!("{}\n- Keep it? => yes", crate::autorun::ANSWERS)));
     assert!(ask(stops("Done."))["reason"].as_str().unwrap().contains("1 of the 1"));
+}
+
+/// Owner, 2027-01-01: "a way to force Claude to Tidy/Qidy the TODO. No more leaving it in old TODOs."
+#[test]
+fn tidy_holds_the_turn_until_each_item_is_dealt_with() {
+    let place = Place::new();
+    place.choose(Checks { todos: Some(true), todos_clean: Some(0), ..Default::default() });
+    let docs = place.project.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    let kept = "# TODOs\n\n## Sound (SND)\n\n### SND-1 · bug · Hum\n- Added: 2020-01-01\n- Last checked: 2020-01-01\n";
+    write(docs.join(crate::tidy::FILE), kept).unwrap();
+    // A note that no list of old ones is: the panel has it all the same.
+    let notes = place.project.join("NOTES.md");
+    write(&notes, "# Notes\nThe rain should be louder.\n").unwrap();
+    let tidy = "Bring this group of TODOs up to date: Sound (2 items)\ndocs/TODO-ITEMS.md, about line:\n- 5: SND-1 Hum\n\
+        NOTES.md, about line:\n- 2: Rain\n\nDeal with each one now.";
+    let mut ask = place.judge();
+    ask(says(tidy));
+    let why = ask(stops("Done."))["reason"].as_str().unwrap().to_owned();
+    assert!(why.contains("SND-1: neither") && why.contains("NOTES.md: still there: The rain"), "{why}");
+    // A word of the owner in between does not let go of it.
+    ask(says("thanks"));
+    write(&notes, "# Notes\n").unwrap();
+    let why = ask(stops("Done."))["reason"].as_str().unwrap().to_owned();
+    assert!(why.contains("SND-1") && !why.contains("NOTES.md"), "{why}");
+    // Claude cannot be held for ever.
+    assert_eq!(ask(stops("Done.")), json!({}));
+    // Gone: nothing to say.
+    ask(says(tidy));
+    write(docs.join(crate::tidy::FILE), "# TODOs\n").unwrap();
+    assert_eq!(ask(stops("Done.")), json!({}));
 }
 
 #[test]

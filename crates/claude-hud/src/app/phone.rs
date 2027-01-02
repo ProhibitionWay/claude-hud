@@ -136,14 +136,17 @@ impl App {
             let (up, down) = timed::can_shift(&self.timed, m.id);
             json!({"id": m.id, "text": text, "when": when, "title": m.title, "problem": m.problem, "up": up, "down": down})
         });
-        let queued: Vec<&str> = self.timed.iter().filter(|m| m.idle).map(|m| m.text.as_str()).collect();
+        let queued = self.queued_todos();
         let cwd = &self.start.cwd;
         let todos = self.todos.groups.iter().map(|g| {
             let items = g.items.iter().map(|i| {
                 let file = i.file.strip_prefix(cwd).unwrap_or(&i.file).display().to_string();
-                let waits =
-                    todos::ALL.into_iter().any(|t| queued.contains(&todos::message(t, i, &g.name, cwd).as_str()));
-                json!({"title": i.title, "whole": cut(&i.whole).0, "file": file, "line": i.line, "waits": waits,
+                // A message for its whole group names it too: then the buttons of the group say "Queued" as well.
+                let alone = todos::Group { name: g.name.clone(), items: vec![i.clone()] };
+                let grouped = todos::group_waits(&queued, &alone);
+                let waits = grouped
+                    || todos::ALL.into_iter().any(|t| queued.contains(&todos::message(t, i, &g.name, cwd).as_str()));
+                json!({"title": i.title, "whole": cut(&i.whole).0, "file": file, "line": i.line, "waits": waits, "grouped": grouped,
                     "age": age_name(i.age)})
             });
             json!({"name": g.name, "items": items.collect::<Vec<_>>()})
@@ -630,7 +633,7 @@ impl App {
                     group.items.retain(|i| age_name(i.age) == age);
                 }
                 let title = v["title"].as_str();
-                let waiting: Vec<&str> = self.timed.iter().filter(|m| m.idle).map(|m| m.text.as_str()).collect();
+                let waiting = self.queued_todos();
                 if title.is_none() && todos::group_waits(&waiting, &group) {
                     return Err("It is waiting already".into());
                 }
@@ -642,7 +645,7 @@ impl App {
                         vec![todos::message(task, item.ok_or("The list has changed")?, &group.name, &self.start.cwd)]
                     }
                 };
-                if self.timed.iter().any(|m| m.idle && texts.contains(&m.text)) {
+                if self.queued_todos().iter().any(|q| texts.iter().any(|t| t == q)) {
                     return Err("It is waiting already".into());
                 }
                 texts.into_iter().for_each(|text| self.when_idle(Timed { text, ..Timed::default() }));

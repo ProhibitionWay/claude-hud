@@ -153,6 +153,8 @@ pub struct Chat {
     pub items: Vec<Item>,
     /// What Claude reads after the current step, in this order.
     pub waiting: Vec<Waiting>,
+    /// The "Tidy" and "Qidy" messages Claude has been given and not finished: their items stay "Queued".
+    pub tidies: Vec<String>,
     /// Taken back, or never read: text and pictures belong in the message field again.
     pub given_back: Vec<(String, Vec<String>)>,
     /// What a phone wants back, and what has come back for it, since when: the field on the PC must not take it.
@@ -807,6 +809,7 @@ impl Chat {
             Event::AskCancelled { request_id } => self.answered(&request_id),
             Event::TurnEnd(t) => {
                 self.flush_live();
+                self.tidies.clear();
                 self.busy = !self.waiting.is_empty(); // Claude goes on with it at once
                 self.cost_usd = t.cost_usd.unwrap_or(self.cost_usd);
                 match t.reason.as_deref() {
@@ -910,6 +913,7 @@ impl Chat {
             Event::Broken(line) => self.note(line.chars().take(300).collect::<String>(), true),
             Event::Exited { stderr } => {
                 self.flush_live();
+                self.tidies.clear();
                 self.busy = false;
                 self.ended = true;
                 self.remote = None;

@@ -254,6 +254,13 @@ pub fn listed(project: &Path, after: u64) -> Vec<Listed> {
     list.items.iter().map(listed).collect()
 }
 
+/// The item with this code: `None`, it is gone; else whether it was checked today.
+pub fn stands(project: &Path, code: &str) -> Option<bool> {
+    let text = std::fs::read_to_string(project.join("docs").join(FILE)).unwrap_or_default();
+    let now = today();
+    List::read(&text).items.iter().find(|i| i.code == code).map(|i| i.checked == now)
+}
+
 /// What stands in the JSON over what is there.
 fn take(item: &mut Item, v: &Value) {
     let line = |v: &str| v.split_whitespace().collect::<Vec<_>>().join(" ");

@@ -33,10 +33,12 @@ What "Do" leaves open on an old entry becomes a new TODO too, and `tidy_left` ch
 "Qidy" (Quick Tidy, owner, 2027-01-01) is "Tidy" with Claude's recommendation taken for every question (`todos::QUICK`). "Tidy" beside each of them only brings the list up to date (owner, 2026-12-28; `todos::TIDY`): a rule, with no work left in it, is
 turned into a TODO for the work behind it or removed; what is proven to be no longer needed or is not understood is removed. What is
 still needed and stands in an old list becomes a new TODO (`--todo add`, the owner picks the category) and leaves the old list
-(owner, 2026-12-31). If named entries still stand there when the turn ends, Claude is sent back once (`checks.rs`, `tidy_left`).
+(owner, 2026-12-31). The message is short on purpose (owner, 2027-01-01): what holds Claude to it is the check when the turn ends
+(`checks.rs`, `tidy_left`). Every item named has to be dealt with: one of `--todo` removed or `checked`, a line in a notes file gone.
+Else Claude is sent back, at most 2 times for each "Tidy". An item says "Queued" from the click until Claude has finished with it.
 Claude **starts no work on it** and changes only the TODO lists. Of one item or group only one of the two can wait at a time.
 
-Both first have Claude check **in the code as it is today** whether the TODO is out of date (owner, 2026-12-28; `todos::RESEARCH`): what the TODO, a note or a commit message says is no proof. Claude then says
+"Do" first has Claude check **in the code as it is today** whether the TODO is out of date (owner, 2026-12-28; `todos::RESEARCH`; "Tidy" says it in a few words): what the TODO, a note or a commit message says is no proof. Claude then says
 whether it was out of date and names the place that shows it, or says that it could not check. What is not about code is checked at the real thing (a setting, a file).
 
 What "Do" costs is the research, not the message. Two trials (2026-12-28, one run each, Opus, only reading, API prices): a shorter message alone saved nothing ($1.47 before, $1.74 after, same finding).

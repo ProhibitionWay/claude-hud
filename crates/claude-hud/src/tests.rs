@@ -10054,9 +10054,18 @@ fn the_todo_buttons_fit_in_each_look() {
         ];
         for (m, begins) in w.state().timed.iter().zip(begins) {
             assert!(m.idle && m.text.starts_with(begins) && !m.text.contains('{'), "{}", m.text);
-            assert!(m.text.contains("Do NOT start work") && !m.text.contains("AskUserQuestion"), "{}", m.text);
-            assert!(m.text.contains("First check whether it is out of date, in the code"), "{}", m.text);
+            assert!(m.text.contains("Start no work") && !m.text.contains("AskUserQuestion"), "{}", m.text);
+            // Short: what to do with each item, and nothing of how to research it (owner, 2027-01-01).
+            assert!(m.text.contains("look in the code") && m.text.len() < 1100, "{} {}", m.text.len(), m.text);
         }
+        // Claude has them now: no message waits, and they still say "Queued" until its turn ends (owner, 2027-01-01).
+        let given: Vec<String> = w.state_mut().timed.drain(..).map(|m| m.text).collect();
+        w.state_mut().chat.tidies = given;
+        w.run_steps(4);
+        assert!(w.query_by_label("Queued: Rain").is_some() && w.query_by_label("Group queued: Bugs").is_some());
+        w.state_mut().chat.tidies.clear();
+        w.run_steps(4);
+        assert!(w.query_by_label("Tidy: Rain").is_some() && w.query_by_label("Queued: Rain").is_none());
     }
 }
 

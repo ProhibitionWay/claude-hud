@@ -3203,6 +3203,13 @@ impl App {
         self.queued = Some(Instant::now());
     }
 
+    /// What makes an item of the TODO list say "Queued": messages that wait, and the "Tidy" ones a Claude is at work on.
+    fn queued_todos(&self) -> Vec<&str> {
+        let waiting = self.timed.iter().filter(|m| m.idle).map(|m| &m.text);
+        let chats = std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat));
+        waiting.chain(chats.flat_map(|c| &c.tidies)).map(String::as_str).collect()
+    }
+
     /// The first message of this conversation that waits for Claude to be idle.
     fn next_idle(&self) -> Option<&Timed> {
         self.timed.iter().find(|m| m.idle && m.here == Some(self.generation) && m.problem.is_none())
@@ -3297,6 +3304,9 @@ impl App {
         }
         self.rewind = None;
         let (first, command) = (self.chat.items.is_empty(), command_of(&text).is_some());
+        if todos::tidies(&text) {
+            self.chat.tidies.push(text.clone());
+        }
         let message = compose(&mut self.chat, text, pictures, waits);
         if waits {
             self.queued = Some(Instant::now());
@@ -3935,7 +3945,7 @@ impl App {
         let room = ui.available_height() - ui.spacing().interact_size.y - 8.0;
         // The conversations below it need their place.
         let high = if self.start.chat_list { room / 2.0 } else { room };
-        let queued: Vec<&str> = self.timed.iter().filter(|m| m.idle).map(|m| m.text.as_str()).collect();
+        let queued = self.queued_todos();
         let look = todos::Look {
             key: self.key,
             high: high.max(60.0),

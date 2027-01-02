@@ -112,6 +112,8 @@ fn is_named(name: &str, file: (&str, &str)) -> bool {
     name.starts_with(file.0) && name.ends_with(file.1)
 }
 
+/// So often Claude is sent back for a TODO it has not tidied.
+const TIDY_BACK: u64 = 2;
 const CAUSE_RULE: &str = "[Cause check] The user wants every cause proven from the code. Whenever you tell them why something happens (also as a \
     guess, also in an AskUserQuestion prompt): first open the code that decides it, then add one line: Code: `file.rs:123` `the code on \
     that line`. The app compares it with the file. A log or a note shows what happened, not why. If the cause really is not in code, \
@@ -759,6 +761,11 @@ impl Judge {
         s["worked"] = true.into();
         if command.contains("--todo") {
             let words: Vec<&str> = command.split_whitespace().collect();
+            let looked = words.windows(2).filter(|w| w[0] == "checked").map(|w| w[1]);
+            let mut all = s["tidy_checked"].as_array().cloned().unwrap_or_default();
+            all.extend(looked.map(Value::from));
+            s["tidy_checked"] = all.into();
+            let words: Vec<&str> = command.split_whitespace().collect();
             if words.contains(&"next") {
                 s["cleaned"] = (s["cleaned"].as_u64().unwrap_or(0) + 1).into();
             }
@@ -852,18 +859,55 @@ impl Judge {
         if due.is_empty() { Value::Null } else { due.into() }
     }
 
-    /// Asking Claude to move old TODOs over was not enough, it rewrote them in their old list (owner, 2026-12-31): it is sent
-    /// back, once. `reply`: how its turn ends.
+    /// The items that a "Tidy" or "Qidy" message names: ["code", code] for one that `--todo` keeps, else
+    /// ["line", file, what stands there, how often it stands in the file].
+    fn tidy_named(&self, message: &str) -> Value {
+        let head = message.lines().skip(1).take_while(|l| !l.is_empty());
+        let mut named: Vec<(String, usize, String)> = Vec::new();
+        if message.starts_with("Bring this TODO up to date:") {
+            let title = message.lines().next().and_then(|l| l.split_once(": ")).map(|l| l.1);
+            let at = message.lines().nth(1).and_then(|l| l.split_once(", about line "));
+            if let (Some(title), Some((file, rest))) = (title, at) {
+                let line = rest.split(',').next().and_then(|n| n.parse().ok()).unwrap_or(0);
+                named.push((file.into(), line, title.into()));
+            }
+        } else {
+            let mut file = String::new();
+            for line in head {
+                if let Some(name) = line.strip_suffix(", about line:") {
+                    file = name.into();
+                } else if let Some((n, title)) = line.strip_prefix("- ").and_then(|l| l.split_once(": ")) {
+                    named.extend(n.parse().ok().map(|n| (file.clone(), n, title.into())));
+                }
+            }
+        }
+        let items = named.into_iter().filter_map(|(file, line, title)| {
+            let name = plain_name(&file);
+            if name.rsplit('/').next().is_some_and(|n| n.eq_ignore_ascii_case(tidy::FILE)) {
+                return Some(json!(["code", title.split_whitespace().next()?]));
+            }
+            // Of a newer copy of the repository: not ours to change.
+            let text = fs::read_to_string(self.project.join(&file)).ok()?;
+            let there = text.lines().nth(line.checked_sub(1)?)?.trim();
+            let often = text.lines().filter(|l| l.trim() == there).count();
+            (!there.is_empty()).then(|| json!(["line", file, there, often]))
+        });
+        items.collect::<Vec<_>>().into()
+    }
+
+    /// Asking Claude to tidy was not enough: old entries were rewritten where they stood (owner, 2026-12-31), and items stayed as they
+    /// were (owner, 2027-01-01: "a way to force Claude"). It is sent back, at most [`TIDY_BACK`] times. `reply`: how its turn ends.
     fn tidy_left(&mut self, session: &str, checks: &Checks, reply: &str) -> Option<String> {
         let mut s = self.session(session);
-        let due = s["tidy_due"].as_array()?.clone();
+        let due = s["tidy_due"].as_array().cloned().unwrap_or_default();
+        let items = s["tidy_items"].as_array().cloned().unwrap_or_default();
         // Not done yet: a "Do" goes over several turns.
         let waits = reply.lines().rev().find(|l| !l.trim().is_empty()).is_some_and(|l| l.contains("AUTO-RUN WAITING"));
-        if checks.todos == Some(false) || waits {
+        if checks.todos == Some(false) || waits || due.is_empty() && items.is_empty() {
             return None;
         }
-        let now = self.hand_written();
-        let left: Vec<String> = due
+        let now = if due.is_empty() { Vec::new() } else { self.hand_written() };
+        let mut left: Vec<String> = due
             .iter()
             .filter_map(|d| {
                 let (file, named, before) = (d[0].as_str()?, d[1].as_u64()?, d[2].as_u64()?);
@@ -872,16 +916,40 @@ impl Judge {
                 (stand > 0).then(|| format!("- {file}: {stand} of the {named} named entries still stand there"))
             })
             .collect();
-        s["tidy_due"] = Value::Null;
-        self.keep(session, &s);
-        if left.is_empty() {
+        let looked = s["tidy_checked"].as_array().cloned().unwrap_or_default();
+        left.extend(items.iter().filter_map(|i| {
+            if i[0] == "code" {
+                let code = i[1].as_str()?;
+                let checked = tidy::stands(&self.project, code)?;
+                let now = checked && looked.iter().any(|l| l == code);
+                return (!now).then(|| format!("- {code}: neither removed (`done`) nor `checked`"));
+            }
+            let (file, there) = (i[1].as_str()?, i[2].as_str()?);
+            // Counted above.
+            if due.iter().any(|d| d[0] == plain_name(file).as_str()) {
+                return None;
+            }
+            let text = fs::read_to_string(self.project.join(file)).unwrap_or_default();
+            let often = text.lines().filter(|l| l.trim() == there).count() as u64;
+            let start: String = there.chars().take(100).collect();
+            (often >= i[3].as_u64()?).then(|| format!("- {file}: still there: {start}"))
+        }));
+        let back = s["tidy_back"].as_u64().unwrap_or(0);
+        if left.is_empty() || back >= TIDY_BACK {
+            if !left.is_empty() {
+                self.log("TODO LEFT", session, &left.join(" "));
+            }
+            (s["tidy_due"], s["tidy_items"]) = (Value::Null, Value::Null);
+            self.keep(session, &s);
             return None;
         }
-        self.log("TODO NOT MOVED", session, &left.join(" "));
+        s["tidy_back"] = (back + 1).into();
+        self.keep(session, &s);
+        self.log("TODO NOT TIDIED", session, &left.join(" "));
         Some(format!(
-            "[TODOs] Old TODOs are not moved over:\n{}\nWhat is still needed must become a new TODO: ask the user its category with \
-             AskUserQuestion (first `areas`; one question for all), `add` it, then take the old entry out. What is not needed: take \
-             it out. Left there on purpose (another Claude works on it, no answer yet): change nothing and say so.",
+            "[TODOs] Not tidied yet:\n{}\nDo it now: remove each one, or keep it as the TODO it is (`checked CODE`), or for one in a \
+             notes file `add` it (first `areas`, ask the user the category) and take its lines out. Only what the user told you to \
+             leave, or another Claude works on, may stay: then say which in one line.",
             left.join("\n")
         ))
     }
@@ -995,8 +1063,16 @@ impl Judge {
             let app = [autorun::TAG, "[Claude HUD]", autorun::ANSWERS].iter().any(|a| text.starts_with(a))
                 || text.trim_start().starts_with('<');
             if !due.is_null() || !app {
+                // The count starts with a message that names entries, not with any word of the owner.
+                if !due.is_null() {
+                    s["tidy_back"] = 0.into();
+                }
                 s["tidy_due"] = due;
             }
+        }
+        // Kept also through a word of the owner: it ends when the items are dealt with, or with the next "Tidy".
+        if checks.todos != Some(false) && crate::todos::tidies(text) {
+            (s["tidy_items"], s["tidy_checked"], s["tidy_back"]) = (self.tidy_named(text), Value::Null, 0.into());
         }
         // A message of the owner, not one of the app, starts a task: an old TODO is due again after it.
         if !text.starts_with(autorun::TAG) && !text.trim_start().starts_with('<') && !text.starts_with("[Claude HUD]") {

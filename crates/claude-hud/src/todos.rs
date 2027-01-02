@@ -1056,25 +1056,18 @@ const ASK: &str = "with AskUserQuestion, now and not as ASK LATER: short, in pla
     `--todo add` (ask me which category, one question for all), then take the old entry out (owner, 2026-12-31). Only where this \
     project has no `--todo` command, bring it up to date where it is.";
 
-/// "Tidy": the list is brought up to date, and nothing else (owner, 2026-12-28). What is not wanted any more only the owner knows, so that is not guessed.
-const TIDY: &str = "A rule is no TODO (owner, 2026-12-31): an item that only says how to work, what was decided or where something is, \
-    with no work left in it, does not stay. Real work behind it: that work is a TODO, in its place. None: remove it, and say that it \
-    was a rule.\n\nNo longer needed, and you can prove it (done, replaced, its reason is gone): remove it. You find nothing it refers \
-    to (no file, code, document, commit or words of mine), or you still don't understand what it wants: remove it too, and say that \
-    this was why. Never keep an item with a note that it is unclear.\n\nStill needed, and kept by `--todo` (docs/TODO-ITEMS.md): \
-    update it with `checked`. Still needed, and anywhere else (an old list, a notes file): it must not stay there, rewritten or not \
-    (owner, 2026-12-31). Make a new TODO of it with `--todo add`, with what you found, short: what is done, what is missing, where \
-    in the code, what it waits for, and what I decided or asked for in it. Then take the old entry out. Before you add, ask me \
-    which category the new ones get (run `areas` first; one question for all of them). No answer yet: leave those where they are \
-    and say so. Only where this project has no `--todo` command, rewrite it where it is.\n\nDo NOT start work on it, not even a \
-    small fix, and don't ask me whether to: change only the TODO lists. Then tell me in a few lines what you removed and why, and \
-    what you added, and end your turn.";
+/// "Tidy": each named item is dealt with, and no work on it is started (owner, 2026-12-28). Short, as the long text before it held nothing to
+/// its word (owner, 2027-01-01): `checks.rs` looks when the turn ends (`tidy_left`).
+const TIDY: &str = "Deal with each one now: read it, look in the code (or the real thing) whether it is done, then exactly one of these:\n\
+    1) Done, outdated, only a rule, or you don't understand it: remove it (`done CODE`, or take its lines out of the notes file).\n\
+    2) Still open, with a code like SND-4: `checked CODE` with what you found.\n\
+    3) Still open, in a notes file: make it a TODO with `--todo add` (ask me the category, once for all), then take its lines out. Only \
+    where there is no `--todo`: rewrite it where it is.\n\
+    Start no work on it. The app does not let your turn end while one is untouched. Then say in a few lines what you removed and why.";
 
 /// "Qidy" (Quick Tidy): what comes behind [`TIDY`]. The owner takes Claude's recommendation before it is said (owner, 2027-01-01).
-const QUICK: &str = "This is a Quick Tidy (Qidy): I accept your recommendation for every question this tidying would bring up. So ask me \
-    nothing about it, not with AskUserQuestion and not as ASK LATER, also where the text above or a later message of the app says to ask \
-    first. Where you would ask (keep or drop, which category, anything else), choose what you would have recommended and do it: that \
-    is my yes, also for `--todo add`. Take an existing category where one fits. At the end, say what you chose, one line each.";
+const QUICK: &str = "Quick Tidy: ask me nothing, not even later. Choose what you would recommend, also the category, and say what you \
+    chose.";
 
 /// What Claude is to do with an item or a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1136,13 +1129,19 @@ pub fn message(task: Task, item: &Item, head: &str, cwd: &Path) -> String {
         end += BACK;
     }
     let begins: String = item.whole.chars().take(80).collect();
-    format!(
-        "{start}: {}\n{}, about line {}, under \"{head}\", begins: {}\n\nRead the whole item there. If it is gone or another Claude \
-         works on it, tell me and stop. To see whether one does, {NOTES} {} {end}",
+    let named = format!(
+        "{start}: {}\n{}, about line {}, under \"{head}\", begins: {}",
         item.title,
         found_at(&item.file, cwd),
         item.line,
-        begins.trim(),
+        begins.trim()
+    );
+    if task != Task::Resolve {
+        return format!("{named}\n\n{end}");
+    }
+    format!(
+        "{named}\n\nRead the whole item there. If it is gone or another Claude \
+         works on it, tell me and stop. To see whether one does, {NOTES} {} {end}",
         said("research", RESEARCH)
     )
 }
@@ -1202,6 +1201,9 @@ pub fn message_group(task: Task, group: &Group, cwd: &Path) -> String {
     } else {
         String::new()
     };
+    if task != Task::Resolve {
+        return format!("{start}: {} ({} items)\n{list}\n{end}", group.name, group.items.len());
+    }
     format!(
         "{start}: {} ({} items)\n{list}\nRead each whole item there. Leave out what is gone or what another Claude works on, and \
          tell me. To see what is taken, {NOTES}{parts} For each item: {} {end}",

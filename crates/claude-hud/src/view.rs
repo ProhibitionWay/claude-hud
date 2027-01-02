@@ -1206,6 +1206,13 @@ pub fn gist(ui: &mut Ui, t: &Tool) {
     }
 }
 
+/// Whether anything of a shut step stays below its title: what [`gist`] tells, or what it has sent or shows.
+pub fn shows(t: &Tool) -> bool {
+    let asks = questions(t).next().is_some();
+    let agent = matches!(chat::outcome(t), Outcome::Running) && !t.inner.is_empty();
+    asks || agent || !chat::sent(t).is_empty() || chat::shown(t).next().is_some()
+}
+
 /// The steps of an agent.
 pub fn inner(ui: &mut Ui, t: &Tool) {
     for line in &t.inner {

@@ -167,6 +167,10 @@ fn tool(ui: &mut Ui, cache: &mut Cache, t: &Tool, all: bool) {
     };
     beside(ui, "●", color, |ui| {
         let open = opens(ui, ui.scope_id().with((&t.id, all)), all || view::is_edit(&t.input), &title, theme::strong());
+        // A shut step with nothing to keep in sight is its title alone.
+        if !open && !view::shows(t) {
+            return;
+        }
         beside(ui, "└", theme::dim(), |ui| {
             if open {
                 ui.push_id("input", |ui| view::input_of(ui, t));

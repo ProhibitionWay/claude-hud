@@ -35,7 +35,6 @@ and in all, silence. It keeps no log of who called: only counts.
 ## State (2026-12-29)
 - All five steps are done: tried by the owner with a phone over mobile data, without Tailscale. Released in v0.88.0, phone app v0.3.0.
 - The relay 0.88.0 runs as the task `ClaudeRelay`, `C:\Program Files\Claude Relay`, log in `C:\ProgramData\Claude Relay`: counts, once an hour.
-- Until v0.105 its name was `claudehud.duckdns.org`. Since v0.106 the default in `phone.rs` is `frg-osiris.duckdns.org`, a relay
-  on the owner's PC (owner, 2027-01-01: "Everyone, built in"), so it is there only while that PC is on. Nothing on the server keeps the name up to date (the owner's choice): if its address
+- Its name is `claudehud.duckdns.org`, the default in `phone.rs`. Nothing on the server keeps the name up to date (the owner's choice): if its address
   changes, the owner sets it on the DuckDNS page.
 - A change of what is said on the wire needs a new relay on the server as well (`tools/relay-build.ps1`, `tools/relay-install.ps1`).

@@ -1,6 +1,9 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 70 · Swipes on the phone
+In the phone app, swipe to the left on the chat for the pictures and sounds: small ones in a column at the right, and the one you tap large at the left. Swipe to the right for "Working on", "Todos" and "Chats". A swipe back closes them. The menu keeps only its buttons, with Settings at the bottom. This comes with the next phone release.
+
 ## 69 · Reactions and delete in Secure Chat
 Each message has "React", with the same emoji as Global Chat, and "Delete". Deleting your own message removes it on both PCs, with its files. A message of the other person you can only remove from your own screen. Both of you need this version.
 

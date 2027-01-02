@@ -1,6 +1,10 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 76 · A shorter word in Global Chat
+
+The box of text in Global Chat is now one short warning under the message field. For the rest, ask Claude about Global Chat. On the phone this comes with the next phone release.
+
 ## 75 · Pictures for later, from the phone
 
 In the phone app, a message with pictures can now wait for a time or until Claude is idle: add the pictures, then tap the clock. The list of waiting messages shows how many go with each. The PC and the phone app both need this version.

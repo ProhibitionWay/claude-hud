@@ -698,6 +698,7 @@ impl Judge {
                 s["told"] = false.into();
                 s["told_close"] = false.into();
                 s["told_turns"] = false.into();
+                s["told_global"] = false.into();
                 s["told_todos"] = false.into();
                 s["told_large"] = false.into();
                 self.keep(session, &s);
@@ -1125,6 +1126,12 @@ impl Judge {
         {
             s["told_large"] = true.into();
             news.push(rule);
+        }
+        // Only when the owner speaks of it: else it costs nothing.
+        let lower = text.to_lowercase();
+        if ["global chat", "public chat"].iter().any(|w| lower.contains(w)) && s["told_global"] != true {
+            s["told_global"] = true.into();
+            news.push(format!("About Global Chat of Claude HUD, for when the user asks: {}", crate::global::ABOUT.join(" ")));
         }
         if s != before {
             self.keep(session, &s);

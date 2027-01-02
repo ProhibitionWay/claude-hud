@@ -3,6 +3,7 @@
 
 mod net;
 mod page;
+pub use page::ABOUT;
 pub(crate) use page::react_menu;
 mod phone;
 pub mod store;

@@ -14,8 +14,10 @@ use eframe::egui::{
 
 /// Offered for a click. Any other one can be typed.
 const QUICK: [&str; 6] = ["👍", "👎", "❤\u{fe0f}", "😂", "😮", "😢"];
-const WARNING: &str = "Public chat: never share personal information, addresses, passwords or keys.";
-const ABOUT: [&str; 3] = [
+/// Under the field: as short as it can be (owner, 2027-01-01).
+const WARNING: &str = "Public chat, share nothing private. Encrypted enough to be convenient. Messages last 24 hours. Ask Claude about Global Chat for more.";
+/// What Claude is told once the owner asks about it.
+pub const ABOUT: [&str; 3] = [
     "Encrypted on the way, but with a key built into Claude HUD: anyone with the app can read it, the relay's owner too.",
     "A relay server passes messages from PC to PC and stores none. It sees your internet address; other users don't.",
     "Messages last 24 hours, as encrypted copies on users' PCs. Delete can't unsend what was already read or copied.",
@@ -57,18 +59,6 @@ fn small(text: impl Into<String>) -> RichText {
 /// What others write: with Windows' emoji in their colours.
 fn written(text: impl Into<String>) -> RichText {
     RichText::new(text).family(FontFamily::Name(theme::CHAT.into()))
-}
-
-/// What one should know before writing: kept short (owner, 2026-12-31).
-fn notice(ui: &mut Ui) {
-    let frame = Frame::new().stroke(Stroke::new(1.0, theme::warn())).corner_radius(3).inner_margin(Margin::same(6));
-    frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new(WARNING).small().strong().color(theme::warn()));
-        for line in ABOUT {
-            ui.add(Label::new(small(line)).wrap());
-        }
-    });
 }
 
 /// The "React" button, with its quick row and a field for any other emoji. Gives the one that was picked.
@@ -185,8 +175,6 @@ impl Global {
             }
             ui.label(small("· no Claude reads it"));
         });
-        ui.add_space(4.0);
-        notice(ui);
         ui.add_space(4.0);
     }
 
@@ -325,6 +313,7 @@ impl Global {
             let color = if letters > store::LONGEST { theme::warn() } else { theme::dim() };
             ui.label(RichText::new(count).small().color(color));
         });
+        ui.add(Label::new(RichText::new(WARNING).small().color(theme::warn())).wrap());
         ui.add_space(6.0);
     }
 

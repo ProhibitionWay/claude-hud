@@ -11384,6 +11384,19 @@ fn a_phone_reads_and_writes_global_chat() {
 }
 
 #[test]
+fn claude_hears_about_global_chat_only_when_it_is_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut judge = crate::checks::judge(&crate::checks::about(&Store(Some(dir.path().join("kept"))), dir.path()));
+    let mut told = |text: &str| {
+        let v = json!({"hook_event_name": "UserPromptSubmit", "session_id": "s", "prompt": text});
+        judge(&v).to_string().contains("relay server")
+    };
+    assert!(!told("fix the build"));
+    assert!(told("How safe is Global Chat?"));
+    assert!(!told("and the global chat, who sees my address?"), "once is enough");
+}
+
+#[test]
 fn global_chat_asks_for_a_name_and_then_takes_messages() {
     for look in crate::theme::Look::ALL.map(|l| l.0) {
         let mut w = window(Start { look, ..no_claude() });
@@ -11398,7 +11411,7 @@ fn global_chat_asks_for_a_name_and_then_takes_messages() {
         w.run_steps(4);
         w.state_mut().global.page.draft = "see [this](https://example.com) 👍".into();
         w.run_steps(4);
-        w.get_by_label("Public chat: never share personal information, addresses, passwords or keys.");
+        w.get_by_label("Public chat, share nothing private. Encrypted enough to be convenient. Messages last 24 hours. Ask Claude about Global Chat for more.");
         click(&mut w, "Send");
         assert!(w.state().global.page.draft.is_empty());
         // Plain text, no link.

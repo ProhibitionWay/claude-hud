@@ -14,6 +14,7 @@ mod checks;
 mod cleanup;
 mod commands;
 mod find;
+mod fold;
 mod form;
 mod fresh;
 mod gauges;

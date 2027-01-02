@@ -115,7 +115,12 @@ fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
             Frame::new().fill(theme::said()).inner_margin(Margin::symmetric(0, 2)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 beside(ui, "❯", theme::dim(), |ui| {
-                    if !text.is_empty() {
+                    if let Some(title) = crate::fold::message(text) {
+                        let id = ui.scope_id().with(("fold", &title));
+                        if opens(ui, id, detail == Detail::Everything, &title, theme::strong()) {
+                            ui.label(RichText::new(text).color(theme::strong()));
+                        }
+                    } else if !text.is_empty() {
                         ui.label(RichText::new(text).color(theme::strong()));
                     }
                     cache.pictures(ui, pictures.iter().map(|p| (p.as_str(), None)));
@@ -131,7 +136,14 @@ fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
         Item::Tool(t) => tool(ui, cache, t, detail == Detail::Everything),
         Item::Shell(s) => shell(ui, s),
         Item::Note { text, error } => beside(ui, "", theme::dim(), |ui| {
-            ui.label(RichText::new(text).color(if *error { theme::bad() } else { theme::dim() }));
+            let color = if *error { theme::bad() } else { theme::dim() };
+            if let Some(title) = crate::fold::note(text).filter(|_| !*error) {
+                let id = ui.scope_id().with(("fold", &title));
+                if !opens(ui, id, detail == Detail::Everything, &title, color) {
+                    return;
+                }
+            }
+            ui.label(RichText::new(text).color(color));
         }),
     }
 }

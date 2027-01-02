@@ -1151,6 +1151,22 @@ pub fn tidies(message: &str) -> bool {
     message.starts_with(ONE) || message.starts_with(group_start(Task::Tidy))
 }
 
+/// What a message of "Do", "Tidy" or "Qidy" is called where it is folded.
+pub fn title(message: &str) -> Option<String> {
+    let (first, rest) = message.split_once('\n')?;
+    let (start, name) = first.split_once(": ")?;
+    let quick = rest.contains("Quick Tidy");
+    let tidy = if quick { "Quick Tidy" } else { "Tidy" };
+    let what = match start {
+        RESOLVE => "Do TODO".into(),
+        ONE => format!("{tidy} TODO"),
+        _ if start == group_start(Task::Resolve) => "Do TODOs".into(),
+        _ if start == group_start(Task::Tidy) => format!("{tidy} TODOs"),
+        _ => return None,
+    };
+    Some(format!("{what}: {name}"))
+}
+
 /// How the message for a group starts, before its name.
 fn group_start(task: Task) -> &'static str {
     if task == Task::Resolve { "Resolve the TODO group" } else { "Bring this group of TODOs up to date" }

@@ -318,13 +318,17 @@ impl App {
     fn phone_item(&self, item: &Item) -> Value {
         match item {
             Item::User { text, pictures, uuid } => {
-                json!({"k": "user", "text": text, "pictures": pictures.len(), "back": uuid.is_some()})
+                let fold = crate::fold::message(text);
+                json!({"k": "user", "text": text, "pictures": pictures.len(), "back": uuid.is_some(), "fold": fold})
             }
             Item::Text(text) => json!({"k": "text", "text": text}),
             Item::Thinking(text) => {
                 json!({"k": "thinking", "text": if self.start.detail == Detail::Normal { cut(text).0 } else { text.clone() }})
             }
-            Item::Note { text, error } => json!({"k": "note", "text": text, "error": error}),
+            Item::Note { text, error } => {
+                let fold = crate::fold::note(text).filter(|_| !error);
+                json!({"k": "note", "text": text, "error": error, "fold": fold})
+            }
             Item::Shell(s) => json!({"k": "shell", "command": s.command, "runs": s.output.is_none()}),
             Item::Tool(t) => {
                 let (name, about) = view::title(t);

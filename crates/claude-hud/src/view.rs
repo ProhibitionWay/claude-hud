@@ -1048,7 +1048,9 @@ fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
         Item::User { text, pictures, .. } => {
             card(theme::accent().gamma_multiply(0.5)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                if !text.is_empty() {
+                if let Some(title) = crate::fold::message(text) {
+                    folded(ui, &title, theme::accent(), all, |ui| ui.label(text));
+                } else if !text.is_empty() {
                     ui.label(text);
                 }
                 cache.pictures(ui, pictures.iter().map(|p| (p.as_str(), None)));
@@ -1064,9 +1066,20 @@ fn item(ui: &mut Ui, cache: &mut Cache, item: &Item, detail: Detail) {
         Item::Tool(t) => tool(ui, cache, t, all),
         Item::Shell(s) => shell(ui, s),
         Item::Note { text, error } => {
-            ui.label(RichText::new(text).small().color(if *error { theme::bad() } else { theme::dim() }));
+            let said = RichText::new(text).small().color(if *error { theme::bad() } else { theme::dim() });
+            match crate::fold::note(text).filter(|_| !*error) {
+                Some(title) => folded(ui, &title, theme::dim(), all, |ui| ui.label(said)),
+                None => drop(ui.label(said)),
+            }
         }
     }
+}
+
+/// A long block under its title, shut until it is clicked.
+fn folded(ui: &mut Ui, title: &str, color: Color32, open: bool, body: impl FnOnce(&mut Ui) -> egui::Response) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let job = egui::text::LayoutJob::simple_singleline(title.to_owned(), font, color);
+    egui::CollapsingHeader::new(one_line(ui, job)).id_salt(("fold", title, open)).default_open(open).show(ui, body);
 }
 
 fn shell(ui: &mut Ui, s: &Shell) {
@@ -1174,11 +1187,9 @@ fn quiet(text: String, color: Color32) -> RichText {
     if theme::terminal() { text } else { text.monospace() }
 }
 
-/// What a tool did, before it is opened: the start of its command and of its result.
+/// What stays in sight of a shut step: a question with the owner's answer, and what an agent at work is doing. The command and its
+/// result are behind the title (owner, 2027-01-01).
 pub fn gist(ui: &mut Ui, t: &Tool) {
-    if let Some(command) = t.input["command"].as_str() {
-        ui.label(quiet(few(&format!("$ {command}")), theme::dim()));
-    }
     for (q, answer) in questions(t) {
         ui.label(quiet(few(q["question"].as_str().unwrap_or_default()), theme::dim()));
         if !answer.is_empty() {
@@ -1186,9 +1197,12 @@ pub fn gist(ui: &mut Ui, t: &Tool) {
             ui.label(quiet(format!("You: {answer}"), theme::accent()));
         }
     }
-    inner(ui, t);
-    if let Some(r) = told(t) {
+    // Answered in a way the app can't read: then all that was said, as the owner's words are in it.
+    if t.name == "AskUserQuestion" && let Some(r) = told(t) {
         ui.label(quiet(few(&r.text), theme::dim()));
+    }
+    if matches!(chat::outcome(t), Outcome::Running) {
+        inner(ui, t);
     }
 }
 

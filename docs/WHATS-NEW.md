@@ -1,6 +1,10 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 73 · A quieter chat
+
+The long messages of the TODO buttons and other long grey notes now stand as one line that says what they are: click or tap it to read it, and again to shut it. A step of Claude shows only its title until you open it. On the phone this comes with the next phone release.
+
 ## 72 · Tidy is held to its word
 
 "Tidy" and "Qidy" send a much shorter message, and Claude cannot end its turn while one of the items is untouched. The item says "Queued" until Claude has finished with it.

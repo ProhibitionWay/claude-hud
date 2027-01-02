@@ -314,7 +314,9 @@ fn a_failed_step_is_not_red_in_any_look() {
         for look in theme::Look::ALL.map(|l| l.0) {
             let (_dir, mut w) = talk(&["Before."], look);
             w.state_mut().chat.items.push(Item::Tool(step(text, bad)));
-            w.run_steps(4);
+            // Open, so that what it said is drawn too.
+            w.state_mut().start.detail = Detail::Everything;
+            w.run_steps(12);
             let red = |c: egui::Color32| c == theme::bad();
             let mut seen = false;
             for shape in &w.output().shapes {
@@ -3515,9 +3517,10 @@ fn a_conversation_is_drawn_as_in_a_terminal() {
         w.state_mut().chat.mode = Some(mode.into());
         w.run_steps(12);
     }
-    for text in ["Ran 1 shell command, read 1 file", "Read what is not there", "Wait a little", "$ sleep 9"] {
+    for text in ["Ran 1 shell command, read 1 file", "Read what is not there", "Wait a little"] {
         w.get_by_label(text);
     }
+    assert!(w.query_by_label("$ sleep 9").is_none(), "the command is behind its title");
     w.get_by_label_contains("1 shell · esc to interrupt");
     w.get_by_label("Ran 1 shell command, read 1 file").click();
     w.run_steps(12);
@@ -9473,14 +9476,9 @@ fn both_looks_tell_the_same() {
                 let mut seen = Vec::new();
                 for text in [
                     "Build it all",
-                    "$ cargo build",
-                    "first out",
-                    "+2 lines",
-                    "It went wrong here",
                     "Look at this.",
                     "list.txt",
                     "notes.md",
-                    "What the file says",
                     "Worked for 3m 53s",
                     "1 shell",
                     "haiku-5-5",
@@ -9488,6 +9486,9 @@ fn both_looks_tell_the_same() {
                 ] {
                     assert!(has(&w, text) > 0, "{look:?} {size:?} jarvis {jarvis}: {text}");
                     seen.push(has(&w, text));
+                }
+                for text in ["$ cargo build", "first out", "What the file says"] {
+                    assert_eq!(has(&w, text), 0, "{look:?} {size:?} jarvis {jarvis}: {text} is behind its title");
                 }
                 let picture = w.get_by_label("Picture").rect();
                 assert!(picture.width() >= 30.0, "{look:?}: {picture:?}");

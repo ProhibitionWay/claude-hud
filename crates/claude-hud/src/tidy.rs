@@ -567,6 +567,11 @@ fn act(
     }
 }
 
+/// Whether `next` has anything to give: an entry of an old list, or an expired item. A fresh one is never picked.
+pub fn due(project: &Path, after: u64) -> bool {
+    old_lists(project).iter().any(|f| !entries(f).is_empty()) || listed(project, after).iter().any(|i| i.expired)
+}
+
 /// `--todo <folder of the settings> <project> <command> [code]`. What to print.
 pub fn command(home: PathBuf, project: &Path, words: &[String], input: &str) -> String {
     let store = Store(Some(home.clone()));

@@ -1111,7 +1111,10 @@ impl Judge {
             }
         }
         if checks.todos != Some(false) && self.files.has_code() {
-            let rule = tidy::rule(&self.store, &self.project, checks.todos_clean.unwrap_or(tidy::CLEAN));
+            // Nothing old or expired: Claude is not told to clean (owner, 2027-01-02).
+            let due = tidy::due(&self.project, checks.todos_stale.unwrap_or(tidy::STALE));
+            let many = if due { checks.todos_clean.unwrap_or(tidy::CLEAN) } else { 0 };
+            let rule = tidy::rule(&self.store, &self.project, many);
             let again = !s["told_todos"].is_null() && s["told_todos"] != false;
             if news_to(&mut s, "told_todos", &rule, true) {
                 news.push(if again {

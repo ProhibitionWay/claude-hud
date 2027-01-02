@@ -321,6 +321,7 @@ fn claude_is_told_of_tidy_todos_only_where_it_is_on() {
     for (todos, told) in [(None, true), (Some(true), true), (Some(false), false)] {
         let place = Place::new();
         place.choose(Checks { todos, todos_clean: Some(2), ..Default::default() });
+        write(place.project.join("TODOs.md"), "- one\n").unwrap();
         let mut ask = place.judge();
         let answer = ask(says("hello"))["hookSpecificOutput"]["additionalContext"].to_string();
         assert_eq!(answer.contains("--todo") && answer.contains("run `next` 2 time(s)"), told, "{answer}");
@@ -502,6 +503,7 @@ fn a_task_without_an_old_todo_cleaned_sends_claude_back() {
 fn a_conversation_is_told_anew_once_the_todo_rule_has_changed() {
     let place = Place::new();
     place.choose(Checks { todos: Some(true), todos_clean: Some(1), ..Default::default() });
+    write(place.project.join("TODOs.md"), "- one\n").unwrap();
     let mut ask = place.judge();
     let told = |v: Value| v.to_string();
     let first = told(ask(says("hi")));
@@ -542,4 +544,21 @@ fn a_new_todo_counts_past_the_ones_in_other_copies_of_the_project() {
     let add = |at: &std::path::Path| crate::tidy::command(home.clone(), at, &["add".to_owned()], item);
     let (first, second) = (add(&one), add(&two));
     assert!(first.ends_with("-1") && second.ends_with("-2"), "{first} / {second}");
+}
+
+/// Owner, 2027-01-02: no command to tidy while only fresh TODOs exist.
+#[test]
+fn claude_is_told_to_clean_only_while_something_is_old_or_expired() {
+    let place = Place::new();
+    place.choose(Checks { todos: Some(true), todos_clean: Some(1), ..Default::default() });
+    let docs = place.project.join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    let item = |checked: &str| format!("# TODOs\n\n## Sound (SND)\n\n### SND-1 · bug · Hum\n- Added: 2020-01-01\n- Last checked: {checked}\n");
+    write(docs.join(crate::tidy::FILE), item("2999-01-01")).unwrap();
+    let mut ask = place.judge();
+    let fresh = ask(says("hi")).to_string();
+    assert!(fresh.contains("only when the user asks") && !fresh.contains("time(s)"), "{fresh}");
+    write(docs.join(crate::tidy::FILE), item("2020-01-01")).unwrap();
+    let expired = ask(says("again")).to_string();
+    assert!(expired.contains("run `next` 1 time(s)"), "{expired}");
 }

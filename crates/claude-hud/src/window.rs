@@ -1889,12 +1889,25 @@ impl Window {
         p.app.as_ref().map_or(Sign::Quiet, App::sign)
     }
 
+    /// Which projects test now, for their tabs.
+    fn mark_testing(&mut self) {
+        let looked = self.panes().flat_map(|p| &p.open).filter_map(|p| p.app.as_ref()).map(App::tested);
+        let tested = looked.max_by_key(|t| t.0).map(|t| t.1).unwrap_or_default();
+        let others = self.others.iter_mut().flat_map(|o| &mut o.open);
+        for p in self.pane.open.iter_mut().chain(others) {
+            let here = plain(&p.cwd);
+            if let Some(app) = p.app.as_mut() {
+                app.testing = tested.contains(&here);
+            }
+        }
+    }
+
     /// The title tells it in the taskbar, without a sound or taking the focus.
     fn set_title(&mut self) {
         let app = if self.others.is_empty() { TITLE.into() } else { format!("{} - {TITLE}", self.pane.name()) };
         let title = match self.pane.open.iter().map(Window::sign).max() {
             Some(Sign::Asks) => format!("Needs you - {app}"),
-            Some(Sign::Working) => format!("Working - {app}"),
+            Some(Sign::Working | Sign::Compacting) => format!("Working - {app}"),
             _ => app,
         };
         if self.pane.title != title {
@@ -3213,6 +3226,7 @@ impl eframe::App for Window {
         self.dress();
         self.receive();
         self.wake();
+        self.mark_testing();
         self.set_title();
         for i in 0..self.others.len() {
             self.within(i, |w| {
@@ -3638,6 +3652,18 @@ pub fn draw_sign(ui: &Ui, at: Pos2, sign: Sign, color: egui::Color32) {
             paint.line((0..=18).map(point).collect::<Vec<_>>(), Stroke::new(2.0, color));
             ui.ctx().request_repaint_after(Duration::from_secs_f32(1.0 / RATE));
         }
+        // Two arrowheads that press toward a line in the middle.
+        Sign::Compacting => {
+            let open = 1.0 - (time / 0.8).fract() as f32;
+            let stroke = Stroke::new(1.5, color);
+            paint.line_segment([at - vec2(5.0, 0.0), at + vec2(5.0, 0.0)], stroke);
+            for way in [-1.0, 1.0] {
+                let tip = at + vec2(0.0, way * (2.0 + 1.5 * open));
+                let back = way * 2.5;
+                paint.line(vec![tip + vec2(-3.0, back), tip, tip + vec2(3.0, back)], stroke);
+            }
+            ui.ctx().request_repaint_after(Duration::from_secs_f32(1.0 / RATE));
+        }
         Sign::Asks => hand(paint, at, 1.0, color),
         Sign::Shell => {
             let stroke = Stroke::new(1.7, color);
@@ -3648,24 +3674,44 @@ pub fn draw_sign(ui: &Ui, at: Pos2, sign: Sign, color: egui::Color32) {
             ui.ctx().request_repaint_after(Duration::from_secs_f64((0.5 - time % 0.5).max(0.01)));
         }
         Sign::Done => drop(paint.circle_filled(at, 4.0, color)),
+        // A small hammer that pounds: up slowly, down fast.
+        Sign::Testing => {
+            let beat = (time / 0.6).fract() as f32;
+            let up = if beat < 0.75 { beat / 0.75 } else { (1.0 - beat) / 0.25 };
+            let grip = at + vec2(5.0, 4.5);
+            let along = egui::Vec2::angled((200.0 + 60.0 * up).to_radians());
+            let head = grip + 8.0 * along;
+            paint.line_segment([grip, head], Stroke::new(1.6, color));
+            paint.line_segment([head - 3.2 * along.rot90(), head + 3.2 * along.rot90()], Stroke::new(3.6, color));
+            ui.ctx().request_repaint_after(Duration::from_secs_f32(1.0 / RATE));
+        }
+        // A small clock.
+        Sign::Queued => {
+            let stroke = Stroke::new(1.3, color);
+            paint.circle_stroke(at, 5.0, stroke);
+            paint.line(vec![at + vec2(0.0, -3.0), at, at + vec2(2.5, 1.0)], stroke);
+        }
         Sign::Limit | Sign::Quiet => drop(paint.circle_stroke(at, 3.5, Stroke::new(1.2, color))),
     }
 }
 
 /// The picture on a tab, its colour, and what it says in words.
 pub fn shown(p: &Project) -> (Sign, egui::Color32, &'static str) {
-    words(p, Window::sign(p))
+    words(p, p.app.as_ref().map_or(Sign::Quiet, |a| a.or_testing(a.sign())))
 }
 
 fn words(p: &Project, sign: Sign) -> (Sign, egui::Color32, &'static str) {
     let (color, state) = match sign {
         Sign::Asks => (theme::warn(), "Needs you"),
         Sign::Working => (theme::accent(), "Working"),
+        Sign::Compacting => (theme::accent(), "Compacting the conversation"),
         // One look, seen or not. That a command still runs must not wait for the owner's click.
         Sign::Done if p.app.as_ref().is_some_and(App::command_runs) => {
             return (Sign::Shell, theme::accent(), "Done, but a command still runs");
         }
         Sign::Shell => (theme::accent(), "Done, but a command still runs"),
+        Sign::Queued => (theme::warn(), "Waiting in the queue"),
+        Sign::Testing => (theme::warn(), "Testing"),
         Sign::Limit => (theme::warn(), "Goes on once the usage limit has reset"),
         Sign::Done => (theme::good(), "Done"),
         Sign::Quiet if p.blank() => (theme::dim(), "No project yet"),

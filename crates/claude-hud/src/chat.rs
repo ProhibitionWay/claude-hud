@@ -671,6 +671,12 @@ impl Chat {
         self.tasks.iter().any(|t| t.kind.contains("agent"))
     }
 
+    /// Runs only the command that waits for its turn to test or build, which Claude names so (`turns.rs`).
+    pub fn queued(&self) -> bool {
+        let waits = |t: &Task| t.kind == "local_bash" && t.about.starts_with(crate::turns::WAITING);
+        !self.tasks.is_empty() && self.tasks.iter().all(waits)
+    }
+
     pub fn mood(&self) -> Mood {
         match () {
             () if self.ended => Mood::Offline,

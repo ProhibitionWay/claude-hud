@@ -17,11 +17,15 @@ pub struct ChatTab {
 }
 
 /// What the tab of one conversation tells. `news`: it is done and was not looked at since.
-fn sign(chat: &Chat, news: bool) -> Sign {
+fn sign(chat: &Chat, news: bool, testing: bool) -> Sign {
     match () {
         () if chat.needs_owner() => Sign::Asks,
+        () if chat.compacting => Sign::Compacting,
+        // The queue knows the project only: the hammer goes on the conversations that are at something.
+        () if testing && (chat.busy || !chat.tasks.is_empty()) => Sign::Testing,
         () if chat.busy || chat.helpers() => Sign::Working,
         () if chat.auto.waits().is_some() => Sign::Limit,
+        () if chat.queued() => Sign::Queued,
         () if news => Sign::Done,
         () if !chat.tasks.is_empty() => Sign::Shell,
         () => Sign::Quiet,
@@ -39,7 +43,7 @@ impl App {
             generation,
             on,
             title: title(chat),
-            sign: sign(chat, news),
+            sign: sign(chat, news, self.testing),
             questions: chat.auto.saved().len(),
         };
         let here = one(self.generation, true, &self.chat, self.news && self.news_here);

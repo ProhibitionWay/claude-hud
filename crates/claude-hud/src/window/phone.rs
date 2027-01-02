@@ -15,9 +15,12 @@ fn sign_name(sign: Sign) -> &'static str {
     match sign {
         Sign::Quiet => "quiet",
         Sign::Shell => "shell",
+        Sign::Queued => "queued",
+        Sign::Testing => "testing",
         Sign::Done => "done",
         Sign::Limit => "limit",
         Sign::Working => "working",
+        Sign::Compacting => "compacting",
         Sign::Asks => "asks",
     }
 }
@@ -87,7 +90,7 @@ impl Window {
     pub(crate) fn phone_hub(&self) -> Value {
         let mut tabs = Vec::new();
         for p in self.panes().flat_map(|p| &p.open).filter(|p| !p.blank()) {
-            let sign = sign_name(Window::sign(p));
+            let sign = sign_name(p.app.as_ref().map_or(Sign::Quiet, |a| a.or_testing(a.sign())));
             let chat = self.base.store.chat_folder().is_some_and(|d| same(&d, &p.cwd));
             let name = if chat && p.called().is_none() { "Chat".to_owned() } else { p.name() };
             let questions = p.app.as_ref().map_or(0, App::questions);

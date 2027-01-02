@@ -546,11 +546,17 @@ pub enum Sign {
     Quiet,
     /// Claude is done, but a command still runs.
     Shell,
+    /// Only waits for its turn to test or build: goes on by itself.
+    Queued,
+    /// A test of the project is at work now, as the live queue tells it.
+    Testing,
     /// Something ended since the project was last on screen.
     Done,
     /// Goes on by itself once the usage limit has reset.
     Limit,
     Working,
+    /// Claude is compacting a conversation.
+    Compacting,
     /// Nothing goes on without the owner: a question is open, or Claude said that it waits for them.
     Asks,
 }
@@ -752,6 +758,8 @@ pub struct App {
     /// When the queue was looked at last, and whether that still goes on.
     queue_read: Option<Instant>,
     queue_reads: bool,
+    /// A test of this project is at work now. The window sets it from the queue looked at last.
+    pub testing: bool,
     pub todos: todos::Shown,
     /// When they were last read. `true`: they are being read.
     todos_read: Option<(Instant, bool)>,
@@ -1015,6 +1023,7 @@ impl App {
             queue: turns::Queue::default(),
             queue_read: None,
             queue_reads: false,
+            testing: false,
             todos: todos::Shown::default(),
             todos_read: None,
             todos_touched: false,
@@ -1391,8 +1400,10 @@ impl App {
         let all = || std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat));
         match () {
             () if all().any(Chat::needs_owner) => Sign::Asks,
+            () if all().any(|c| c.compacting) => Sign::Compacting,
             () if all().any(|c| c.busy || c.helpers()) || self.tab_busy && in_tab => Sign::Working,
             () if all().any(|c| c.auto.waits().is_some()) => Sign::Limit,
+            () if self.queued() => Sign::Queued,
             // First: with a server or a watcher running, the owner would never see that Claude is done.
             () if self.news => Sign::Done,
             () if self.command_runs() => Sign::Shell,
@@ -1404,6 +1415,24 @@ impl App {
     pub fn command_runs(&self) -> bool {
         let mut all = std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat));
         all.any(|c| !c.tasks.is_empty()) || self.shell.is_some() || self.tab_shell && matches!(self.tab, Tab::Open(_))
+    }
+
+    /// When the queue was looked at, and the projects that test now or have a game open to try.
+    pub fn tested(&self) -> (Option<Instant>, Vec<String>) {
+        let tests = |r: &&turns::Row| matches!(r.kind, Some(turns::Kind::Auto | turns::Kind::Play));
+        (self.queue_read, self.queue.at_work.iter().filter(tests).map(|r| r.project.clone()).collect())
+    }
+
+    /// The sign a tab shows: a test that is at work tells more than all but a question and a compaction.
+    pub fn or_testing(&self, sign: Sign) -> Sign {
+        if self.testing && sign < Sign::Compacting { Sign::Testing } else { sign }
+    }
+
+    /// All that runs in the background is the wait for a turn.
+    pub fn queued(&self) -> bool {
+        let chats = || std::iter::once(&self.chat).chain(self.parked.iter().map(|p| &p.chat));
+        let only = self.shell.is_none() && !(self.tab_shell && matches!(self.tab, Tab::Open(_)));
+        only && chats().any(Chat::queued) && chats().all(|c| c.tasks.is_empty() || c.queued())
     }
 
     /// What going over into a new version of the app would lose now.

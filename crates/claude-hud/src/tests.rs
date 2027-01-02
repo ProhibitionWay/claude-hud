@@ -3387,6 +3387,67 @@ fn a_tab_tells_a_command_that_still_runs_from_an_agent() {
 }
 
 #[test]
+fn a_tab_that_only_waits_for_its_turn_shows_so() {
+    let (_dir, [one]) = folders(["one"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
+    w.run_steps(12);
+    w.state_mut().chat = Chat::default();
+    let mut sign = |abouts: &[&str]| {
+        let tasks: Vec<_> =
+            abouts.iter().map(|a| json!({"task_id": a, "task_type": "local_bash", "description": a})).collect();
+        let line = json!({"type":"system","subtype":"background_tasks_changed","tasks":tasks}).to_string();
+        w.state_mut().event(Event::parse(&line));
+        w.state_mut().news = true;
+        w.state().sign()
+    };
+    assert_eq!(sign(&[crate::turns::WAITING]), Sign::Queued);
+    assert_eq!(sign(&[crate::turns::MEANWHILE]), Sign::Queued);
+    assert_eq!(sign(&[crate::turns::WAITING, "a server"]), Sign::Done, "something else runs too");
+    assert_eq!(sign(&[]), Sign::Done);
+}
+
+#[test]
+fn a_tab_of_a_project_that_tests_shows_a_hammer() {
+    use crate::{turns, turns::Kind, window::shown};
+    let (_dir, [one]) = folders(["one"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one.clone()));
+    w.run_steps(12);
+    w.state_mut().chat = Chat::default();
+    let mut mine = crate::settings::Choices::default();
+    mine.checks.turns = Some(true);
+    w.state_mut().choose(mine);
+    let mut tell = |kind: Kind| {
+        let row = turns::Row { project: crate::window::plain(&one), kind: Some(kind), ..turns::Row::default() };
+        w.state_mut().show_queue(turns::Queue { at_work: vec![row], ..turns::Queue::default() });
+        w.run_steps(3);
+        shown(&w.state().pane.open[0]).0
+    };
+    assert_eq!(tell(Kind::Auto), Sign::Testing);
+    assert_eq!(tell(Kind::Play), Sign::Testing);
+    assert_ne!(tell(Kind::Compile), Sign::Testing, "a compile is no test");
+}
+
+#[test]
+fn a_tab_of_a_conversation_that_compacts_shows_so() {
+    use crate::window::shown;
+    let (_dir, [one]) = folders(["one"]);
+    let mut w = windows(no_claude(), Restart::Nothing, Kept::default(), Some(one));
+    w.run_steps(12);
+    w.state_mut().chat = Chat::default();
+    let mut tell = |status: serde_json::Value| {
+        let line = json!({"type":"system","subtype":"status","status":status}).to_string();
+        w.state_mut().event(Event::parse(&line));
+        w.state_mut().testing = true;
+        let app = w.state();
+        (app.sign(), app.or_testing(app.sign()), app.at_work())
+    };
+    assert_eq!(tell(json!("compacting")), (Sign::Compacting, Sign::Compacting, true), "more than a test");
+    assert_ne!(tell(json!(null)).0, Sign::Compacting);
+    w.run_steps(3);
+    assert_ne!(shown(&w.state().pane.open[0]).0, Sign::Compacting);
+}
+
+#[test]
 fn a_tab_behind_tells_at_once_that_claude_is_done_and_a_command_still_runs() {
     use crate::{theme, window::shown};
     let (_dir, [one, two]) = folders(["one", "two"]);

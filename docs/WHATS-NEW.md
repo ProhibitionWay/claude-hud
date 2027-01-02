@@ -1,6 +1,18 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 85 · Arrows on a tab that compacts
+
+While Claude compacts a conversation, its tab shows two small arrows that press together. On the phone this comes with the next phone release.
+
+## 84 · A hammer on a tab that tests
+
+While a test of a project runs, or a game is open for you to try, its tab shows a small orange hammer that pounds. On the phone this comes with the next phone release.
+
+## 83 · A clock on a tab that waits in the queue
+
+While all a project does is wait for its turn to test or build, its tab shows a small orange clock in place of the green dot. On the phone this comes with the next phone release.
+
 ## 82 · No tidying when nothing is old
 
 Claude is only told to tidy a TODO after a task while an old or expired one exists. Fresh TODOs were never picked; now Claude is not even asked to look.

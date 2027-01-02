@@ -1053,6 +1053,7 @@ impl Chat {
                     }
                 }
             }
+            t if t.starts_with(crate::fold::HOOK) => self.note(t, false),
             t if t.starts_with("<system-reminder>") || t.starts_with("<local-command-caveat>") => {}
             "" if pictures.is_empty() => {}
             _ => {

@@ -12644,3 +12644,12 @@ fn the_list_above_the_chat_shows_the_tasks_and_what_claude_is_at() {
     w.run_steps(4);
     assert!(w.query_by_label("Working on").is_none() && w.state().start.no_list);
 }
+
+#[test]
+fn the_words_of_a_stop_hook_are_not_shown_as_typed() {
+    let mut chat = Chat::default();
+    let said = "Stop hook feedback:\n[TODOs] Not tidied yet:\n- a";
+    let line = json!({"type":"user","isSynthetic":true,"message":{"role":"user","content":said}}).to_string();
+    chat.apply(Event::parse(&line));
+    assert!(matches!(&chat.items[..], [Item::Note { text, error: false }] if text == said));
+}

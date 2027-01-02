@@ -1,6 +1,10 @@
 <!-- The notes of the "What's new" panel, built into the app (`whatsnew.rs`). Written for the user, not for programmers.
      One `## number · title` for each new thing, the newest on top with the next number. Numbers are never used twice. -->
 
+## 80 · A hook's words fold into one line
+
+When a hook sends Claude back to work ("Stop hook feedback"), its words looked like a message you had typed and could not be folded. They are now a grey note, one line until you click it. On the phone the same, with this version of the PC app.
+
 ## 79 · "Stops On Error!"
 
 The label above AC-AutoTODOs now says "Stops On Error!". The mode works as before. On the phone this comes with the next phone release.

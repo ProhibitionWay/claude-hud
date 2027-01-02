@@ -7,6 +7,8 @@ use crate::{autorun, todos};
 const LINES: usize = 3;
 const SIGNS: usize = 300;
 const TITLE: usize = 70;
+/// What Claude Code puts before the words of a Stop hook, which come as a message of the user.
+pub const HOOK: &str = "Stop hook feedback:";
 
 /// The title of a message of the chat that is folded: only those the app's TODO buttons write.
 pub fn message(text: &str) -> Option<String> {
@@ -22,11 +24,15 @@ pub fn note(text: &str) -> Option<String> {
     if text.starts_with("Compacted ") {
         return Some("What the compaction was told".into());
     }
-    let line = text.strip_prefix(autorun::TAG).unwrap_or(text).trim().lines().next().unwrap_or_default();
-    let line = line.find(". ").map_or(line, |at| &line[..=at]);
+    let (said, lead) = match text.strip_prefix(HOOK) {
+        Some(said) => (said, "Hook: "),
+        None => (text.strip_prefix(autorun::TAG).unwrap_or(text), ""),
+    };
+    let line = said.trim().lines().next().unwrap_or_default();
+    let line = line.find(". ").map_or(line, |at| &line[..=at]).trim_end_matches(':');
     Some(match line.char_indices().nth(TITLE) {
-        Some((end, _)) => format!("{}…", line[..end].trim_end()),
-        None => line.to_owned(),
+        Some((end, _)) => format!("{lead}{}…", line[..end].trim_end()),
+        None => format!("{lead}{line}"),
     })
 }
 
@@ -70,6 +76,9 @@ mod tests {
         assert_eq!(note(hook).unwrap(), "What the compaction was told");
         assert_eq!(note("## Context Usage\n\nModel: x\n\nTokens: 2").unwrap(), "## Context Usage");
         assert_eq!(note(&"ü".repeat(400)).unwrap(), "ü".repeat(70) + "…");
+
+        let stop = format!("{HOOK}\n[TODOs] Not tidied yet:\n- a\n- b\nDo it now.");
+        assert_eq!(note(&stop).unwrap(), "Hook: [TODOs] Not tidied yet");
 
         assert!(housekeeping("298k of 250k: compacting") && housekeeping("Conversation compacted"));
         assert!(!housekeeping("Stopped"));
